@@ -7,7 +7,7 @@ use serde_json::json;
 
 use crate::common::request::req;
 use crate::common::seed::{self, Fixture};
-use crate::common::{BASE_HOST, TestDb, TestResponse};
+use crate::common::{TestDb, TestResponse};
 use analysis::space::invitations;
 use analysis::space::role::Role;
 
@@ -34,10 +34,10 @@ async fn set_role(app: &Router, f: &Fixture, session: &str, user: uuid::Uuid, ro
     assert_eq!(res.status, StatusCode::OK, "{}", res.text());
 }
 
-async fn accept(app: &Router, session: &str, token: &str) -> TestResponse {
+async fn accept(app: &Router, f: &Fixture, session: &str, token: &str) -> TestResponse {
     req(
         Method::POST,
-        BASE_HOST,
+        &f.host(),
         &format!("/api/invitations/{token}/accept"),
     )
     .session(session)
@@ -72,9 +72,8 @@ async fn demoted_owner_invitation_cannot_restore_ownership() {
     let app = db.app();
     let f = Fixture::new(&db.conn, "acme").await;
     let a = &f.owner;
-    let b = seed::user(&db.conn, "b@acme.example").await;
-    seed::member(&db.conn, f.space.id, b.id, Role::Owner).await;
-    let b_session = seed::session(&db.conn, b.id).await;
+    let b = seed::person(&db.conn, f.space.id, "b@acme.example", Some(Role::Owner)).await;
+    let b_session = b.session;
     let owner_invite = invite_token(
         &post(
             &app,
@@ -87,18 +86,12 @@ async fn demoted_owner_invitation_cannot_restore_ownership() {
     );
 
     set_role(&app, &f, &b_session, a.user.id, "admin").await;
-    let res = accept(&app, &f.outsider.session, &owner_invite).await;
+    let res = accept(&app, &f, &f.outsider.session, &owner_invite).await;
     assert_eq!(res.status, StatusCode::NOT_FOUND);
-    let res = accept(&app, &a.session, &owner_invite).await;
+    let res = accept(&app, &f, &a.session, &owner_invite).await;
     assert_eq!(res.status, StatusCode::NOT_FOUND);
-    assert_eq!(
-        seed::role_of(&db.conn, f.space.id, f.outsider.user.id).await,
-        None
-    );
-    assert_eq!(
-        seed::role_of(&db.conn, f.space.id, a.user.id).await,
-        Some(Role::Admin)
-    );
+    assert_eq!(seed::role_of(&db.conn, f.outsider.user.id).await, None);
+    assert_eq!(seed::role_of(&db.conn, a.user.id).await, Some(Role::Admin));
 }
 
 /// The accept-time check alone (an invitation that survived the demotion, e.g.
@@ -118,19 +111,19 @@ async fn invitation_above_its_creators_current_role_is_rejected() {
     let (_, cli) = insert(Role::Owner, None).await.expect("invite");
 
     assert_eq!(
-        accept(&app, &f.outsider.session, &above).await.status,
+        accept(&app, &f, &f.outsider.session, &above).await.status,
         StatusCode::NOT_FOUND
     );
     // Rejected invitations stay consumed.
     assert_eq!(
-        accept(&app, &f.outsider.session, &above).await.status,
+        accept(&app, &f, &f.outsider.session, &above).await.status,
         StatusCode::NOT_FOUND
     );
-    let res = accept(&app, &f.outsider.session, &within).await;
+    let res = accept(&app, &f, &f.outsider.session, &within).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.text());
     assert_eq!(res.json()["role"], "admin");
     // The CLI's invitations have no creator and stay valid.
-    let res = accept(&app, &f.outsider.session, &cli).await;
+    let res = accept(&app, &f, &f.outsider.session, &cli).await;
     assert_eq!(res.json()["role"], "owner");
 }
 
@@ -178,7 +171,7 @@ async fn demotion_revokes_tokens_above_the_new_role_and_pending_invitations() {
     );
     assert_eq!(members_with(&app, &f, &viewer_token).await, StatusCode::OK);
     assert_eq!(
-        accept(&app, &f.outsider.session, &invite).await.status,
+        accept(&app, &f, &f.outsider.session, &invite).await.status,
         StatusCode::NOT_FOUND
     );
     // Tokens of others are untouched.
@@ -271,7 +264,7 @@ async fn leaving_drops_own_tokens_and_invitations() {
         StatusCode::UNAUTHORIZED
     );
     assert_eq!(
-        accept(&app, &f.outsider.session, &invite).await.status,
+        accept(&app, &f, &f.outsider.session, &invite).await.status,
         StatusCode::NOT_FOUND
     );
 }

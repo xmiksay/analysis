@@ -13,12 +13,12 @@ use tower_http::LatencyUnit;
 use tower_http::trace::{DefaultOnResponse, TraceLayer};
 use tracing::Level;
 
-use crate::auth::oidc::Oidc;
-use crate::config::OidcConfig;
+use crate::auth::clients::Clients;
+use crate::crypto::SecretKey;
 use crate::error::AppError;
 use crate::host::Hosts;
 use crate::mail::Mailer;
-use crate::space::{invitations, members, tokens};
+use crate::space::{invitations, members, settings, tokens};
 use crate::{auth, health, openapi, spa, space};
 
 /// Log filter when `RUST_LOG` is unset: one INFO line per request
@@ -29,26 +29,23 @@ pub const DEFAULT_LOG: &str = "analysis=info,tower_http=info,sea_orm_migration=i
 pub struct AppState {
     pub db: DatabaseConnection,
     pub hosts: Arc<Hosts>,
-    pub oidc: Arc<Oidc>,
-    /// `None` without SMTP: invitation links are only returned.
-    pub mailer: Option<Arc<dyn Mailer>>,
+    /// Encrypts the spaces' OIDC client secrets and SMTP URLs.
+    pub key: Arc<SecretKey>,
+    /// The spaces' OIDC clients.
+    pub oidc: Arc<Clients>,
+    /// Tests: delivers the mail of every space that has SMTP configured instead of SMTP.
+    pub mail_override: Option<Arc<dyn Mailer>>,
 }
 
 impl AppState {
-    pub fn new(
-        db: DatabaseConnection,
-        public_url: &url::Url,
-        oidc: OidcConfig,
-        mailer: Option<Arc<dyn Mailer>>,
-    ) -> anyhow::Result<Self> {
-        let hosts = Hosts::new(public_url);
-        let redirect_uri = format!("{}/api/auth/callback", hosts.base_url());
-        Ok(Self {
+    pub fn new(db: DatabaseConnection, public_url: &url::Url, key: SecretKey) -> Self {
+        Self {
             db,
-            hosts: Arc::new(hosts),
-            oidc: Arc::new(Oidc::new(oidc, redirect_uri)?),
-            mailer,
-        })
+            hosts: Arc::new(Hosts::new(public_url)),
+            key: Arc::new(key),
+            oidc: Arc::new(Clients::default()),
+            mail_override: None,
+        }
     }
 }
 
@@ -63,8 +60,15 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/login", get(auth::routes::login))
         .route("/auth/callback", get(auth::routes::callback))
         .route("/auth/logout", post(auth::routes::logout))
-        .route("/spaces", get(space::my_spaces))
         .route("/space", put(space::rename).delete(space::delete))
+        .route("/space/settings", get(settings::get))
+        .route("/space/settings/oidc", put(settings::set_oidc))
+        .route(
+            "/space/settings/smtp",
+            put(settings::set_smtp).delete(settings::clear_smtp),
+        )
+        .route("/space/settings/smtp/test", post(settings::test_smtp))
+        .route("/space/settings/access", put(settings::set_access))
         .route("/members", get(members::list))
         .route(
             "/members/{user_id}",

@@ -1,6 +1,7 @@
 //! Generic OpenID Connect relying party: discovery, authorization code flow
 //! with PKCE (S256), state and nonce; the ID token is verified against the
 //! provider's JWKS (signature, issuer, audience / `azp`, expiry, `nbf`, nonce).
+//! One [`Oidc`] per space (its own provider); [`super::clients`] caches them.
 
 use std::time::Duration;
 
@@ -11,7 +12,7 @@ use serde::Deserialize;
 use tokio::sync::RwLock;
 use url::Url;
 
-use crate::config::OidcConfig;
+use crate::config::Secret;
 
 const HTTP_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -27,6 +28,30 @@ const ALLOWED_ALGS: &[Algorithm] = &[
     Algorithm::ES384,
     Algorithm::EdDSA,
 ];
+
+/// A space's OpenID provider.
+#[derive(Clone, Debug)]
+pub struct OidcConfig {
+    /// Issuer URL exactly as the provider names itself (`iss`).
+    pub issuer: String,
+    pub client_id: String,
+    pub client_secret: Secret,
+}
+
+/// https, or http on a loopback name (a local test provider); no query,
+/// fragment or credentials.
+pub fn issuer_is_valid(raw: &str) -> bool {
+    let Ok(u) = Url::parse(raw) else {
+        return false;
+    };
+    let loopback = matches!(u.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+    let scheme_ok = u.scheme() == "https" || (u.scheme() == "http" && loopback);
+    scheme_ok
+        && u.query().is_none()
+        && u.fragment().is_none()
+        && u.username().is_empty()
+        && u.password().is_none()
+}
 
 #[derive(Clone, Debug, Deserialize)]
 struct Discovery {
@@ -54,6 +79,9 @@ pub struct Claims {
     pub email_verified: bool,
     #[serde(default)]
     pub name: Option<String>,
+    /// The IdP's app roles (`idp` access mode): an array of strings or one string.
+    #[serde(default, deserialize_with = "string_or_list")]
+    pub roles: Vec<String>,
     #[serde(default)]
     nonce: Option<String>,
     /// Checked by `jsonwebtoken`; read here only for its length (the `azp` rule).
@@ -77,6 +105,18 @@ fn lenient_bool<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error
     })
 }
 
+/// Strings of `roles`; anything else (numbers, objects, null) is ignored.
+fn string_or_list<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    Ok(match Option::<serde_json::Value>::deserialize(d)? {
+        Some(serde_json::Value::String(s)) => vec![s],
+        Some(serde_json::Value::Array(items)) => items
+            .into_iter()
+            .filter_map(|v| v.as_str().map(str::to_string))
+            .collect(),
+        _ => Vec::new(),
+    })
+}
+
 /// OIDC Core 3.1.3.7: with several audiences `azp` must be us; a present `azp` must be us too.
 fn check_azp(claims: &Claims, client_id: &str) -> Result<()> {
     let audiences = claims.aud.as_array().map_or(1, Vec::len);
@@ -96,7 +136,7 @@ pub struct Oidc {
 }
 
 impl Oidc {
-    /// `redirect_uri` is `{PUBLIC_URL}/api/auth/callback`.
+    /// `redirect_uri` is `{space origin}/api/auth/callback`.
     pub fn new(cfg: OidcConfig, redirect_uri: String) -> Result<Self> {
         let http = reqwest::Client::builder()
             .timeout(HTTP_TIMEOUT)
@@ -116,7 +156,12 @@ impl Oidc {
         &self.cfg.issuer
     }
 
-    /// Fetched once, then cached for the process lifetime.
+    /// Fetches the discovery document now: whether the provider answers as `issuer`.
+    pub async fn check(&self) -> Result<()> {
+        self.discovery().await.map(drop)
+    }
+
+    /// Fetched once, then cached for the life of this client.
     async fn discovery(&self) -> Result<Discovery> {
         if let Some(d) = self.discovery.read().await.as_ref() {
             return Ok(d.clone());
@@ -137,7 +182,7 @@ impl Oidc {
             .context("parse the OIDC discovery document")?;
         ensure!(
             d.issuer == self.cfg.issuer,
-            "discovery issuer {:?} differs from ANALYSIS__OIDC_ISSUER",
+            "discovery issuer {:?} differs from the configured issuer",
             d.issuer
         );
         *self.discovery.write().await = Some(d.clone());
@@ -274,6 +319,36 @@ mod tests {
         assert!(claims(serde_json::json!({"email_verified": "true"})).email_verified);
         assert!(!claims(serde_json::json!({"email_verified": "false"})).email_verified);
         assert!(!claims(serde_json::json!({"email_verified": null})).email_verified);
+    }
+
+    #[test]
+    fn issuer_must_be_https_except_on_loopback() {
+        for bad in [
+            "http://id.example.com",
+            "id.example.com",
+            "https://id.example.com/?a=1",
+            "https://u:p@id.example.com",
+            "https://id.example.com/#x",
+        ] {
+            assert!(!issuer_is_valid(bad), "{bad}");
+        }
+        for ok in [
+            "http://localhost:8080/realms/x",
+            "http://127.0.0.1:9000",
+            "https://id.example.com/tenant/",
+        ] {
+            assert!(issuer_is_valid(ok), "{ok}");
+        }
+    }
+
+    #[test]
+    fn roles_claim_accepts_a_list_or_one_string() {
+        let roles = |v| claims(serde_json::json!({ "roles": v })).roles;
+        assert_eq!(roles(serde_json::json!(["admin", 1, "x"])), ["admin", "x"]);
+        assert_eq!(roles(serde_json::json!("editor")), ["editor"]);
+        assert!(roles(serde_json::json!(null)).is_empty());
+        assert!(roles(serde_json::json!({"a": 1})).is_empty());
+        assert!(claims(serde_json::json!({})).roles.is_empty());
     }
 
     #[test]

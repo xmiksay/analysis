@@ -6,11 +6,15 @@ mod common;
 mod cli;
 mod grants;
 mod hosts;
+mod idp;
 mod invitations;
+mod isolation;
 mod login;
 mod members;
 mod oidc;
+mod policy;
 mod roles;
+mod settings;
 mod spaces;
 mod tokens;
 
@@ -18,10 +22,11 @@ use axum::Router;
 use axum::http::{Method, StatusCode};
 use common::oidc::OidcMock;
 use common::request::req;
-use common::{BASE_HOST, TestResponse};
+use common::{TestResponse, space_host};
 
 /// The parameters of the provider redirect of a started login.
 pub struct Started {
+    pub slug: String,
     pub state: String,
     pub nonce: String,
     pub challenge: String,
@@ -33,11 +38,12 @@ pub struct Started {
 impl Started {
     /// The provider's redirect back, from the browser that started the login.
     pub async fn callback(&self, app: &Router, code: &str) -> TestResponse {
-        callback(app, code, &self.state, Some(&self.cookie)).await
+        callback(app, &self.slug, code, &self.state, Some(&self.cookie)).await
     }
 }
 
-pub async fn start_login(app: &Router, return_to: Option<&str>) -> Started {
+/// Starts a login on the host of the space `slug`.
+pub async fn start_login(app: &Router, slug: &str, return_to: Option<&str>) -> Started {
     let uri = match return_to {
         Some(r) => format!(
             "/api/auth/login?return_to={}",
@@ -45,7 +51,7 @@ pub async fn start_login(app: &Router, return_to: Option<&str>) -> Started {
         ),
         None => "/api/auth/login".into(),
     };
-    let res = req(Method::GET, BASE_HOST, &uri).send(app).await;
+    let res = req(Method::GET, &space_host(slug), &uri).send(app).await;
     assert_eq!(res.status, StatusCode::SEE_OTHER, "{}", res.text());
     let location = url::Url::parse(res.header("location")).expect("provider URL");
     let cookie = set_cookie(&res, "analysis_login").expect("login cookie");
@@ -57,6 +63,7 @@ pub async fn start_login(app: &Router, return_to: Option<&str>) -> Started {
             .unwrap_or_else(|| panic!("no {k} in {location}"))
     };
     Started {
+        slug: slug.to_string(),
         state: param("state"),
         nonce: param("nonce"),
         challenge: param("code_challenge"),
@@ -65,16 +72,18 @@ pub async fn start_login(app: &Router, return_to: Option<&str>) -> Started {
     }
 }
 
-/// The callback with `login_cookie` as the `analysis_login` cookie (`None`: no cookie).
+/// The callback on the host of `slug` with `login_cookie` as the `analysis_login`
+/// cookie (`None`: no cookie).
 pub async fn callback(
     app: &Router,
+    slug: &str,
     code: &str,
     state: &str,
     login_cookie: Option<&str>,
 ) -> TestResponse {
     let mut r = req(
         Method::GET,
-        BASE_HOST,
+        &space_host(slug),
         &format!("/api/auth/callback?code={code}&state={state}"),
     );
     if let Some(c) = login_cookie {
@@ -108,13 +117,34 @@ pub fn set_session(res: &TestResponse) -> Option<String> {
     set_cookie(res, "analysis_session")
 }
 
-/// A full login of `sub` through the mock provider; returns the session token.
-pub async fn login(app: &Router, mock: &OidcMock, sub: &str) -> String {
-    let s = start_login(app, None).await;
-    mock.grant("code-ok", &s.challenge, mock.claims(sub, &s.nonce));
+/// A full login on `slug` through its mock provider with `claims` (made from
+/// the started login's nonce); returns the session token.
+pub async fn login_with(
+    app: &Router,
+    mock: &OidcMock,
+    slug: &str,
+    claims: impl FnOnce(&str) -> serde_json::Value,
+) -> String {
+    let s = start_login(app, slug, None).await;
+    mock.grant("code-ok", &s.challenge, claims(&s.nonce));
     let res = s.callback(app, "code-ok").await;
     assert_eq!(res.status, StatusCode::SEE_OTHER);
     set_session(&res)
         .filter(|t| !t.is_empty())
-        .expect("session cookie")
+        .unwrap_or_else(|| panic!("no session: {:?}", res.header("location")))
+}
+
+/// [`login_with`] the mock's valid claims of `sub`.
+pub async fn login(app: &Router, mock: &OidcMock, slug: &str, sub: &str) -> String {
+    login_with(app, mock, slug, |nonce| mock.claims(sub, nonce)).await
+}
+
+/// A space `slug` logging in through a fresh mock provider.
+pub async fn space_with_mock(
+    db: &sea_orm::DatabaseConnection,
+    slug: &str,
+) -> (analysis::entity::space::Model, OidcMock) {
+    let mock = OidcMock::start(slug).await;
+    let space = common::seed::space_with(db, slug, &mock.config()).await;
+    (space, mock)
 }

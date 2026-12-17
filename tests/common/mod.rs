@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use analysis::app::{self, AppState};
-use analysis::config::{OidcConfig, Secret};
+use analysis::crypto::SecretKey;
 use analysis::mail::Mailer;
 use analysis::migration;
 use axum::Router;
@@ -41,24 +41,17 @@ pub fn space_origin(slug: &str) -> String {
     format!("http://{slug}.{BASE_HOST}")
 }
 
-/// An OIDC config for tests that never log in (nothing listens on port 1).
-pub fn unused_oidc() -> OidcConfig {
-    OidcConfig {
-        issuer: "http://127.0.0.1:1".into(),
-        client_id: oidc::CLIENT_ID.into(),
-        client_secret: Secret::new(oidc::CLIENT_SECRET),
-    }
+/// `ANALYSIS__SECRET_KEY` of the tests.
+pub fn key() -> SecretKey {
+    SecretKey::new([7; 32])
 }
 
-/// The app state of the tests: `PUBLIC_URL` unless given, `oidc`, `mailer`.
-pub fn state(
-    db: DatabaseConnection,
-    public_url: &str,
-    oidc: OidcConfig,
-    mailer: Option<Arc<dyn Mailer>>,
-) -> AppState {
+/// The app state of the tests on `public_url`; `mail` replaces SMTP.
+pub fn state(db: DatabaseConnection, public_url: &str, mail: Option<Arc<dyn Mailer>>) -> AppState {
     let url = url::Url::parse(public_url).expect("public url");
-    AppState::new(db, &url, oidc, mailer).expect("app state")
+    let mut state = AppState::new(db, &url, key());
+    state.mail_override = mail;
+    state
 }
 
 pub fn test_database_url() -> String {
@@ -130,13 +123,14 @@ impl TestDb {
         opts
     }
 
-    /// The full router; logins are not possible (see [`TestDb::app_with`]).
+    /// The full router (each space logs in through its own provider, see `seed`).
     pub fn app(&self) -> Router {
-        app::router(state(self.conn.clone(), PUBLIC_URL, unused_oidc(), None))
+        app::router(state(self.conn.clone(), PUBLIC_URL, None))
     }
 
-    pub fn app_with(&self, oidc: OidcConfig, mailer: Option<Arc<dyn Mailer>>) -> Router {
-        app::router(state(self.conn.clone(), PUBLIC_URL, oidc, mailer))
+    /// The full router; spaces with SMTP settings deliver to `mail` instead.
+    pub fn app_with_mail(&self, mail: Arc<dyn Mailer>) -> Router {
+        app::router(state(self.conn.clone(), PUBLIC_URL, Some(mail)))
     }
 }
 
@@ -209,7 +203,7 @@ pub async fn app_without_db() -> Router {
         .acquire_timeout(Duration::from_secs(1))
         .connect_timeout(Duration::from_secs(1));
     let db = Database::connect(opts).await.expect("lazy pool");
-    app::router(state(db, PUBLIC_URL, unused_oidc(), None))
+    app::router(state(db, PUBLIC_URL, None))
 }
 
 pub async fn get(app: Router, uri: &str) -> TestResponse {

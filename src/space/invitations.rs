@@ -1,6 +1,8 @@
 //! Invitations: single-use links (only the digest stored), valid 7 days. The
-//! accept page lives on the base host (`/invite/{token}`), so a not-yet member
-//! never needs the space host, which does not reveal the space to them.
+//! accept page is `/invite/{token}` on the space host: the invitee logs in
+//! through the space's own provider, then accepts. In `idp` mode the IdP owns
+//! the roles: invitations can be neither created nor accepted (409
+//! `managed_by_idp`), only listed and revoked.
 
 use anyhow::Context as _;
 use axum::Json;
@@ -16,13 +18,14 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::app::AppState;
-use crate::auth::{BaseHost, CurrentUser};
-use crate::entity::{invitation, member, space};
+use crate::auth::CurrentUser;
+use crate::entity::{invitation, space, user};
 use crate::error::{AppError, ErrorBody};
 use crate::extract::{self, Body};
 use crate::host::Hosts;
 use crate::mail;
 use crate::space::SpaceInfo;
+use crate::space::access;
 use crate::space::role::{self, Role};
 use crate::space::scope::UserAdmin;
 use crate::token;
@@ -50,9 +53,9 @@ impl From<invitation::Model> for InvitationInfo {
     }
 }
 
-/// The accept page's URL for `token`.
-pub fn accept_url(hosts: &Hosts, token: &str) -> String {
-    format!("{}/invite/{token}", hosts.base_url())
+/// The accept page's URL for `token` on the space `slug`.
+pub fn accept_url(hosts: &Hosts, slug: &str, token: &str) -> String {
+    format!("{}/invite/{token}", hosts.space_url(slug))
 }
 
 /// Inserts an invitation; returns it with its secret token (never stored).
@@ -90,7 +93,7 @@ pub struct CreateInvitation {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct CreatedInvitation {
     pub invitation: InvitationInfo,
-    /// The accept link, shown once (also e-mailed when SMTP is configured).
+    /// The accept link, shown once (also e-mailed when the space has SMTP).
     pub url: String,
 }
 
@@ -100,6 +103,7 @@ pub struct CreatedInvitation {
     responses(
         (status = 201, description = "Created (admin+, not API tokens; role ≤ your own)", body = CreatedInvitation),
         (status = 403, description = "`forbidden`: role above your own, or an API token", body = ErrorBody),
+        (status = 409, description = "`managed_by_idp`: roles come from the IdP", body = ErrorBody),
         (status = 422, description = "`validation` (`email`)", body = ErrorBody),
     )
 )]
@@ -114,10 +118,11 @@ pub async fn create(
         .one(&state.db)
         .await?
         .ok_or(AppError::NotFound)?;
+    access::check_managed_here(space.access_mode)?;
     let (inv, token) = insert(&state.db, space.id, email, body.role, Some(scope.user_id)).await?;
-    let url = accept_url(&state.hosts, &token);
+    let url = accept_url(&state.hosts, &space.slug, &token);
     mail::send_in_background(
-        state.mailer.clone(),
+        mail::for_space(&state, &space),
         mail::invitation(&inv.email, &space.name, inv.role, &url),
     );
     Ok((
@@ -179,10 +184,11 @@ async fn creator_still_entitled(
     let Some(creator) = inv.created_by else {
         return Ok(true);
     };
-    let m = member::Entity::find_by_id((inv.space_id, creator))
+    let u = user::Entity::find_by_id(creator)
+        .filter(user::Column::SpaceId.eq(inv.space_id))
         .one(db)
         .await?;
-    Ok(m.is_some_and(|m| m.role >= inv.role))
+    Ok(u.and_then(|u| u.role).is_some_and(|r| r >= inv.role))
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -198,22 +204,29 @@ pub struct Accepted {
     post, path = "/api/invitations/{token}/accept", tag = "invitations",
     params(("token" = String, Path)),
     responses(
-        (status = 200, description = "Joined the space (base host, logged in)", body = Accepted),
+        (status = 200, description = "Joined the space (its host, logged in there)", body = Accepted),
         (status = 401, description = "`unauthenticated`", body = ErrorBody),
-        (status = 404, description = "Unknown, used or expired invitation, or its creator no \
-            longer holds its role in the space", body = ErrorBody),
+        (status = 404, description = "Unknown, used or expired invitation, one of another \
+            space, or its creator no longer holds its role in the space", body = ErrorBody),
+        (status = 409, description = "`managed_by_idp`: roles come from the IdP (the \
+            invitation stays pending)", body = ErrorBody),
     )
 )]
 pub async fn accept(
-    _: BaseHost,
     State(state): State<AppState>,
-    CurrentUser(user): CurrentUser,
+    CurrentUser(me): CurrentUser,
     Path(token): Path<String>,
 ) -> Result<Json<Accepted>, AppError> {
     let txn = state.db.begin().await?;
+    let space = space::Entity::find_by_id(me.space_id)
+        .one(&txn)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    access::check_managed_here(space.access_mode)?;
     // Deleting it is what makes the link single-use, also under concurrent accepts.
     let inv = invitation::Entity::delete_many()
         .filter(invitation::Column::TokenDigest.eq(token::digest(&token)))
+        .filter(invitation::Column::SpaceId.eq(space.id))
         .filter(invitation::Column::ExpiresAt.gt(Utc::now()))
         .exec_with_returning(&txn)
         .await?
@@ -225,34 +238,22 @@ pub async fn accept(
         txn.commit().await?;
         return Err(AppError::NotFound);
     }
-    let space = space::Entity::find_by_id(inv.space_id)
+    // Re-read: the role may have changed since the session was looked up.
+    let me = user::Entity::find_by_id(me.id)
         .one(&txn)
         .await?
         .ok_or(AppError::NotFound)?;
-    let existing = member::Entity::find_by_id((space.id, user.id))
-        .one(&txn)
-        .await?;
-    let role = match existing {
-        Some(m) if m.role >= inv.role => m.role,
-        Some(m) => {
-            let mut active: member::ActiveModel = m.into();
-            active.role = Set(inv.role);
-            active.update(&txn).await?.role
-        }
-        None => {
-            member::ActiveModel {
-                space_id: Set(space.id),
-                user_id: Set(user.id),
-                role: Set(inv.role),
-                created_at: Set(Utc::now()),
-            }
-            .insert(&txn)
-            .await?
-            .role
+    let role = match me.role {
+        Some(r) if r >= inv.role => r,
+        _ => {
+            let mut active: user::ActiveModel = me.clone().into();
+            active.role = Set(Some(inv.role));
+            active.update(&txn).await?;
+            inv.role
         }
     };
     txn.commit().await?;
-    tracing::info!(space = %space.slug, user = %user.id, role = role.as_str(), "invitation accepted");
+    tracing::info!(space = %space.slug, user = %me.id, role = role.as_str(), "invitation accepted");
     Ok(Json(Accepted {
         url: state.hosts.space_url(&space.slug),
         space: SpaceInfo::from(&space),

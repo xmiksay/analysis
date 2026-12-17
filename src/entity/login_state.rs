@@ -6,6 +6,8 @@ use sea_orm::entity::prelude::*;
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub state: String,
+    /// The space whose host started the login; only its host may finish it.
+    pub space_id: Uuid,
     pub nonce: String,
     pub pkce_verifier: String,
     pub return_to: String,

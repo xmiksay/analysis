@@ -2,6 +2,8 @@ use super::*;
 use std::collections::HashMap;
 
 const DB: &str = "postgres://analysis:secret@localhost:5432/analysis";
+/// 32 bytes of 0x2a.
+const KEY: &str = "KioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKio=";
 
 fn lookup(vars: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
     // Later entries win, so a test can override one of `valid()`.
@@ -20,9 +22,7 @@ fn valid() -> Vec<(&'static str, &'static str)> {
     vec![
         (DATABASE_URL, DB),
         (PUBLIC_URL, "https://analysis.example.com"),
-        (OIDC_ISSUER, "https://id.example.com"),
-        (OIDC_CLIENT_ID, "analysis"),
-        (OIDC_CLIENT_SECRET, "oidc-s3cret"),
+        (SECRET_KEY, KEY),
     ]
 }
 
@@ -42,8 +42,6 @@ fn minimal_config_uses_default_listen() {
     assert_eq!(cfg.database_url.expose(), DB);
     assert_eq!(cfg.listen, DEFAULT_LISTEN.parse().expect("default addr"));
     assert_eq!(cfg.public_url.as_str(), "https://analysis.example.com/");
-    assert_eq!(cfg.oidc.issuer, "https://id.example.com");
-    assert!(cfg.smtp.is_none());
 }
 
 #[test]
@@ -68,13 +66,7 @@ fn empty_value_counts_as_unset() {
 #[test]
 fn reports_every_missing_variable() {
     let e = err(&[]);
-    for key in [
-        DATABASE_URL,
-        PUBLIC_URL,
-        OIDC_ISSUER,
-        OIDC_CLIENT_ID,
-        OIDC_CLIENT_SECRET,
-    ] {
+    for key in [DATABASE_URL, PUBLIC_URL, SECRET_KEY] {
         assert!(e.contains(key), "{key}: {e}");
     }
 }
@@ -116,8 +108,7 @@ fn errors_do_not_echo_credentials() {
     for (key, bad) in [
         (PUBLIC_URL, "https://user:hunter2@analysis.example.com/path"),
         (PUBLIC_URL, "ftp://user:hunter2@analysis.example.com"),
-        (SMTP_URL, "imap://user:hunter2@mail.example.com"),
-        (OIDC_ISSUER, "http://user:hunter2@id.example.com"),
+        (SECRET_KEY, "hunter2"),
     ] {
         let e = err(&with(&[(key, bad)]));
         assert!(e.contains(key), "{e}");
@@ -141,64 +132,42 @@ fn rejects_ip_address_public_url_but_allows_localhost() {
 }
 
 #[test]
-fn issuer_must_be_https_except_on_loopback() {
+fn secret_key_must_be_32_bytes_of_base64() {
     for bad in [
-        "http://id.example.com",
-        "id.example.com",
-        "https://id.example.com/?a=1",
+        "KioqKg==",
+        "not base64",
+        "KioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKg==",
     ] {
         assert!(
-            err(&with(&[(OIDC_ISSUER, bad)])).contains(OIDC_ISSUER),
+            err(&with(&[(SECRET_KEY, bad)])).contains(SECRET_KEY),
             "{bad}"
         );
     }
-    for ok in [
-        "http://localhost:8080/realms/x",
-        "http://127.0.0.1:9000",
-        "https://id.example.com/tenant/",
-    ] {
-        assert!(load(&with(&[(OIDC_ISSUER, ok)])).is_ok(), "{ok}");
-    }
 }
 
 #[test]
-fn smtp_needs_url_and_from_together() {
-    let cfg = load(&with(&[
-        (SMTP_URL, "smtps://u:p@mail.example.com:465"),
-        (SMTP_FROM, "Analysis <noreply@example.com>"),
-    ]))
-    .expect("valid");
-    let smtp = cfg.smtp.expect("smtp configured");
-    assert_eq!(smtp.from, "Analysis <noreply@example.com>");
-
-    assert!(err(&with(&[(SMTP_URL, "smtps://mail.example.com")])).contains(SMTP_FROM));
-    assert!(err(&with(&[(SMTP_FROM, "noreply@example.com")])).contains(SMTP_URL));
-    let e = err(&with(&[
-        (SMTP_URL, "smtp://mail.example.com"),
-        (SMTP_FROM, "not an address"),
-    ]));
-    assert!(e.contains(SMTP_FROM), "{e}");
-}
-
-#[test]
-fn cli_config_does_not_need_oidc() {
+fn cli_config_needs_the_secret_key_but_no_listener() {
     let cfg = CliConfig::from_lookup(&lookup(&[
         (DATABASE_URL, DB),
         (PUBLIC_URL, "https://analysis.example.com"),
+        (SECRET_KEY, KEY),
+        (LISTEN, "garbage"),
     ]))
     .expect("valid");
     assert_eq!(cfg.public_url.host_str(), Some("analysis.example.com"));
+    let e = CliConfig::from_lookup(&lookup(&[
+        (DATABASE_URL, DB),
+        (PUBLIC_URL, "https://analysis.example.com"),
+    ]))
+    .expect_err("no key");
+    assert!(format!("{e:#}").contains(SECRET_KEY));
 }
 
 #[test]
 fn debug_redacts_secrets() {
-    let cfg = load(&with(&[
-        (SMTP_URL, "smtps://u:smtp-pass@mail.example.com"),
-        (SMTP_FROM, "noreply@example.com"),
-    ]))
-    .expect("valid config");
+    let cfg = load(&valid()).expect("valid config");
     let dbg = format!("{cfg:?}");
-    for secret in ["secret@localhost", "oidc-s3cret", "smtp-pass"] {
+    for secret in ["secret@localhost", "42, 42", "KioqKio"] {
         assert!(!dbg.contains(secret), "{secret} in {dbg}");
     }
     assert!(dbg.contains("<redacted>"));

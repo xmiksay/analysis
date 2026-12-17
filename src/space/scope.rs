@@ -20,7 +20,7 @@ use uuid::Uuid;
 
 use crate::app::AppState;
 use crate::auth::{self, Actor};
-use crate::entity::{member, space};
+use crate::entity::{space, user};
 use crate::error::AppError;
 use crate::host::Site;
 use crate::space::role::Role;
@@ -59,18 +59,19 @@ pub async fn find(
         return Ok(None);
     };
     match actor {
+        // The auth layer already matched the session's user to this host's space;
+        // the role is re-read: it may have changed since.
         Actor::User(user) => {
             let found = space::Entity::find()
                 .filter(space::Column::Slug.eq(slug))
-                .find_also_related(member::Entity)
-                .filter(member::Column::UserId.eq(user.id))
+                .find_also_related(user::Entity)
+                .filter(user::Column::Id.eq(user.id))
                 .one(db)
                 .await?;
-            Ok(found.and_then(|(s, m)| {
-                let m = m?;
+            Ok(found.and_then(|(s, u)| {
                 let scope = SpaceScope {
                     space_id: s.id,
-                    role: m.role,
+                    role: u?.role?,
                     actor: ActorId::User(user.id),
                 };
                 Some((scope, s))

@@ -212,16 +212,80 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/spaces": {
+    "/api/space/settings": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        get: operations["my_spaces"];
+        get: operations["get_space_settings"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/space/settings/access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["set_access_policy"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/space/settings/oidc": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["set_oidc_settings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/space/settings/smtp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["set_smtp_settings"];
+        post?: never;
+        delete: operations["clear_smtp_settings"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/space/settings/smtp/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["test_smtp"];
         delete?: never;
         options?: never;
         head?: never;
@@ -270,13 +334,20 @@ export interface components {
             space: components["schemas"]["SpaceInfo"];
             url: string;
         };
+        /** @enum {string} */
+        AccessMode: "invite_only" | "open" | "idp";
+        AccessPolicy: {
+            /** @description `open` mode: when not empty, only verified e-mails of these domains get in. */
+            allowed_email_domains: string[];
+            /** @description `viewer` or `editor`: what an `open` space gives on first access. */
+            default_role: components["schemas"]["Role"];
+            mode: components["schemas"]["AccessMode"];
+        };
         /**
-         * @description What the SPA needs to boot: which host it runs on, who is logged in and,
-         *     on a space host, the space and the caller's role (only for members).
+         * @description What the SPA needs to boot: which host it runs on and, on a space host,
+         *     who is logged in there and the space + their role (only for members).
          */
         Context: {
-            /** @description The base host's URL (login, "my spaces"). */
-            base_url: string;
             kind: components["schemas"]["SiteKind"];
             role?: null | components["schemas"]["Role"];
             space?: null | components["schemas"]["SpaceInfo"];
@@ -293,7 +364,7 @@ export interface components {
         };
         CreatedInvitation: {
             invitation: components["schemas"]["InvitationInfo"];
-            /** @description The accept link, shown once (also e-mailed when SMTP is configured). */
+            /** @description The accept link, shown once (also e-mailed when the space has SMTP). */
             url: string;
         };
         CreatedToken: {
@@ -309,8 +380,9 @@ export interface components {
         ErrorBody: {
             /**
              * @description Stable machine-readable code: `bad_request`, `unauthenticated`, `forbidden`,
-             *     `not_found`, `method_not_allowed`, `validation`, `unavailable`, `internal`, or the
-             *     rule of a 409 (`last_owner`, `slug_taken`).
+             *     `not_found`, `method_not_allowed`, `validation`, `unavailable`, `internal`, the
+             *     rule of a 409 (`last_owner`, `managed_by_idp`) or the reason of a 422
+             *     (`oidc_discovery_failed`, `smtp_failed`, `smtp_not_configured`).
              */
             code: string;
             /** @description `validation` only: field name → reason code. */
@@ -345,12 +417,13 @@ export interface components {
             /** Format: uuid */
             user_id: string;
         };
-        MySpace: {
-            name: string;
-            role: components["schemas"]["Role"];
-            slug: string;
-            /** @description `{scheme}://{slug}.{base host}`. */
-            url: string;
+        OidcSettings: {
+            client_id: string;
+            /** @description The secret itself is never returned. */
+            client_secret_set: boolean;
+            issuer: string;
+            /** @description `{space origin}/api/auth/callback`: register it at the provider. */
+            redirect_uri: string;
         };
         RenameSpace: {
             name: string;
@@ -360,14 +433,41 @@ export interface components {
          * @enum {string}
          */
         Role: "viewer" | "editor" | "admin" | "owner";
+        SetOidc: {
+            client_id: string;
+            /** @description Omitted or empty: keep the stored secret. */
+            client_secret?: string | null;
+            issuer: string;
+        };
         SetRole: {
             role: components["schemas"]["Role"];
         };
+        SetSmtp: {
+            /** @description Sender: `Analysis <noreply@example.com>` or a bare address. */
+            from: string;
+            /** @description `smtp://` / `smtps://user:pass@host:port`; omitted or empty: keep the stored URL. */
+            url?: string | null;
+        };
         /** @enum {string} */
         SiteKind: "base" | "space";
+        SmtpSettings: {
+            from?: string | null;
+            /** @description An SMTP URL is stored (it carries credentials and is never returned). */
+            smtp_set: boolean;
+        };
         SpaceInfo: {
+            /**
+             * @description Roles come from the IdP (`idp` access mode): members and invitations
+             *     cannot be managed in the app.
+             */
+            managed_by_idp: boolean;
             name: string;
             slug: string;
+        };
+        SpaceSettings: {
+            access: components["schemas"]["AccessPolicy"];
+            oidc: components["schemas"]["OidcSettings"];
+            smtp: components["schemas"]["SmtpSettings"];
         };
         TokenInfo: {
             /** Format: date-time */
@@ -410,12 +510,21 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Logged in → `return_to` with the session cookie; any failure (also a missing or different `analysis_login` cookie) → the base host with `?login=failed` */
+            /** @description Logged in → `return_to` with the session cookie; any failure (also a missing or different `analysis_login` cookie, or a login started on another host) → `/?login=failed` on this space host */
             303: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Base host */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
             };
         };
     };
@@ -424,21 +533,30 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Where to go after login: a URL on the base host or a space host (default: base host). */
+                /** @description Where to go after login: a path on this space host (default `/`). */
                 return_to: string | null;
             };
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description Redirect to the OpenID provider; sets the host-only `analysis_login` cookie binding the login to this browser */
+            /** @description Redirect to the space's OpenID provider; sets the host-only `analysis_login` cookie binding the login to this browser */
             303: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description `return_to` is not one of our hosts */
+            /** @description Base host, or no such space */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `return_to` is not a path */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -474,6 +592,15 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description Base host */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
         };
     };
     context: {
@@ -485,7 +612,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Boot context of the SPA */
+            /** @description Boot context of the SPA; `{kind: "base"}` on the base host */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -576,6 +703,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description `managed_by_idp`: roles come from the IdP */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
             /** @description `validation` (`email`) */
             422: {
                 headers: {
@@ -618,7 +754,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Joined the space (base host, logged in) */
+            /** @description Joined the space (its host, logged in there) */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -636,8 +772,17 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Unknown, used or expired invitation, or its creator no longer holds its role in the space */
+            /** @description Unknown, used or expired invitation, one of another space, or its creator no longer holds its role in the space */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `managed_by_idp`: roles come from the IdP (the invitation stays pending) */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -676,7 +821,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The logged-in user */
+            /** @description The logged-in user of this space host */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -749,7 +894,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description `last_owner`: the space would have no owner */
+            /** @description `last_owner`: the space would have no owner; `managed_by_idp`: roles come from the IdP */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -771,7 +916,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Removed (admin+; only owners remove owners) or left (anyone, own id); not API tokens. Their pending invitations and API tokens go too */
+            /** @description Removed (admin+; only owners remove owners) or left (anyone, own id); not API tokens. Their user, sessions, pending invitations and API tokens go too */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -787,7 +932,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description `last_owner`: the space would have no owner */
+            /** @description `last_owner`: the space would have no owner; `managed_by_idp`: roles come from the IdP */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -880,7 +1025,7 @@ export interface operations {
             };
         };
     };
-    my_spaces: {
+    get_space_settings: {
         parameters: {
             query?: never;
             header?: never;
@@ -889,17 +1034,206 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The caller's spaces with their role (base host) */
+            /** @description The space's settings (owner, not API tokens) */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["MySpace"][];
+                    "application/json": components["schemas"]["SpaceSettings"];
                 };
             };
-            /** @description `unauthenticated` */
-            401: {
+            /** @description `forbidden` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    set_access_policy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessPolicy"];
+            };
+        };
+        responses: {
+            /** @description Saved (owner, not API tokens); applies from each user's next login */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpaceSettings"];
+                };
+            };
+            /** @description `forbidden` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `validation` (`default_role`, `allowed_email_domains`) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    set_oidc_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetOidc"];
+            };
+        };
+        responses: {
+            /** @description Saved after a successful discovery of the issuer (owner, not API tokens). Users of another issuer can no longer log in */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpaceSettings"];
+                };
+            };
+            /** @description `forbidden` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `validation` (`issuer`, `client_id`, `client_secret`) or `oidc_discovery_failed` */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    set_smtp_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetSmtp"];
+            };
+        };
+        responses: {
+            /** @description Saved (owner, not API tokens) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpaceSettings"];
+                };
+            };
+            /** @description `forbidden` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `validation` (`url`: `invalid` / `required`, `from`) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    clear_smtp_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description SMTP removed: invitation links are only shown (owner, not API tokens) */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `forbidden` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    test_smtp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A test e-mail went to the caller's address (owner, not API tokens) */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `forbidden` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `smtp_not_configured`, `no_email` (the caller's account has no e-mail) or `smtp_failed` (the cause is logged) */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

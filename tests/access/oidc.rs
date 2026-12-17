@@ -7,7 +7,7 @@ use chrono::Utc;
 use jsonwebtoken::{Algorithm, EncodingKey, Header};
 use sea_orm::EntityTrait;
 
-use crate::common::oidc::{CLIENT_ID, CLIENT_SECRET, OidcMock};
+use crate::common::oidc::OidcMock;
 use crate::login::{FAILED, setup};
 use crate::{set_session, start_login};
 use analysis::entity::{session, user};
@@ -17,10 +17,10 @@ type Breaker = Box<dyn Fn(&OidcMock, &crate::Started) -> (String, serde_json::Va
 
 /// One claim set broken per case: `(name, claims of a valid token → broken claims)`.
 fn claim_breakers() -> Vec<(&'static str, Breaker)> {
-    let with = |f: fn(&mut serde_json::Value)| -> Breaker {
+    let with = |f: fn(&mut serde_json::Value, &str)| -> Breaker {
         Box::new(move |m, s| {
             let mut c = m.claims("x", &s.nonce);
-            f(&mut c);
+            f(&mut c, &m.client_id);
             (s.challenge.clone(), c)
         })
     };
@@ -35,33 +35,36 @@ fn claim_breakers() -> Vec<(&'static str, Breaker)> {
         ),
         (
             "missing nonce",
-            with(|c| {
+            with(|c, _| {
                 if let Some(o) = c.as_object_mut() {
                     o.remove("nonce");
                 }
             }),
         ),
-        ("wrong audience", with(|c| c["aud"] = "someone-else".into())),
+        (
+            "wrong audience",
+            with(|c, _| c["aud"] = "someone-else".into()),
+        ),
         (
             "wrong issuer",
-            with(|c| c["iss"] = "https://evil.example".into()),
+            with(|c, _| c["iss"] = "https://evil.example".into()),
         ),
         (
             "expired",
-            with(|c| c["exp"] = (Utc::now().timestamp() - 3600).into()),
+            with(|c, _| c["exp"] = (Utc::now().timestamp() - 3600).into()),
         ),
         (
             "not yet valid (nbf)",
-            with(|c| c["nbf"] = (Utc::now().timestamp() + 3600).into()),
+            with(|c, _| c["nbf"] = (Utc::now().timestamp() + 3600).into()),
         ),
         (
             "several audiences, no azp",
-            with(|c| c["aud"] = serde_json::json!([CLIENT_ID, "other"])),
+            with(|c, id| c["aud"] = serde_json::json!([id, "other"])),
         ),
         (
             "several audiences, azp of another client",
-            with(|c| {
-                c["aud"] = serde_json::json!([CLIENT_ID, "other"]);
+            with(|c, id| {
+                c["aud"] = serde_json::json!([id, "other"]);
                 c["azp"] = "other".into();
             }),
         ),
@@ -71,9 +74,9 @@ fn claim_breakers() -> Vec<(&'static str, Breaker)> {
 /// Each case breaks one thing; the callback must redirect to the failure page without a cookie.
 #[tokio::test]
 async fn rejected_callbacks_set_no_session() {
-    let (db, mock, app) = setup().await;
+    let (db, mock, app, _) = setup().await;
     for (name, case) in claim_breakers() {
-        let s = start_login(&app, None).await;
+        let s = start_login(&app, "acme", None).await;
         let (challenge, claims) = case(&mock, &s);
         mock.grant("c", &challenge, claims);
         let res = s.callback(&app, "c").await;
@@ -95,7 +98,7 @@ type Forger = Box<dyn Fn(&OidcMock, &crate::Started) -> String>;
 
 #[tokio::test]
 async fn forged_tokens_are_rejected() {
-    let (db, mock, app) = setup().await;
+    let (db, mock, app, _) = setup().await;
     // A second published key: a token without `kid` matches no key unambiguously.
     mock.publish_extra_key("key-extra");
     let cases: Vec<(&str, Forger)> = vec![
@@ -112,7 +115,7 @@ async fn forged_tokens_are_rejected() {
             Box::new(|m, s| {
                 let mut h = Header::new(Algorithm::HS256);
                 h.kid = Some("key-1".into());
-                let key = EncodingKey::from_secret(CLIENT_SECRET.as_bytes());
+                let key = EncodingKey::from_secret(m.client_secret.as_bytes());
                 jsonwebtoken::encode(&h, &m.claims("x", &s.nonce), &key).expect("sign")
             }),
         ),
@@ -122,7 +125,7 @@ async fn forged_tokens_are_rejected() {
         ),
     ];
     for (name, forge) in cases {
-        let s = start_login(&app, None).await;
+        let s = start_login(&app, "acme", None).await;
         mock.grant_raw("c", &s.challenge, forge(&mock, &s));
         let res = s.callback(&app, "c").await;
         assert_eq!(res.header("location"), FAILED, "{name}");
@@ -139,9 +142,9 @@ async fn forged_tokens_are_rejected() {
 
 #[tokio::test]
 async fn token_signed_by_unpublished_key_is_rejected() {
-    let (_db, mock, app) = setup().await;
+    let (_db, mock, app, _) = setup().await;
     mock.sign_with_unpublished_key();
-    let s = start_login(&app, None).await;
+    let s = start_login(&app, "acme", None).await;
     mock.grant("c", &s.challenge, mock.claims("x", &s.nonce));
     let res = s.callback(&app, "c").await;
     assert_eq!(res.header("location"), FAILED);
@@ -151,21 +154,21 @@ async fn token_signed_by_unpublished_key_is_rejected() {
 /// A token with an unknown `kid` makes the app fetch the JWKS again, once.
 #[tokio::test]
 async fn key_rotation_refetches_the_jwks_once() {
-    let (_db, mock, app) = setup().await;
-    crate::login(&app, &mock, "x").await;
+    let (_db, mock, app, _) = setup().await;
+    crate::login(&app, &mock, "acme", "x").await;
     assert_eq!(mock.jwks_fetches(), 1);
-    crate::login(&app, &mock, "x").await;
+    crate::login(&app, &mock, "acme", "x").await;
     assert_eq!(mock.jwks_fetches(), 1, "cached");
     mock.rotate_key("key-2");
-    crate::login(&app, &mock, "x").await;
+    crate::login(&app, &mock, "acme", "x").await;
     assert_eq!(mock.jwks_fetches(), 2, "exactly one refetch");
 }
 
 #[tokio::test]
 async fn email_verified_is_stored_and_defaults_to_false() {
-    let (db, mock, app) = setup().await;
+    let (db, mock, app, _) = setup().await;
     for (sub, verified) in [("yes", Some(true)), ("missing", None)] {
-        let s = start_login(&app, None).await;
+        let s = start_login(&app, "acme", None).await;
         let mut c = mock.claims(sub, &s.nonce);
         if let Some(v) = verified {
             c["email_verified"] = v.into();

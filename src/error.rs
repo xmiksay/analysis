@@ -34,6 +34,11 @@ pub enum AppError {
     #[error("conflict: {0}")]
     Conflict(&'static str),
 
+    /// The request is well-formed but cannot be carried out; the code says why
+    /// (`oidc_discovery_failed`, `smtp_failed`, `smtp_not_configured`).
+    #[error("unprocessable: {0}")]
+    Unprocessable(&'static str),
+
     /// Invalid input: field name → reason code.
     #[error("validation failed")]
     Validation(BTreeMap<String, String>),
@@ -53,8 +58,9 @@ pub enum AppError {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ErrorBody {
     /// Stable machine-readable code: `bad_request`, `unauthenticated`, `forbidden`,
-    /// `not_found`, `method_not_allowed`, `validation`, `unavailable`, `internal`, or the
-    /// rule of a 409 (`last_owner`, `slug_taken`).
+    /// `not_found`, `method_not_allowed`, `validation`, `unavailable`, `internal`, the
+    /// rule of a 409 (`last_owner`, `managed_by_idp`) or the reason of a 422
+    /// (`oidc_discovery_failed`, `smtp_failed`, `smtp_not_configured`).
     pub code: &'static str,
     /// `validation` only: field name → reason code.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -74,7 +80,7 @@ impl AppError {
             Self::Forbidden => StatusCode::FORBIDDEN,
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::Conflict(_) => StatusCode::CONFLICT,
-            Self::Validation(_) => StatusCode::UNPROCESSABLE_ENTITY,
+            Self::Validation(_) | Self::Unprocessable(_) => StatusCode::UNPROCESSABLE_ENTITY,
             Self::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
             Self::Unavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
             Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
@@ -87,7 +93,7 @@ impl AppError {
             Self::Unauthenticated => "unauthenticated",
             Self::Forbidden => "forbidden",
             Self::NotFound => "not_found",
-            Self::Conflict(code) => code,
+            Self::Conflict(code) | Self::Unprocessable(code) => code,
             Self::Validation(_) => "validation",
             Self::MethodNotAllowed => "method_not_allowed",
             Self::Unavailable(_) => "unavailable",
@@ -177,6 +183,13 @@ mod tests {
         let (status, json) = body(AppError::Conflict("last_owner")).await;
         assert_eq!(status, StatusCode::CONFLICT);
         assert_eq!(json, serde_json::json!({"code": "last_owner"}));
+    }
+
+    #[tokio::test]
+    async fn unprocessable_carries_its_reason() {
+        let (status, json) = body(AppError::Unprocessable("oidc_discovery_failed")).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(json, serde_json::json!({"code": "oidc_discovery_failed"}));
     }
 
     #[tokio::test]

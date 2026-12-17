@@ -1,5 +1,6 @@
-//! Invitation lifecycle: create (role caps), e-mail, list, revoke, accept
-//! (login required, single use, expiry, keeps the higher role).
+//! Invitation lifecycle: create (role caps), e-mail through the space's SMTP,
+//! list, revoke, accept on the space host (login there required, single use,
+//! expiry, keeps the higher role).
 
 use std::sync::Arc;
 
@@ -12,7 +13,7 @@ use serde_json::json;
 use crate::common::mail::Captured;
 use crate::common::request::req;
 use crate::common::seed::{self, Fixture};
-use crate::common::{BASE_HOST, TestDb, TestResponse, unused_oidc};
+use crate::common::{BASE_HOST, TestDb, TestResponse};
 use analysis::entity::invitation;
 use analysis::space::role::Role;
 
@@ -24,10 +25,10 @@ async fn invite(app: &Router, f: &Fixture, session: &str, email: &str, role: &st
         .await
 }
 
-async fn accept(app: &Router, session: Option<&str>, token: &str) -> TestResponse {
+async fn accept(app: &Router, f: &Fixture, session: Option<&str>, token: &str) -> TestResponse {
     let r = req(
         Method::POST,
-        BASE_HOST,
+        &f.host(),
         &format!("/api/invitations/{token}/accept"),
     );
     match session {
@@ -41,8 +42,8 @@ async fn accept(app: &Router, session: Option<&str>, token: &str) -> TestRespons
 fn token_of(created: &TestResponse) -> String {
     let url = created.json()["url"].as_str().expect("url").to_string();
     let token = url
-        .strip_prefix("http://analysis.test/invite/")
-        .unwrap_or_else(|| panic!("accept URL on the base host: {url}"));
+        .strip_prefix("http://acme.analysis.test/invite/")
+        .unwrap_or_else(|| panic!("accept URL on the space host: {url}"));
     token.to_string()
 }
 
@@ -50,8 +51,9 @@ fn token_of(created: &TestResponse) -> String {
 async fn create_mails_the_link_and_lists_it() {
     let db = TestDb::new().await;
     let mail = Captured::new();
-    let app = db.app_with(unused_oidc(), Some(mail.clone() as Arc<_>));
+    let app = db.app_with_mail(mail.clone() as Arc<_>);
     let f = Fixture::new(&db.conn, "acme").await;
+    seed::smtp(&db.conn, f.space.id).await;
 
     let res = invite(&app, &f, &f.admin.session, " new@x.cz ", "editor").await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.text());
@@ -88,10 +90,13 @@ async fn create_mails_the_link_and_lists_it() {
 #[tokio::test]
 async fn without_smtp_the_link_is_only_returned() {
     let db = TestDb::new().await;
-    let app = db.app();
+    let mail = Captured::new();
+    let app = db.app_with_mail(mail.clone() as Arc<_>);
     let f = Fixture::new(&db.conn, "acme").await;
     let res = invite(&app, &f, &f.admin.session, "a@x.cz", "viewer").await;
     assert_eq!(res.status, StatusCode::CREATED);
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert!(mail.sent().is_empty(), "the space has no SMTP");
     assert!(
         res.json()["url"]
             .as_str()
@@ -135,40 +140,56 @@ async fn accept_needs_login_binds_the_acceptor_and_is_single_use() {
     let token = token_of(&invite(&app, &f, &f.admin.session, "someone@else.cz", "editor").await);
 
     assert_eq!(
-        accept(&app, None, &token).await.status,
+        accept(&app, &f, None, &token).await.status,
         StatusCode::UNAUTHORIZED
     );
-    // Not on a space host.
-    let on_space = req(
+    // Not on the base host.
+    let on_base = req(
         Method::POST,
-        &f.host(),
+        BASE_HOST,
         &format!("/api/invitations/{token}/accept"),
     )
     .session(&f.outsider.session)
     .send(&app)
     .await;
-    assert_eq!(on_space.status, StatusCode::NOT_FOUND);
+    assert_eq!(on_base.status, StatusCode::NOT_FOUND);
+    // Not with a session of another space (which is no session here).
+    let other = Fixture::new(&db.conn, "other").await;
+    assert_eq!(
+        accept(&app, &f, Some(&other.outsider.session), &token)
+            .await
+            .status,
+        StatusCode::UNAUTHORIZED
+    );
+    // Nor on another space's host.
+    assert_eq!(
+        accept(&app, &other, Some(&other.outsider.session), &token)
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
 
-    let res = accept(&app, Some(&f.outsider.session), &token).await;
+    let res = accept(&app, &f, Some(&f.outsider.session), &token).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.text());
     assert_eq!(
         res.json(),
-        json!({"space": {"slug": "acme", "name": "Space acme"}, "role": "editor",
-               "url": "http://acme.analysis.test"})
+        json!({"space": {"slug": "acme", "name": "Space acme", "managed_by_idp": false},
+               "role": "editor", "url": "http://acme.analysis.test"})
     );
     assert_eq!(
-        seed::role_of(&db.conn, f.space.id, f.outsider.user.id).await,
+        seed::role_of(&db.conn, f.outsider.user.id).await,
         Some(Role::Editor)
     );
 
-    let other = seed::user(&db.conn, "late@x.cz").await;
-    let late = seed::session(&db.conn, other.id).await;
+    let late = seed::person(&db.conn, f.space.id, "late@x.cz", None).await;
     assert_eq!(
-        accept(&app, Some(&late), &token).await.status,
+        accept(&app, &f, Some(&late.session), &token).await.status,
         StatusCode::NOT_FOUND
     );
     assert_eq!(
-        accept(&app, Some(&late), "garbage").await.status,
+        accept(&app, &f, Some(&late.session), "garbage")
+            .await
+            .status,
         StatusCode::NOT_FOUND
     );
 }
@@ -179,18 +200,18 @@ async fn existing_member_keeps_the_higher_role() {
     let app = db.app();
     let f = Fixture::new(&db.conn, "acme").await;
     let low = token_of(&invite(&app, &f, &f.owner.session, "x@x.cz", "viewer").await);
-    let res = accept(&app, Some(&f.admin.session), &low).await;
+    let res = accept(&app, &f, Some(&f.admin.session), &low).await;
     assert_eq!(res.json()["role"], "admin");
     assert_eq!(
-        seed::role_of(&db.conn, f.space.id, f.admin.user.id).await,
+        seed::role_of(&db.conn, f.admin.user.id).await,
         Some(Role::Admin)
     );
 
     let high = token_of(&invite(&app, &f, &f.owner.session, "x@x.cz", "owner").await);
-    let res = accept(&app, Some(&f.viewer.session), &high).await;
+    let res = accept(&app, &f, Some(&f.viewer.session), &high).await;
     assert_eq!(res.json()["role"], "owner");
     assert_eq!(
-        seed::role_of(&db.conn, f.space.id, f.viewer.user.id).await,
+        seed::role_of(&db.conn, f.viewer.user.id).await,
         Some(Role::Owner)
     );
 }
@@ -211,7 +232,7 @@ async fn expired_and_revoked_invitations_cannot_be_accepted() {
         .await
         .expect("expire");
     assert_eq!(
-        accept(&app, Some(&f.outsider.session), &expired)
+        accept(&app, &f, Some(&f.outsider.session), &expired)
             .await
             .status,
         StatusCode::NOT_FOUND
@@ -234,7 +255,7 @@ async fn expired_and_revoked_invitations_cannot_be_accepted() {
         .await;
     assert_eq!(del.status, StatusCode::NO_CONTENT);
     assert_eq!(
-        accept(&app, Some(&f.outsider.session), &revoked)
+        accept(&app, &f, Some(&f.outsider.session), &revoked)
             .await
             .status,
         StatusCode::NOT_FOUND

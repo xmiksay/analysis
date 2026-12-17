@@ -1,11 +1,13 @@
 //! Who is asking, and from which host.
 //!
 //! [`layer`] runs for every `/api` route except the probes: it classifies the
-//! host (unknown → 404), authenticates the request (Bearer API token, else the
-//! session cookie), enforces the CSRF `Origin` check for cookie-authenticated
-//! mutations and stores [`Site`] + [`Auth`] in the request extensions.
-//! Handlers read them through extractors, never from headers.
+//! host (unknown → 404), authenticates the request on a space host (Bearer API
+//! token, else the session cookie — both only of that space), enforces the
+//! CSRF `Origin` check for cookie-authenticated mutations and stores [`Site`] +
+//! [`Auth`] in the request extensions. The base host has no credentials at
+//! all. Handlers read them through extractors, never from headers.
 
+pub mod clients;
 pub mod oidc;
 pub mod routes;
 pub mod session;
@@ -15,10 +17,12 @@ use axum::http::request::Parts;
 use axum::http::{HeaderMap, Method, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
+use chrono::{DateTime, Utc};
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use uuid::Uuid;
 
 use crate::app::AppState;
-use crate::entity::user;
+use crate::entity::{space, user};
 use crate::error::AppError;
 use crate::host::Site;
 use crate::space::role::Role;
@@ -47,52 +51,75 @@ pub async fn layer(State(state): State<AppState>, mut req: Request, next: Next) 
     };
     let mut res = next.run(req).await;
     // A handler that sets the cookie itself (logout) wins over the refresh.
-    if let Some(token) = touched
+    if let Some((token, expires_at)) = touched
         && !res.headers().contains_key(header::SET_COOKIE)
     {
         res.headers_mut().append(
             header::SET_COOKIE,
-            session::set_cookie(&state.hosts, &token),
+            session::set_cookie(&state.hosts, &token, expires_at),
         );
     }
     res
 }
 
-/// `Ok(Some(token))`: the session's expiry slid, re-set its cookie.
-async fn authenticate(state: &AppState, req: &mut Request) -> Result<Option<String>, AppError> {
+/// `(session cookie, new expiry)` of a session whose expiry moved: re-set its cookie.
+type Touched = Option<(String, DateTime<Utc>)>;
+
+async fn authenticate(state: &AppState, req: &mut Request) -> Result<Touched, AppError> {
     let site = request_authority(req)
         .and_then(|a| state.hosts.classify(&a))
         .ok_or(AppError::NotFound)?;
     let headers = req.headers();
     let mut touched = None;
-    let actor = if let Some(value) = headers.get(header::AUTHORIZATION) {
-        // A Bearer token is valid only on its own space host, never on the base host.
-        let token = bearer(value.to_str().unwrap_or_default()).ok_or(AppError::Unauthenticated)?;
-        let Site::Space(slug) = &site else {
-            return Err(AppError::Unauthenticated);
-        };
-        let actor = tokens::authenticate(&state.db, token, slug).await?;
-        Some(actor.ok_or(AppError::Unauthenticated)?)
-    } else if let Some(cookie) = session::from_headers(headers) {
-        match session::lookup(&state.db, cookie).await? {
-            Some(found) => {
-                if is_mutating(req.method()) && !state.hosts.origin_allowed(origin(headers), &site)
-                {
-                    return Err(AppError::Forbidden);
-                }
-                if found.touched {
-                    touched = Some(cookie.to_string());
-                }
-                Some(Actor::User(found.user))
-            }
-            None => None,
+    let actor = match &site {
+        Site::Base => None,
+        Site::Space(slug) => {
+            authenticate_space(state, req.method(), headers, &site, slug, &mut touched).await?
         }
-    } else {
-        None
     };
     req.extensions_mut().insert(site);
     req.extensions_mut().insert(Auth(actor));
     Ok(touched)
+}
+
+/// The caller on the space host `slug`, if any; `touched` gets the session
+/// cookie when its expiry slid.
+async fn authenticate_space(
+    state: &AppState,
+    method: &Method,
+    headers: &HeaderMap,
+    site: &Site,
+    slug: &str,
+    touched: &mut Touched,
+) -> Result<Option<Actor>, AppError> {
+    if let Some(value) = headers.get(header::AUTHORIZATION) {
+        // A Bearer token is valid only on its own space host.
+        let token = bearer(value.to_str().unwrap_or_default()).ok_or(AppError::Unauthenticated)?;
+        let actor = tokens::authenticate(&state.db, token, slug).await?;
+        return Ok(Some(actor.ok_or(AppError::Unauthenticated)?));
+    }
+    let Some(cookie) = session::from_headers(headers) else {
+        return Ok(None);
+    };
+    let Some(space) = space::Entity::find()
+        .filter(space::Column::Slug.eq(slug))
+        .one(&state.db)
+        .await?
+    else {
+        return Ok(None);
+    };
+    Ok(match session::lookup(&state.db, cookie, &space).await? {
+        Some(found) => {
+            if is_mutating(method) && !state.hosts.origin_allowed(origin(headers), site) {
+                return Err(AppError::Forbidden);
+            }
+            if let Some(expires_at) = found.touched {
+                *touched = Some((cookie.to_string(), expires_at));
+            }
+            Some(Actor::User(found.user))
+        }
+        None => None,
+    })
 }
 
 /// HTTP/2 carries the host in the URI, HTTP/1.1 in `Host`.
@@ -133,13 +160,15 @@ pub fn auth(parts: &Parts) -> Option<&Actor> {
     parts.extensions.get::<Auth>().and_then(|a| a.0.as_ref())
 }
 
-/// A logged-in person (session). API tokens are not users: 401.
+/// A logged-in person (session) of this space host, member or not. On the
+/// base host 404; API tokens are not users: 401.
 pub struct CurrentUser(pub user::Model);
 
 impl<S: Send + Sync> FromRequestParts<S> for CurrentUser {
     type Rejection = AppError;
 
-    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, AppError> {
+    async fn from_request_parts(parts: &mut Parts, s: &S) -> Result<Self, AppError> {
+        SpaceHost::from_request_parts(parts, s).await?;
         match auth(parts) {
             Some(Actor::User(u)) => Ok(Self(u.clone())),
             _ => Err(AppError::Unauthenticated),
@@ -147,16 +176,16 @@ impl<S: Send + Sync> FromRequestParts<S> for CurrentUser {
     }
 }
 
-/// Routes of the base host only; on a space host they do not exist.
-pub struct BaseHost;
+/// Routes of space hosts only (the slug); on the base host they do not exist.
+pub struct SpaceHost(pub String);
 
-impl<S: Send + Sync> FromRequestParts<S> for BaseHost {
+impl<S: Send + Sync> FromRequestParts<S> for SpaceHost {
     type Rejection = AppError;
 
     async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, AppError> {
         match site(parts)? {
-            Site::Base => Ok(Self),
-            Site::Space(_) => Err(AppError::NotFound),
+            Site::Space(slug) => Ok(Self(slug.clone())),
+            Site::Base => Err(AppError::NotFound),
         }
     }
 }

@@ -1,23 +1,93 @@
-//! Rows for tests: users, spaces, members, sessions, API tokens, and a
-//! [`Fixture`] space with one session per role.
+//! Rows for tests: spaces (with OIDC settings), users (members or not),
+//! sessions, API tokens, and a [`Fixture`] space with one session per role.
 
+use analysis::auth::oidc::OidcConfig;
 use analysis::auth::session;
-use analysis::entity::{api_token, member, space, user};
+use analysis::config::Secret;
+use analysis::crypto::Field;
+use analysis::entity::{api_token, space, user};
+use analysis::space::access::AccessMode;
 use analysis::space::role::Role;
 use analysis::token;
 use chrono::Utc;
-use sea_orm::{ActiveModelTrait, DatabaseConnection, EntityTrait, Set};
+use sea_orm::{ActiveModelTrait, DatabaseConnection, EntityTrait, Set, Unchanged};
 use uuid::Uuid;
 
-pub async fn user(db: &DatabaseConnection, email: &str) -> user::Model {
+/// OIDC settings for spaces that never log in (nothing listens on port 1).
+pub fn unused_oidc() -> OidcConfig {
+    OidcConfig {
+        issuer: "http://127.0.0.1:1".into(),
+        client_id: "unused".into(),
+        client_secret: Secret::new("unused-secret"),
+    }
+}
+
+/// A space (invite only) logging in through `oidc`.
+pub async fn space_with(db: &DatabaseConnection, slug: &str, oidc: &OidcConfig) -> space::Model {
+    let id = Uuid::new_v4();
+    let key = super::key();
+    space::ActiveModel {
+        id: Set(id),
+        slug: Set(slug.into()),
+        name: Set(format!("Space {slug}")),
+        oidc_issuer: Set(oidc.issuer.clone()),
+        oidc_client_id: Set(oidc.client_id.clone()),
+        oidc_client_secret: Set(key
+            .encrypt(id, Field::OidcClientSecret, oidc.client_secret.expose())
+            .expect("encrypt")),
+        smtp_url: Set(None),
+        smtp_from: Set(None),
+        access_mode: Set(AccessMode::InviteOnly),
+        default_role: Set(Role::Viewer),
+        allowed_email_domains: Set(Vec::new()),
+        created_at: Set(Utc::now()),
+    }
+    .insert(db)
+    .await
+    .expect("insert space")
+}
+
+pub async fn space(db: &DatabaseConnection, slug: &str) -> space::Model {
+    space_with(db, slug, &unused_oidc()).await
+}
+
+/// Changes the access policy of `space_id`.
+pub async fn access(
+    db: &DatabaseConnection,
+    space_id: Uuid,
+    mode: AccessMode,
+    default_role: Role,
+    domains: &[&str],
+) {
+    space::ActiveModel {
+        id: Unchanged(space_id),
+        access_mode: Set(mode),
+        default_role: Set(default_role),
+        allowed_email_domains: Set(domains.iter().map(|d| d.to_string()).collect()),
+        ..Default::default()
+    }
+    .update(db)
+    .await
+    .expect("set access policy");
+}
+
+/// A user of `space_id` with `role` (`None`: logged in, no access).
+pub async fn user(
+    db: &DatabaseConnection,
+    space_id: Uuid,
+    email: &str,
+    role: Option<Role>,
+) -> user::Model {
     let now = Utc::now();
     user::ActiveModel {
         id: Set(Uuid::new_v4()),
+        space_id: Set(space_id),
         issuer: Set("https://seed.example".into()),
         subject: Set(Uuid::new_v4().to_string()),
         email: Set(Some(email.into())),
         email_verified: Set(true),
         name: Set(Some(email.split('@').next().unwrap_or_default().into())),
+        role: Set(role),
         created_at: Set(now),
         updated_at: Set(now),
     }
@@ -26,41 +96,30 @@ pub async fn user(db: &DatabaseConnection, email: &str) -> user::Model {
     .expect("insert user")
 }
 
-pub async fn space(db: &DatabaseConnection, slug: &str) -> space::Model {
-    space::ActiveModel {
-        id: Set(Uuid::new_v4()),
-        slug: Set(slug.into()),
-        name: Set(format!("Space {slug}")),
-        created_at: Set(Utc::now()),
-    }
-    .insert(db)
-    .await
-    .expect("insert space")
+/// A member of `space_id` with `role`.
+pub async fn member(
+    db: &DatabaseConnection,
+    space_id: Uuid,
+    email: &str,
+    role: Role,
+) -> user::Model {
+    user(db, space_id, email, Some(role)).await
 }
 
-pub async fn member(db: &DatabaseConnection, space_id: Uuid, user_id: Uuid, role: Role) {
-    member::ActiveModel {
-        space_id: Set(space_id),
-        user_id: Set(user_id),
-        role: Set(role),
-        created_at: Set(Utc::now()),
-    }
-    .insert(db)
-    .await
-    .expect("insert member");
-}
-
-pub async fn role_of(db: &DatabaseConnection, space_id: Uuid, user_id: Uuid) -> Option<Role> {
-    member::Entity::find_by_id((space_id, user_id))
+pub async fn role_of(db: &DatabaseConnection, user_id: Uuid) -> Option<Role> {
+    user::Entity::find_by_id(user_id)
         .one(db)
         .await
-        .expect("member")
-        .map(|m| m.role)
+        .expect("user")
+        .and_then(|u| u.role)
 }
 
-/// A session cookie value for `user_id`.
+/// A session cookie value for `user_id` (30 days).
 pub async fn session(db: &DatabaseConnection, user_id: Uuid) -> String {
-    session::create(db, user_id).await.expect("session")
+    session::create(db, user_id, AccessMode::InviteOnly)
+        .await
+        .expect("session")
+        .0
 }
 
 /// A Bearer token of `space_id` with `role`.
@@ -88,14 +147,20 @@ pub struct Person {
     pub session: String,
 }
 
-async fn person(db: &DatabaseConnection, email: &str) -> Person {
-    let user = user(db, email).await;
+/// A user of `space_id` with `role` and a live session.
+pub async fn person(
+    db: &DatabaseConnection,
+    space_id: Uuid,
+    email: &str,
+    role: Option<Role>,
+) -> Person {
+    let user = user(db, space_id, email, role).await;
     let session = session(db, user.id).await;
     Person { user, session }
 }
 
-/// A space with one member per role, an outsider (member of no space) and
-/// API tokens per non-owner role; every person has a live session.
+/// A space with one member per role, an outsider (logged in to the space, no
+/// role) and API tokens per non-owner role; every person has a live session.
 pub struct Fixture {
     pub space: space::Model,
     pub owner: Person,
@@ -111,34 +176,29 @@ pub struct Fixture {
 impl Fixture {
     pub async fn new(db: &DatabaseConnection, slug: &str) -> Self {
         let space = space(db, slug).await;
-        let owner = person(db, &format!("owner@{slug}.example")).await;
-        let admin = person(db, &format!("admin@{slug}.example")).await;
-        let editor = person(db, &format!("editor@{slug}.example")).await;
-        let viewer = person(db, &format!("viewer@{slug}.example")).await;
-        let outsider = person(db, &format!("outsider@{slug}.example")).await;
-        for (p, role) in [
-            (&owner, Role::Owner),
-            (&admin, Role::Admin),
-            (&editor, Role::Editor),
-            (&viewer, Role::Viewer),
-        ] {
-            member(db, space.id, p.user.id, role).await;
-        }
+        let p = |name: &str, role| {
+            let email = format!("{name}@{slug}.example");
+            async move { person(db, space.id, &email, role).await }
+        };
         Self {
+            owner: p("owner", Some(Role::Owner)).await,
+            admin: p("admin", Some(Role::Admin)).await,
+            editor: p("editor", Some(Role::Editor)).await,
+            viewer: p("viewer", Some(Role::Viewer)).await,
+            outsider: p("outsider", None).await,
             viewer_token: api_token(db, space.id, Role::Viewer).await,
             editor_token: api_token(db, space.id, Role::Editor).await,
             admin_token: api_token(db, space.id, Role::Admin).await,
             space,
-            owner,
-            admin,
-            editor,
-            viewer,
-            outsider,
         }
     }
 
     pub fn host(&self) -> String {
         super::space_host(&self.space.slug)
+    }
+
+    pub fn origin(&self) -> String {
+        super::space_origin(&self.space.slug)
     }
 
     /// The member session of `role`.
@@ -150,4 +210,31 @@ impl Fixture {
             Role::Viewer => &self.viewer,
         }
     }
+}
+
+/// Gives `space_id` SMTP settings (delivered to the app's mail override in tests).
+pub async fn smtp(db: &DatabaseConnection, space_id: Uuid) {
+    let sealed = super::key()
+        .encrypt(space_id, Field::SmtpUrl, "smtp://u:p@mail.example.com:25")
+        .expect("encrypt");
+    space::ActiveModel {
+        id: Unchanged(space_id),
+        smtp_url: Set(Some(sealed)),
+        smtp_from: Set(Some("Analysis <noreply@example.com>".into())),
+        ..Default::default()
+    }
+    .update(db)
+    .await
+    .expect("set smtp");
+}
+
+pub async fn set_role(db: &DatabaseConnection, user_id: Uuid, role: Option<Role>) {
+    user::ActiveModel {
+        id: Unchanged(user_id),
+        role: Set(role),
+        ..Default::default()
+    }
+    .update(db)
+    .await
+    .expect("set role");
 }

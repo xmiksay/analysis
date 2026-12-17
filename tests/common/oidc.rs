@@ -3,12 +3,14 @@
 //! PKCE, then answers an ID token (ES256, keys generated per run) with the
 //! claims a test registered for the code (or a raw token a test crafted).
 //! The JWKS can carry extra keys, the signing key can rotate, and JWKS fetches
-//! are counted.
+//! are counted. One mock per space: its client id, secret and redirect URI
+//! belong to that space.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use analysis::config::{OidcConfig, Secret};
+use analysis::auth::oidc::OidcConfig;
+use analysis::config::Secret;
 use aws_lc_rs::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair};
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, header};
@@ -20,10 +22,6 @@ use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use jsonwebtoken::{Algorithm, EncodingKey, Header};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-
-pub const CLIENT_ID: &str = "analysis-test";
-pub const CLIENT_SECRET: &str = "test-client-secret";
-pub const REDIRECT_URI: &str = "http://analysis.test/api/auth/callback";
 
 pub struct SigningKey {
     pub kid: &'static str,
@@ -81,17 +79,25 @@ struct Inner {
 #[derive(Clone)]
 pub struct OidcMock {
     pub issuer: String,
+    pub client_id: String,
+    pub client_secret: String,
+    /// The callback of the space this provider serves.
+    pub redirect_uri: String,
     inner: Arc<Mutex<Inner>>,
 }
 
 impl OidcMock {
-    pub async fn start() -> Self {
+    /// A provider for the space `slug` (its client and redirect URI).
+    pub async fn start(slug: &str) -> Self {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("bind mock OIDC");
         let issuer = format!("http://{}", listener.local_addr().expect("addr"));
         let mock = Self {
             issuer,
+            client_id: format!("client-{slug}"),
+            client_secret: format!("secret-{slug}"),
+            redirect_uri: format!("{}/api/auth/callback", super::space_origin(slug)),
             inner: Arc::new(Mutex::new(Inner {
                 grants: HashMap::new(),
                 key: SigningKey::generate("key-1"),
@@ -113,8 +119,8 @@ impl OidcMock {
     pub fn config(&self) -> OidcConfig {
         OidcConfig {
             issuer: self.issuer.clone(),
-            client_id: CLIENT_ID.into(),
-            client_secret: Secret::new(CLIENT_SECRET),
+            client_id: self.client_id.clone(),
+            client_secret: Secret::new(&self.client_secret),
         }
     }
 
@@ -171,7 +177,7 @@ impl OidcMock {
     pub fn claims(&self, sub: &str, nonce: &str) -> Value {
         let now = chrono::Utc::now().timestamp();
         json!({
-            "iss": self.issuer, "aud": CLIENT_ID, "sub": sub, "nonce": nonce,
+            "iss": self.issuer, "aud": self.client_id, "sub": sub, "nonce": nonce,
             "iat": now, "exp": now + 300,
             "email": format!("{sub}@example.com"), "email_verified": true,
             "name": format!("User {sub}"),
@@ -209,7 +215,7 @@ async fn token(
 ) -> Response {
     let expected = format!(
         "Basic {}",
-        STANDARD.encode(format!("{CLIENT_ID}:{CLIENT_SECRET}"))
+        STANDARD.encode(format!("{}:{}", m.client_id, m.client_secret))
     );
     if headers
         .get(header::AUTHORIZATION)
@@ -223,7 +229,7 @@ async fn token(
             .into_response();
     }
     let field = |k: &str| form.get(k).cloned().unwrap_or_default();
-    if field("grant_type") != "authorization_code" || field("redirect_uri") != REDIRECT_URI {
+    if field("grant_type") != "authorization_code" || field("redirect_uri") != m.redirect_uri {
         return error("invalid_request");
     }
     let mut inner = m.lock();

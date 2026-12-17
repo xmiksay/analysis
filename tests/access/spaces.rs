@@ -1,39 +1,13 @@
-//! "My spaces", rename, delete.
+//! Rename, delete.
 
 use axum::http::{Method, StatusCode};
 use sea_orm::EntityTrait;
 use serde_json::json;
 
+use crate::common::TestDb;
 use crate::common::request::req;
-use crate::common::seed::{self, Fixture};
-use crate::common::{BASE_HOST, TestDb};
-use analysis::entity::{api_token, member, space};
-use analysis::space::role::Role;
-
-#[tokio::test]
-async fn my_spaces_lists_memberships_with_role_and_url() {
-    let db = TestDb::new().await;
-    let app = db.app();
-    let a = Fixture::new(&db.conn, "alpha").await;
-    let b = Fixture::new(&db.conn, "bravo").await;
-    seed::member(&db.conn, b.space.id, a.viewer.user.id, Role::Admin).await;
-    let res = req(Method::GET, BASE_HOST, "/api/spaces")
-        .session(&a.viewer.session)
-        .send(&app)
-        .await;
-    assert_eq!(
-        res.json(),
-        json!([
-            {"slug": "alpha", "name": "Space alpha", "role": "viewer", "url": "http://alpha.analysis.test"},
-            {"slug": "bravo", "name": "Space bravo", "role": "admin", "url": "http://bravo.analysis.test"},
-        ])
-    );
-    let none = req(Method::GET, BASE_HOST, "/api/spaces")
-        .session(&a.outsider.session)
-        .send(&app)
-        .await;
-    assert_eq!(none.json(), json!([]));
-}
+use crate::common::seed::Fixture;
+use analysis::entity::{api_token, space, user};
 
 #[tokio::test]
 async fn rename_validates_the_name() {
@@ -46,7 +20,10 @@ async fn rename_validates_the_name() {
             .json(json!({ "name": name }))
     };
     let ok = rename("  Acme Corp ".into()).send(&app).await;
-    assert_eq!(ok.json(), json!({"slug": "acme", "name": "Acme Corp"}));
+    assert_eq!(
+        ok.json(),
+        json!({"slug": "acme", "name": "Acme Corp", "managed_by_idp": false})
+    );
     for (bad, reason) in [(" ".to_string(), "required"), ("x".repeat(101), "too_long")] {
         let res = rename(bad).send(&app).await;
         assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY);
@@ -85,8 +62,8 @@ async fn owner_deletes_the_space_with_everything_in_it() {
     assert_eq!(spaces.len(), 1);
     assert_eq!(spaces[0].id, keep.space.id);
     assert_eq!(
-        member::Entity::find().all(&db.conn).await.expect("m").len(),
-        4
+        user::Entity::find().all(&db.conn).await.expect("u").len(),
+        5
     );
     assert_eq!(
         api_token::Entity::find()
@@ -102,9 +79,10 @@ async fn owner_deletes_the_space_with_everything_in_it() {
         .send(&app)
         .await;
     assert_eq!(gone.status, StatusCode::UNAUTHORIZED);
+    // Its users and their sessions went with it.
     let gone = req(Method::GET, &f.host(), "/api/members")
         .session(&f.owner.session)
         .send(&app)
         .await;
-    assert_eq!(gone.status, StatusCode::NOT_FOUND);
+    assert_eq!(gone.status, StatusCode::UNAUTHORIZED);
 }

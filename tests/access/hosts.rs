@@ -1,5 +1,5 @@
-//! Host classification, the boot context, CSRF, isolation between spaces,
-//! session sliding and the cleanup of expired rows.
+//! Host classification, the boot context, CSRF, API token binding, session
+//! sliding and the cleanup of expired rows.
 
 use axum::http::{Method, StatusCode};
 use chrono::{TimeDelta, Utc};
@@ -12,6 +12,7 @@ use analysis::entity::{invitation, login_state, session};
 use analysis::space::invitations;
 use analysis::space::role::Role;
 use analysis::token;
+use serde_json::json;
 
 #[tokio::test]
 async fn unknown_hosts_are_404_but_probes_answer() {
@@ -40,23 +41,16 @@ async fn context_describes_host_user_and_membership() {
     let app = db.app();
     let f = Fixture::new(&db.conn, "acme").await;
 
-    let anon = req(Method::GET, BASE_HOST, "/api/context")
-        .send(&app)
-        .await
-        .json();
-    assert_eq!(
-        anon,
-        serde_json::json!({"kind": "base", "base_url": "http://analysis.test"})
-    );
-
-    let base = req(Method::GET, BASE_HOST, "/api/context")
-        .session(&f.admin.session)
-        .send(&app)
-        .await
-        .json();
-    assert_eq!(base["kind"], "base");
-    assert_eq!(base["user"]["email"], "admin@acme.example");
-    assert!(base.get("space").is_none());
+    // The base host knows nobody, whatever the request carries.
+    for r in [
+        req(Method::GET, BASE_HOST, "/api/context"),
+        req(Method::GET, BASE_HOST, "/api/context").session(&f.admin.session),
+        req(Method::GET, BASE_HOST, "/api/context").bearer(&f.admin_token),
+    ] {
+        let res = r.send(&app).await;
+        assert_eq!(res.status, StatusCode::OK);
+        assert_eq!(res.json(), json!({"kind": "base"}));
+    }
 
     let space = req(Method::GET, &f.host(), "/api/context")
         .session(&f.admin.session)
@@ -64,25 +58,26 @@ async fn context_describes_host_user_and_membership() {
         .await
         .json();
     assert_eq!(space["kind"], "space");
+    assert_eq!(space["user"]["email"], "admin@acme.example");
     assert_eq!(
         space["space"],
-        serde_json::json!({"slug": "acme", "name": "Space acme"})
+        json!({"slug": "acme", "name": "Space acme", "managed_by_idp": false})
     );
     assert_eq!(space["role"], "admin");
 
-    // A non-member sees the same as on a host of a space that does not exist.
+    // Logged in, no role: the user, but not the space.
     let outsider = req(Method::GET, &f.host(), "/api/context")
         .session(&f.outsider.session)
         .send(&app)
         .await
         .json();
-    let nowhere = req(Method::GET, &space_host("nowhere"), "/api/context")
-        .session(&f.outsider.session)
-        .send(&app)
-        .await
-        .json();
-    assert_eq!(outsider, nowhere);
+    assert_eq!(outsider["user"]["email"], "outsider@acme.example");
     assert!(outsider.get("space").is_none() && outsider.get("role").is_none());
+    // Anonymous on an existing and on a missing space: the same answer.
+    for host in [f.host(), space_host("nowhere")] {
+        let anon = req(Method::GET, &host, "/api/context").send(&app).await;
+        assert_eq!(anon.json(), json!({"kind": "space"}), "{host}");
+    }
 
     let token = req(Method::GET, &f.host(), "/api/context")
         .bearer(&f.editor_token)
@@ -94,21 +89,16 @@ async fn context_describes_host_user_and_membership() {
 }
 
 #[tokio::test]
-async fn non_member_and_missing_space_look_the_same() {
+async fn a_user_without_role_gets_404() {
     let db = TestDb::new().await;
     let app = db.app();
     let f = Fixture::new(&db.conn, "acme").await;
-    let member_of_none = req(Method::GET, &f.host(), "/api/members")
+    let res = req(Method::GET, &f.host(), "/api/members")
         .session(&f.outsider.session)
         .send(&app)
         .await;
-    let no_space = req(Method::GET, &space_host("nowhere"), "/api/members")
-        .session(&f.outsider.session)
-        .send(&app)
-        .await;
-    assert_eq!(member_of_none.status, StatusCode::NOT_FOUND);
-    assert_eq!(no_space.status, StatusCode::NOT_FOUND);
-    assert_eq!(member_of_none.body, no_space.body);
+    assert_eq!(res.status, StatusCode::NOT_FOUND);
+    assert_eq!(res.json()["code"], "not_found");
 }
 
 #[tokio::test]
@@ -126,8 +116,6 @@ async fn api_tokens_are_bound_to_their_space_host() {
     for (host, uri) in [
         (b.host(), "/api/members"),
         (b.host(), "/api/context"),
-        (BASE_HOST.to_string(), "/api/spaces"),
-        (BASE_HOST.to_string(), "/api/context"),
         (space_host("nowhere"), "/api/members"),
     ] {
         let res = req(Method::GET, &host, uri)
@@ -162,6 +150,7 @@ async fn cookie_mutations_need_our_origin_bearer_does_not() {
         "",
         "null",
         "https://evil.com",
+        BASE_ORIGIN,
         "http://other.analysis.test",
         "https://acme.analysis.test",
     ] {
@@ -169,13 +158,10 @@ async fn cookie_mutations_need_our_origin_bearer_does_not() {
         assert_eq!(res.status, StatusCode::FORBIDDEN, "origin {bad:?}");
         assert_eq!(res.json()["code"], "forbidden");
     }
-    for good in [BASE_ORIGIN.to_string(), space_origin("acme")] {
-        assert_eq!(
-            rename(&good).send(&app).await.status,
-            StatusCode::OK,
-            "{good}"
-        );
-    }
+    assert_eq!(
+        rename(&space_origin("acme")).send(&app).await.status,
+        StatusCode::OK
+    );
     // No token-callable mutation manages the space; logout is one any caller may send.
     let bearer = req(Method::POST, &f.host(), "/api/auth/logout")
         .bearer(&f.admin_token)
@@ -196,10 +182,12 @@ async fn cookie_mutations_need_our_origin_bearer_does_not() {
 async fn session_slides_at_most_every_five_minutes() {
     let db = TestDb::new().await;
     let app = db.app();
-    let u = seed::user(&db.conn, "slide@x.cz").await;
+    let s = seed::space(&db.conn, "acme").await;
+    let u = seed::user(&db.conn, s.id, "slide@x.cz", None).await;
     let token = seed::session(&db.conn, u.id).await;
+    let host = space_host("acme");
 
-    let fresh = req(Method::GET, BASE_HOST, "/api/me")
+    let fresh = req(Method::GET, &host, "/api/me")
         .session(&token)
         .send(&app)
         .await;
@@ -218,11 +206,18 @@ async fn session_slides_at_most_every_five_minutes() {
     active.expires_at = Set(Utc::now() + TimeDelta::days(1));
     active.update(&db.conn).await.expect("age session");
 
-    let slid = req(Method::GET, BASE_HOST, "/api/me")
+    let slid = req(Method::GET, &host, "/api/me")
         .session(&token)
         .send(&app)
         .await;
-    assert!(slid.header("set-cookie").contains("Max-Age=2592000"));
+    let max_age: i64 = slid
+        .header("set-cookie")
+        .split("Max-Age=")
+        .nth(1)
+        .and_then(|r| r.split(';').next())
+        .and_then(|n| n.parse().ok())
+        .expect("Max-Age");
+    assert!((2_591_990..=2_592_000).contains(&max_age), "{max_age}");
     let row = session::Entity::find_by_id(row.id)
         .one(&db.conn)
         .await
@@ -235,7 +230,7 @@ async fn session_slides_at_most_every_five_minutes() {
     let mut active: session::ActiveModel = row.into();
     active.expires_at = Set(Utc::now() - TimeDelta::seconds(1));
     active.update(&db.conn).await.expect("expire");
-    let gone = req(Method::GET, BASE_HOST, "/api/me")
+    let gone = req(Method::GET, &host, "/api/me")
         .session(&token)
         .send(&app)
         .await;
@@ -245,7 +240,8 @@ async fn session_slides_at_most_every_five_minutes() {
 #[tokio::test]
 async fn cleanup_purges_only_expired_rows() {
     let db = TestDb::new().await;
-    let u = seed::user(&db.conn, "c@x.cz").await;
+    let s = seed::space(&db.conn, "acme").await;
+    let u = seed::user(&db.conn, s.id, "c@x.cz", None).await;
     let live = seed::session(&db.conn, u.id).await;
     let dead = seed::session(&db.conn, u.id).await;
     session::Entity::update_many()
@@ -256,6 +252,7 @@ async fn cleanup_purges_only_expired_rows() {
         .expect("expire session");
     login_state::Entity::insert(login_state::ActiveModel {
         state: Set("old".into()),
+        space_id: Set(s.id),
         nonce: Set("n".into()),
         pkce_verifier: Set("v".into()),
         return_to: Set("/".into()),
@@ -264,7 +261,6 @@ async fn cleanup_purges_only_expired_rows() {
     .exec(&db.conn)
     .await
     .expect("login state");
-    let s = seed::space(&db.conn, "acme").await;
     invitations::insert(&db.conn, s.id, "a@x.cz".into(), Role::Viewer, None)
         .await
         .expect("inv");

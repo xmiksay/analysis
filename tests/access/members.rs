@@ -87,10 +87,7 @@ async fn admin_manages_non_owners_up_to_admin() {
         remove(&app, &f, s, f.editor.user.id).await.status,
         StatusCode::NO_CONTENT
     );
-    assert_eq!(
-        seed::role_of(&db.conn, f.space.id, f.editor.user.id).await,
-        None
-    );
+    assert_eq!(seed::role_of(&db.conn, f.editor.user.id).await, None);
     // Unknown member.
     assert_eq!(
         set_role(&app, &f, s, Uuid::new_v4(), "viewer").await.status,
@@ -136,10 +133,7 @@ async fn owners_create_and_manage_owners_but_keep_one() {
         remove(&app, &f, o, f.owner.user.id).await.status,
         StatusCode::NO_CONTENT
     );
-    assert_eq!(
-        seed::role_of(&db.conn, f.space.id, f.owner.user.id).await,
-        None
-    );
+    assert_eq!(seed::role_of(&db.conn, f.owner.user.id).await, None);
 
     // Owners change and remove other owners (while one remains).
     let o2 = &f.admin.session;
@@ -184,9 +178,9 @@ async fn anyone_may_leave() {
             StatusCode::NO_CONTENT
         );
     }
-    // Others cannot be removed by a viewer, and a gone member sees 404.
+    // Leaving deletes the user and so ends their sessions.
     let res = remove(&app, &f, &f.viewer.session, f.owner.user.id).await;
-    assert_eq!(res.status, StatusCode::NOT_FOUND);
+    assert_eq!(res.status, StatusCode::UNAUTHORIZED);
 }
 
 #[tokio::test]
@@ -216,7 +210,7 @@ async fn concurrent_demotions_keep_an_owner() {
     let app = db.app();
     for round in 0..5 {
         let f = Fixture::new(&db.conn, &format!("race{round}")).await;
-        seed::member(&db.conn, f.space.id, f.outsider.user.id, Role::Owner).await;
+        seed::set_role(&db.conn, f.outsider.user.id, Some(Role::Owner)).await;
         let (a, b) = tokio::join!(
             set_role(&app, &f, &f.owner.session, f.outsider.user.id, "admin"),
             set_role(&app, &f, &f.outsider.session, f.owner.user.id, "admin"),
@@ -229,7 +223,7 @@ async fn concurrent_demotions_keep_an_owner() {
         let owners = [f.owner.user.id, f.outsider.user.id];
         let mut left = 0;
         for id in owners {
-            if seed::role_of(&db.conn, f.space.id, id).await == Some(Role::Owner) {
+            if seed::role_of(&db.conn, id).await == Some(Role::Owner) {
                 left += 1;
             }
         }
@@ -249,7 +243,7 @@ async fn member_routes_stay_in_their_space() {
     let res = remove(&app, &a, &a.owner.session, b.viewer.user.id).await;
     assert_eq!(res.status, StatusCode::NOT_FOUND);
     assert_eq!(
-        seed::role_of(&db.conn, b.space.id, b.viewer.user.id).await,
+        seed::role_of(&db.conn, b.viewer.user.id).await,
         Some(Role::Viewer)
     );
 }

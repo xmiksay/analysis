@@ -1,24 +1,25 @@
-//! Login (OIDC), logout, the current user and the SPA's boot context.
+//! Login through the space's own OIDC provider, logout, the current user and
+//! the SPA's boot context. Login starts and finishes on the space host.
 
 use anyhow::Context as _;
 use axum::Json;
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{AppendHeaders, IntoResponse, Redirect, Response};
-use chrono::{TimeDelta, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use sea_orm::sea_query::OnConflict;
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, Set};
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, Set, TransactionTrait};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::app::AppState;
-use crate::auth::{Actor, Auth, BaseHost, CurrentUser, session};
-use crate::entity::{login_state, user};
+use crate::auth::{Actor, Auth, CurrentUser, SpaceHost, session};
+use crate::entity::{login_state, space, user};
 use crate::error::{AppError, ErrorBody};
 use crate::host::Site;
 use crate::space::role::Role;
-use crate::space::{SpaceInfo, scope};
+use crate::space::{SpaceInfo, access, scope};
 use crate::token;
 
 /// How long a started login may take at the provider.
@@ -50,13 +51,11 @@ pub enum SiteKind {
     Space,
 }
 
-/// What the SPA needs to boot: which host it runs on, who is logged in and,
-/// on a space host, the space and the caller's role (only for members).
+/// What the SPA needs to boot: which host it runs on and, on a space host,
+/// who is logged in there and the space + their role (only for members).
 #[derive(Debug, Serialize, ToSchema)]
 pub struct Context {
     pub kind: SiteKind,
-    /// The base host's URL (login, "my spaces").
-    pub base_url: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub user: Option<UserInfo>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -67,7 +66,8 @@ pub struct Context {
 
 #[utoipa::path(
     get, path = "/api/context", tag = "auth",
-    responses((status = 200, description = "Boot context of the SPA", body = Context))
+    responses((status = 200, description = "Boot context of the SPA; `{kind: \"base\"}` on the \
+        base host", body = Context))
 )]
 pub async fn context(
     State(state): State<AppState>,
@@ -84,7 +84,6 @@ pub async fn context(
             Site::Base => SiteKind::Base,
             Site::Space(_) => SiteKind::Space,
         },
-        base_url: state.hosts.base_url(),
         user,
         role: found.as_ref().map(|(s, _)| s.role),
         space: found.map(|(_, s)| SpaceInfo::from(&s)),
@@ -94,7 +93,7 @@ pub async fn context(
 #[utoipa::path(
     get, path = "/api/me", tag = "auth",
     responses(
-        (status = 200, description = "The logged-in user", body = UserInfo),
+        (status = 200, description = "The logged-in user of this space host", body = UserInfo),
         (status = 401, description = "`unauthenticated`", body = ErrorBody),
     )
 )]
@@ -104,38 +103,48 @@ pub async fn me(CurrentUser(user): CurrentUser) -> Json<UserInfo> {
 
 #[derive(Debug, Deserialize, IntoParams)]
 pub struct LoginQuery {
-    /// Where to go after login: a URL on the base host or a space host (default: base host).
+    /// Where to go after login: a path on this space host (default `/`).
     pub return_to: Option<String>,
+}
+
+async fn space_by_slug(state: &AppState, slug: &str) -> Result<space::Model, AppError> {
+    space::Entity::find()
+        .filter(space::Column::Slug.eq(slug))
+        .one(&state.db)
+        .await?
+        .ok_or(AppError::NotFound)
 }
 
 #[utoipa::path(
     get, path = "/api/auth/login", tag = "auth", params(LoginQuery),
     responses(
-        (status = 303, description = "Redirect to the OpenID provider; sets the host-only \
+        (status = 303, description = "Redirect to the space's OpenID provider; sets the host-only \
             `analysis_login` cookie binding the login to this browser"),
-        (status = 422, description = "`return_to` is not one of our hosts", body = ErrorBody),
+        (status = 404, description = "Base host, or no such space", body = ErrorBody),
+        (status = 422, description = "`return_to` is not a path", body = ErrorBody),
         (status = 503, description = "The provider's discovery failed", body = ErrorBody),
     )
 )]
 pub async fn login(
-    _: BaseHost,
+    SpaceHost(slug): SpaceHost,
     State(state): State<AppState>,
     Query(q): Query<LoginQuery>,
 ) -> Result<Response, AppError> {
-    let raw = q.return_to.as_deref().unwrap_or("/");
+    let space = space_by_slug(&state, &slug).await?;
     let return_to = state
         .hosts
-        .return_to(raw)
+        .return_to(&slug, q.return_to.as_deref().unwrap_or("/"))
         .ok_or_else(|| AppError::field("return_to", "invalid"))?;
     let (state_value, nonce, verifier) = (token::random()?, token::random()?, token::random()?);
-    let url = state
-        .oidc
+    let oidc = state.oidc.get(&space, &state.key, &state.hosts)?;
+    let url = oidc
         .authorize_url(&state_value, &nonce, &token::pkce_challenge(&verifier))
         .await
         .map_err(AppError::Unavailable)?;
     let cookie = session::set_login_cookie(&state.hosts, &state_value, LOGIN_TTL);
     login_state::Entity::insert(login_state::ActiveModel {
         state: Set(state_value),
+        space_id: Set(space.id),
         nonce: Set(nonce),
         pkce_verifier: Set(verifier),
         return_to: Set(return_to),
@@ -156,12 +165,15 @@ pub struct CallbackQuery {
 
 #[utoipa::path(
     get, path = "/api/auth/callback", tag = "auth", params(CallbackQuery),
-    responses((status = 303, description = "Logged in → `return_to` with the session cookie; \
-        any failure (also a missing or different `analysis_login` cookie) → the base host with \
-        `?login=failed`"))
+    responses(
+        (status = 303, description = "Logged in → `return_to` with the session cookie; any \
+            failure (also a missing or different `analysis_login` cookie, or a login started on \
+            another host) → `/?login=failed` on this space host"),
+        (status = 404, description = "Base host", body = ErrorBody),
+    )
 )]
 pub async fn callback(
-    _: BaseHost,
+    SpaceHost(slug): SpaceHost,
     State(state): State<AppState>,
     headers: HeaderMap,
     Query(q): Query<CallbackQuery>,
@@ -171,32 +183,33 @@ pub async fn callback(
         header::SET_COOKIE,
         session::clear_login_cookie(&state.hosts),
     );
-    match finish_login(&state, bound, q).await {
-        Ok((return_to, token)) => (
+    match finish_login(&state, &slug, bound, q).await {
+        Ok((return_to, token, expires_at)) => (
             AppendHeaders([
                 clear,
                 (
                     header::SET_COOKIE,
-                    session::set_cookie(&state.hosts, &token),
+                    session::set_cookie(&state.hosts, &token, expires_at),
                 ),
             ]),
             Redirect::to(&return_to),
         )
             .into_response(),
         Err(e) => {
-            tracing::warn!(error = %format!("{e:#}"), "login failed");
-            let failed = format!("{}/?login=failed", state.hosts.base_url());
+            tracing::warn!(space = %slug, error = %format!("{e:#}"), "login failed");
+            let failed = format!("{}/?login=failed", state.hosts.space_url(&slug));
             (AppendHeaders([clear]), Redirect::to(&failed)).into_response()
         }
     }
 }
 
-/// `(return_to, session token)`. `bound` is the `analysis_login` cookie.
+/// `(return_to, session token, its expiry)`. `bound` is the `analysis_login` cookie.
 async fn finish_login(
     state: &AppState,
+    slug: &str,
     bound: Option<&str>,
     q: CallbackQuery,
-) -> anyhow::Result<(String, String)> {
+) -> anyhow::Result<(String, String, DateTime<Utc>)> {
     let state_value = q.state.context("callback without state")?;
     // Checked before the row is consumed, so a callback from another browser (login
     // CSRF) cannot use up a pending login either.
@@ -205,9 +218,16 @@ async fn finish_login(
         token::eq_ct(bound.as_bytes(), state_value.as_bytes()),
         "login cookie does not match the state"
     );
-    // Consumed whatever happens next: a state is single-use.
+    let space = space::Entity::find()
+        .filter(space::Column::Slug.eq(slug))
+        .one(&state.db)
+        .await
+        .context("look up space")?
+        .context("no such space")?;
+    // Consumed whatever happens next: a state is single-use, and only its own space finishes it.
     let pending = login_state::Entity::delete_many()
         .filter(login_state::Column::State.eq(&state_value))
+        .filter(login_state::Column::SpaceId.eq(space.id))
         .exec_with_returning(&state.db)
         .await
         .context("consume login state")?
@@ -220,45 +240,58 @@ async fn finish_login(
         anyhow::bail!("provider refused the login: {error:?}");
     }
     let code = q.code.context("callback without code")?;
-    let claims = state
-        .oidc
+    let oidc = state.oidc.get(&space, &state.key, &state.hosts)?;
+    let claims = oidc
         .finish(&code, &pending.pkce_verifier, &pending.nonce)
         .await?;
 
     let now = Utc::now();
+    let txn = state.db.begin().await.context("begin")?;
     let user = user::Entity::insert(user::ActiveModel {
         id: Set(Uuid::new_v4()),
-        issuer: Set(state.oidc.issuer().to_string()),
+        space_id: Set(space.id),
+        issuer: Set(oidc.issuer().to_string()),
         subject: Set(claims.sub),
         email: Set(claims.email),
         email_verified: Set(claims.email_verified),
         name: Set(claims.name),
+        role: Set(None),
         created_at: Set(now),
         updated_at: Set(now),
     })
     .on_conflict(
-        OnConflict::columns([user::Column::Issuer, user::Column::Subject])
-            .update_columns([
-                user::Column::Email,
-                user::Column::EmailVerified,
-                user::Column::Name,
-                user::Column::UpdatedAt,
-            ])
-            .to_owned(),
+        OnConflict::columns([
+            user::Column::SpaceId,
+            user::Column::Issuer,
+            user::Column::Subject,
+        ])
+        .update_columns([
+            user::Column::Email,
+            user::Column::EmailVerified,
+            user::Column::Name,
+            user::Column::UpdatedAt,
+        ])
+        .to_owned(),
     )
-    .exec_with_returning(&state.db)
+    .exec_with_returning(&txn)
     .await
     .context("upsert user")?;
-    let token = session::create(&state.db, user.id).await?;
-    tracing::info!(user = %user.id, "logged in");
-    Ok((pending.return_to, token))
+    let user = access::on_login(&txn, &space, user, &claims.roles).await?;
+    let (token, expires_at) = session::create(&txn, user.id, space.access_mode).await?;
+    txn.commit().await.context("commit login")?;
+    tracing::info!(space = %space.slug, user = %user.id, "logged in");
+    Ok((pending.return_to, token, expires_at))
 }
 
 #[utoipa::path(
     post, path = "/api/auth/logout", tag = "auth",
-    responses((status = 204, description = "Session ended, cookie cleared"))
+    responses(
+        (status = 204, description = "Session ended, cookie cleared"),
+        (status = 404, description = "Base host", body = ErrorBody),
+    )
 )]
 pub async fn logout(
+    _: SpaceHost,
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<Response, AppError> {

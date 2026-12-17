@@ -8,6 +8,8 @@ use std::net::SocketAddr;
 use anyhow::{Result, bail};
 use url::{Host, Url};
 
+use crate::crypto::SecretKey;
+
 #[cfg(test)]
 mod tests;
 
@@ -16,11 +18,7 @@ pub const DEFAULT_LISTEN: &str = "0.0.0.0:3000";
 const DATABASE_URL: &str = "ANALYSIS__DATABASE_URL";
 const LISTEN: &str = "ANALYSIS__LISTEN";
 const PUBLIC_URL: &str = "ANALYSIS__PUBLIC_URL";
-const OIDC_ISSUER: &str = "ANALYSIS__OIDC_ISSUER";
-const OIDC_CLIENT_ID: &str = "ANALYSIS__OIDC_CLIENT_ID";
-const OIDC_CLIENT_SECRET: &str = "ANALYSIS__OIDC_CLIENT_SECRET";
-const SMTP_URL: &str = "ANALYSIS__SMTP_URL";
-const SMTP_FROM: &str = "ANALYSIS__SMTP_FROM";
+const SECRET_KEY: &str = "ANALYSIS__SECRET_KEY";
 
 /// A credential: `Debug` never prints it.
 #[derive(Clone, PartialEq, Eq)]
@@ -42,24 +40,6 @@ impl fmt::Debug for Secret {
     }
 }
 
-/// The OpenID provider users log in with.
-#[derive(Clone, Debug)]
-pub struct OidcConfig {
-    /// Issuer URL exactly as the provider names itself (`iss`).
-    pub issuer: String,
-    pub client_id: String,
-    pub client_secret: Secret,
-}
-
-/// Outgoing mail (invitations). Optional: without it links are only shown.
-#[derive(Clone, Debug)]
-pub struct SmtpConfig {
-    /// `smtp://` or `smtps://user:pass@host:port` (lettre's URL format).
-    pub url: Secret,
-    /// `Analysis <noreply@example.com>` or a bare address.
-    pub from: String,
-}
-
 /// Configuration of `analysis serve`.
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -69,16 +49,16 @@ pub struct Config {
     pub listen: SocketAddr,
     /// `ANALYSIS__PUBLIC_URL` (required): scheme + base host (+ port), no path.
     pub public_url: Url,
-    pub oidc: OidcConfig,
-    pub smtp: Option<SmtpConfig>,
+    /// `ANALYSIS__SECRET_KEY` (required): encrypts the spaces' OIDC / SMTP secrets.
+    pub secret_key: SecretKey,
 }
 
-/// Configuration of `analysis space …`: no listener, no OIDC.
+/// Configuration of `analysis space …`: no listener.
 #[derive(Clone, Debug)]
 pub struct CliConfig {
     pub database_url: Secret,
     pub public_url: Url,
-    pub smtp: Option<SmtpConfig>,
+    pub secret_key: SecretKey,
 }
 
 type Lookup<'a> = &'a dyn Fn(&str) -> Option<String>;
@@ -94,18 +74,14 @@ impl Config {
         let database_url = collect(database_url(get), &mut errors);
         let listen = collect(listen(get), &mut errors);
         let public_url = collect(public_url(get), &mut errors);
-        let oidc = collect(oidc(get), &mut errors);
-        let smtp = collect(smtp(get), &mut errors);
-        match (database_url, listen, public_url, oidc, smtp) {
-            (Some(database_url), Some(listen), Some(public_url), Some(oidc), Some(smtp)) => {
-                Ok(Self {
-                    database_url,
-                    listen,
-                    public_url,
-                    oidc,
-                    smtp,
-                })
-            }
+        let secret_key = collect(secret_key(get), &mut errors);
+        match (database_url, listen, public_url, secret_key) {
+            (Some(database_url), Some(listen), Some(public_url), Some(secret_key)) => Ok(Self {
+                database_url,
+                listen,
+                public_url,
+                secret_key,
+            }),
             _ => bail!("invalid configuration:\n  - {}", errors.join("\n  - ")),
         }
     }
@@ -120,12 +96,12 @@ impl CliConfig {
         let mut errors = Vec::new();
         let database_url = collect(database_url(get), &mut errors);
         let public_url = collect(public_url(get), &mut errors);
-        let smtp = collect(smtp(get), &mut errors);
-        match (database_url, public_url, smtp) {
-            (Some(database_url), Some(public_url), Some(smtp)) => Ok(Self {
+        let secret_key = collect(secret_key(get), &mut errors);
+        match (database_url, public_url, secret_key) {
+            (Some(database_url), Some(public_url), Some(secret_key)) => Ok(Self {
                 database_url,
                 public_url,
-                smtp,
+                secret_key,
             }),
             _ => bail!("invalid configuration:\n  - {}", errors.join("\n  - ")),
         }
@@ -202,70 +178,13 @@ fn public_url(get: Lookup) -> Result<Url, String> {
     }
 }
 
-fn oidc(get: Lookup) -> Result<OidcConfig, String> {
-    let mut errors = Vec::new();
-    let issuer = collect(
-        required(get, OIDC_ISSUER, "e.g. https://id.example.com").and_then(|raw| {
-            if issuer_is_valid(&raw) {
-                Ok(raw)
-            } else {
-                Err(format!(
-                    "{OIDC_ISSUER} must be an https URL without query (http only for localhost)"
-                ))
-            }
-        }),
-        &mut errors,
-    );
-    let client_id = collect(
-        required(get, OIDC_CLIENT_ID, "the client registered at the provider"),
-        &mut errors,
-    );
-    let secret = collect(
-        required(get, OIDC_CLIENT_SECRET, "the client's secret"),
-        &mut errors,
-    );
-    match (issuer, client_id, secret) {
-        (Some(issuer), Some(client_id), Some(secret)) => Ok(OidcConfig {
-            issuer,
-            client_id,
-            client_secret: Secret(secret),
-        }),
-        _ => Err(errors.join("\n  - ")),
-    }
-}
-
-/// https, or http on a loopback name (a local test provider).
-fn issuer_is_valid(raw: &str) -> bool {
-    let Ok(u) = Url::parse(raw) else {
-        return false;
-    };
-    let loopback = matches!(u.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
-    let scheme_ok = u.scheme() == "https" || (u.scheme() == "http" && loopback);
-    scheme_ok && u.query().is_none() && u.fragment().is_none() && u.username().is_empty()
-}
-
-/// `Ok(None)`: SMTP not configured (both variables unset).
-fn smtp(get: Lookup) -> Result<Option<SmtpConfig>, String> {
-    let (url, from) = (value(get, SMTP_URL), value(get, SMTP_FROM));
-    let Some(url) = url else {
-        return match from {
-            None => Ok(None),
-            Some(_) => Err(format!("{SMTP_FROM} is set but {SMTP_URL} is not")),
-        };
-    };
-    if !Url::parse(&url).is_ok_and(|u| matches!(u.scheme(), "smtp" | "smtps") && u.has_host()) {
-        return Err(format!(
-            "{SMTP_URL} must be an smtp:// or smtps:// URL (e.g. smtps://user:pass@host:465)"
-        ));
-    }
-    let from = from.ok_or_else(|| format!("{SMTP_FROM} is required when {SMTP_URL} is set"))?;
-    if from.parse::<lettre::message::Mailbox>().is_err() {
-        return Err(format!(
-            "{SMTP_FROM} must be an address (Analysis <noreply@example.com>)"
-        ));
-    }
-    Ok(Some(SmtpConfig {
-        url: Secret(url),
-        from,
-    }))
+fn secret_key(get: Lookup) -> Result<SecretKey, String> {
+    let raw = required(
+        get,
+        SECRET_KEY,
+        "32 random bytes in base64: openssl rand -base64 32",
+    )?;
+    SecretKey::from_base64(&raw).ok_or_else(|| {
+        format!("{SECRET_KEY} must be 32 bytes in standard base64 (openssl rand -base64 32)")
+    })
 }

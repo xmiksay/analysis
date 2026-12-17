@@ -1,27 +1,27 @@
-//! Spaces (`{slug}.{base host}`): "my spaces", rename, delete. Spaces are
-//! created only by the CLI ([`cli`]).
+//! Spaces (`{slug}.{base host}`): rename, delete; their settings in
+//! [`settings`]. Spaces are created only by the CLI ([`cli`]).
 
+pub mod access;
 pub mod cli;
 pub mod invitations;
 pub mod members;
 pub mod role;
 pub mod scope;
+pub mod settings;
 pub mod slug;
 pub mod tokens;
 
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
-use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Set};
+use sea_orm::{ActiveModelTrait, EntityTrait, Set};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use crate::app::AppState;
-use crate::auth::{BaseHost, CurrentUser};
-use crate::entity::{member, space};
+use crate::entity::space;
 use crate::error::{AppError, ErrorBody};
 use crate::extract::{self, Body};
-use role::Role;
 use scope::{UserAdmin, UserOwner};
 
 pub const NAME_MAX: usize = 100;
@@ -30,6 +30,9 @@ pub const NAME_MAX: usize = 100;
 pub struct SpaceInfo {
     pub slug: String,
     pub name: String,
+    /// Roles come from the IdP (`idp` access mode): members and invitations
+    /// cannot be managed in the app.
+    pub managed_by_idp: bool,
 }
 
 impl From<&space::Model> for SpaceInfo {
@@ -37,49 +40,9 @@ impl From<&space::Model> for SpaceInfo {
         Self {
             slug: s.slug.clone(),
             name: s.name.clone(),
+            managed_by_idp: s.access_mode == access::AccessMode::Idp,
         }
     }
-}
-
-#[derive(Debug, Serialize, ToSchema)]
-pub struct MySpace {
-    pub slug: String,
-    pub name: String,
-    pub role: Role,
-    /// `{scheme}://{slug}.{base host}`.
-    pub url: String,
-}
-
-#[utoipa::path(
-    operation_id = "my_spaces",
-    get, path = "/api/spaces", tag = "spaces",
-    responses(
-        (status = 200, description = "The caller's spaces with their role (base host)", body = [MySpace]),
-        (status = 401, description = "`unauthenticated`", body = ErrorBody),
-    )
-)]
-pub async fn my_spaces(
-    _: BaseHost,
-    State(state): State<AppState>,
-    CurrentUser(user): CurrentUser,
-) -> Result<Json<Vec<MySpace>>, AppError> {
-    let rows = member::Entity::find()
-        .filter(member::Column::UserId.eq(user.id))
-        .find_also_related(space::Entity)
-        .order_by_asc(space::Column::Name)
-        .all(&state.db)
-        .await?;
-    Ok(Json(
-        rows.into_iter()
-            .filter_map(|(m, s)| s.map(|s| (m, s)))
-            .map(|(m, s)| MySpace {
-                url: state.hosts.space_url(&s.slug),
-                slug: s.slug,
-                name: s.name,
-                role: m.role,
-            })
-            .collect(),
-    ))
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -140,6 +103,7 @@ pub async fn delete(
         return Err(AppError::field("slug", "mismatch"));
     }
     space::Entity::delete_by_id(s.id).exec(&state.db).await?;
+    state.oidc.forget(s.id);
     tracing::info!(space = %s.slug, "space deleted");
     Ok(StatusCode::NO_CONTENT)
 }

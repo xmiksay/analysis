@@ -56,8 +56,8 @@ struct Route {
     allowed: StatusCode,
 }
 
-/// Base-host and host-independent routes: covered by `base_host_routes_need_a_logged_in_user`,
-/// `login.rs`, `hosts.rs` and the probe tests.
+/// Routes without a minimum role: covered by `user_routes_need_a_session_of_the_space`,
+/// `login.rs`, `hosts.rs`, `invitations.rs` and the probe tests.
 const NOT_SPACE_ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/live"),
     ("GET", "/api/health"),
@@ -66,7 +66,6 @@ const NOT_SPACE_ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/auth/login"),
     ("GET", "/api/auth/callback"),
     ("POST", "/api/auth/logout"),
-    ("GET", "/api/spaces"),
     ("POST", "/api/invitations/{token}/accept"),
 ];
 
@@ -175,12 +174,67 @@ fn routes() -> Vec<Route> {
             Role::Admin,
             S::NO_CONTENT,
         ),
+        r(
+            M::GET,
+            "/api/space/settings",
+            |_| "/api/space/settings".into(),
+            None,
+            Role::Owner,
+            S::OK,
+        ),
+        // An invalid issuer: allowed callers get past the role check to the 422.
+        r(
+            M::PUT,
+            "/api/space/settings/oidc",
+            |_| "/api/space/settings/oidc".into(),
+            Some(json!({"issuer": "http://id.example.com", "client_id": "x"})),
+            Role::Owner,
+            S::UNPROCESSABLE_ENTITY,
+        ),
+        r(
+            M::PUT,
+            "/api/space/settings/smtp",
+            |_| "/api/space/settings/smtp".into(),
+            Some(json!({"url": "smtp://mail.example.com", "from": "a@x.cz"})),
+            Role::Owner,
+            S::OK,
+        ),
+        r(
+            M::DELETE,
+            "/api/space/settings/smtp",
+            |_| "/api/space/settings/smtp".into(),
+            None,
+            Role::Owner,
+            S::NO_CONTENT,
+        ),
+        // No SMTP configured: allowed callers reach the 422.
+        r(
+            M::POST,
+            "/api/space/settings/smtp/test",
+            |_| "/api/space/settings/smtp/test".into(),
+            None,
+            Role::Owner,
+            S::UNPROCESSABLE_ENTITY,
+        ),
+        r(
+            M::PUT,
+            "/api/space/settings/access",
+            |_| "/api/space/settings/access".into(),
+            Some(json!({"mode": "open", "default_role": "viewer", "allowed_email_domains": []})),
+            Role::Owner,
+            S::OK,
+        ),
     ]
 }
 
 async fn targets(db: &sea_orm::DatabaseConnection, f: &Fixture) -> Targets {
-    let extra = seed::user(db, &format!("extra@{}.example", f.space.slug)).await;
-    seed::member(db, f.space.id, extra.id, Role::Viewer).await;
+    let extra = seed::member(
+        db,
+        f.space.id,
+        &format!("extra@{}.example", f.space.slug),
+        Role::Viewer,
+    )
+    .await;
     let (inv, _) = invitations::insert(db, f.space.id, "i@x.cz".into(), Role::Viewer, None)
         .await
         .expect("invitation");
@@ -259,35 +313,40 @@ async fn every_space_route_enforces_its_minimum_role() {
 }
 
 #[tokio::test]
-async fn base_host_routes_need_a_logged_in_user() {
+async fn user_routes_need_a_session_of_the_space() {
     let db = TestDb::new().await;
     let app = db.app();
     let f = Fixture::new(&db.conn, "acme").await;
+    let other = Fixture::new(&db.conn, "other").await;
     for (method, uri) in [
         (Method::GET, "/api/me"),
-        (Method::GET, "/api/spaces"),
         (Method::POST, "/api/invitations/whatever/accept"),
     ] {
-        let anon = req(method.clone(), BASE_HOST, uri).send(&app).await;
+        let anon = req(method.clone(), &f.host(), uri).send(&app).await;
         assert_eq!(anon.status, StatusCode::UNAUTHORIZED, "{method} {uri}");
-        let user = req(method.clone(), BASE_HOST, uri)
-            .session(&f.viewer.session)
+        let foreign = req(method.clone(), &f.host(), uri)
+            .session(&other.owner.session)
+            .send(&app)
+            .await;
+        assert_eq!(foreign.status, StatusCode::UNAUTHORIZED, "{method} {uri}");
+        let token = req(method.clone(), &f.host(), uri)
+            .bearer(&f.admin_token)
+            .send(&app)
+            .await;
+        assert_eq!(token.status, StatusCode::UNAUTHORIZED, "{method} {uri}");
+        let user = req(method.clone(), &f.host(), uri)
+            .session(&f.outsider.session)
             .send(&app)
             .await;
         assert_ne!(user.status, StatusCode::UNAUTHORIZED, "{method} {uri}");
-    }
-    for (method, uri) in [
-        (Method::GET, "/api/spaces"),
-        (Method::POST, "/api/invitations/x/accept"),
-    ] {
-        let res = req(method.clone(), &f.host(), uri)
-            .session(&f.viewer.session)
+        let base = req(method.clone(), BASE_HOST, uri)
+            .session(&f.outsider.session)
             .send(&app)
             .await;
         assert_eq!(
-            res.status,
+            base.status,
             StatusCode::NOT_FOUND,
-            "{method} {uri} on a space host"
+            "{method} {uri} on the base host"
         );
     }
 }

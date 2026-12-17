@@ -1,15 +1,16 @@
 use std::future::IntoFuture;
-use std::sync::Arc;
 
 use analysis::app::{self, AppState};
-use analysis::config::{self, CliConfig, Config, SmtpConfig};
+use analysis::auth::oidc::OidcConfig;
+use analysis::config::{self, CliConfig, Config, Secret};
 use analysis::host::Hosts;
-use analysis::mail::{Mailer, SmtpMailer};
 use analysis::openapi::ApiDoc;
+use analysis::space::access::AccessMode;
 use analysis::space::cli;
+use analysis::space::role::Role;
 use analysis::{cleanup, db, migration, shutdown};
 use anyhow::{Context, Result};
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 use tokio::sync::oneshot;
 use tracing_subscriber::EnvFilter;
 use utoipa::OpenApi;
@@ -38,17 +39,97 @@ enum Command {
     Space(SpaceCommand),
 }
 
+/// The OIDC client secret: a flag (or `OIDC_CLIENT_SECRET`) or, kept out of
+/// the shell history, one line on stdin.
+#[derive(Args)]
+#[group(required = true, multiple = false)]
+struct SecretArg {
+    /// The client secret (prefer the env variable or --client-secret-stdin).
+    #[arg(
+        long = "client-secret",
+        visible_alias = "oidc-client-secret",
+        env = "OIDC_CLIENT_SECRET",
+        hide_env_values = true
+    )]
+    value: Option<String>,
+    /// Read the client secret from the first line of stdin.
+    #[arg(
+        long = "client-secret-stdin",
+        visible_alias = "oidc-client-secret-stdin"
+    )]
+    stdin: bool,
+}
+
+#[derive(Args)]
+struct OidcArgs {
+    /// Issuer URL exactly as the provider names itself (https; http only on localhost).
+    #[arg(long = "issuer", visible_alias = "oidc-issuer")]
+    issuer: String,
+    #[arg(long = "client-id", visible_alias = "oidc-client-id")]
+    client_id: String,
+    #[command(flatten)]
+    secret: SecretArg,
+    /// Save without fetching the provider's discovery document (offline setup).
+    #[arg(long)]
+    skip_oidc_check: bool,
+}
+
+impl OidcArgs {
+    fn config(self) -> Result<OidcConfig> {
+        let secret = match self.secret.value {
+            Some(v) => v,
+            None => {
+                let mut line = String::new();
+                std::io::stdin()
+                    .read_line(&mut line)
+                    .context("read the client secret from stdin")?;
+                line
+            }
+        };
+        Ok(OidcConfig {
+            issuer: self.issuer.trim().to_string(),
+            client_id: self.client_id,
+            client_secret: Secret::new(secret.trim()),
+        })
+    }
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum ModeArg {
+    InviteOnly,
+    Open,
+    Idp,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum DefaultRoleArg {
+    Viewer,
+    Editor,
+}
+
 #[derive(Subcommand)]
 enum SpaceCommand {
-    /// Create a space and an owner invitation (link printed, e-mailed with SMTP).
+    /// Create a space with its OIDC provider and a pending owner grant.
     Create {
         /// Subdomain label: 3–40 chars of a-z, 0-9, '-'.
         slug: String,
         #[arg(long)]
         name: String,
+        /// The first login with this e-mail, verified by the provider, becomes owner.
         #[arg(long)]
         owner_email: String,
+        #[command(flatten)]
+        oidc: OidcArgs,
     },
+    /// Replace a space's OIDC settings (recovery from a broken configuration).
+    #[command(subcommand)]
+    Oidc(OidcCommand),
+    /// Pending owner grants (recovery when no owner can log in).
+    #[command(subcommand)]
+    Owner(OwnerCommand),
+    /// The access mode (recovery from a misconfigured policy, e.g. `idp`).
+    #[command(subcommand)]
+    Mode(ModeCommand),
     /// List spaces.
     List,
     /// Delete a space with all its data.
@@ -57,6 +138,41 @@ enum SpaceCommand {
         /// Confirm the deletion.
         #[arg(long)]
         yes: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum OidcCommand {
+    /// Set issuer, client id and secret.
+    Set {
+        slug: String,
+        #[command(flatten)]
+        oidc: OidcArgs,
+    },
+}
+
+#[derive(Subcommand)]
+enum OwnerCommand {
+    /// The next login with this verified e-mail becomes owner.
+    Add {
+        slug: String,
+        #[arg(long)]
+        email: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum ModeCommand {
+    /// Set the access mode (and optionally the open mode's default role and domains).
+    Set {
+        slug: String,
+        #[arg(long, value_enum)]
+        mode: ModeArg,
+        #[arg(long, value_enum)]
+        default_role: Option<DefaultRoleArg>,
+        /// Allowed e-mail domain for `open` (repeat; replaces the list). `--allowed-domain ''` clears it.
+        #[arg(long = "allowed-domain")]
+        allowed_domains: Option<Vec<String>>,
     },
 }
 
@@ -90,15 +206,52 @@ async fn space(cmd: SpaceCommand) -> Result<()> {
     let cfg = CliConfig::from_env()?;
     migration::up_locked(db::options(cfg.database_url.expose())).await?;
     let db = db::connect(cfg.database_url.expose()).await?;
+    let hosts = Hosts::new(&cfg.public_url);
+    let key = &cfg.secret_key;
     let out = match cmd {
         SpaceCommand::Create {
             slug,
             name,
             owner_email,
+            oidc,
         } => {
-            let mailer = mailer(cfg.smtp.as_ref())?;
-            let hosts = Hosts::new(&cfg.public_url);
-            cli::create(&db, &hosts, mailer.as_deref(), &slug, &name, &owner_email).await
+            let skip = oidc.skip_oidc_check;
+            let oidc = oidc.config()?;
+            let new = cli::NewSpace {
+                slug: &slug,
+                name: &name,
+                oidc: &oidc,
+                owner_email: &owner_email,
+                skip_oidc_check: skip,
+            };
+            cli::create(&db, &hosts, key, new).await
+        }
+        SpaceCommand::Oidc(OidcCommand::Set { slug, oidc }) => {
+            let skip = oidc.skip_oidc_check;
+            let oidc = oidc.config()?;
+            cli::set_oidc(&db, &hosts, key, &slug, &oidc, skip).await
+        }
+        SpaceCommand::Owner(OwnerCommand::Add { slug, email }) => {
+            cli::add_owner(&db, &slug, &email).await
+        }
+        SpaceCommand::Mode(ModeCommand::Set {
+            slug,
+            mode,
+            default_role,
+            allowed_domains,
+        }) => {
+            let mode = match mode {
+                ModeArg::InviteOnly => AccessMode::InviteOnly,
+                ModeArg::Open => AccessMode::Open,
+                ModeArg::Idp => AccessMode::Idp,
+            };
+            let role = default_role.map(|r| match r {
+                DefaultRoleArg::Viewer => Role::Viewer,
+                DefaultRoleArg::Editor => Role::Editor,
+            });
+            let domains =
+                allowed_domains.map(|d| d.into_iter().filter(|d| !d.trim().is_empty()).collect());
+            cli::set_mode(&db, &slug, mode, role, domains).await
         }
         SpaceCommand::List => cli::list(&db).await,
         SpaceCommand::Delete { slug, yes } => cli::delete(&db, &slug, yes).await,
@@ -106,13 +259,6 @@ async fn space(cmd: SpaceCommand) -> Result<()> {
     db.close().await.context("close the database pool")?;
     print!("{}", out?);
     Ok(())
-}
-
-fn mailer(smtp: Option<&SmtpConfig>) -> Result<Option<Arc<dyn Mailer>>> {
-    Ok(match smtp {
-        Some(cfg) => Some(Arc::new(SmtpMailer::new(cfg)?)),
-        None => None,
-    })
 }
 
 fn init_tracing() {
@@ -133,12 +279,7 @@ async fn serve() -> Result<()> {
     let cfg = Config::from_env()?;
     migration::up_locked(db::options(cfg.database_url.expose())).await?;
     let db = db::connect(cfg.database_url.expose()).await?;
-    let state = AppState::new(
-        db.clone(),
-        &cfg.public_url,
-        cfg.oidc.clone(),
-        mailer(cfg.smtp.as_ref())?,
-    )?;
+    let state = AppState::new(db.clone(), &cfg.public_url, cfg.secret_key.clone());
     cleanup::spawn(db.clone());
 
     let listener = tokio::net::TcpListener::bind(cfg.listen)
