@@ -25,8 +25,14 @@ pub async fn claim(db: &impl ConnectionTrait, limit: u64) -> Result<Vec<ArticleC
 
 /// The `.md` variant of a page: a path ending with `/` gets `index.md`, an
 /// `.html` / `.htm` / `.php` extension becomes `.md`, any other path gets
-/// `.md` appended; query and fragment dropped.
-pub fn md_variant(page: &Url) -> Url {
+/// `.md` appended; the fragment dropped. `None` for a page with a query
+/// string (`?id=1` and `?id=2` would share one variant) and for a path
+/// already ending in `.md`.
+pub fn md_variant(page: &Url) -> Option<Url> {
+    let is_md = page.path().to_ascii_lowercase().ends_with(".md");
+    if page.query().is_some() || is_md {
+        return None;
+    }
     let mut url = page.clone();
     url.set_query(None);
     url.set_fragment(None);
@@ -46,7 +52,7 @@ pub fn md_variant(page: &Url) -> Url {
         replaced.unwrap_or_else(|| format!("{path}.md"))
     };
     url.set_path(&new);
-    url
+    Some(url)
 }
 
 /// `body` (of a `format` answer) converted off the runtime.
@@ -85,10 +91,10 @@ async fn variant(
     headers: Headers<'_>,
     slot: &Slot,
 ) -> Option<Stored> {
-    let page = Url::parse(url).ok()?;
+    let variant = md_variant(&Url::parse(url).ok()?)?;
     let fetched = fetcher
         .get(
-            md_variant(&page).as_str(),
+            variant.as_str(),
             Target::Article,
             Conditional::default(),
             headers,
@@ -191,7 +197,7 @@ mod tests {
         for (page, want) in [
             ("https://a.example/", "https://a.example/index.md"),
             ("https://a.example/blog/", "https://a.example/blog/index.md"),
-            ("https://a.example/p.html?x=1#top", "https://a.example/p.md"),
+            ("https://a.example/p.html#top", "https://a.example/p.md"),
             ("https://a.example/d/p.HTM", "https://a.example/d/p.md"),
             ("https://a.example/index.php", "https://a.example/index.md"),
             ("https://a.example/post", "https://a.example/post.md"),
@@ -203,7 +209,22 @@ mod tests {
             ("https://a.example/.html", "https://a.example/.html.md"),
         ] {
             let url = Url::parse(page).expect("url");
-            assert_eq!(md_variant(&url).as_str(), want, "{page}");
+            let got = md_variant(&url).expect("a variant");
+            assert_eq!(got.as_str(), want, "{page}");
+        }
+    }
+
+    #[test]
+    fn no_md_variant_of_a_query_or_a_markdown_path() {
+        for page in [
+            "https://a.example/p.html?x=1",
+            "https://a.example/article?id=5",
+            "https://a.example/?",
+            "https://a.example/doc.md",
+            "https://a.example/d/README.MD",
+        ] {
+            let url = Url::parse(page).expect("url");
+            assert_eq!(md_variant(&url), None, "{page}");
         }
     }
 }

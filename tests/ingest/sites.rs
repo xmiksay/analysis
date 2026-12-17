@@ -84,14 +84,17 @@ async fn the_md_variant_is_tried_first() {
     .await;
     let l = c.srv.local.clone();
     for (file, title) in [
-        ("doc.html?x=1", "Doc"),
+        ("doc.html", "Doc"),
         ("txt.html", "Txt"),
         ("gone.html", "Gone"),
         ("htmlvar.html", "HtmlVar"),
+        // No variant: a query string, a path already ending in `.md`.
+        ("doc.html?page=2", "DocQuery"),
+        ("doc.md", "DocMd"),
     ] {
         queue(&c, &format!("{l}/site/{file}"), title).await;
     }
-    assert_eq!(c.fetch_articles().await, 4);
+    assert_eq!(c.fetch_articles().await, 6);
     let doc = c.news_titled("Doc").await;
     assert_eq!(doc["article_source"], "markdown");
     assert_eq!(markdown(&doc), "# Doc\n\nFrom the *variant*.");
@@ -117,8 +120,14 @@ async fn the_md_variant_is_tried_first() {
     ] {
         assert!(paths.contains(&p.to_string()), "{p} not in {paths:?}");
     }
-    // The variant answered: the page was never requested.
-    assert!(!paths.contains(&"/site/doc.html".to_string()), "{paths:?}");
+    let count = |p: &str| paths.iter().filter(|q| *q == p).count();
+    // The variant answered: only the query page was requested.
+    assert_eq!(count("/site/doc.html"), 1, "{paths:?}");
+    assert_eq!(c.news_titled("DocQuery").await["article_source"], "html");
+    // `doc.md` once as Doc's variant, once as DocMd's page; no `doc.md.md`.
+    assert_eq!(count("/site/doc.md"), 2, "{paths:?}");
+    assert_eq!(count("/site/doc.md.md"), 0, "{paths:?}");
+    assert_eq!(c.news_titled("DocMd").await["article_source"], "markdown");
 }
 
 #[tokio::test]
