@@ -1,17 +1,25 @@
 //! Shared state and the top-level router.
 
+use std::sync::Arc;
+
 use axum::Router;
 use axum::body::Body;
 use axum::http::{HeaderValue, Method, Request, Uri, header};
+use axum::middleware;
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post, put};
 use sea_orm::DatabaseConnection;
 use tower_http::LatencyUnit;
 use tower_http::trace::{DefaultOnResponse, TraceLayer};
 use tracing::Level;
 
+use crate::auth::clients::Clients;
+use crate::crypto::SecretKey;
 use crate::error::AppError;
-use crate::{health, openapi, spa};
+use crate::host::Hosts;
+use crate::mail::Mailer;
+use crate::space::{invitations, members, settings, tokens};
+use crate::{auth, health, openapi, spa, space};
 
 /// Log filter when `RUST_LOG` is unset: one INFO line per request
 /// (`tower_http`), migrations and the app's own events.
@@ -20,27 +28,92 @@ pub const DEFAULT_LOG: &str = "analysis=info,tower_http=info,sea_orm_migration=i
 #[derive(Clone)]
 pub struct AppState {
     pub db: DatabaseConnection,
+    pub hosts: Arc<Hosts>,
+    /// Encrypts the spaces' OIDC client secrets and SMTP URLs.
+    pub key: Arc<SecretKey>,
+    /// The spaces' OIDC clients.
+    pub oidc: Arc<Clients>,
+    /// `ANALYSIS__ALLOW_PRIVATE_ENDPOINTS`: a space's OIDC / SMTP may be on
+    /// loopback or private addresses (`egress.rs`).
+    pub allow_private_endpoints: bool,
+    /// Tests: delivers the mail of every space that has SMTP configured instead of SMTP.
+    pub mail_override: Option<Arc<dyn Mailer>>,
+}
+
+impl AppState {
+    pub fn new(
+        db: DatabaseConnection,
+        public_url: &url::Url,
+        key: SecretKey,
+        allow_private_endpoints: bool,
+    ) -> Self {
+        Self {
+            db,
+            hosts: Arc::new(Hosts::new(public_url)),
+            key: Arc::new(key),
+            oidc: Arc::new(Clients::default()),
+            allow_private_endpoints,
+            mail_override: None,
+        }
+    }
 }
 
 /// `/api/*` is JSON only (unknown paths → `{"code":"not_found"}`, wrong
 /// method → `{"code":"method_not_allowed"}`); every other path is the
 /// embedded SPA, for `GET` / `HEAD` only.
 pub fn router(state: AppState) -> Router {
+    // Host-classified and authenticated (`auth::layer`): unknown hosts get 404 here.
+    let app = Router::new()
+        .route("/context", get(auth::routes::context))
+        .route("/me", get(auth::routes::me))
+        .route("/auth/login", get(auth::routes::login))
+        .route("/auth/callback", get(auth::routes::callback))
+        .route("/auth/logout", post(auth::routes::logout))
+        .route("/space", put(space::rename).delete(space::delete))
+        .route("/space/settings", get(settings::get))
+        .route("/space/settings/oidc", put(settings::set_oidc))
+        .route(
+            "/space/settings/smtp",
+            put(settings::set_smtp).delete(settings::clear_smtp),
+        )
+        .route("/space/settings/smtp/test", post(settings::test_smtp))
+        .route("/space/settings/access", put(settings::set_access))
+        .route("/members", get(members::list))
+        .route(
+            "/members/{user_id}",
+            put(members::set_role).delete(members::remove),
+        )
+        .route(
+            "/invitations",
+            get(invitations::list).post(invitations::create),
+        )
+        .route(
+            "/invitations/{id}",
+            axum::routing::delete(invitations::revoke),
+        )
+        .route("/invitations/{token}/accept", post(invitations::accept))
+        .route("/tokens", get(tokens::list).post(tokens::create))
+        .route("/tokens/{id}", axum::routing::delete(tokens::revoke))
+        .route_layer(middleware::from_fn_with_state(state.clone(), auth::layer));
+
+    // Probes answer on any host (k8s calls them by pod IP).
     let api = Router::new()
         .route("/live", get(health::live))
         .route("/health", get(health::health))
         .route("/openapi.json", get(openapi::openapi_json))
+        .merge(app)
         // Applies to the routes above only: keep it after the last `.route`.
         .method_not_allowed_fallback(method_not_allowed);
 
     Router::new()
         .nest("/api", api)
         .fallback(fallback)
+        .layer(middleware::map_response(harden))
         .layer(
             TraceLayer::new_for_http()
                 // Path only: query strings may carry tokens (invitations, OIDC callbacks).
                 .make_span_with(|req: &Request<Body>| {
-                    tracing::info_span!("request", method = %req.method(), path = %req.uri().path())
+                    tracing::info_span!("request", method = %req.method(), path = %log_path(req.uri().path()))
                 })
                 .on_response(
                     DefaultOnResponse::new()
@@ -52,6 +125,25 @@ pub fn router(state: AppState) -> Router {
                 .on_failure(()),
         )
         .with_state(state)
+}
+
+/// Anti-framing (clickjacking) and sniffing protection on every response, the SPA included.
+async fn harden(mut res: Response) -> Response {
+    let h = res.headers_mut();
+    h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    h.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("frame-ancestors 'none'"),
+    );
+    h.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    h.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("same-origin"),
+    );
+    res
 }
 
 /// One fallback for both: a nested router's own fallback misses `/api/`.
@@ -77,9 +169,38 @@ fn is_api(path: &str) -> bool {
         .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
+/// The path as logged: invitation tokens (`/invite/{token}`,
+/// `/api/invitations/{token}/accept`) are credentials and never reach the logs.
+fn log_path(path: &str) -> std::borrow::Cow<'_, str> {
+    if path.starts_with("/invite/") {
+        return "/invite/<redacted>".into();
+    }
+    match path.strip_prefix("/api/invitations/") {
+        Some(rest) if rest.ends_with("/accept") => "/api/invitations/<redacted>/accept".into(),
+        _ => path.into(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::is_api;
+    use super::{is_api, log_path};
+
+    #[test]
+    fn invitation_tokens_are_not_logged() {
+        assert_eq!(log_path("/invite/s3cret"), "/invite/<redacted>");
+        assert_eq!(
+            log_path("/api/invitations/s3cret/accept"),
+            "/api/invitations/<redacted>/accept"
+        );
+        for kept in [
+            "/api/invitations",
+            "/api/invitations/123",
+            "/api/members",
+            "/",
+        ] {
+            assert_eq!(log_path(kept), kept);
+        }
+    }
 
     #[test]
     fn classifies_api_paths() {

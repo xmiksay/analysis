@@ -11,23 +11,34 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow = "1"
+# AES-256-GCM of the per-space secrets (already in the tree through jsonwebtoken).
+aws-lc-rs = "1"
 axum = "0.8"
+base64 = "0.22"
 bytes = "1"
-clap = { version = "4", features = ["derive"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
+clap = { version = "4", features = ["derive", "env"] }
+getrandom = { version = "0.3", features = ["std"] }
+jsonwebtoken = { version = "10", default-features = false, features = ["aws_lc_rs"] }
+lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls", "aws-lc-rs", "webpki-roots", "hostname"] }
 mime_guess = "2"
+reqwest = { version = "0.13", default-features = false, features = ["json", "form", "rustls"] }
+rpassword = "7"
 rust-embed = "8"
-sea-orm = { version = "1", default-features = false, features = ["sqlx-postgres", "runtime-tokio-rustls", "macros"] }
+sea-orm = { version = "1", default-features = false, features = ["sqlx-postgres", "runtime-tokio-rustls", "macros", "with-chrono", "with-uuid", "postgres-array"] }
 sea-orm-migration = { version = "1", default-features = false, features = ["sqlx-postgres", "runtime-tokio-rustls"] }
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
 thiserror = "2"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "sync", "time"] }
 tower-http = { version = "0.6", features = ["trace"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 url = "2"
-utoipa = "5"
+utoipa = { version = "5", features = ["uuid", "chrono"] }
+uuid = { version = "1", features = ["v4", "serde"] }
 
 [dev-dependencies]
 http-body-util = "0.1"
-serde_json = "1"
 tower = { version = "0.5", features = ["util"] }

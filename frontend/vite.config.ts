@@ -20,8 +20,15 @@ export default defineConfig({
     __VUE_I18N_LEGACY_API__: false,
     __INTLIFY_PROD_DEVTOOLS__: false,
   },
+  // Dev runs on http://analysis.localhost:5173 with spaces at http://{slug}.analysis.localhost:5173:
+  // the session cookie needs a parent domain shared by all of them, and browsers reject `Domain=localhost`.
+  // The port is fixed: ANALYSIS__PUBLIC_URL (and the OIDC redirect URI) name it.
   server: {
-    // changeOrigin false: phase 2 tells spaces apart by the Host header.
+    port: 5173,
+    strictPort: true,
+    // Vite's Host check; the leading dot also admits every space subdomain.
+    allowedHosts: [".analysis.localhost"],
+    // changeOrigin false: the backend tells the base host and spaces apart by the Host header.
     proxy: {
       "/api": { target: BACKEND, changeOrigin: false },
     },

@@ -7,6 +7,6 @@ const { t } = useI18n();
 <template>
   <section class="space-y-4">
     <h1 class="text-2xl font-bold">{{ t("notFound.title") }}</h1>
-    <RouterLink to="/" class="text-blue-700 underline dark:text-blue-400">{{ t("notFound.home") }}</RouterLink>
+    <RouterLink to="/" class="link">{{ t("notFound.home") }}</RouterLink>
   </section>
 </template>

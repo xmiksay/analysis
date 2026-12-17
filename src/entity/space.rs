@@ -1,0 +1,42 @@
+use sea_orm::entity::prelude::*;
+
+use crate::space::access::AccessMode;
+use crate::space::role::Role;
+
+/// A space with its own OIDC provider, optional SMTP and access policy.
+/// `oidc_client_secret` and `smtp_url` are encrypted (`crypto.rs`).
+#[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
+#[sea_orm(table_name = "spaces")]
+pub struct Model {
+    #[sea_orm(primary_key, auto_increment = false)]
+    pub id: Uuid,
+    #[sea_orm(unique)]
+    pub slug: String,
+    pub name: String,
+    pub oidc_issuer: String,
+    pub oidc_client_id: String,
+    pub oidc_client_secret: Vec<u8>,
+    /// Set together with `smtp_from` (DB check).
+    pub smtp_url: Option<Vec<u8>>,
+    pub smtp_from: Option<String>,
+    pub access_mode: AccessMode,
+    /// `viewer` or `editor` (DB check): the role an `open` space gives on first access.
+    pub default_role: Role,
+    /// Lowercase; empty = any e-mail (`open` mode only).
+    pub allowed_email_domains: Vec<String>,
+    pub created_at: DateTimeUtc,
+}
+
+#[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+pub enum Relation {
+    #[sea_orm(has_many = "super::user::Entity")]
+    User,
+}
+
+impl Related<super::user::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::User.def()
+    }
+}
+
+impl ActiveModelBehavior for ActiveModel {}

@@ -7,10 +7,19 @@
 
 #![allow(dead_code)]
 
+pub mod logs;
+pub mod mail;
+pub mod oidc;
+pub mod request;
+pub mod seed;
+
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use analysis::app::{self, AppState};
+use analysis::crypto::SecretKey;
+use analysis::mail::Mailer;
 use analysis::migration;
 use axum::Router;
 use axum::body::Body;
@@ -18,6 +27,33 @@ use axum::http::{HeaderMap, Method, Request, StatusCode};
 use http_body_util::BodyExt;
 use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection};
 use tower::ServiceExt;
+
+/// `ANALYSIS__PUBLIC_URL` of the tests: spaces live on `{slug}.analysis.test`.
+pub const PUBLIC_URL: &str = "http://analysis.test";
+pub const BASE_HOST: &str = "analysis.test";
+pub const BASE_ORIGIN: &str = "http://analysis.test";
+
+pub fn space_host(slug: &str) -> String {
+    format!("{slug}.{BASE_HOST}")
+}
+
+pub fn space_origin(slug: &str) -> String {
+    format!("http://{slug}.{BASE_HOST}")
+}
+
+/// `ANALYSIS__SECRET_KEY` of the tests.
+pub fn key() -> SecretKey {
+    SecretKey::new([7; 32])
+}
+
+/// The app state of the tests on `public_url`; `mail` replaces SMTP. Private
+/// endpoints are allowed: the mock providers listen on 127.0.0.1 over http.
+pub fn state(db: DatabaseConnection, public_url: &str, mail: Option<Arc<dyn Mailer>>) -> AppState {
+    let url = url::Url::parse(public_url).expect("public url");
+    let mut state = AppState::new(db, &url, key(), true);
+    state.mail_override = mail;
+    state
+}
 
 pub fn test_database_url() -> String {
     std::env::var("TEST_DATABASE_URL").expect(
@@ -88,10 +124,26 @@ impl TestDb {
         opts
     }
 
+    /// The full router (each space logs in through its own provider, see `seed`).
     pub fn app(&self) -> Router {
-        app::router(AppState {
-            db: self.conn.clone(),
-        })
+        app::router(state(self.conn.clone(), PUBLIC_URL, None))
+    }
+
+    /// The full router as configured in production: private endpoints refused, real SMTP.
+    pub fn app_strict(&self) -> Router {
+        let mut s = state(self.conn.clone(), PUBLIC_URL, None);
+        s.allow_private_endpoints = false;
+        app::router(s)
+    }
+
+    /// The full router on `public_url` (e.g. https).
+    pub fn app_on(&self, public_url: &str) -> Router {
+        app::router(state(self.conn.clone(), public_url, None))
+    }
+
+    /// The full router; spaces with SMTP settings deliver to `mail` instead.
+    pub fn app_with_mail(&self, mail: Arc<dyn Mailer>) -> Router {
+        app::router(state(self.conn.clone(), PUBLIC_URL, Some(mail)))
     }
 }
 
@@ -164,7 +216,7 @@ pub async fn app_without_db() -> Router {
         .acquire_timeout(Duration::from_secs(1))
         .connect_timeout(Duration::from_secs(1));
     let db = Database::connect(opts).await.expect("lazy pool");
-    app::router(AppState { db })
+    app::router(state(db, PUBLIC_URL, None))
 }
 
 pub async fn get(app: Router, uri: &str) -> TestResponse {
@@ -177,6 +229,10 @@ pub async fn send(app: Router, method: Method, uri: &str) -> TestResponse {
         .uri(uri)
         .body(Body::empty())
         .expect("request");
+    respond(app, req).await
+}
+
+pub async fn respond(app: Router, req: Request<Body>) -> TestResponse {
     let res = app.oneshot(req).await.expect("infallible router");
     let status = res.status();
     let headers = res.headers().clone();

@@ -3,19 +3,196 @@
     "name": "Analysis",
     "tagline": "Zdrojované analýzy témat, která sledujete."
   },
-  "health": {
-    "label": "Stav API",
-    "loading": "Ověřuji…",
-    "ok": "V provozu",
-    "unavailable": "Databáze je nedostupná",
-    "error": "API je nedostupné",
-    "retry": "Ověřit znovu"
-  },
   "locale": {
     "label": "Jazyk"
   },
   "notFound": {
     "title": "Stránka nenalezena",
     "home": "Zpět na úvodní stránku"
+  },
+  "noAccess": {
+    "title": "Bez přístupu",
+    "loggedOut": "Tento prostor neexistuje nebo do něj nemáte přístup. Pro otevření se přihlaste.",
+    "signedIn": "Jste přihlášeni jako {email}, ale do tohoto prostoru nemáte přístup. Požádejte správce o pozvánku."
+  },
+  "roles": {
+    "viewer": "čtenář",
+    "editor": "editor",
+    "admin": "správce",
+    "owner": "vlastník"
+  },
+  "nav": {
+    "members": "Členové",
+    "invitations": "Pozvánky",
+    "tokens": "API tokeny",
+    "settings": "Nastavení"
+  },
+  "auth": {
+    "login": "Přihlásit se",
+    "logout": "Odhlásit se",
+    "loginFailed": "Přihlášení se nezdařilo. Zkuste to prosím znovu."
+  },
+  "home": {
+    "openSpace": "Svůj prostor otevřete na adrese {address}."
+  },
+  "invite": {
+    "title": "Pozvánka",
+    "loginFirst": "Pro přijetí pozvánky se přihlaste.",
+    "prompt": "Byli jste pozváni do prostoru.",
+    "signedInAs": "Přihlášeni jako {email}",
+    "accept": "Přijmout pozvánku",
+    "joined": "Připojili jste se k prostoru {space} s rolí {role}.",
+    "open": "Otevřít {space}",
+    "invalid": "Tato pozvánka neexistuje, už byla použita, vypršela nebo již neplatí."
+  },
+  "members": {
+    "member": "Člen",
+    "role": "Role",
+    "joined": "Členem od",
+    "remove": "Odebrat",
+    "leave": "Opustit prostor",
+    "confirmRemove": "Odebrat {who} z prostoru?",
+    "confirmLeave": "Opravdu chcete tento prostor opustit?",
+    "unverified": "neověřeno",
+    "unverifiedHint": "Poskytovatel identity tuto e-mailovou adresu neověřil."
+  },
+  "invitations": {
+    "email": "E-mail",
+    "create": "Pozvat",
+    "linkOnce": "Odkaz pozvánky (zobrazí se jen teď, pošlete ho pozvanému):",
+    "pending": "Čekající pozvánky",
+    "none": "Žádné čekající pozvánky.",
+    "expires": "vyprší {at}"
+  },
+  "tokens": {
+    "name": "Název",
+    "create": "Vytvořit token",
+    "prefix": "Prefix",
+    "lastUsed": "Naposledy použit",
+    "createdBy": "Vytvořil",
+    "creatorGone": "smazaný uživatel",
+    "lastLogin": "naposledy přihlášen {at}",
+    "never": "nikdy",
+    "none": "Žádné API tokeny.",
+    "confirmRevoke": "Zneplatnit token {name}?",
+    "createdTitle": "Token vytvořen",
+    "secretOnce": "Zkopírujte si token hned: znovu se už nezobrazí.",
+    "mcpTitle": "Připojení MCP",
+    "mcpHint": "Nasměrujte MCP klienta na tento prostor a token pošlete v hlavičce požadavku:",
+    "header": "Hlavička"
+  },
+  "settings": {
+    "name": "Název prostoru",
+    "deleteTitle": "Smazat prostor",
+    "deleteWarning": "Trvale smaže prostor se vším, co obsahuje. Pro potvrzení napište jeho slug {slug}.",
+    "delete": "Smazat prostor",
+    "tabs": {
+      "general": "Obecné",
+      "auth": "Přihlašování",
+      "email": "E-mail",
+      "access": "Přístup"
+    },
+    "unchanged": "beze změny",
+    "oidc": {
+      "issuer": "Vydavatel (issuer)",
+      "clientId": "ID klienta",
+      "clientSecret": "Tajný klíč klienta",
+      "redirectUri": "Přesměrovací URI",
+      "redirectHint": "Tuto přesměrovací URI zaregistrujte u svého poskytovatele identity.",
+      "issuerWarning": "Měníte vydavatele: uživatelé přihlášení přes současného poskytovatele se už nebudou moci přihlásit (jejich členství zůstane) a jejich přihlášení hned skončí, i to vaše."
+    },
+    "smtp": {
+      "set": "SMTP server je nastaven.",
+      "notSet": "SMTP server není nastaven: pozvánky se e-mailem neposílají.",
+      "url": "SMTP URL",
+      "urlHint": "Například smtps://uzivatel:heslo{'@'}smtp.example.com:465. Když pole necháte prázdné, uložená URL zůstane.",
+      "from": "Odesílatel (From)",
+      "test": "Poslat zkušební e-mail",
+      "testSent": "Zkušební e-mail byl odeslán na vaši adresu.",
+      "remove": "Odebrat SMTP server",
+      "confirmRemove": "Odebrat nastavení SMTP serveru?",
+      "removed": "SMTP server byl odebrán."
+    },
+    "access": {
+      "mode": "Režim přístupu",
+      "modes": {
+        "invite_only": "Jen na pozvánku",
+        "open": "Otevřený",
+        "idp": "Poskytovatel identity"
+      },
+      "explain": {
+        "invite_only": "Přístup dostanou jen pozvaní.",
+        "open": "Kdokoli, kdo se přihlásí přes poskytovatele identity, dostane výchozí roli; pokud vyplníte domény, jen s ověřeným e-mailem z těchto domén.",
+        "idp": "Role se při každém přihlášení přebírají z nároku roles v ID tokenu (viewer, editor, admin, owner); členy ani pozvánky tu spravovat nelze; přihlášení platí nejvýše 24 hodin. U oauth.cz vytvořte aplikační role viewer/editor/admin/owner, přiřaďte je uživatelům a u klienta zapněte id_token_roles=assigned."
+      },
+      "defaultRole": "Výchozí role",
+      "domains": "Povolené e-mailové domény",
+      "domainsHint": "Jedna doména na řádek; prázdné = jakýkoli e-mail."
+    }
+  },
+  "common": {
+    "copy": "Kopírovat",
+    "copied": "Zkopírováno",
+    "revoke": "Zneplatnit",
+    "done": "Hotovo",
+    "save": "Uložit",
+    "saved": "Uloženo."
+  },
+  "errors": {
+    "boot": "Aplikaci se nepodařilo načíst. Zkontrolujte připojení a obnovte stránku.",
+    "generic": "Něco se pokazilo. Zkuste to prosím znovu.",
+    "network": "Server je nedostupný.",
+    "unauthenticated": "Nejste přihlášeni.",
+    "forbidden": "K této akci nemáte oprávnění.",
+    "not_found": "Nenalezeno.",
+    "last_owner": "Prostor musí mít alespoň jednoho vlastníka.",
+    "validation": "Zkontrolujte zadané hodnoty.",
+    "bad_request": "Neplatný požadavek.",
+    "fields": {
+      "slug": {
+        "mismatch": "Slug nesouhlasí."
+      },
+      "email": {
+        "invalid": "Zadejte platnou e-mailovou adresu."
+      },
+      "role": {
+        "owner_not_allowed": "Token nemůže mít roli vlastníka."
+      },
+      "issuer": {
+        "invalid": "Zadejte platnou URL vydavatele."
+      },
+      "client_id": {
+        "invalid": "Zadejte platné ID klienta."
+      },
+      "client_secret": {
+        "invalid": "Zadejte platný tajný klíč klienta."
+      },
+      "url": {
+        "invalid": "Zadejte platnou SMTP URL (smtp:// nebo smtps://)."
+      },
+      "from": {
+        "invalid": "Zadejte platnou adresu odesílatele."
+      },
+      "default_role": {
+        "invalid": "Výchozí role může být jen čtenář nebo editor."
+      },
+      "allowed_email_domains": {
+        "invalid": "Zadejte platné názvy domén, jednu na řádek.",
+        "too_long": "Příliš mnoho domén nebo je některá doména příliš dlouhá."
+      }
+    },
+    "reasons": {
+      "required": "Vyplňte povinné pole.",
+      "too_long": "Hodnota je příliš dlouhá.",
+      "invalid": "Neplatná hodnota."
+    },
+    "managed_by_idp": "Role spravuje poskytovatel identity.",
+    "oidc_discovery_failed": "Poskytovatel identity na této adrese vydavatele neodpověděl na discovery.",
+    "smtp_failed": "E-mail se přes SMTP server nepodařilo odeslat.",
+    "smtp_not_configured": "SMTP server není nastaven.",
+    "no_email": "Váš účet nemá e-mailovou adresu ověřenou poskytovatelem identity."
+  },
+  "idp": {
+    "managed": "Role spravuje poskytovatel identity."
   }
 }

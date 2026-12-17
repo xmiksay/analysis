@@ -83,3 +83,21 @@ async fn other_methods_outside_api_are_405() {
         );
     }
 }
+
+/// Anti-framing and sniffing headers on every kind of response: the SPA, an API
+/// JSON answer and an API error.
+#[tokio::test]
+async fn every_response_carries_hardening_headers() {
+    require_built_spa();
+    for uri in ["/", "/api/live", "/api/nope"] {
+        let res = get(app_without_db().await, uri).await;
+        for (name, value) in [
+            ("x-frame-options", "DENY"),
+            ("content-security-policy", "frame-ancestors 'none'"),
+            ("x-content-type-options", "nosniff"),
+            ("referrer-policy", "same-origin"),
+        ] {
+            assert_eq!(res.header(name), value, "{name} on {uri}");
+        }
+    }
+}
