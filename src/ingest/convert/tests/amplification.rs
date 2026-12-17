@@ -99,3 +99,30 @@ fn one_tag_with_many_attributes() {
     );
     assert_eq!(md(&html), "abc");
 }
+
+#[test]
+fn an_abandoned_construct_is_skipped_by_its_kind() {
+    let big = "y".repeat(20 * 1024);
+    // A comment: up to its `-->`, the markup inside never read.
+    assert_eq!(
+        md(&format!("a<!-- {big} <b>bold</b> <p>x --> <p>c")),
+        "a\n\nc"
+    );
+    assert_eq!(md(&format!("a<!-- {big} <b>x</b> --!>c")), "ac");
+    // A raw-text or dropped element: up to its end tag, content skipped.
+    for name in ["script", "style", "textarea", "title", "svg", "SVG", "xmp"] {
+        let html =
+            format!("a<{name} data-x=\"{big}\">alert('<p>in') <b>x</b> &lt;i&gt;</{name}>after");
+        assert_eq!(md(&html), "aafter", "{name}");
+        // `xmp` separates words.
+        let plain = if name == "xmp" { "a after" } else { "aafter" };
+        assert_eq!(plain_text(&html, &Limits::default()), plain, "{name}");
+    }
+    // Unclosed: the rest is skipped.
+    assert_eq!(md(&format!("a<style x=\"{big}\">b <p>c")), "a");
+    // Any other tag or a doctype: after the next `>`.
+    assert_eq!(md(&format!("a<p x=\"{big}\">b")), "ab");
+    assert_eq!(md(&format!("a<!doctype {big}>b")), "ab");
+    // `</>` opens nothing: the comment after it is what stalls.
+    assert_eq!(md(&format!("a</>b<!-- {big} <p>x -->c")), "abc");
+}

@@ -179,3 +179,14 @@ pub fn separates_words(name: &LocalName) -> bool {
 pub fn switch_is_raw(name: &LocalName) -> bool {
     !matches!(switch(name), TokenSinkResult::Continue)
 }
+
+/// Elements whose content is skipped up to their end tag when their start
+/// tag is abandoned (`tokens`): raw text (its content is never markup) and
+/// the dropped foreign / template content.
+pub fn skipped_whole(name: &LocalName) -> bool {
+    switch_is_raw(name)
+        || matches!(
+            *name,
+            local_name!("svg") | local_name!("math") | local_name!("template")
+        )
+}
