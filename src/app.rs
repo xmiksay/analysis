@@ -95,6 +95,7 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .nest("/api", api)
         .fallback(fallback)
+        .layer(middleware::map_response(harden))
         .layer(
             TraceLayer::new_for_http()
                 // Path only: query strings may carry tokens (invitations, OIDC callbacks).
@@ -111,6 +112,25 @@ pub fn router(state: AppState) -> Router {
                 .on_failure(()),
         )
         .with_state(state)
+}
+
+/// Anti-framing (clickjacking) and sniffing protection on every response, the SPA included.
+async fn harden(mut res: Response) -> Response {
+    let h = res.headers_mut();
+    h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    h.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("frame-ancestors 'none'"),
+    );
+    h.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    h.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("same-origin"),
+    );
+    res
 }
 
 /// One fallback for both: a nested router's own fallback misses `/api/`.
