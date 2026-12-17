@@ -46,7 +46,11 @@ calls an LLM. Automatic jobs beyond feed polling (and possibly an in-system agen
   the invite binds to whoever accepts it.
 - **E-mail (SMTP)** is used only for invitations in the MVP. SMTP is optional; without it links are only shown.
 - **MCP / API auth**: Bearer API tokens per space with a role (`an_{prefix}_{secret}`, only the digest stored),
-  valid only on their space's host. OAuth for claude.ai connectors via oauth.cz comes later.
+  valid only on their space's host. Tokens are for content access (MCP / agents), not administration: a
+  token gets 403 on member, invitation and token management and on space rename / delete. A member's
+  demotion or removal deletes their pending invitations and revokes their tokens above the new role (all of
+  them on removal); an invitation whose creator no longer holds its role is refused at accept (CLI
+  invitations stay valid). OAuth for claude.ai connectors via oauth.cz comes later.
 
 ### Domain (inside a space)
 
@@ -128,7 +132,7 @@ calls an LLM. Automatic jobs beyond feed polling (and possibly an in-system agen
 | 4 | Ingest | feeds CRUD, poller (conditional GET, dedup, ignore rule), article fetch + markdown, news REST + triage |
 | 5 | MCP | tools above over the phase 3–4 services |
 | 6 | UI | all screens above, cs + en |
-| 7 | Deploy | chart + Application in `Sourcelab/deploy`, DB + Secrets in `ansible`, first release |
+| 7 | Deploy | chart + Application in `Sourcelab/deploy`, DB + Secrets in `ansible`, first release; Traefik rate-limit middleware on `/api/auth/*` |
 
 Later (not planned in detail): semantic search, OAuth for MCP, scheduled jobs / in-system agent, notifications.
 

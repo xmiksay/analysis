@@ -28,13 +28,13 @@ not the OIDC settings; they run pending migrations first. No HTTP route creates 
 | `shutdown.rs` | SIGINT / SIGTERM, graceful drain capped at 25 s (under k8s' 30 s grace period) |
 | `config/` | `ANALYSIS__*` env → `Config` (`serve`) / `CliConfig` (`space`), validated at start, every problem reported at once; `Secret` redacts credentials in `Debug` |
 | `db.rs` | connection pool options (size 10, 5 s connect / acquire timeout) |
-| `app.rs` | `AppState` (db, hosts, OIDC client, optional mailer), top-level router: probes on any host, every other `/api` route behind `auth::layer`; fallbacks (JSON 404 / 405 under `/api`, else SPA for `GET`/`HEAD`), request tracing, default log filter |
+| `app.rs` | `AppState` (db, hosts, OIDC client, optional mailer), top-level router: probes on any host, every other `/api` route behind `auth::layer`; fallbacks (JSON 404 / 405 under `/api`, else SPA for `GET`/`HEAD`), hardening headers on every response (`X-Frame-Options: DENY`, CSP `frame-ancestors 'none'`, `nosniff`, `Referrer-Policy: same-origin`), request tracing, default log filter |
 | `error.rs` | `AppError` → `{"code": "...", "fields"?}` (`bad_request` 400, `unauthenticated` 401, `forbidden` 403, `not_found` 404, `method_not_allowed` 405, rule codes 409, `validation` 422, `unavailable` 503, `internal` 500); causes only logged |
 | `extract.rs` | `Body<T>` (JSON body, bad → 400 JSON), path ids, text / e-mail validation |
 | `host.rs` | host classification (`Site::Base` / `Site::Space(slug)` / unknown), origins, CSRF `Origin` check, `return_to` validation |
-| `token.rs` | random tokens, SHA-256 digests, PKCE challenge, API token format `an_{prefix}_{secret}` |
-| `auth/` | `layer` (host → `Site`, Bearer / cookie → `Auth`, CSRF, session refresh cookie), `CurrentUser` / `BaseHost` extractors; `session` (cookie, sliding expiry), `oidc` (discovery, code + PKCE exchange, ID token verification against JWKS), `routes` (login, callback, logout, me, context) |
-| `space/` | `slug` and `role` rules (pure), `scope` (`SpaceScope` + `Viewer` / `Editor` / `Admin` / `Owner` extractors — the only way a handler gets a space id), "my spaces" / rename / delete, `members`, `invitations`, `tokens`, `cli` |
+| `token.rs` | random tokens, SHA-256 digests, constant-time comparison, PKCE challenge, API token format `an_{prefix}_{secret}` |
+| `auth/` | `layer` (host → `Site`, Bearer / cookie → `Auth`, CSRF, session refresh cookie), `CurrentUser` / `BaseHost` extractors; `session` (session cookie, sliding expiry; the `analysis_login` cookie binding a login to its browser), `oidc` (discovery, code + PKCE exchange, ID token verification against JWKS: issuer, audience / `azp`, `exp`, `nbf`, nonce), `routes` (login, callback, logout, me, context) |
+| `space/` | `slug` and `role` rules (pure), `scope` (`SpaceScope` + `Viewer` / `Editor` / `Admin` / `Owner` extractors — the only way a handler gets a space id — and `UserViewer` / `UserAdmin` / `UserOwner`, which also refuse API tokens: management is for people), "my spaces" / rename / delete, `members`, `invitations`, `tokens`, `cli` |
 | `entity/` | SeaORM entities, one per table |
 | `mail.rs` | `Mailer` trait, SMTP (lettre) implementation, bilingual invitation text, send in a spawned task |
 | `cleanup.rs` | hourly purge of expired sessions, pending logins and invitations |
@@ -101,7 +101,7 @@ tests serve it.
 
 | Table | Holds |
 |---|---|
-| `users` | `(issuer, subject)` unique = the identity; e-mail and name refreshed on each login |
+| `users` | `(issuer, subject)` unique = the identity; e-mail, `email_verified` and name refreshed on each login |
 | `sessions` | `token_digest` (SHA-256 of the cookie), `last_seen_at`, `expires_at` |
 | `login_states` | pending OIDC logins: `state` (key), nonce, PKCE verifier, `return_to`, 10-minute expiry |
 | `spaces` | `slug` (unique, DB check of the label shape), `name` |
@@ -112,6 +112,8 @@ tests serve it.
   Secrets exist only as digests. `created_by` of invitations and tokens is a composite FK
   `(space_id, created_by) → space_members` (`ON DELETE SET NULL (created_by)`): the creator is a member of
   the same space, so a row can never point into another space. Deleting a space cascades to all of it.
+  Demoting or removing a member deletes their pending invitations and API tokens above the new role (all on
+  removal) first, in the same locked transaction — so `created_by` NULL means a CLI invitation.
 
 ## Configuration (env)
 
@@ -168,8 +170,10 @@ with `Host` and a session cookie (+ the page's `Origin` on mutations) or a Beare
 creates users, spaces, members, sessions and tokens, and `Fixture` a space with one member per role, an
 outsider and tokens; `common::oidc::OidcMock` is an in-process OpenID provider on 127.0.0.1 (discovery,
 JWKS, a token endpoint checking client secret + redirect URI + PKCE, ES256 ID tokens with keys generated per
-run); `common::mail::Captured` records mails instead of sending. `roles.rs` asserts the access decision of
-every space route for every kind of caller in one table.
+run; extra JWKS keys, key rotation, raw tokens, JWKS fetch count); `common::mail::Captured` records mails
+instead of sending; `common::logs::capture` records log output. `roles.rs` asserts the access decision of
+every space route for every kind of caller in one table, and that every OpenAPI operation is in it or in its
+list of non-space routes; `oidc.rs` covers rejected ID tokens, `grants.rs` what a demotion / removal revokes.
 
 ## Delivery
 
