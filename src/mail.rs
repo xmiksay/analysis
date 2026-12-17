@@ -1,7 +1,9 @@
 //! Outgoing e-mail (invitations, the settings' test mail), through the SMTP
 //! server of the space. SMTP is optional per space: without it the invitation
 //! link is only returned to the inviter. A mailer is built per send from the
-//! space row (cheap, and never stale after a settings change).
+//! space row (cheap, and never stale after a settings change); the SMTP host is
+//! an owner-controlled endpoint, checked by [`egress::check_host`] before the
+//! transport is built.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -13,8 +15,10 @@ use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 
 use crate::app::AppState;
 use crate::config::Secret;
-use crate::crypto::Field;
+use crate::crypto::{Field, open_space_secret};
+use crate::egress;
 use crate::entity::space;
+use crate::error::AppError;
 use crate::space::role::Role;
 
 /// A space's outgoing mail settings.
@@ -36,12 +40,12 @@ pub fn from_is_valid(from: &str) -> bool {
     from.parse::<Mailbox>().is_ok()
 }
 
-/// The space's SMTP settings, decrypted; `None` when it has none.
-pub fn smtp_of(state: &AppState, space: &space::Model) -> Result<Option<SmtpConfig>> {
+/// The space's SMTP settings, decrypted (a lost key: 503); `None` when it has none.
+pub fn smtp_of(state: &AppState, space: &space::Model) -> Result<Option<SmtpConfig>, AppError> {
     let (Some(sealed), Some(from)) = (&space.smtp_url, &space.smtp_from) else {
         return Ok(None);
     };
-    let url = state.key.decrypt(space.id, Field::SmtpUrl, sealed)?;
+    let url = open_space_secret(&state.key, space, Field::SmtpUrl, sealed)?;
     Ok(Some(SmtpConfig {
         url: Secret::new(url),
         from: from.clone(),
@@ -50,20 +54,23 @@ pub fn smtp_of(state: &AppState, space: &space::Model) -> Result<Option<SmtpConf
 
 /// The space's mailer (tests: `AppState::mail_override` in place of SMTP);
 /// `None` without SMTP.
-pub fn mailer_of(state: &AppState, space: &space::Model) -> Result<Option<Arc<dyn Mailer>>> {
+pub fn mailer_of(
+    state: &AppState,
+    space: &space::Model,
+) -> Result<Option<Arc<dyn Mailer>>, AppError> {
     let Some(cfg) = smtp_of(state, space)? else {
         return Ok(None);
     };
     Ok(Some(match &state.mail_override {
         Some(m) => m.clone(),
-        None => Arc::new(SmtpMailer::new(&cfg)?),
+        None => Arc::new(SmtpMailer::new(&cfg, state.allow_private_endpoints)?),
     }))
 }
 
 /// [`mailer_of`] for background sends: a broken configuration is logged, not returned.
 pub fn for_space(state: &AppState, space: &space::Model) -> Option<Arc<dyn Mailer>> {
     mailer_of(state, space).unwrap_or_else(|e| {
-        tracing::warn!(space = %space.slug, error = %format!("{e:#}"), "SMTP settings unusable");
+        tracing::warn!(space = %space.slug, error = %e, "SMTP settings unusable");
         None
     })
 }
@@ -83,18 +90,43 @@ pub trait Mailer: Send + Sync {
 }
 
 pub struct SmtpMailer {
-    transport: AsyncSmtpTransport<Tokio1Executor>,
+    url: Secret,
     from: Mailbox,
+    allow_private: bool,
+}
+
+/// `(host, port)` of an SMTP URL to resolve (the port only completes the lookup).
+fn smtp_host(raw: &str) -> Result<(String, u16)> {
+    // The URL carries the password: the error context never includes it.
+    let url = url::Url::parse(raw).context("parse the SMTP URL")?;
+    let host = match url.host().context("SMTP URL without host")? {
+        url::Host::Domain(d) => d.to_string(),
+        url::Host::Ipv4(ip) => ip.to_string(),
+        url::Host::Ipv6(ip) => ip.to_string(),
+    };
+    Ok((host, url.port().unwrap_or(25)))
 }
 
 impl SmtpMailer {
-    pub fn new(cfg: &SmtpConfig) -> Result<Self> {
-        // The URL carries the password: the error context never includes it.
-        let transport = AsyncSmtpTransport::<Tokio1Executor>::from_url(cfg.url.expose())
-            .context("parse the SMTP URL")?
-            .build();
-        let from = cfg.from.parse().context("parse the SMTP sender")?;
-        Ok(Self { transport, from })
+    /// `allow_private`: `ANALYSIS__ALLOW_PRIVATE_ENDPOINTS`.
+    pub fn new(cfg: &SmtpConfig, allow_private: bool) -> Result<Self> {
+        Ok(Self {
+            url: cfg.url.clone(),
+            from: cfg.from.parse().context("parse the SMTP sender")?,
+            allow_private,
+        })
+    }
+
+    async fn transport(&self) -> Result<AsyncSmtpTransport<Tokio1Executor>> {
+        let (host, port) = smtp_host(self.url.expose())?;
+        egress::check_host(&host, port, self.allow_private)
+            .await
+            .context("SMTP host refused")?;
+        Ok(
+            AsyncSmtpTransport::<Tokio1Executor>::from_url(self.url.expose())
+                .context("parse the SMTP URL")?
+                .build(),
+        )
     }
 }
 
@@ -108,7 +140,8 @@ impl Mailer for SmtpMailer {
                 .subject(mail.subject)
                 .body(mail.body)
                 .context("build the message")?;
-            self.transport
+            self.transport()
+                .await?
                 .send(message)
                 .await
                 .context("SMTP delivery")?;
@@ -213,6 +246,33 @@ mod tests {
             url: Secret::new("smtps://u:p@mail.example.com:465"),
             from: "Analysis <noreply@example.com>".into(),
         };
-        assert!(SmtpMailer::new(&cfg).is_ok());
+        assert!(SmtpMailer::new(&cfg, false).is_ok());
+    }
+
+    #[test]
+    fn smtp_host_and_port() {
+        let h = |u| smtp_host(u).expect("host");
+        assert_eq!(
+            h("smtps://u:p@mail.example.com:465"),
+            ("mail.example.com".into(), 465)
+        );
+        assert_eq!(h("smtp://127.0.0.1"), ("127.0.0.1".into(), 25));
+        assert_eq!(h("smtp://[::1]:2525"), ("::1".into(), 2525));
+    }
+
+    #[tokio::test]
+    async fn a_loopback_smtp_host_is_refused_before_connecting() {
+        let cfg = SmtpConfig {
+            url: Secret::new("smtp://u:p@127.0.0.1:1"),
+            from: "a@example.com".into(),
+        };
+        let mailer = SmtpMailer::new(&cfg, false).expect("mailer");
+        let e = mailer
+            .send(test_mail("b@example.com", "Acme"))
+            .await
+            .expect_err("refused");
+        let e = format!("{e:#}");
+        assert!(e.contains("SMTP host refused"), "{e}");
+        assert!(!e.contains("u:p"), "{e}");
     }
 }

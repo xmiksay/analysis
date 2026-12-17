@@ -469,9 +469,19 @@ export interface components {
             oidc: components["schemas"]["OidcSettings"];
             smtp: components["schemas"]["SmtpSettings"];
         };
+        /** @description Who created a token (in `idp` mode the token lives on their role and logins). */
+        TokenCreator: {
+            email?: string | null;
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            last_login_at?: string | null;
+            name?: string | null;
+        };
         TokenInfo: {
             /** Format: date-time */
             created_at: string;
+            created_by?: null | components["schemas"]["TokenCreator"];
             /** Format: uuid */
             id: string;
             /** Format: date-time */
@@ -565,7 +575,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description The provider's discovery failed */
+            /** @description `unavailable`: the provider's discovery failed (also an endpoint refused by the egress rule), or the stored client secret cannot be decrypted */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -1109,7 +1119,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Saved after a successful discovery of the issuer (owner, not API tokens). Users of another issuer can no longer log in */
+            /** @description Saved after a successful discovery of the issuer (owner, not API tokens). A changed issuer ends the sessions of the old issuer's users (the caller's too); they can no longer log in */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -1232,8 +1242,17 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description `smtp_not_configured`, `no_email` (the caller's account has no e-mail) or `smtp_failed` (the cause is logged) */
+            /** @description `smtp_not_configured`, `no_email` (the caller's account has no e-mail verified by the provider) or `smtp_failed` (the cause is logged; also an SMTP host refused by the egress rule) */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `unavailable`: the stored SMTP URL cannot be decrypted (`ANALYSIS__SECRET_KEY` lost or changed) */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1252,7 +1271,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description API tokens of the space (admin+, not API tokens) */
+            /** @description API tokens of the space with their creators (admin+, not API tokens) */
             200: {
                 headers: {
                     [name: string]: unknown;

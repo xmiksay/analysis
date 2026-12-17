@@ -14,6 +14,8 @@ export ANALYSIS__DATABASE_URL ?= postgres://analysis:analysis@localhost:5432/ana
 # Browsers reject a cookie `Domain=localhost`: dev runs on analysis.localhost (Vite's port), spaces on
 # {slug}.analysis.localhost:5173. ANALYSIS__SECRET_KEY has no default: set it in .env.
 export ANALYSIS__PUBLIC_URL ?= http://analysis.localhost:5173
+# A local IdP on http://localhost (dev only; production leaves it unset: SSRF protection).
+export ANALYSIS__ALLOW_PRIVATE_ENDPOINTS ?= true
 export TEST_DATABASE_URL ?= postgres://analysis:analysis@localhost:5432/analysis_test
 
 IMAGE ?= analysis:dev

@@ -8,7 +8,7 @@ use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set};
 use crate::common::request::req;
 use crate::common::seed::{self, Fixture};
 use crate::common::{BASE_HOST, BASE_ORIGIN, TestDb, space_host, space_origin};
-use analysis::entity::{invitation, login_state, session};
+use analysis::entity::{invitation, login_state, owner_grant, session};
 use analysis::space::invitations;
 use analysis::space::role::Role;
 use analysis::token;
@@ -276,6 +276,16 @@ async fn cleanup_purges_only_expired_rows() {
         .exec(&db.conn)
         .await
         .expect("expire invitation");
+    for (email, age) in [("fresh@x.cz", 6), ("stale@x.cz", 8)] {
+        owner_grant::ActiveModel {
+            space_id: Set(s.id),
+            email: Set(email.into()),
+            created_at: Set(Utc::now() - TimeDelta::days(age)),
+        }
+        .insert(&db.conn)
+        .await
+        .expect("owner grant");
+    }
 
     let purged = analysis::cleanup::purge(&db.conn).await.expect("purge");
     assert_eq!(
@@ -283,9 +293,16 @@ async fn cleanup_purges_only_expired_rows() {
         analysis::cleanup::Purged {
             sessions: 1,
             logins: 1,
-            invitations: 1
+            invitations: 1,
+            owner_grants: 1,
         }
     );
+    let grants = owner_grant::Entity::find()
+        .all(&db.conn)
+        .await
+        .expect("grants");
+    assert_eq!(grants.len(), 1);
+    assert_eq!(grants[0].email, "fresh@x.cz");
     let left = session::Entity::find()
         .all(&db.conn)
         .await

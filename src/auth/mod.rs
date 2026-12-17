@@ -7,6 +7,7 @@
 //! [`Auth`] in the request extensions. The base host has no credentials at
 //! all. Handlers read them through extractors, never from headers.
 
+pub mod claims;
 pub mod clients;
 pub mod oidc;
 pub mod routes;
@@ -98,7 +99,7 @@ async fn authenticate_space(
         let actor = tokens::authenticate(&state.db, token, slug).await?;
         return Ok(Some(actor.ok_or(AppError::Unauthenticated)?));
     }
-    let Some(cookie) = session::from_headers(headers) else {
+    let Some(cookie) = session::from_headers(&state.hosts, headers) else {
         return Ok(None);
     };
     let Some(space) = space::Entity::find()
@@ -106,6 +107,7 @@ async fn authenticate_space(
         .one(&state.db)
         .await?
     else {
+        state.oidc.forget_slug(slug);
         return Ok(None);
     };
     Ok(match session::lookup(&state.db, cookie, &space).await? {

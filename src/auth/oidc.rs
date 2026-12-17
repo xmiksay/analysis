@@ -2,8 +2,12 @@
 //! with PKCE (S256), state and nonce; the ID token is verified against the
 //! provider's JWKS (signature, issuer, audience / `azp`, expiry, `nbf`, nonce).
 //! One [`Oidc`] per space (its own provider); [`super::clients`] caches them.
+//!
+//! Every URL fetched is an owner-controlled endpoint: the issuer and the
+//! discovery's endpoints pass [`egress::http_url_allowed`] and, unless private
+//! endpoints are allowed, names resolve through [`egress::PublicResolver`].
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use jsonwebtoken::jwk::{Jwk, JwkSet};
@@ -12,9 +16,17 @@ use serde::Deserialize;
 use tokio::sync::RwLock;
 use url::Url;
 
+pub use super::claims::Claims;
+use super::claims::check_azp;
 use crate::config::Secret;
+use crate::egress;
 
 const HTTP_TIMEOUT: Duration = Duration::from_secs(10);
+/// Discovery document and JWKS are refetched after this long (provider changes, key rotation).
+pub const CACHE_TTL: Duration = Duration::from_secs(3600);
+/// A failed discovery is answered from the cache this long: an unauthenticated
+/// `/api/auth/login` on a broken space must not make us fetch every time.
+pub const FAILURE_TTL: Duration = Duration::from_secs(60);
 
 /// Asymmetric algorithms only: `HS*` would verify with the client secret, `none` with nothing.
 const ALLOWED_ALGS: &[Algorithm] = &[
@@ -38,19 +50,12 @@ pub struct OidcConfig {
     pub client_secret: Secret,
 }
 
-/// https, or http on a loopback name (a local test provider); no query,
-/// fragment or credentials.
-pub fn issuer_is_valid(raw: &str) -> bool {
-    let Ok(u) = Url::parse(raw) else {
-        return false;
-    };
-    let loopback = matches!(u.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
-    let scheme_ok = u.scheme() == "https" || (u.scheme() == "http" && loopback);
-    scheme_ok
-        && u.query().is_none()
-        && u.fragment().is_none()
-        && u.username().is_empty()
-        && u.password().is_none()
+/// An allowed endpoint ([`egress::http_url_allowed`]: https to a public host;
+/// with `allow_private` also http on loopback) without query or fragment.
+pub fn issuer_is_valid(raw: &str, allow_private: bool) -> bool {
+    Url::parse(raw).is_ok_and(|u| {
+        egress::http_url_allowed(&u, allow_private) && u.query().is_none() && u.fragment().is_none()
+    })
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -63,90 +68,71 @@ struct Discovery {
     token_endpoint_auth_methods_supported: Vec<String>,
 }
 
+impl Discovery {
+    /// The endpoints the provider names must pass the same egress rule as the issuer.
+    fn check_endpoints(&self, allow_private: bool) -> Result<()> {
+        for (name, raw) in [
+            ("authorization_endpoint", &self.authorization_endpoint),
+            ("token_endpoint", &self.token_endpoint),
+            ("jwks_uri", &self.jwks_uri),
+        ] {
+            let ok = Url::parse(raw).is_ok_and(|u| egress::http_url_allowed(&u, allow_private));
+            ensure!(
+                ok,
+                "discovery {name} is not an allowed endpoint (https to a public host)"
+            );
+        }
+        Ok(())
+    }
+}
+
 #[derive(Deserialize)]
 struct TokenResponse {
     id_token: String,
 }
 
-/// The ID token claims the app uses.
-#[derive(Clone, Debug, Deserialize)]
-pub struct Claims {
-    pub sub: String,
-    #[serde(default)]
-    pub email: Option<String>,
-    /// Some providers send it as the string `"true"`.
-    #[serde(default, deserialize_with = "lenient_bool")]
-    pub email_verified: bool,
-    #[serde(default)]
-    pub name: Option<String>,
-    /// The IdP's app roles (`idp` access mode): an array of strings or one string.
-    #[serde(default, deserialize_with = "string_or_list")]
-    pub roles: Vec<String>,
-    #[serde(default)]
-    nonce: Option<String>,
-    /// Checked by `jsonwebtoken`; read here only for its length (the `azp` rule).
-    #[serde(default)]
-    aud: serde_json::Value,
-    #[serde(default)]
-    azp: Option<String>,
+/// A cached value (or failure) and when it was fetched.
+struct Cached<T> {
+    at: Instant,
+    value: Result<T, String>,
 }
 
-fn lenient_bool<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum B {
-        Bool(bool),
-        Str(String),
+impl<T: Clone> Cached<T> {
+    /// The value while it is fresh: [`CACHE_TTL`] for a success, [`FAILURE_TTL`] for a failure.
+    fn fresh(&self, now: Instant) -> Option<Result<T>> {
+        let ttl = if self.value.is_ok() {
+            CACHE_TTL
+        } else {
+            FAILURE_TTL
+        };
+        (now.duration_since(self.at) < ttl).then(|| self.value.clone().map_err(|e| anyhow!(e)))
     }
-    Ok(match Option::<B>::deserialize(d)? {
-        Some(B::Bool(b)) => b,
-        Some(B::Str(s)) => s.eq_ignore_ascii_case("true"),
-        None => false,
-    })
-}
-
-/// Strings of `roles`; anything else (numbers, objects, null) is ignored.
-fn string_or_list<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
-    Ok(match Option::<serde_json::Value>::deserialize(d)? {
-        Some(serde_json::Value::String(s)) => vec![s],
-        Some(serde_json::Value::Array(items)) => items
-            .into_iter()
-            .filter_map(|v| v.as_str().map(str::to_string))
-            .collect(),
-        _ => Vec::new(),
-    })
-}
-
-/// OIDC Core 3.1.3.7: with several audiences `azp` must be us; a present `azp` must be us too.
-fn check_azp(claims: &Claims, client_id: &str) -> Result<()> {
-    let audiences = claims.aud.as_array().map_or(1, Vec::len);
-    match claims.azp.as_deref() {
-        Some(azp) => ensure!(azp == client_id, "ID token azp is another client"),
-        None => ensure!(audiences <= 1, "ID token has several audiences but no azp"),
-    }
-    Ok(())
 }
 
 pub struct Oidc {
     cfg: OidcConfig,
     redirect_uri: String,
+    allow_private: bool,
     http: reqwest::Client,
-    discovery: RwLock<Option<Discovery>>,
-    jwks: RwLock<Option<JwkSet>>,
+    discovery: RwLock<Option<Cached<Discovery>>>,
+    jwks: RwLock<Option<Cached<JwkSet>>>,
 }
 
 impl Oidc {
-    /// `redirect_uri` is `{space origin}/api/auth/callback`.
-    pub fn new(cfg: OidcConfig, redirect_uri: String) -> Result<Self> {
-        let http = reqwest::Client::builder()
+    /// `redirect_uri` is `{space origin}/api/auth/callback`; `allow_private`:
+    /// `ANALYSIS__ALLOW_PRIVATE_ENDPOINTS`.
+    pub fn new(cfg: OidcConfig, redirect_uri: String, allow_private: bool) -> Result<Self> {
+        let mut http = reqwest::Client::builder()
             .timeout(HTTP_TIMEOUT)
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .context("build the OIDC HTTP client")?;
+            .redirect(reqwest::redirect::Policy::none());
+        if !allow_private {
+            http = http.dns_resolver(egress::PublicResolver);
+        }
         Ok(Self {
             cfg,
             redirect_uri,
-            http,
+            allow_private,
+            http: http.build().context("build the OIDC HTTP client")?,
             discovery: RwLock::new(None),
             jwks: RwLock::new(None),
         })
@@ -161,11 +147,33 @@ impl Oidc {
         self.discovery().await.map(drop)
     }
 
-    /// Fetched once, then cached for the life of this client.
+    /// Cached [`CACHE_TTL`]; a failure is remembered for [`FAILURE_TTL`].
     async fn discovery(&self) -> Result<Discovery> {
-        if let Some(d) = self.discovery.read().await.as_ref() {
-            return Ok(d.clone());
+        if let Some(hit) = self
+            .discovery
+            .read()
+            .await
+            .as_ref()
+            .and_then(|c| c.fresh(Instant::now()))
+        {
+            return hit.context("OIDC discovery failed recently");
         }
+        let fetched = self.fetch_discovery().await;
+        *self.discovery.write().await = Some(Cached {
+            at: Instant::now(),
+            value: fetched
+                .as_ref()
+                .map(Clone::clone)
+                .map_err(|e| format!("{e:#}")),
+        });
+        fetched
+    }
+
+    async fn fetch_discovery(&self) -> Result<Discovery> {
+        ensure!(
+            issuer_is_valid(&self.cfg.issuer, self.allow_private),
+            "the issuer is not an allowed endpoint (https to a public host)"
+        );
         let url = format!(
             "{}/.well-known/openid-configuration",
             self.cfg.issuer.trim_end_matches('/')
@@ -185,7 +193,7 @@ impl Oidc {
             "discovery issuer {:?} differs from the configured issuer",
             d.issuer
         );
-        *self.discovery.write().await = Some(d.clone());
+        d.check_endpoints(self.allow_private)?;
         Ok(d)
     }
 
@@ -242,9 +250,17 @@ impl Oidc {
         Ok(body.id_token)
     }
 
+    /// Cached [`CACHE_TTL`]; `refresh` fetches it now (an unknown `kid`: key rotation).
     async fn jwks(&self, refresh: bool) -> Result<JwkSet> {
-        if !refresh && let Some(set) = self.jwks.read().await.as_ref() {
-            return Ok(set.clone());
+        if !refresh
+            && let Some(Ok(set)) = self
+                .jwks
+                .read()
+                .await
+                .as_ref()
+                .and_then(|c| c.fresh(Instant::now()))
+        {
+            return Ok(set);
         }
         let d = self.discovery().await?;
         let set: JwkSet = self
@@ -257,7 +273,10 @@ impl Oidc {
             .json()
             .await
             .context("parse the JWKS")?;
-        *self.jwks.write().await = Some(set.clone());
+        *self.jwks.write().await = Some(Cached {
+            at: Instant::now(),
+            value: Ok(set.clone()),
+        });
         Ok(set)
     }
 
@@ -304,25 +323,8 @@ impl Oidc {
 mod tests {
     use super::*;
 
-    fn claims(extra: serde_json::Value) -> Claims {
-        let mut v = serde_json::json!({"sub": "s"});
-        if let (Some(m), Some(e)) = (v.as_object_mut(), extra.as_object()) {
-            m.extend(e.clone());
-        }
-        serde_json::from_value(v).expect("claims")
-    }
-
     #[test]
-    fn email_verified_accepts_bool_and_string_and_defaults_to_false() {
-        assert!(!claims(serde_json::json!({})).email_verified);
-        assert!(claims(serde_json::json!({"email_verified": true})).email_verified);
-        assert!(claims(serde_json::json!({"email_verified": "true"})).email_verified);
-        assert!(!claims(serde_json::json!({"email_verified": "false"})).email_verified);
-        assert!(!claims(serde_json::json!({"email_verified": null})).email_verified);
-    }
-
-    #[test]
-    fn issuer_must_be_https_except_on_loopback() {
+    fn issuer_must_be_https_except_on_loopback_in_development() {
         for bad in [
             "http://id.example.com",
             "id.example.com",
@@ -330,35 +332,69 @@ mod tests {
             "https://u:p@id.example.com",
             "https://id.example.com/#x",
         ] {
-            assert!(!issuer_is_valid(bad), "{bad}");
+            assert!(!issuer_is_valid(bad, true), "{bad}");
+            assert!(!issuer_is_valid(bad, false), "{bad}");
         }
-        for ok in [
+        for dev_only in [
+            "http://localhost:1",
             "http://localhost:8080/realms/x",
             "http://127.0.0.1:9000",
-            "https://id.example.com/tenant/",
+            "https://10.0.0.5/realm",
         ] {
-            assert!(issuer_is_valid(ok), "{ok}");
+            assert!(issuer_is_valid(dev_only, true), "{dev_only}");
+            assert!(!issuer_is_valid(dev_only, false), "{dev_only}");
+        }
+        assert!(issuer_is_valid("https://id.example.com/tenant/", false));
+    }
+
+    fn discovery(jwks_uri: &str) -> Discovery {
+        Discovery {
+            issuer: "https://id.example.com".into(),
+            authorization_endpoint: "https://id.example.com/authorize".into(),
+            token_endpoint: "https://id.example.com/token".into(),
+            jwks_uri: jwks_uri.into(),
+            token_endpoint_auth_methods_supported: Vec::new(),
         }
     }
 
     #[test]
-    fn roles_claim_accepts_a_list_or_one_string() {
-        let roles = |v| claims(serde_json::json!({ "roles": v })).roles;
-        assert_eq!(roles(serde_json::json!(["admin", 1, "x"])), ["admin", "x"]);
-        assert_eq!(roles(serde_json::json!("editor")), ["editor"]);
-        assert!(roles(serde_json::json!(null)).is_empty());
-        assert!(roles(serde_json::json!({"a": 1})).is_empty());
-        assert!(claims(serde_json::json!({})).roles.is_empty());
+    fn discovery_endpoints_must_be_public_https() {
+        assert!(
+            discovery("https://id.example.com/jwks")
+                .check_endpoints(false)
+                .is_ok()
+        );
+        for bad in [
+            "http://169.254.169.254/latest/meta-data",
+            "https://169.254.169.254/latest/meta-data",
+            "https://[::ffff:127.0.0.1]/jwks",
+            "http://id.example.com/jwks",
+            "not a url",
+        ] {
+            let e = discovery(bad).check_endpoints(false).expect_err(bad);
+            assert!(format!("{e:#}").contains("jwks_uri"), "{bad}: {e:#}");
+        }
+        let mut d = discovery("https://id.example.com/jwks");
+        d.token_endpoint = "https://10.0.0.1/token".into();
+        assert!(d.check_endpoints(false).is_err());
+        assert!(d.check_endpoints(true).is_ok());
     }
 
     #[test]
-    fn azp_rule() {
-        let ok = |extra| check_azp(&claims(extra), "me").is_ok();
-        assert!(ok(serde_json::json!({"aud": "me"})));
-        assert!(ok(serde_json::json!({"aud": ["me"]})));
-        assert!(ok(serde_json::json!({"aud": ["me", "x"], "azp": "me"})));
-        assert!(!ok(serde_json::json!({"aud": ["me", "x"]})));
-        assert!(!ok(serde_json::json!({"aud": ["me", "x"], "azp": "x"})));
-        assert!(!ok(serde_json::json!({"aud": "me", "azp": "x"})));
+    fn cache_entries_expire() {
+        let now = Instant::now();
+        let ok = Cached {
+            at: now,
+            value: Ok(1),
+        };
+        assert!(ok.fresh(now + CACHE_TTL - Duration::from_secs(1)).is_some());
+        assert!(ok.fresh(now + CACHE_TTL).is_none());
+        let failed: Cached<i32> = Cached {
+            at: now,
+            value: Err("down".into()),
+        };
+        let hit = failed.fresh(now + FAILURE_TTL - Duration::from_secs(1));
+        assert!(hit.is_some_and(|r| r.is_err()));
+        assert!(failed.fresh(now + FAILURE_TTL).is_none());
     }
 }

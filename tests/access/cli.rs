@@ -1,5 +1,5 @@
 //! `analysis space …`, called as library functions: create (with discovery
-//! check), the recovery commands (OIDC settings, owner grant, access mode),
+//! check), the recovery commands (OIDC settings, owner grants, access mode),
 //! list, delete.
 
 use analysis::auth::oidc::OidcConfig;
@@ -12,9 +12,11 @@ use analysis::space::role::Role;
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
 
 use crate::common::oidc::OidcMock;
+use crate::common::request::req;
 use crate::common::seed::{self, unused_oidc};
-use crate::common::{PUBLIC_URL, TestDb, key};
+use crate::common::{PUBLIC_URL, TestDb, key, space_host};
 use crate::{login, login_with};
+use axum::http::{Method, StatusCode};
 
 fn hosts() -> Hosts {
     Hosts::new(&url::Url::parse(PUBLIC_URL).expect("url"))
@@ -34,8 +36,23 @@ async fn create(
         oidc,
         owner_email: owner,
         skip_oidc_check: skip,
+        allow_private_endpoints: true,
     };
     cli::create(db, &hosts(), &key(), new).await
+}
+
+async fn set_oidc(
+    db: &DatabaseConnection,
+    slug: &str,
+    oidc: &OidcConfig,
+) -> anyhow::Result<String> {
+    let set = cli::SetOidc {
+        slug,
+        oidc,
+        skip_oidc_check: false,
+        allow_private_endpoints: true,
+    };
+    cli::set_oidc(db, &hosts(), &key(), set).await
 }
 
 async fn space_of(db: &DatabaseConnection, slug: &str) -> space::Model {
@@ -175,11 +192,30 @@ async fn oidc_set_and_owner_add_recover_a_space() {
     create(&db.conn, "acme", "Acme", &unused_oidc(), "gone@x.cz", true)
         .await
         .expect("create");
+    let old = seed::person(
+        &db.conn,
+        space_of(&db.conn, "acme").await.id,
+        "old@x.cz",
+        None,
+    )
+    .await;
     let mock = OidcMock::start("acme").await;
-    let out = cli::set_oidc(&db.conn, &hosts(), &key(), "acme", &mock.config(), false)
+    let out = set_oidc(&db.conn, "acme", &mock.config())
         .await
         .expect("oidc set");
-    assert!(out.contains("issuer changed"), "{out}");
+    assert!(
+        out.contains("issuer changed") && out.contains("1 open sessions ended"),
+        "{out}"
+    );
+    let me = req(Method::GET, &space_host("acme"), "/api/me")
+        .session(&old.session)
+        .send(&db.app())
+        .await;
+    assert_eq!(
+        me.status,
+        StatusCode::UNAUTHORIZED,
+        "the old issuer's session ended"
+    );
     let out = cli::add_owner(&db.conn, "acme", "rescuer@example.com")
         .await
         .expect("owner add");
@@ -191,11 +227,85 @@ async fn oidc_set_and_owner_add_recover_a_space() {
     let s = space_of(&db.conn, "acme").await;
     let rescuer = user::Entity::find()
         .filter(user::Column::SpaceId.eq(s.id))
+        .filter(user::Column::Subject.eq("rescuer"))
         .one(&db.conn)
         .await
         .expect("q")
         .expect("user");
     assert_eq!(rescuer.role, Some(Role::Owner));
+}
+
+/// Owner grants expire after 7 days (renewed by granting again); list and revoke.
+#[tokio::test]
+async fn owner_grants_expire_and_can_be_listed_and_revoked() {
+    let db = TestDb::new().await;
+    let mock = OidcMock::start("acme").await;
+    create(
+        &db.conn,
+        "acme",
+        "Acme",
+        &mock.config(),
+        "late@example.com",
+        false,
+    )
+    .await
+    .expect("create");
+    cli::add_owner(&db.conn, "acme", "Other@Example.com")
+        .await
+        .expect("add");
+    let out = cli::list_owners(&db.conn, "acme").await.expect("list");
+    assert!(
+        out.contains("late@example.com\texpires ") && out.contains("other@example.com"),
+        "{out}"
+    );
+
+    owner_grant::Entity::update_many()
+        .col_expr(
+            owner_grant::Column::CreatedAt,
+            (chrono::Utc::now() - chrono::TimeDelta::days(8)).into(),
+        )
+        .exec(&db.conn)
+        .await
+        .expect("age grants");
+    assert!(
+        cli::list_owners(&db.conn, "acme")
+            .await
+            .expect("list")
+            .contains("expired")
+    );
+    let app = db.app();
+    login(&app, &mock, "acme", "late").await;
+    let s = space_of(&db.conn, "acme").await;
+    let late = user::Entity::find()
+        .filter(user::Column::SpaceId.eq(s.id))
+        .filter(user::Column::Subject.eq("late"))
+        .one(&db.conn)
+        .await
+        .expect("q")
+        .expect("user");
+    assert_eq!(late.role, None, "an expired grant gives nothing");
+
+    // Granting again renews it.
+    cli::add_owner(&db.conn, "acme", "late@example.com")
+        .await
+        .expect("renew");
+    login(&app, &mock, "acme", "late").await;
+    assert_eq!(seed::role_of(&db.conn, late.id).await, Some(Role::Owner));
+
+    let out = cli::revoke_owner(&db.conn, "acme", "OTHER@example.com")
+        .await
+        .expect("revoke");
+    assert!(out.contains("other@example.com"), "{out}");
+    assert!(
+        cli::revoke_owner(&db.conn, "acme", "other@example.com")
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        cli::list_owners(&db.conn, "acme").await.expect("list"),
+        "no pending owner grants\n"
+    );
+    assert!(cli::list_owners(&db.conn, "nope").await.is_err());
 }
 
 #[tokio::test]

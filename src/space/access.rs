@@ -5,6 +5,7 @@
 //! `idp` sets the role from the ID token's `roles` claim on every login.
 
 use anyhow::Context as _;
+use chrono::{TimeDelta, Utc};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseTransaction, DeriveActiveEnum, EntityTrait, EnumIter,
     QueryFilter, Set,
@@ -20,6 +21,8 @@ use crate::space::role::Role;
 
 /// At most this many allowed e-mail domains per space.
 pub const DOMAINS_MAX: usize = 50;
+/// A pending owner grant is consumable this long after it was created (or renewed).
+pub const OWNER_GRANT_TTL: TimeDelta = TimeDelta::days(7);
 
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema, EnumIter, DeriveActiveEnum,
@@ -146,6 +149,7 @@ pub async fn on_login(
             owner_grant::Entity::delete_many()
                 .filter(owner_grant::Column::SpaceId.eq(space.id))
                 .filter(owner_grant::Column::Email.eq(email.to_lowercase()))
+                .filter(owner_grant::Column::CreatedAt.gt(Utc::now() - OWNER_GRANT_TTL))
                 .exec(txn)
                 .await
                 .context("consume owner grant")?

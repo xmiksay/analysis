@@ -1,4 +1,5 @@
 use std::future::IntoFuture;
+use std::io::IsTerminal;
 
 use analysis::app::{self, AppState};
 use analysis::auth::oidc::OidcConfig;
@@ -52,7 +53,7 @@ struct SecretArg {
         hide_env_values = true
     )]
     value: Option<String>,
-    /// Read the client secret from the first line of stdin.
+    /// Read the client secret from the first line of stdin (a terminal: prompted, not echoed).
     #[arg(
         long = "client-secret-stdin",
         visible_alias = "oidc-client-secret-stdin"
@@ -78,13 +79,7 @@ impl OidcArgs {
     fn config(self) -> Result<OidcConfig> {
         let secret = match self.secret.value {
             Some(v) => v,
-            None => {
-                let mut line = String::new();
-                std::io::stdin()
-                    .read_line(&mut line)
-                    .context("read the client secret from stdin")?;
-                line
-            }
+            None => read_secret()?,
         };
         Ok(OidcConfig {
             issuer: self.issuer.trim().to_string(),
@@ -92,6 +87,19 @@ impl OidcArgs {
             client_secret: Secret::new(secret.trim()),
         })
     }
+}
+
+/// One line of stdin; typed at a terminal, without echo.
+fn read_secret() -> Result<String> {
+    if std::io::stdin().is_terminal() {
+        return rpassword::prompt_password("OIDC client secret: ")
+            .context("read the client secret from the terminal");
+    }
+    let mut line = String::new();
+    std::io::stdin()
+        .read_line(&mut line)
+        .context("read the client secret from stdin")?;
+    Ok(line)
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -124,7 +132,7 @@ enum SpaceCommand {
     /// Replace a space's OIDC settings (recovery from a broken configuration).
     #[command(subcommand)]
     Oidc(OidcCommand),
-    /// Pending owner grants (recovery when no owner can log in).
+    /// Pending owner grants (recovery when no owner can log in): add, list, revoke.
     #[command(subcommand)]
     Owner(OwnerCommand),
     /// The access mode (recovery from a misconfigured policy, e.g. `idp`).
@@ -153,8 +161,16 @@ enum OidcCommand {
 
 #[derive(Subcommand)]
 enum OwnerCommand {
-    /// The next login with this verified e-mail becomes owner.
+    /// The next login with this verified e-mail within 7 days becomes owner (again: renews).
     Add {
+        slug: String,
+        #[arg(long)]
+        email: String,
+    },
+    /// List the pending owner grants with their expiry.
+    List { slug: String },
+    /// Delete a pending owner grant.
+    Revoke {
         slug: String,
         #[arg(long)]
         email: String,
@@ -208,6 +224,7 @@ async fn space(cmd: SpaceCommand) -> Result<()> {
     let db = db::connect(cfg.database_url.expose()).await?;
     let hosts = Hosts::new(&cfg.public_url);
     let key = &cfg.secret_key;
+    let private = cfg.allow_private_endpoints;
     let out = match cmd {
         SpaceCommand::Create {
             slug,
@@ -223,16 +240,27 @@ async fn space(cmd: SpaceCommand) -> Result<()> {
                 oidc: &oidc,
                 owner_email: &owner_email,
                 skip_oidc_check: skip,
+                allow_private_endpoints: private,
             };
             cli::create(&db, &hosts, key, new).await
         }
         SpaceCommand::Oidc(OidcCommand::Set { slug, oidc }) => {
             let skip = oidc.skip_oidc_check;
             let oidc = oidc.config()?;
-            cli::set_oidc(&db, &hosts, key, &slug, &oidc, skip).await
+            let set = cli::SetOidc {
+                slug: &slug,
+                oidc: &oidc,
+                skip_oidc_check: skip,
+                allow_private_endpoints: private,
+            };
+            cli::set_oidc(&db, &hosts, key, set).await
         }
         SpaceCommand::Owner(OwnerCommand::Add { slug, email }) => {
             cli::add_owner(&db, &slug, &email).await
+        }
+        SpaceCommand::Owner(OwnerCommand::List { slug }) => cli::list_owners(&db, &slug).await,
+        SpaceCommand::Owner(OwnerCommand::Revoke { slug, email }) => {
+            cli::revoke_owner(&db, &slug, &email).await
         }
         SpaceCommand::Mode(ModeCommand::Set {
             slug,
@@ -279,7 +307,12 @@ async fn serve() -> Result<()> {
     let cfg = Config::from_env()?;
     migration::up_locked(db::options(cfg.database_url.expose())).await?;
     let db = db::connect(cfg.database_url.expose()).await?;
-    let state = AppState::new(db.clone(), &cfg.public_url, cfg.secret_key.clone());
+    let state = AppState::new(
+        db.clone(),
+        &cfg.public_url,
+        cfg.secret_key.clone(),
+        cfg.allow_private_endpoints,
+    );
     cleanup::spawn(db.clone());
 
     let listener = tokio::net::TcpListener::bind(cfg.listen)

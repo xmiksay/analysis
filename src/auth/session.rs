@@ -1,18 +1,23 @@
 //! Browser sessions: an opaque random cookie, only its SHA-256 stored.
 //!
 //! The cookie is host-only (no `Domain`): a session belongs to one space's
-//! user and is sent only to that space's host. Lifetime slides: a request
+//! user and is sent only to that space's host. On https it is named
+//! `__Host-analysis_session`: browsers accept that name only from the host
+//! itself (`Secure`, `Path=/`, no `Domain`), so a sibling space cannot plant
+//! one for a parent domain (cookie tossing). A session is valid only while its
+//! user's issuer is the space's current issuer. Lifetime slides: a request
 //! after [`TOUCH_EVERY`] pushes the expiry [`LIFETIME`] ahead (in the DB and in
 //! the cookie's `Max-Age`). In a space whose roles come from the IdP
 //! (`idp` mode) a session ends [`IDP_MAX_AGE`] after its login whatever its
-//! use, so a role change at the IdP reaches the app within that time.
+//! use, so a role change at the IdP reaches the user's sessions within that
+//! time (API tokens follow their creator's logins: `space/tokens.rs`).
 
 use anyhow::{Context, Result};
 use axum::http::{HeaderMap, HeaderValue, header};
 use chrono::{DateTime, TimeDelta, Utc};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter,
-    Set,
+    QuerySelect, QueryTrait, Set,
 };
 use uuid::Uuid;
 
@@ -21,7 +26,10 @@ use crate::host::Hosts;
 use crate::space::access::AccessMode;
 use crate::token;
 
+/// The session cookie on http (local development).
 pub const COOKIE: &str = "analysis_session";
+/// The session cookie on https (the `__Host-` prefix: host-only, `Secure`, `Path=/`).
+pub const HOST_COOKIE: &str = "__Host-analysis_session";
 /// Binds a started login to the browser that started it (login CSRF): host-only,
 /// sent back only to the callback.
 pub const LOGIN_COOKIE: &str = "analysis_login";
@@ -32,9 +40,18 @@ pub const IDP_MAX_AGE: TimeDelta = TimeDelta::hours(24);
 /// `last_seen_at` / expiry are written at most this often per session.
 pub const TOUCH_EVERY: TimeDelta = TimeDelta::minutes(5);
 
+/// The session cookie's name on this instance.
+pub fn cookie_name(hosts: &Hosts) -> &'static str {
+    if hosts.is_https() {
+        HOST_COOKIE
+    } else {
+        COOKIE
+    }
+}
+
 /// The session cookie's value, if the request carries one.
-pub fn from_headers(headers: &HeaderMap) -> Option<&str> {
-    cookie_value(headers, COOKIE)
+pub fn from_headers<'a>(hosts: &Hosts, headers: &'a HeaderMap) -> Option<&'a str> {
+    cookie_value(headers, cookie_name(hosts))
 }
 
 /// The value of the cookie `name`, if the request carries a non-empty one.
@@ -59,7 +76,7 @@ fn cookie(hosts: &Hosts, name: &str, value: &str, path: &str, max_age: i64) -> H
 }
 
 fn session_cookie(hosts: &Hosts, value: &str, max_age: i64) -> HeaderValue {
-    cookie(hosts, COOKIE, value, "/", max_age)
+    cookie(hosts, cookie_name(hosts), value, "/", max_age)
 }
 
 /// The session cookie, living until `expires_at`.
@@ -129,8 +146,9 @@ pub struct Found {
 }
 
 /// The live session of `token` of a user of `space`, sliding its expiry when
-/// due. A session of another space is no session here; in `idp` mode neither
-/// is one older than [`IDP_MAX_AGE`] (also one created before the switch).
+/// due. A session of another space, or of a user of another issuer than the
+/// space's current one, is no session here; in `idp` mode neither is one older
+/// than [`IDP_MAX_AGE`] (also one created before the switch).
 pub async fn lookup(
     db: &DatabaseConnection,
     token: &str,
@@ -142,6 +160,7 @@ pub async fn lookup(
         .filter(session::Column::ExpiresAt.gt(now))
         .find_also_related(user::Entity)
         .filter(user::Column::SpaceId.eq(space.id))
+        .filter(user::Column::Issuer.eq(&space.oidc_issuer))
         .one(db)
         .await
         .context("look up session")?;
@@ -173,6 +192,26 @@ pub async fn delete_all(db: &impl ConnectionTrait, user_id: Uuid) -> Result<()> 
     Ok(())
 }
 
+/// Ends the sessions of the users of `space_id` from `issuer` (the space's issuer changed).
+pub async fn delete_of_issuer(
+    db: &impl ConnectionTrait,
+    space_id: Uuid,
+    issuer: &str,
+) -> Result<u64> {
+    let users = user::Entity::find()
+        .select_only()
+        .column(user::Column::Id)
+        .filter(user::Column::SpaceId.eq(space_id))
+        .filter(user::Column::Issuer.eq(issuer))
+        .into_query();
+    let res = session::Entity::delete_many()
+        .filter(session::Column::UserId.in_subquery(users))
+        .exec(db)
+        .await
+        .context("delete sessions of the old issuer")?;
+    Ok(res.rows_affected)
+}
+
 pub async fn delete(db: &DatabaseConnection, token: &str) -> Result<()> {
     session::Entity::delete_many()
         .filter(session::Column::TokenDigest.eq(token::digest(token)))
@@ -196,14 +235,37 @@ mod tests {
         let c = set_cookie(&hosts("https://analysis.example.com"), "tok", in_30_days);
         assert_eq!(
             c.to_str().expect("ascii"),
-            "analysis_session=tok; Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax; Secure"
+            "__Host-analysis_session=tok; Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax; Secure"
         );
         let dev = set_cookie(&hosts("http://analysis.localhost:5173"), "tok", in_30_days);
         let dev = dev.to_str().expect("ascii");
+        assert!(dev.starts_with("analysis_session=tok;"), "{dev}");
         assert!(!dev.contains("Domain"), "host-only: {dev}");
         assert!(!dev.contains("Secure"), "{dev}");
         let cleared = clear_cookie(&hosts("https://analysis.example.com"));
-        assert!(cleared.to_str().expect("ascii").contains("Max-Age=0"));
+        let cleared = cleared.to_str().expect("ascii");
+        assert!(
+            cleared.starts_with("__Host-analysis_session=;"),
+            "{cleared}"
+        );
+        assert!(cleared.contains("Max-Age=0"), "{cleared}");
+    }
+
+    #[test]
+    fn https_reads_only_the_host_prefixed_cookie() {
+        let mut h = HeaderMap::new();
+        h.append(
+            header::COOKIE,
+            HeaderValue::from_static("analysis_session=tossed; __Host-analysis_session=mine"),
+        );
+        assert_eq!(
+            from_headers(&hosts("https://analysis.example.com"), &h),
+            Some("mine")
+        );
+        assert_eq!(
+            from_headers(&hosts("http://analysis.localhost"), &h),
+            Some("tossed")
+        );
     }
 
     #[test]
@@ -234,7 +296,8 @@ mod tests {
             header::COOKIE,
             HeaderValue::from_static("a=1; analysis_session=abc; b=2"),
         );
-        assert_eq!(from_headers(&h), Some("abc"));
+        let dev = hosts("http://analysis.localhost");
+        assert_eq!(from_headers(&dev, &h), Some("abc"));
         assert_eq!(cookie_value(&h, "b"), Some("2"));
         assert_eq!(cookie_value(&h, "c"), None);
         let mut empty = HeaderMap::new();
@@ -242,8 +305,8 @@ mod tests {
             header::COOKIE,
             HeaderValue::from_static("analysis_session="),
         );
-        assert_eq!(from_headers(&empty), None);
-        assert_eq!(from_headers(&HeaderMap::new()), None);
+        assert_eq!(from_headers(&dev, &empty), None);
+        assert_eq!(from_headers(&dev, &HeaderMap::new()), None);
     }
 
     #[test]

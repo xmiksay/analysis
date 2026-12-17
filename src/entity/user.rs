@@ -21,6 +21,9 @@ pub struct Model {
     pub role: Option<Role>,
     pub created_at: DateTimeUtc,
     pub updated_at: DateTimeUtc,
+    /// Set by every successful login (`idp` mode: the creator's API tokens
+    /// stop working 30 days after it).
+    pub last_login_at: Option<DateTimeUtc>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

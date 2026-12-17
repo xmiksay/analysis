@@ -71,7 +71,8 @@ pub async fn access(
     .expect("set access policy");
 }
 
-/// A user of `space_id` with `role` (`None`: logged in, no access).
+/// A user of `space_id` from its current issuer, with `role` (`None`: logged
+/// in, no access), who logged in just now.
 pub async fn user(
     db: &DatabaseConnection,
     space_id: Uuid,
@@ -79,10 +80,15 @@ pub async fn user(
     role: Option<Role>,
 ) -> user::Model {
     let now = Utc::now();
+    let space = space::Entity::find_by_id(space_id)
+        .one(db)
+        .await
+        .expect("query space")
+        .expect("space");
     user::ActiveModel {
         id: Set(Uuid::new_v4()),
         space_id: Set(space_id),
-        issuer: Set("https://seed.example".into()),
+        issuer: Set(space.oidc_issuer),
         subject: Set(Uuid::new_v4().to_string()),
         email: Set(Some(email.into())),
         email_verified: Set(true),
@@ -90,6 +96,7 @@ pub async fn user(
         role: Set(role),
         created_at: Set(now),
         updated_at: Set(now),
+        last_login_at: Set(Some(now)),
     }
     .insert(db)
     .await
@@ -122,8 +129,18 @@ pub async fn session(db: &DatabaseConnection, user_id: Uuid) -> String {
         .0
 }
 
-/// A Bearer token of `space_id` with `role`.
+/// A Bearer token of `space_id` with `role` (no creator: a CLI-era or orphaned token).
 pub async fn api_token(db: &DatabaseConnection, space_id: Uuid, role: Role) -> String {
+    api_token_by(db, space_id, role, None).await
+}
+
+/// A Bearer token of `space_id` with `role`, created by `created_by`.
+pub async fn api_token_by(
+    db: &DatabaseConnection,
+    space_id: Uuid,
+    role: Role,
+    created_by: Option<Uuid>,
+) -> String {
     let (prefix, secret) = token::new_api_token().expect("token");
     api_token::ActiveModel {
         id: Set(Uuid::new_v4()),
@@ -132,7 +149,7 @@ pub async fn api_token(db: &DatabaseConnection, space_id: Uuid, role: Role) -> S
         role: Set(role),
         prefix: Set(prefix),
         token_digest: Set(token::digest(&secret)),
-        created_by: Set(None),
+        created_by: Set(created_by),
         created_at: Set(Utc::now()),
         last_used_at: Set(None),
     }

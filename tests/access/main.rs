@@ -5,8 +5,10 @@ mod common;
 
 mod cli;
 mod grants;
+mod hardening;
 mod hosts;
 mod idp;
+mod idp_tokens;
 mod invitations;
 mod isolation;
 mod login;

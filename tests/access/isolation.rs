@@ -1,5 +1,6 @@
 //! Two spaces with two providers: nothing of space A — session cookie, pending
-//! login, ID token of A's provider — works on space B.
+//! login, ID token of A's provider — works on space B. Also with one provider
+//! shared by both: the same `sub` is a separate user per space.
 
 use axum::http::{Method, StatusCode};
 use jsonwebtoken::{Algorithm, Header};
@@ -88,4 +89,57 @@ async fn a_login_started_on_one_space_cannot_finish_on_another() {
     let res = s.callback(&app, "c").await;
     assert_ne!(res.header("location"), FAILED);
     assert!(set_session(&res).is_some_and(|t| !t.is_empty()));
+}
+
+/// One provider (same issuer, same client) configured in two spaces: the same
+/// `sub` is two independent users, each with the role of its own space.
+#[tokio::test]
+async fn the_same_issuer_and_sub_in_two_spaces_are_two_users() {
+    use crate::common::seed;
+    use analysis::entity::user;
+    use analysis::space::access::AccessMode;
+    use analysis::space::role::Role;
+    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+
+    let db = TestDb::new().await;
+    let (a, mock) = space_with_mock(&db.conn, "acme").await;
+    mock.also_serve("bravo");
+    let b = seed::space_with(&db.conn, "bravo", &mock.config()).await;
+    seed::access(&db.conn, a.id, AccessMode::Open, Role::Viewer, &[]).await;
+    seed::access(&db.conn, b.id, AccessMode::Open, Role::Editor, &[]).await;
+    let app = db.app();
+    let in_a = login(&app, &mock, "acme", "same").await;
+    let in_b = login(&app, &mock, "bravo", "same").await;
+
+    let users = user::Entity::find()
+        .filter(user::Column::Subject.eq("same"))
+        .all(&db.conn)
+        .await
+        .expect("users");
+    assert_eq!(users.len(), 2);
+    assert!(users.iter().all(|u| u.issuer == mock.issuer));
+    let role_in = |space_id| {
+        users
+            .iter()
+            .find(|u| u.space_id == space_id)
+            .and_then(|u| u.role)
+    };
+    assert_eq!(role_in(a.id), Some(Role::Viewer));
+    assert_eq!(role_in(b.id), Some(Role::Editor));
+
+    let me = |slug: &'static str, token: String| {
+        let app = app.clone();
+        async move {
+            req(Method::GET, &space_host(slug), "/api/context")
+                .session(&token)
+                .send(&app)
+                .await
+                .json()
+        }
+    };
+    assert_eq!(me("acme", in_a.clone()).await["role"], "viewer");
+    assert_eq!(me("bravo", in_b.clone()).await["role"], "editor");
+    // A's session is no session on B, although B trusts the same issuer.
+    assert!(me("bravo", in_a).await.get("user").is_none());
+    assert!(me("acme", in_b).await.get("user").is_none());
 }

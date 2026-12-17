@@ -23,6 +23,7 @@ jsonwebtoken = { version = "10", default-features = false, features = ["aws_lc_r
 lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls", "aws-lc-rs", "webpki-roots", "hostname"] }
 mime_guess = "2"
 reqwest = { version = "0.13", default-features = false, features = ["json", "form", "rustls"] }
+rpassword = "7"
 rust-embed = "8"
 sea-orm = { version = "1", default-features = false, features = ["sqlx-postgres", "runtime-tokio-rustls", "macros", "with-chrono", "with-uuid", "postgres-array"] }
 sea-orm-migration = { version = "1", default-features = false, features = ["sqlx-postgres", "runtime-tokio-rustls"] }

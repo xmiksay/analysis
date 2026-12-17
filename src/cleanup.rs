@@ -1,4 +1,4 @@
-//! Hourly purge of expired sessions, pending logins and invitations.
+//! Hourly purge of expired sessions, pending logins, invitations and owner grants.
 
 use std::time::Duration;
 
@@ -6,7 +6,8 @@ use anyhow::{Context, Result};
 use chrono::Utc;
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
 
-use crate::entity::{invitation, login_state, session};
+use crate::entity::{invitation, login_state, owner_grant, session};
+use crate::space::access::OWNER_GRANT_TTL;
 
 pub const INTERVAL: Duration = Duration::from_secs(3600);
 
@@ -15,6 +16,7 @@ pub struct Purged {
     pub sessions: u64,
     pub logins: u64,
     pub invitations: u64,
+    pub owner_grants: u64,
 }
 
 pub async fn purge(db: &DatabaseConnection) -> Result<Purged> {
@@ -37,10 +39,17 @@ pub async fn purge(db: &DatabaseConnection) -> Result<Purged> {
         .await
         .context("purge invitations")?
         .rows_affected;
+    let owner_grants = owner_grant::Entity::delete_many()
+        .filter(owner_grant::Column::CreatedAt.lte(now - OWNER_GRANT_TTL))
+        .exec(db)
+        .await
+        .context("purge owner grants")?
+        .rows_affected;
     Ok(Purged {
         sessions,
         logins,
         invitations,
+        owner_grants,
     })
 }
 

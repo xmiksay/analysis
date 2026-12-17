@@ -1,5 +1,5 @@
 //! `analysis space …` — the instance admin's commands: create a space, and
-//! recover one (OIDC settings, a new owner, the access mode). Creating a space
+//! recover one (OIDC settings, owner grants, the access mode). Creating a space
 //! is not possible over HTTP. Each function returns the text to print.
 
 use anyhow::{Context, Result, bail};
@@ -13,25 +13,30 @@ use uuid::Uuid;
 
 use crate::auth::clients::redirect_uri;
 use crate::auth::oidc::{self, OidcConfig};
+use crate::auth::session;
 use crate::crypto::{Field, SecretKey};
 use crate::entity::{owner_grant, space, user};
 use crate::extract;
 use crate::host::Hosts;
-use crate::space::access::{self, AccessMode};
+use crate::space::access::{self, AccessMode, OWNER_GRANT_TTL};
 use crate::space::role::Role;
 use crate::space::settings::check_discovery;
 use crate::space::{NAME_MAX, slug};
 
-/// Validates the OIDC settings and, unless `skip_check`, the provider's discovery.
-async fn check_oidc(cfg: &OidcConfig, skip_check: bool) -> Result<()> {
-    if !oidc::issuer_is_valid(&cfg.issuer) {
-        bail!("--oidc-issuer must be an https URL without query (http only for localhost)");
+/// Validates the OIDC settings and, unless `skip_check`, the provider's
+/// discovery (`allow_private`: `ANALYSIS__ALLOW_PRIVATE_ENDPOINTS`).
+async fn check_oidc(cfg: &OidcConfig, skip_check: bool, allow_private: bool) -> Result<()> {
+    if !oidc::issuer_is_valid(&cfg.issuer, allow_private) {
+        bail!(
+            "--oidc-issuer must be an https URL of a public host without query (http on \
+             localhost and private addresses only with ANALYSIS__ALLOW_PRIVATE_ENDPOINTS=true)"
+        );
     }
     if cfg.client_id.trim().is_empty() || cfg.client_secret.expose().trim().is_empty() {
         bail!("the OIDC client id and secret must not be empty");
     }
     if !skip_check {
-        check_discovery(cfg.clone()).await.context(
+        check_discovery(cfg.clone(), allow_private).await.context(
             "OIDC discovery failed (check the issuer; --skip-oidc-check to save it anyway)",
         )?;
     }
@@ -44,7 +49,8 @@ fn owner_email(raw: &str) -> Result<String> {
         .map_err(|_| anyhow::anyhow!("--owner-email / --email is not an e-mail address"))
 }
 
-/// A pending owner grant: the next login with `email`, verified, becomes owner.
+/// A pending owner grant: the next login with `email`, verified, within
+/// [`OWNER_GRANT_TTL`] becomes owner. Granting again renews it.
 async fn grant_owner(db: &impl ConnectionTrait, space_id: Uuid, email: &str) -> Result<()> {
     owner_grant::Entity::insert(owner_grant::ActiveModel {
         space_id: Set(space_id),
@@ -53,10 +59,9 @@ async fn grant_owner(db: &impl ConnectionTrait, space_id: Uuid, email: &str) -> 
     })
     .on_conflict(
         OnConflict::columns([owner_grant::Column::SpaceId, owner_grant::Column::Email])
-            .do_nothing()
+            .update_column(owner_grant::Column::CreatedAt)
             .to_owned(),
     )
-    .do_nothing()
     .exec(db)
     .await
     .context("insert owner grant")?;
@@ -66,7 +71,8 @@ async fn grant_owner(db: &impl ConnectionTrait, space_id: Uuid, email: &str) -> 
 fn grant_note(email: &str) -> String {
     format!(
         "pending owner: {email} — the first login with this e-mail, verified by the provider, \
-         becomes owner\n"
+         within {} days becomes owner\n",
+        OWNER_GRANT_TTL.num_days()
     )
 }
 
@@ -78,6 +84,8 @@ pub struct NewSpace<'a> {
     pub owner_email: &'a str,
     /// Do not fetch the provider's discovery document (offline setup).
     pub skip_oidc_check: bool,
+    /// `ANALYSIS__ALLOW_PRIVATE_ENDPOINTS`.
+    pub allow_private_endpoints: bool,
 }
 
 /// Creates the space with its OIDC provider and a pending owner grant.
@@ -93,6 +101,7 @@ pub async fn create(
         oidc,
         owner_email: owner,
         skip_oidc_check: skip_check,
+        allow_private_endpoints: allow_private,
     } = new;
     if let Err(reason) = slug::validate(slug) {
         bail!("invalid slug {slug:?}: {reason} (3–40 chars of a-z, 0-9, '-', not at either end)");
@@ -103,7 +112,7 @@ pub async fn create(
     if find(db, slug).await?.is_some() {
         bail!("space {slug:?} already exists");
     }
-    check_oidc(oidc, skip_check).await?;
+    check_oidc(oidc, skip_check, allow_private).await?;
 
     let id = Uuid::new_v4();
     let txn = db.begin().await.context("begin")?;
@@ -140,18 +149,32 @@ pub async fn create(
     ))
 }
 
+/// What `space oidc set` is given.
+pub struct SetOidc<'a> {
+    pub slug: &'a str,
+    pub oidc: &'a OidcConfig,
+    pub skip_oidc_check: bool,
+    pub allow_private_endpoints: bool,
+}
+
 /// Replaces the space's OIDC settings (recovery from a broken configuration).
+/// A changed issuer ends the sessions of the old issuer's users.
 pub async fn set_oidc(
     db: &DatabaseConnection,
     hosts: &Hosts,
     key: &SecretKey,
-    slug: &str,
-    oidc: &OidcConfig,
-    skip_check: bool,
+    set: SetOidc<'_>,
 ) -> Result<String> {
+    let SetOidc {
+        slug,
+        oidc,
+        skip_oidc_check,
+        allow_private_endpoints,
+    } = set;
     let s = existing(db, slug).await?;
-    check_oidc(oidc, skip_check).await?;
+    check_oidc(oidc, skip_oidc_check, allow_private_endpoints).await?;
     let changed_issuer = s.oidc_issuer != oidc.issuer;
+    let txn = db.begin().await.context("begin")?;
     space::ActiveModel {
         id: Unchanged(s.id),
         oidc_issuer: Set(oidc.issuer.clone()),
@@ -163,18 +186,25 @@ pub async fn set_oidc(
         )?),
         ..Default::default()
     }
-    .update(db)
+    .update(&txn)
     .await
     .context("update space")?;
+    let ended = if changed_issuer {
+        session::delete_of_issuer(&txn, s.id, &s.oidc_issuer).await?
+    } else {
+        0
+    };
+    txn.commit().await.context("commit")?;
     let mut out = format!(
         "updated the OIDC settings of {slug}\nredirect URI: {}\n",
         redirect_uri(hosts, slug)
     );
     if changed_issuer {
-        out.push_str(
+        out.push_str(&format!(
             "the issuer changed: users of the old provider can no longer log in (their \
-             memberships stay); add an owner with `space owner add` if needed\n",
-        );
+             memberships stay; {ended} open sessions ended); add an owner with `space owner add` \
+             if needed\n"
+        ));
     }
     Ok(out)
 }
@@ -185,6 +215,48 @@ pub async fn add_owner(db: &DatabaseConnection, slug: &str, email: &str) -> Resu
     let email = owner_email(email)?;
     grant_owner(db, s.id, &email).await?;
     Ok(grant_note(&email))
+}
+
+/// The space's pending owner grants with their expiry, one per line.
+pub async fn list_owners(db: &DatabaseConnection, slug: &str) -> Result<String> {
+    let s = existing(db, slug).await?;
+    let grants = owner_grant::Entity::find()
+        .filter(owner_grant::Column::SpaceId.eq(s.id))
+        .order_by_asc(owner_grant::Column::Email)
+        .all(db)
+        .await
+        .context("list owner grants")?;
+    let now = Utc::now();
+    let mut out = String::new();
+    for g in grants {
+        let expires = g.created_at + OWNER_GRANT_TTL;
+        let state = if expires > now { "expires" } else { "expired" };
+        out.push_str(&format!(
+            "{}\t{state} {}\n",
+            g.email,
+            expires.format("%Y-%m-%d %H:%M UTC")
+        ));
+    }
+    if out.is_empty() {
+        out.push_str("no pending owner grants\n");
+    }
+    Ok(out)
+}
+
+/// Deletes the pending owner grant of `email`.
+pub async fn revoke_owner(db: &DatabaseConnection, slug: &str, email: &str) -> Result<String> {
+    let s = existing(db, slug).await?;
+    let email = owner_email(email)?;
+    let res = owner_grant::Entity::delete_many()
+        .filter(owner_grant::Column::SpaceId.eq(s.id))
+        .filter(owner_grant::Column::Email.eq(&email))
+        .exec(db)
+        .await
+        .context("delete owner grant")?;
+    if res.rows_affected == 0 {
+        bail!("{slug} has no pending owner grant for {email}");
+    }
+    Ok(format!("revoked the pending owner grant of {email}\n"))
 }
 
 /// Sets the access mode; the default role and the domain list change only when given.

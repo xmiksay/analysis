@@ -15,6 +15,9 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use uuid::Uuid;
 
+use crate::entity::space;
+use crate::error::AppError;
+
 pub const KEY_LEN: usize = 32;
 
 /// Which column a ciphertext belongs to (part of the associated data).
@@ -25,7 +28,7 @@ pub enum Field {
 }
 
 impl Field {
-    fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Self::OidcClientSecret => "oidc_client_secret",
             Self::SmtpUrl => "smtp_url",
@@ -99,6 +102,24 @@ impl SecretKey {
     }
 }
 
+/// A space's stored secret, decrypted. A failure (the key was lost or changed)
+/// is logged at ERROR naming the space and the field, never the value, and is
+/// `503 unavailable` to the client: only re-entering the secret fixes it.
+pub fn open_space_secret(
+    key: &SecretKey,
+    space: &space::Model,
+    field: Field,
+    stored: &[u8],
+) -> Result<String, AppError> {
+    key.decrypt(space.id, field, stored).map_err(|e| {
+        tracing::error!(
+            space = %space.slug, field = field.name(), error = %format!("{e:#}"),
+            "space secret cannot be decrypted (ANALYSIS__SECRET_KEY lost or changed?): re-enter it"
+        );
+        AppError::Unavailable(e)
+    })
+}
+
 fn aad(space_id: Uuid, field: Field) -> Vec<u8> {
     let mut aad = space_id.as_bytes().to_vec();
     aad.extend_from_slice(field.name().as_bytes());
@@ -164,5 +185,34 @@ mod tests {
         assert!(SecretKey::from_base64(&STANDARD.encode([1u8; 31])).is_none());
         assert!(SecretKey::from_base64("not base64!").is_none());
         assert_eq!(format!("{:?}", key(1)), "<redacted>");
+    }
+
+    #[test]
+    fn a_space_secret_under_another_key_is_unavailable() {
+        let id = Uuid::new_v4();
+        let stored = key(8)
+            .encrypt(id, Field::SmtpUrl, "smtp://u:p@h")
+            .expect("seal");
+        let s = space::Model {
+            id,
+            slug: "acme".into(),
+            name: "Acme".into(),
+            oidc_issuer: "https://id.example.com".into(),
+            oidc_client_id: "c".into(),
+            oidc_client_secret: Vec::new(),
+            smtp_url: Some(stored.clone()),
+            smtp_from: None,
+            access_mode: crate::space::access::AccessMode::InviteOnly,
+            default_role: crate::space::role::Role::Viewer,
+            allowed_email_domains: Vec::new(),
+            created_at: chrono::Utc::now(),
+        };
+        let e = open_space_secret(&key(7), &s, Field::SmtpUrl, &stored).expect_err("wrong key");
+        assert!(matches!(e, AppError::Unavailable(_)));
+        assert!(!format!("{e:#}").contains("u:p"));
+        assert_eq!(
+            open_space_secret(&key(8), &s, Field::SmtpUrl, &stored).expect("open"),
+            "smtp://u:p@h"
+        );
     }
 }

@@ -1,6 +1,7 @@
 //! The owner's space settings: secrets are write-only, OIDC is saved only
-//! after a successful discovery (and the next login uses it), SMTP with a test
-//! mail, the access policy validated.
+//! after a successful discovery (and the next login uses it; a new issuer ends
+//! the old issuer's sessions), SMTP with a test mail to a verified address, the
+//! access policy validated.
 
 use std::sync::Arc;
 
@@ -16,7 +17,9 @@ use crate::common::seed::{self, Fixture};
 use crate::common::{TestDb, TestResponse, key};
 use crate::login;
 use analysis::crypto::Field;
-use analysis::entity::space;
+use analysis::entity::{space, user};
+use analysis::space::role::Role;
+use sea_orm::{ActiveModelTrait, Set, Unchanged};
 
 async fn call(
     app: &Router,
@@ -101,9 +104,39 @@ async fn oidc_is_saved_only_after_discovery_and_the_next_login_uses_it() {
     assert_eq!(res.json()["oidc"]["issuer"], mock.issuer.as_str());
     assert_eq!(stored(&db, &f).await.oidc_client_secret, before);
 
+    // The issuer changed: every session of the old issuer's users ended, the caller's too.
+    for p in [&f.owner, &f.viewer, &f.outsider] {
+        let res = req(Method::GET, &f.host(), "/api/me")
+            .session(&p.session)
+            .send(&app)
+            .await;
+        assert_eq!(
+            res.status,
+            StatusCode::UNAUTHORIZED,
+            "{}",
+            p.user.email.as_deref().unwrap_or_default()
+        );
+    }
+    // An owner of the new issuer; saving the same issuer again ends no session.
+    let owner = seed::person(
+        &db.conn,
+        f.space.id,
+        "new-owner@acme.example",
+        Some(Role::Owner),
+    )
+    .await;
     let body = json!({"issuer": mock.issuer, "client_id": mock.client_id, "client_secret": mock.client_secret});
-    let res = call(&app, &f, Method::PUT, uri, Some(body)).await;
+    let res = req(Method::PUT, &f.host(), uri)
+        .session(&owner.session)
+        .json(body)
+        .send(&app)
+        .await;
     assert_eq!(res.status, StatusCode::OK);
+    let me = req(Method::GET, &f.host(), "/api/me")
+        .session(&owner.session)
+        .send(&app)
+        .await;
+    assert_eq!(me.status, StatusCode::OK);
     assert!(!res.text().contains(&mock.client_secret));
     let s = stored(&db, &f).await;
     assert_eq!(
@@ -169,6 +202,20 @@ async fn smtp_is_write_only_testable_and_removable() {
     let sent = mail.sent();
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].to, "owner@acme.example");
+
+    // An address the provider did not verify gets no mail.
+    user::ActiveModel {
+        id: Unchanged(f.owner.user.id),
+        email_verified: Set(false),
+        ..Default::default()
+    }
+    .update(&db.conn)
+    .await
+    .expect("unverify");
+    let res = call(&app, &f, Method::POST, test, None).await;
+    assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(res.json(), json!({"code": "no_email"}));
+    assert_eq!(mail.sent().len(), 1);
 
     let res = call(&app, &f, Method::DELETE, uri, None).await;
     assert_eq!(res.status, StatusCode::NO_CONTENT);

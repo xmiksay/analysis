@@ -4,6 +4,7 @@ pub mod cleanup;
 pub mod config;
 pub mod crypto;
 pub mod db;
+pub mod egress;
 pub mod entity;
 pub mod error;
 pub mod extract;

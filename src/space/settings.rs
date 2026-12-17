@@ -5,13 +5,14 @@
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
-use sea_orm::{ActiveModelTrait, EntityTrait, Set, Unchanged};
+use sea_orm::{ActiveModelTrait, EntityTrait, Set, TransactionTrait, Unchanged};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use crate::app::AppState;
 use crate::auth::clients::redirect_uri;
 use crate::auth::oidc::{self, Oidc, OidcConfig};
+use crate::auth::session;
 use crate::config::Secret;
 use crate::crypto::Field;
 use crate::entity::{space, user};
@@ -101,9 +102,11 @@ fn unchanged(id: uuid::Uuid) -> space::ActiveModel {
     }
 }
 
-/// Whether the provider at `cfg.issuer` answers discovery as that issuer.
-pub async fn check_discovery(cfg: OidcConfig) -> anyhow::Result<()> {
-    Oidc::new(cfg, String::new())?.check().await
+/// Whether the provider at `cfg.issuer` answers discovery as that issuer,
+/// with endpoints the egress rule allows (`allow_private`:
+/// `ANALYSIS__ALLOW_PRIVATE_ENDPOINTS`).
+pub async fn check_discovery(cfg: OidcConfig, allow_private: bool) -> anyhow::Result<()> {
+    Oidc::new(cfg, String::new(), allow_private)?.check().await
 }
 
 #[utoipa::path(
@@ -135,7 +138,8 @@ pub struct SetOidc {
     put, path = "/api/space/settings/oidc", tag = "settings", request_body = SetOidc,
     responses(
         (status = 200, description = "Saved after a successful discovery of the issuer (owner, \
-            not API tokens). Users of another issuer can no longer log in", body = SpaceSettings),
+            not API tokens). A changed issuer ends the sessions of the old issuer's users (the \
+            caller's too); they can no longer log in", body = SpaceSettings),
         (status = 403, description = "`forbidden`", body = ErrorBody),
         (status = 422, description = "`validation` (`issuer`, `client_id`, `client_secret`) or \
             `oidc_discovery_failed`", body = ErrorBody),
@@ -147,7 +151,7 @@ pub async fn set_oidc(
     Body(body): Body<SetOidc>,
 ) -> Result<Json<SpaceSettings>, AppError> {
     let issuer = body.issuer.trim().to_string();
-    if !oidc::issuer_is_valid(&issuer) {
+    if !oidc::issuer_is_valid(&issuer, state.allow_private_endpoints) {
         return Err(AppError::field("issuer", "invalid"));
     }
     let client_id = extract::text("client_id", &body.client_id, CLIENT_ID_MAX)?;
@@ -160,7 +164,7 @@ pub async fn set_oidc(
         client_id: client_id.clone(),
         client_secret: Secret::new(secret.clone().unwrap_or_default()),
     };
-    if let Err(e) = check_discovery(cfg).await {
+    if let Err(e) = check_discovery(cfg, state.allow_private_endpoints).await {
         tracing::warn!(error = %format!("{e:#}"), "OIDC discovery failed");
         return Err(AppError::Unprocessable("oidc_discovery_failed"));
     }
@@ -173,7 +177,15 @@ pub async fn set_oidc(
             .encrypt(scope.space_id, Field::OidcClientSecret, &secret)?;
         active.oidc_client_secret = Set(sealed);
     }
-    save(&state, active).await
+    let old = load(&state, &scope).await?;
+    let txn = state.db.begin().await?;
+    let s = active.update(&txn).await?;
+    if s.oidc_issuer != old.oidc_issuer {
+        session::delete_of_issuer(&txn, s.id, &old.oidc_issuer).await?;
+    }
+    txn.commit().await?;
+    state.oidc.forget(s.id);
+    Ok(Json(settings_of(&state, s)))
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -242,7 +254,10 @@ pub async fn clear_smtp(
         (status = 204, description = "A test e-mail went to the caller's address (owner, not API tokens)"),
         (status = 403, description = "`forbidden`", body = ErrorBody),
         (status = 422, description = "`smtp_not_configured`, `no_email` (the caller's account \
-            has no e-mail) or `smtp_failed` (the cause is logged)", body = ErrorBody),
+            has no e-mail verified by the provider) or `smtp_failed` (the cause is logged; also an \
+            SMTP host refused by the egress rule)", body = ErrorBody),
+        (status = 503, description = "`unavailable`: the stored SMTP URL cannot be decrypted \
+            (`ANALYSIS__SECRET_KEY` lost or changed)", body = ErrorBody),
     )
 )]
 pub async fn test_smtp(
@@ -254,18 +269,17 @@ pub async fn test_smtp(
         .one(&state.db)
         .await?
         .ok_or(AppError::NotFound)?;
-    let to = me.email.ok_or(AppError::Unprocessable("no_email"))?;
-    let failed = |e: anyhow::Error| {
+    // An unverified address may be anyone's: no mail from this space's server to it.
+    let to = me
+        .email
+        .filter(|_| me.email_verified)
+        .ok_or(AppError::Unprocessable("no_email"))?;
+    let mailer =
+        mail::mailer_of(&state, &s)?.ok_or(AppError::Unprocessable("smtp_not_configured"))?;
+    if let Err(e) = mailer.send(mail::test_mail(&to, &s.name)).await {
         tracing::warn!(space = %s.slug, error = %format!("{e:#}"), "test e-mail failed");
-        AppError::Unprocessable("smtp_failed")
-    };
-    let mailer = mail::mailer_of(&state, &s)
-        .map_err(failed)?
-        .ok_or(AppError::Unprocessable("smtp_not_configured"))?;
-    mailer
-        .send(mail::test_mail(&to, &s.name))
-        .await
-        .map_err(failed)?;
+        return Err(AppError::Unprocessable("smtp_failed"));
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 

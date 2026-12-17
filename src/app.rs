@@ -33,17 +33,26 @@ pub struct AppState {
     pub key: Arc<SecretKey>,
     /// The spaces' OIDC clients.
     pub oidc: Arc<Clients>,
+    /// `ANALYSIS__ALLOW_PRIVATE_ENDPOINTS`: a space's OIDC / SMTP may be on
+    /// loopback or private addresses (`egress.rs`).
+    pub allow_private_endpoints: bool,
     /// Tests: delivers the mail of every space that has SMTP configured instead of SMTP.
     pub mail_override: Option<Arc<dyn Mailer>>,
 }
 
 impl AppState {
-    pub fn new(db: DatabaseConnection, public_url: &url::Url, key: SecretKey) -> Self {
+    pub fn new(
+        db: DatabaseConnection,
+        public_url: &url::Url,
+        key: SecretKey,
+        allow_private_endpoints: bool,
+    ) -> Self {
         Self {
             db,
             hosts: Arc::new(Hosts::new(public_url)),
             key: Arc::new(key),
             oidc: Arc::new(Clients::default()),
+            allow_private_endpoints,
             mail_override: None,
         }
     }

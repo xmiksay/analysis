@@ -19,6 +19,7 @@ const DATABASE_URL: &str = "ANALYSIS__DATABASE_URL";
 const LISTEN: &str = "ANALYSIS__LISTEN";
 const PUBLIC_URL: &str = "ANALYSIS__PUBLIC_URL";
 const SECRET_KEY: &str = "ANALYSIS__SECRET_KEY";
+const ALLOW_PRIVATE_ENDPOINTS: &str = "ANALYSIS__ALLOW_PRIVATE_ENDPOINTS";
 
 /// A credential: `Debug` never prints it.
 #[derive(Clone, PartialEq, Eq)]
@@ -51,6 +52,9 @@ pub struct Config {
     pub public_url: Url,
     /// `ANALYSIS__SECRET_KEY` (required): encrypts the spaces' OIDC / SMTP secrets.
     pub secret_key: SecretKey,
+    /// `ANALYSIS__ALLOW_PRIVATE_ENDPOINTS` (default false): a space's OIDC / SMTP
+    /// endpoints may be plain-http loopback or private addresses (`egress.rs`).
+    pub allow_private_endpoints: bool,
 }
 
 /// Configuration of `analysis space …`: no listener.
@@ -59,6 +63,7 @@ pub struct CliConfig {
     pub database_url: Secret,
     pub public_url: Url,
     pub secret_key: SecretKey,
+    pub allow_private_endpoints: bool,
 }
 
 type Lookup<'a> = &'a dyn Fn(&str) -> Option<String>;
@@ -75,12 +80,20 @@ impl Config {
         let listen = collect(listen(get), &mut errors);
         let public_url = collect(public_url(get), &mut errors);
         let secret_key = collect(secret_key(get), &mut errors);
-        match (database_url, listen, public_url, secret_key) {
-            (Some(database_url), Some(listen), Some(public_url), Some(secret_key)) => Ok(Self {
+        let private = collect(flag(get, ALLOW_PRIVATE_ENDPOINTS), &mut errors);
+        match (database_url, listen, public_url, secret_key, private) {
+            (
+                Some(database_url),
+                Some(listen),
+                Some(public_url),
+                Some(secret_key),
+                Some(allow_private_endpoints),
+            ) => Ok(Self {
                 database_url,
                 listen,
                 public_url,
                 secret_key,
+                allow_private_endpoints,
             }),
             _ => bail!("invalid configuration:\n  - {}", errors.join("\n  - ")),
         }
@@ -97,11 +110,18 @@ impl CliConfig {
         let database_url = collect(database_url(get), &mut errors);
         let public_url = collect(public_url(get), &mut errors);
         let secret_key = collect(secret_key(get), &mut errors);
-        match (database_url, public_url, secret_key) {
-            (Some(database_url), Some(public_url), Some(secret_key)) => Ok(Self {
+        let private = collect(flag(get, ALLOW_PRIVATE_ENDPOINTS), &mut errors);
+        match (database_url, public_url, secret_key, private) {
+            (
+                Some(database_url),
+                Some(public_url),
+                Some(secret_key),
+                Some(allow_private_endpoints),
+            ) => Ok(Self {
                 database_url,
                 public_url,
                 secret_key,
+                allow_private_endpoints,
             }),
             _ => bail!("invalid configuration:\n  - {}", errors.join("\n  - ")),
         }
@@ -130,6 +150,15 @@ fn value(get: Lookup, key: &str) -> Option<String> {
 
 fn required(get: Lookup, key: &str, example: &str) -> Result<String, String> {
     value(get, key).ok_or_else(|| format!("{key} is required ({example})"))
+}
+
+/// A boolean variable: `true` / `false` (also `1` / `0`), default false.
+fn flag(get: Lookup, key: &str) -> Result<bool, String> {
+    match value(get, key).map(|v| v.to_ascii_lowercase()).as_deref() {
+        None | Some("false" | "0") => Ok(false),
+        Some("true" | "1") => Ok(true),
+        Some(_) => Err(format!("{key} must be true or false")),
+    }
 }
 
 fn database_url(get: Lookup) -> Result<Secret, String> {

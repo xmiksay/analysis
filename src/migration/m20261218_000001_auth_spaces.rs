@@ -3,7 +3,8 @@
 //! API tokens.
 //!
 //! Every space is autonomous: a user row belongs to exactly one space and
-//! carries its role there (`NULL`: logged in, no access). Credentials of ours
+//! carries its role there (`NULL`: logged in, no access) and its last login
+//! (`idp` mode: an API token lives only while its creator keeps logging in). Credentials of ours
 //! are stored as SHA-256 digests only; the space's own secrets (OIDC client
 //! secret, SMTP URL) AES-256-GCM encrypted (`crypto.rs`). `created_by` of
 //! invitations and API tokens references `(space_id, user)`, so a row can never
@@ -47,6 +48,7 @@ CREATE TABLE users (
     role text CHECK (role IN ('viewer', 'editor', 'admin', 'owner')),
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
+    last_login_at timestamptz,
     UNIQUE (space_id, issuer, subject),
     UNIQUE (space_id, id)
 );
@@ -73,6 +75,7 @@ CREATE TABLE login_states (
 );
 CREATE INDEX login_states_expires_at ON login_states (expires_at);
 
+-- Valid 7 days from created_at (checked at login, purged hourly).
 CREATE TABLE owner_grants (
     space_id uuid NOT NULL REFERENCES spaces (id) ON DELETE CASCADE,
     email text NOT NULL CHECK (email = lower(email) AND char_length(email) BETWEEN 3 AND 254),

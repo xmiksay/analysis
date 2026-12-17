@@ -2,9 +2,10 @@
 //! token endpoint that checks the client credentials, the redirect URI and
 //! PKCE, then answers an ID token (ES256, keys generated per run) with the
 //! claims a test registered for the code (or a raw token a test crafted).
-//! The JWKS can carry extra keys, the signing key can rotate, and JWKS fetches
-//! are counted. One mock per space: its client id, secret and redirect URI
-//! belong to that space.
+//! The JWKS can carry extra keys, the signing key can rotate, discovery can go
+//! down, and discovery and JWKS fetches are counted. One mock per space: its
+//! client id, secret and redirect URI belong to that space (a test may let it
+//! serve another space's redirect URI too: one issuer for two spaces).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -74,6 +75,10 @@ struct Inner {
     /// Published besides `key`.
     extra_jwks: Vec<Value>,
     jwks_fetches: usize,
+    discovery_fetches: usize,
+    discovery_down: bool,
+    /// Accepted besides `redirect_uri`.
+    extra_redirects: Vec<String>,
 }
 
 #[derive(Clone)]
@@ -105,6 +110,9 @@ impl OidcMock {
                 sign_with_rogue: false,
                 extra_jwks: Vec::new(),
                 jwks_fetches: 0,
+                discovery_fetches: 0,
+                discovery_down: false,
+                extra_redirects: Vec::new(),
             })),
         };
         let app = Router::new()
@@ -168,6 +176,21 @@ impl OidcMock {
         self.lock().jwks_fetches
     }
 
+    pub fn discovery_fetches(&self) -> usize {
+        self.lock().discovery_fetches
+    }
+
+    /// Discovery answers 500 from now on.
+    pub fn take_discovery_down(&self) {
+        self.lock().discovery_down = true;
+    }
+
+    /// Accept the redirect URI of the space `slug` too (the same client in two spaces).
+    pub fn also_serve(&self, slug: &str) {
+        let uri = format!("{}/api/auth/callback", super::space_origin(slug));
+        self.lock().extra_redirects.push(uri);
+    }
+
     /// Sign ID tokens with a key the JWKS does not publish (same `kid`).
     pub fn sign_with_unpublished_key(&self) {
         self.lock().sign_with_rogue = true;
@@ -185,7 +208,14 @@ impl OidcMock {
     }
 }
 
-async fn discovery(State(m): State<OidcMock>) -> Json<Value> {
+async fn discovery(State(m): State<OidcMock>) -> Response {
+    {
+        let mut inner = m.lock();
+        inner.discovery_fetches += 1;
+        if inner.discovery_down {
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    }
     let i = &m.issuer;
     Json(json!({
         "issuer": i,
@@ -194,6 +224,7 @@ async fn discovery(State(m): State<OidcMock>) -> Json<Value> {
         "jwks_uri": format!("{i}/jwks"),
         "token_endpoint_auth_methods_supported": ["client_secret_basic"],
     }))
+    .into_response()
 }
 
 async fn jwks(State(m): State<OidcMock>) -> Json<Value> {
@@ -229,10 +260,13 @@ async fn token(
             .into_response();
     }
     let field = |k: &str| form.get(k).cloned().unwrap_or_default();
-    if field("grant_type") != "authorization_code" || field("redirect_uri") != m.redirect_uri {
+    let mut inner = m.lock();
+    let redirect = field("redirect_uri");
+    if field("grant_type") != "authorization_code"
+        || (redirect != m.redirect_uri && !inner.extra_redirects.contains(&redirect))
+    {
         return error("invalid_request");
     }
-    let mut inner = m.lock();
     let Some(grant) = inner.grants.remove(&field("code")) else {
         return error("invalid_grant");
     };

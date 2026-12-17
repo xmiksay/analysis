@@ -46,10 +46,11 @@ pub fn key() -> SecretKey {
     SecretKey::new([7; 32])
 }
 
-/// The app state of the tests on `public_url`; `mail` replaces SMTP.
+/// The app state of the tests on `public_url`; `mail` replaces SMTP. Private
+/// endpoints are allowed: the mock providers listen on 127.0.0.1 over http.
 pub fn state(db: DatabaseConnection, public_url: &str, mail: Option<Arc<dyn Mailer>>) -> AppState {
     let url = url::Url::parse(public_url).expect("public url");
-    let mut state = AppState::new(db, &url, key());
+    let mut state = AppState::new(db, &url, key(), true);
     state.mail_override = mail;
     state
 }
@@ -126,6 +127,18 @@ impl TestDb {
     /// The full router (each space logs in through its own provider, see `seed`).
     pub fn app(&self) -> Router {
         app::router(state(self.conn.clone(), PUBLIC_URL, None))
+    }
+
+    /// The full router as configured in production: private endpoints refused, real SMTP.
+    pub fn app_strict(&self) -> Router {
+        let mut s = state(self.conn.clone(), PUBLIC_URL, None);
+        s.allow_private_endpoints = false;
+        app::router(s)
+    }
+
+    /// The full router on `public_url` (e.g. https).
+    pub fn app_on(&self, public_url: &str) -> Router {
+        app::router(state(self.conn.clone(), public_url, None))
     }
 
     /// The full router; spaces with SMTP settings deliver to `mail` instead.

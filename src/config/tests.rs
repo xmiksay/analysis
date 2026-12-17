@@ -172,3 +172,22 @@ fn debug_redacts_secrets() {
     }
     assert!(dbg.contains("<redacted>"));
 }
+
+#[test]
+fn private_endpoints_are_off_unless_enabled() {
+    assert!(!load(&valid()).expect("valid").allow_private_endpoints);
+    for (raw, want) in [
+        ("true", true),
+        ("TRUE", true),
+        ("1", true),
+        ("false", false),
+        ("0", false),
+    ] {
+        let cfg = load(&with(&[(ALLOW_PRIVATE_ENDPOINTS, raw)])).expect("valid");
+        assert_eq!(cfg.allow_private_endpoints, want, "{raw}");
+    }
+    assert!(err(&with(&[(ALLOW_PRIVATE_ENDPOINTS, "yes")])).contains(ALLOW_PRIVATE_ENDPOINTS));
+    let cli = CliConfig::from_lookup(&lookup(&with(&[(ALLOW_PRIVATE_ENDPOINTS, "true")])))
+        .expect("valid");
+    assert!(cli.allow_private_endpoints);
+}
