@@ -36,11 +36,16 @@ const CALLERS: [Caller; 9] = [
     Caller::Token(Role::Admin),
 ];
 
+/// The domain routes of phase 3 (topics, news, analyses, pages, …).
+#[path = "roles_domain.rs"]
+mod domain;
+
 /// Ids a route's path or body refers to, created per cell.
 struct Targets {
     member: String,
     invitation: String,
     token: String,
+    domain: domain::Targets,
 }
 
 struct Route {
@@ -81,7 +86,7 @@ fn routes() -> Vec<Route> {
         tokens: false,
         allowed,
     };
-    vec![
+    let mut table = vec![
         Route {
             tokens: true,
             ..r(
@@ -224,7 +229,9 @@ fn routes() -> Vec<Route> {
             Role::Owner,
             S::OK,
         ),
-    ]
+    ];
+    table.extend(domain::routes());
+    table
 }
 
 async fn targets(db: &sea_orm::DatabaseConnection, f: &Fixture) -> Targets {
@@ -249,6 +256,7 @@ async fn targets(db: &sea_orm::DatabaseConnection, f: &Fixture) -> Targets {
         member: extra.id.to_string(),
         invitation: inv.id.to_string(),
         token: t.id.to_string(),
+        domain: domain::targets(db, f).await,
     }
 }
 

@@ -1,0 +1,250 @@
+//! Analyses: whole-record upsert, links, supersede / restore, filters.
+
+use axum::http::StatusCode;
+use serde_json::json;
+
+use crate::{Ctx, code, field, keys};
+
+#[tokio::test]
+async fn upsert_replaces_the_whole_record() {
+    let c = Ctx::new("analyses").await;
+    c.topic("markets", None).await;
+    c.topic("nvidia", Some("markets")).await;
+    let n1 = c.news("https://hn.cz/n1", "NVIDIA news").await;
+    let first = c
+        .analysis(
+            "gpu-demand",
+            &["nvidia", "markets"],
+            json!({
+                "summary": "Short",
+                "tags": ["AI", " ai ", "Chips"],
+                "sources": [
+                    {"url": "https://www.hn.cz/x?utm_source=y", "title": "HN"},
+                    {"url": "https://reuters.com/y", "published_at": "2026-12-01T00:00:00Z"},
+                ],
+                "news": [n1],
+            }),
+        )
+        .await;
+    assert_eq!(first["status"], "active");
+    assert_eq!(first["tags"], json!(["ai", "chips"]));
+    assert_eq!(first["topics"], json!(["markets", "nvidia"]));
+    assert_eq!(first["sources"][0]["domain"], "hn.cz");
+    assert_eq!(first["sources"][1]["title"], "");
+    assert_eq!(
+        first["sources"][0]["relevance"],
+        json!([{"topic": "markets", "relevance": "normal"}, {"topic": "nvidia", "relevance": "normal"}])
+    );
+    assert_eq!(first["news"][0]["id"], n1.as_str());
+    let news = c.json(&format!("/api/news/{n1}")).await;
+    assert_eq!(news["status"], "analyzed");
+    assert_eq!(news["analyses"], json!(["gpu-demand"]));
+
+    // Effective relevance per topic: the nvidia override applies to nvidia only.
+    c.ok(
+        "/api/topics/nvidia/source-relevance/hn.cz",
+        json!({"relevance": "primary"}),
+    )
+    .await;
+    let got = c.json("/api/analyses/gpu-demand").await;
+    assert_eq!(
+        got["sources"][0]["relevance"],
+        json!([{"topic": "markets", "relevance": "normal"}, {"topic": "nvidia", "relevance": "primary"}])
+    );
+
+    let res = c
+        .put(
+            "/api/analyses/gpu-demand",
+            json!({"title": "Replaced", "body": "New body", "relevance": "high",
+                   "impact": "positive", "confidence": "high", "topics": ["markets"]}),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.text());
+    let replaced = res.json();
+    assert_eq!(replaced["created_at"], first["created_at"]);
+    assert_ne!(replaced["updated_at"], first["updated_at"]);
+    assert_eq!(replaced["sources"], json!([]));
+    assert_eq!(replaced["news"], json!([]));
+    assert_eq!(replaced["tags"], json!([]));
+    assert_eq!(replaced["summary"], "");
+    assert_eq!(
+        c.json(&format!("/api/news/{n1}")).await["status"],
+        "analyzed",
+        "stays"
+    );
+
+    for (extra, name, reason) in [
+        (json!({"topics": []}), "topics", "required"),
+        (json!({"topics": ["nope"]}), "topics", "unknown"),
+        (json!({"status": "superseded"}), "status", "invalid"),
+        (json!({"news": [uuid::Uuid::new_v4()]}), "news", "unknown"),
+        (json!({"supersedes": "gpu-demand"}), "supersedes", "self"),
+        (json!({"supersedes": "nope"}), "supersedes", "unknown"),
+        (
+            json!({"sources": [{"url": "not a url"}]}),
+            "sources[0].url",
+            "invalid",
+        ),
+        (json!({"tags": ["x".repeat(41)]}), "tags", "too_long"),
+        (json!({"body": ""}), "body", "required"),
+    ] {
+        let mut body = json!({"title": "T", "body": "B", "relevance": "low", "impact": "mixed",
+                              "confidence": "low", "topics": ["markets"]});
+        if let (Some(b), Some(e)) = (body.as_object_mut(), extra.as_object()) {
+            b.extend(e.clone());
+        }
+        let res = c.put("/api/analyses/gpu-demand", body).await;
+        assert_eq!(field(&res, name), reason, "{extra}");
+    }
+    let big = "x".repeat(200 * 1024 + 1);
+    let res = c
+        .put(
+            "/api/analyses/big",
+            json!({"title": "T", "body": big, "relevance": "low", "impact": "mixed",
+                   "confidence": "low", "topics": ["markets"]}),
+        )
+        .await;
+    assert_eq!(field(&res, "body"), "too_long");
+
+    assert_eq!(
+        c.delete("/api/analyses/gpu-demand").await.status,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        c.get("/api/analyses/gpu-demand").await.status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        c.delete("/api/analyses/gpu-demand").await.status,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn supersede_and_restore() {
+    let c = Ctx::new("supersede").await;
+    c.topic("t", None).await;
+    c.analysis("a1", &["t"], json!({})).await;
+    let a2 = c.analysis("a2", &["t"], json!({"supersedes": "a1"})).await;
+    assert_eq!(a2["supersedes"], "a1");
+    let a1 = c.json("/api/analyses/a1").await;
+    assert_eq!(a1["status"], "superseded");
+    assert_eq!(a1["superseded_by"], json!(["a2"]));
+
+    // Rewriting a1 as active keeps it superseded while a2 supersedes it.
+    let a1 = c.analysis("a1", &["t"], json!({"status": "active"})).await;
+    assert_eq!(a1["status"], "superseded");
+    // A cycle: a1 superseding a2 (which supersedes a1).
+    let mut body = json!({"title": "T", "body": "B", "relevance": "low", "impact": "mixed",
+                          "confidence": "low", "topics": ["t"], "supersedes": "a2"});
+    let res = c.put("/api/analyses/a1", body.clone()).await;
+    assert_eq!(code(&res, StatusCode::CONFLICT), "supersede_cycle");
+    body["supersedes"] = json!("a3");
+    c.analysis("a3", &["t"], json!({"supersedes": "a2"})).await;
+    let res = c.put("/api/analyses/a1", body).await;
+    assert_eq!(
+        code(&res, StatusCode::CONFLICT),
+        "supersede_cycle",
+        "a1 ← a2 ← a3 ← a1"
+    );
+
+    // Two analyses supersede a1: removing one is not enough to restore it.
+    c.analysis("b", &["t"], json!({"supersedes": "a1"})).await;
+    assert_eq!(
+        c.delete("/api/analyses/a2").await.status,
+        StatusCode::NO_CONTENT
+    );
+    let a1 = c.json("/api/analyses/a1").await;
+    assert_eq!(a1["status"], "superseded");
+    assert_eq!(a1["superseded_by"], json!(["b"]));
+    assert_eq!(
+        c.json("/api/analyses/a3").await["supersedes"],
+        serde_json::Value::Null
+    );
+    // b stops superseding a1 → active again.
+    c.analysis("b", &["t"], json!({})).await;
+    assert_eq!(c.json("/api/analyses/a1").await["status"], "active");
+
+    // A retracted analysis is not revived by a restore, nor superseded.
+    c.analysis("r", &["t"], json!({"status": "retracted"}))
+        .await;
+    c.analysis("s", &["t"], json!({"supersedes": "r"})).await;
+    assert_eq!(c.json("/api/analyses/r").await["status"], "retracted");
+    c.delete("/api/analyses/s").await;
+    assert_eq!(c.json("/api/analyses/r").await["status"], "retracted");
+
+    // Deleting the superseding analysis restores the superseded one.
+    c.analysis("c", &["t"], json!({"supersedes": "a1"})).await;
+    assert_eq!(c.json("/api/analyses/a1").await["status"], "superseded");
+    c.delete("/api/analyses/c").await;
+    assert_eq!(c.json("/api/analyses/a1").await["status"], "active");
+}
+
+async fn slugs(c: &Ctx, q: &str) -> Vec<String> {
+    keys(&c.json(&format!("/api/analyses{q}")).await, "slug")
+}
+
+#[tokio::test]
+async fn list_filters() {
+    let c = Ctx::new("anlist").await;
+    c.topic("markets", None).await;
+    c.topic("nvidia", Some("markets")).await;
+    c.topic("other", None).await;
+    c.analysis(
+        "a",
+        &["nvidia"],
+        json!({"tags": ["AI"], "relevance": "critical", "impact": "positive",
+               "title": "Poptávka po čipech"}),
+    )
+    .await;
+    c.analysis(
+        "b",
+        &["other"],
+        json!({"relevance": "low", "impact": "negative"}),
+    )
+    .await;
+    c.analysis("c", &["markets"], json!({"supersedes": "b"}))
+        .await;
+
+    assert_eq!(
+        slugs(&c, "").await,
+        ["c", "a"],
+        "active only, newest update first"
+    );
+    assert_eq!(
+        slugs(&c, "?status=any").await,
+        ["b", "c", "a"],
+        "superseding b updated it"
+    );
+    assert_eq!(slugs(&c, "?status=superseded").await, ["b"]);
+    assert_eq!(slugs(&c, "?topic=markets").await, ["c", "a"], "descendants");
+    assert_eq!(slugs(&c, "?topic=nvidia").await, ["a"]);
+    assert_eq!(slugs(&c, "?tag=ai").await, ["a"]);
+    assert_eq!(slugs(&c, "?tag=AI").await, ["a"]);
+    assert_eq!(slugs(&c, "?relevance=high").await, ["a"]);
+    assert_eq!(
+        slugs(&c, "?relevance=low&status=any").await,
+        ["b", "c", "a"]
+    );
+    assert_eq!(slugs(&c, "?impact=negative&status=any").await, ["b"]);
+    assert_eq!(slugs(&c, "?q=cipech").await, ["a"]);
+    assert_eq!(
+        slugs(&c, "?since=2999-01-01T00:00:00Z").await,
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        slugs(&c, "?until=2000-01-01T00:00:00Z").await,
+        Vec::<String>::new()
+    );
+    let page = c.json("/api/analyses?limit=1&offset=1").await;
+    assert_eq!(
+        (page["total"].as_u64(), keys(&page, "slug")),
+        (Some(2), vec!["a".to_string()])
+    );
+    assert_eq!(page["items"][0]["topics"], json!(["nvidia"]));
+    assert!(page["items"][0].get("body").is_none());
+    assert_eq!(
+        field(&c.get("/api/analyses?status=bogus").await, "status"),
+        "invalid"
+    );
+}
