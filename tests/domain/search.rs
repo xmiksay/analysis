@@ -1,5 +1,6 @@
 //! Full-text search: diacritics, ranking, snippets, filters.
 
+use axum::http::StatusCode;
 use serde_json::{Value, json};
 
 use crate::{Ctx, field};
@@ -158,7 +159,61 @@ async fn search_ignores_diacritics_and_filters() {
     assert_eq!(field(&c.get("/api/search").await, "q"), "required");
     assert_eq!(field(&c.get("/api/search?q=%20").await, "q"), "required");
     assert_eq!(
-        field(&c.get("/api/search?q=x&status=bogus").await, "status"),
-        "invalid"
+        c.get("/api/search?q=x&status=bogus").await.status,
+        StatusCode::BAD_REQUEST,
+        "a typed enum, like `kind`"
     );
+    assert_eq!(
+        c.json("/api/search?q=zadluzenost&status=any").await["total"],
+        3
+    );
+    assert_eq!(
+        field(&c.get("/api/search?q=x&limit=51").await, "limit"),
+        "out_of_range"
+    );
+    assert!(c.get("/api/search?q=x&limit=50").await.status.is_success());
+    // A topic of another space is unknown here, exactly like a missing one.
+    c.foreign_topic("search-other", "foreign").await;
+    for path in [
+        "/api/search?q=x&topic=foreign",
+        "/api/news?topic=foreign",
+        "/api/analyses?topic=foreign",
+    ] {
+        assert_eq!(field(&c.get(path).await, "topic"), "unknown", "{path}");
+    }
+}
+
+#[tokio::test]
+async fn a_title_match_ranks_strictly_above_a_body_match() {
+    let c = Ctx::new("ranking").await;
+    c.topic("t", None).await;
+    c.analysis(
+        "in-title",
+        &["t"],
+        json!({"title": "Kvantové počítače", "body": "Nic dalšího."}),
+    )
+    .await;
+    // Written later: the newer hit would win a tie.
+    c.analysis(
+        "in-body",
+        &["t"],
+        json!({"title": "Jiné téma", "body": "Zmínka o kvantové fyzice."}),
+    )
+    .await;
+    let v = c.json("/api/search?q=kvantove&kind=analysis").await;
+    let items = v["items"].as_array().expect("items");
+    let ranked: Vec<(&str, f64)> = items
+        .iter()
+        .map(|h| {
+            (
+                h["key"].as_str().unwrap_or_default(),
+                h["rank"].as_f64().unwrap_or_default(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        ranked.iter().map(|r| r.0).collect::<Vec<_>>(),
+        ["in-title", "in-body"]
+    );
+    assert!(ranked[0].1 > ranked[1].1, "{ranked:?}");
 }

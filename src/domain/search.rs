@@ -26,8 +26,10 @@ pub struct SearchQuery {
     pub kind: Option<SearchKind>,
     /// Topic slug, descendants included.
     pub topic: Option<String>,
-    /// An analysis status (then only analyses) or a news status (then only news).
-    pub status: Option<String>,
+    /// An analysis status (then only analyses), a news status (then only news),
+    /// or `any` (default: no filter).
+    #[param(inline)]
+    pub status: Option<SearchStatus>,
     /// Analyses only.
     pub tag: Option<String>,
     /// Minimum analysis relevance (analyses only).
@@ -35,9 +37,26 @@ pub struct SearchQuery {
     /// Analyses: `updated_at`; news: `published_at` (else `created_at`); pages: current version.
     pub since: Option<DateTime<Utc>>,
     pub until: Option<DateTime<Utc>>,
-    /// 1–200, default 50.
+    /// 1–50, default 20.
     pub limit: Option<u64>,
     pub offset: Option<u64>,
+}
+
+pub const SEARCH_LIMIT_DEFAULT: u64 = 20;
+pub const SEARCH_LIMIT_MAX: u64 = 50;
+
+/// The `status` filter of a search: the union of analysis and news statuses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SearchStatus {
+    Any,
+    Active,
+    Superseded,
+    Retracted,
+    New,
+    Triaged,
+    Ignored,
+    Analyzed,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -86,12 +105,19 @@ enum Status {
     News(NewsStatus),
 }
 
-fn status(raw: &str) -> Result<Status, AppError> {
-    let v = serde_json::Value::String(raw.to_string());
-    serde_json::from_value::<AnalysisStatus>(v.clone())
-        .map(Status::Analysis)
-        .or_else(|_| serde_json::from_value::<NewsStatus>(v).map(Status::News))
-        .map_err(|_| AppError::field("status", "invalid"))
+/// `None` for `any`.
+fn status(s: SearchStatus) -> Option<Status> {
+    use SearchStatus as S;
+    Some(match s {
+        S::Any => return None,
+        S::Active => Status::Analysis(AnalysisStatus::Active),
+        S::Superseded => Status::Analysis(AnalysisStatus::Superseded),
+        S::Retracted => Status::Analysis(AnalysisStatus::Retracted),
+        S::New => Status::News(NewsStatus::New),
+        S::Triaged => Status::News(NewsStatus::Triaged),
+        S::Ignored => Status::News(NewsStatus::Ignored),
+        S::Analyzed => Status::News(NewsStatus::Analyzed),
+    })
 }
 
 /// The kinds a query can match: a filter that exists for one kind only
@@ -114,13 +140,13 @@ pub async fn search(
     space_id: Uuid,
     f: &SearchQuery,
 ) -> Result<Paged<SearchHit>, AppError> {
-    let page = Page::new(f.limit, f.offset)?;
+    let page = Page::bounded(f.limit, f.offset, SEARCH_LIMIT_DEFAULT, SEARCH_LIMIT_MAX)?;
     let text =
         f.q.as_deref()
             .map(str::trim)
             .filter(|t| !t.is_empty())
             .ok_or_else(|| AppError::field("q", "required"))?;
-    let st = f.status.as_deref().map(status).transpose()?;
+    let st = f.status.and_then(status);
     let mut q = Sql::new("");
     let s = q.bind(space_id);
     let tsq = format!(
@@ -244,7 +270,7 @@ pub async fn search(
     responses(
         (status = 200, description = "Ranked hits of every kind (viewer+); `total` counts all \
             hits (0 when `offset` is past the end)", body = Paged<SearchHit>),
-        (status = 422, description = "`validation` (`q` = `required`, `status`, `limit`, \
+        (status = 422, description = "`validation` (`q` = `required`, `limit` (1–50), \
             `topic` = `unknown`)", body = ErrorBody),
     )
 )]
@@ -270,10 +296,11 @@ mod tests {
         assert_eq!(kinds(Some(K::News), None, false), [K::News]);
         assert_eq!(kinds(None, None, true), [K::Analysis]);
         assert_eq!(kinds(Some(K::News), None, true), []);
-        let ignored = Some(status("ignored").expect("news status"));
+        let ignored = status(SearchStatus::Ignored);
         assert_eq!(kinds(None, ignored, false), [K::News]);
-        let retracted = Some(status("retracted").expect("analysis status"));
+        let retracted = status(SearchStatus::Retracted);
         assert_eq!(kinds(None, retracted, false), [K::Analysis]);
-        assert!(status("bogus").is_err());
+        let any = status(SearchStatus::Any);
+        assert_eq!(kinds(None, any, false), [K::Analysis, K::News, K::Overview]);
     }
 }

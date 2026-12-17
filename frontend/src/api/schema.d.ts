@@ -685,19 +685,19 @@ export interface components {
             body: string;
             confidence: components["schemas"]["Confidence"];
             impact: components["schemas"]["Impact"];
-            /** @description Ids of the news that triggered it (they become `analyzed`); ≤ 100. */
+            /** @description Ids of the news that triggered it (they become `analyzed`); ≤ 200. */
             news?: string[];
             relevance: components["schemas"]["AnalysisRelevance"];
-            /** @description Ordered; ≤ 100. */
+            /** @description Ordered; ≤ 200, each `url` ≤ 2048 bytes. */
             sources?: components["schemas"]["SourceInput"][];
             status?: null | components["schemas"]["AnalysisStatus"];
             summary?: string | null;
             /** @description Slug of the analysis this one supersedes (same space, not itself, no cycle). */
             supersedes?: string | null;
-            /** @description Lowercased, deduplicated; ≤ 20 of ≤ 40 characters. */
+            /** @description Lowercased, deduplicated; ≤ 20 of ≤ 40 characters (≤ 100 entries as sent). */
             tags?: string[];
             title: string;
-            /** @description Topic slugs, at least one. */
+            /** @description Topic slugs, 1–100. */
             topics: string[];
         };
         /**
@@ -818,10 +818,14 @@ export interface components {
         /** @description Body of every error response. */
         ErrorBody: {
             /**
-             * @description Stable machine-readable code: `bad_request`, `unauthenticated`, `forbidden`,
-             *     `not_found`, `method_not_allowed`, `validation`, `unavailable`, `internal`, the
-             *     rule of a 409 (`last_owner`, `managed_by_idp`) or the reason of a 422
-             *     (`oidc_discovery_failed`, `smtp_failed`, `smtp_not_configured`).
+             * @description Stable machine-readable code: `bad_request` (400), `unauthenticated` (401),
+             *     `forbidden` (403), `not_found` (404), `method_not_allowed` (405), `validation`
+             *     (422), `unavailable` / `busy` (503: the database is down / a transient conflict
+             *     such as a deadlock, retry), `internal` (500); the rule of a 409 (`last_owner`,
+             *     `managed_by_idp`, `topic_cycle`, `topic_has_children`, `supersede_cycle`,
+             *     `news_analyzed`, `news_not_ignored`, or `conflict`: a concurrent change won)
+             *     or the reason of a 422 (`oidc_discovery_failed`, `smtp_failed`,
+             *     `smtp_not_configured`).
              */
             code: string;
             /** @description `validation` only: field name → reason code. */
@@ -939,7 +943,8 @@ export interface components {
             body: string;
             /**
              * Format: int32
-             * @description Order among the topic's pages; omitted: kept (a new page goes last).
+             * @description Order among the topic's pages; omitted: kept (a new page goes last:
+             *     the highest position + 1, 0 for the first).
              */
             position?: number | null;
             summary?: string | null;
@@ -1327,8 +1332,8 @@ export interface operations {
             path: {
                 /** @description Topic slug: analyses linked to it or any of its descendants. */
                 topic: string | null;
-                /** @description `active` (default), `superseded`, `retracted` or `any`. */
-                status: string | null;
+                /** @description Default `active`. */
+                status: null | ("active" | "superseded" | "retracted" | "any");
                 tag: string | null;
                 /** @description Minimum relevance. */
                 relevance: null | components["schemas"]["AnalysisRelevance"];
@@ -1356,7 +1361,7 @@ export interface operations {
                     "application/json": components["schemas"]["Paged_AnalysisSummary"];
                 };
             };
-            /** @description `validation` (`limit`, `status`, `topic` = `unknown`) */
+            /** @description `validation` (`limit`, `topic` = `unknown`) */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -1431,7 +1436,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description `validation` (`slug`, `title`, `summary`, `body`, `status`, `supersedes` = `self` / `unknown`, `tags`, `topics` = `required` / `unknown`, `sources`, `sources[i].url`, `news` = `unknown`) */
+            /** @description `validation` (`slug`, `title`, `summary`, `body`, `status`, `supersedes` = `self` / `unknown`, `tags` (`too_many`: > 20 distinct or > 100 sent), `topics` = `required` / `unknown` / `too_many` (> 100), `sources` = `too_many` (> 200), `sources[i].url` = `invalid` / `too_long` (> 2048 bytes), `news` = `unknown` / `too_many` (> 200)) */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -1453,7 +1458,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Deleted; the analysis it superseded becomes active again unless something else supersedes it (editor+) */
+            /** @description Deleted; the analysis it superseded becomes active again unless another non-retracted analysis supersedes it (editor+) */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -1982,7 +1987,7 @@ export interface operations {
                     "application/json": components["schemas"]["NewsView"];
                 };
             };
-            /** @description `validation` (`url`, `title`, `summary`, `article_markdown`) */
+            /** @description `validation` (`url` = `invalid` / `too_long` (> 2048 bytes), `guid` = `too_long` (> 1024 bytes), `title`, `summary`, `article_markdown`) */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -2103,7 +2108,7 @@ export interface operations {
                     "application/json": components["schemas"]["NewsView"];
                 };
             };
-            /** @description `validation` (`topics` = `unknown`) */
+            /** @description `validation` (`topics` = `unknown` / `too_many` (> 100)) */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -2124,8 +2129,11 @@ export interface operations {
                 kind: null | components["schemas"]["SearchKind"];
                 /** @description Topic slug, descendants included. */
                 topic: string | null;
-                /** @description An analysis status (then only analyses) or a news status (then only news). */
-                status: string | null;
+                /**
+                 * @description An analysis status (then only analyses), a news status (then only news),
+                 *     or `any` (default: no filter).
+                 */
+                status: null | ("any" | "active" | "superseded" | "retracted" | "new" | "triaged" | "ignored" | "analyzed");
                 /** @description Analyses only. */
                 tag: string | null;
                 /** @description Minimum analysis relevance (analyses only). */
@@ -2133,7 +2141,7 @@ export interface operations {
                 /** @description Analyses: `updated_at`; news: `published_at` (else `created_at`); pages: current version. */
                 since: string | null;
                 until: string | null;
-                /** @description 1–200, default 50. */
+                /** @description 1–50, default 20. */
                 limit: number | null;
                 offset: number | null;
             };
@@ -2150,7 +2158,7 @@ export interface operations {
                     "application/json": components["schemas"]["Paged_SearchHit"];
                 };
             };
-            /** @description `validation` (`q` = `required`, `status`, `limit`, `topic` = `unknown`) */
+            /** @description `validation` (`q` = `required`, `limit` (1–50), `topic` = `unknown`) */
             422: {
                 headers: {
                     [name: string]: unknown;
