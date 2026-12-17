@@ -29,9 +29,12 @@ async function errorCode(res: Response): Promise<string> {
 
 /** `GET` a documented path; the result type follows the path. */
 export async function get<P extends keyof paths>(path: P, init?: RequestInit): Promise<JsonOk<paths[P]["get"]>> {
+  // `new Headers` accepts every HeadersInit shape (object, Headers, [k, v][]); a spread would not.
+  const headers = new Headers(init?.headers);
+  if (!headers.has("Accept")) headers.set("Accept", "application/json");
   let res: Response;
   try {
-    res = await fetch(path, { ...init, headers: { Accept: "application/json", ...init?.headers } });
+    res = await fetch(path, { ...init, headers });
   } catch {
     throw new ApiError(0, "network");
   }
