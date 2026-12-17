@@ -13,8 +13,8 @@ use crate::common::request::{Req, req};
 use crate::common::seed::{self, Fixture};
 use crate::common::{BASE_HOST, PUBLIC_URL, TestDb};
 use analysis::entity::api_token;
-use analysis::space::invitations;
 use analysis::space::role::Role;
+use analysis::space::service::invitations;
 use analysis::token;
 use utoipa::OpenApi as _;
 

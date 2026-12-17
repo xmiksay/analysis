@@ -15,15 +15,14 @@ use std::ops::Deref;
 
 use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
-use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
 use uuid::Uuid;
 
 use crate::app::AppState;
-use crate::auth::{self, Actor};
-use crate::entity::{space, user};
+use crate::auth;
 use crate::error::AppError;
 use crate::host::Site;
 use crate::space::role::Role;
+use crate::space::service::find_scope;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ActorId {
@@ -48,50 +47,6 @@ impl SpaceScope {
     }
 }
 
-/// The caller's scope in the space of `site`, with the space row; `None` when
-/// there is no space host, no caller, no such space or no membership.
-pub async fn find(
-    db: &DatabaseConnection,
-    site: &Site,
-    actor: Option<&Actor>,
-) -> Result<Option<(SpaceScope, space::Model)>, AppError> {
-    let (Site::Space(slug), Some(actor)) = (site, actor) else {
-        return Ok(None);
-    };
-    match actor {
-        // The auth layer already matched the session's user to this host's space;
-        // the role is re-read: it may have changed since.
-        Actor::User(user) => {
-            let found = space::Entity::find()
-                .filter(space::Column::Slug.eq(slug))
-                .find_also_related(user::Entity)
-                .filter(user::Column::Id.eq(user.id))
-                .one(db)
-                .await?;
-            Ok(found.and_then(|(s, u)| {
-                let scope = SpaceScope {
-                    space_id: s.id,
-                    role: u?.role?,
-                    actor: ActorId::User(user.id),
-                };
-                Some((scope, s))
-            }))
-        }
-        // The auth layer already matched the token's space to this host.
-        Actor::Token { id, space_id, role } => {
-            let s = space::Entity::find_by_id(*space_id).one(db).await?;
-            Ok(s.map(|s| {
-                let scope = SpaceScope {
-                    space_id: s.id,
-                    role: *role,
-                    actor: ActorId::Token(*id),
-                };
-                (scope, s)
-            }))
-        }
-    }
-}
-
 async fn resolve(parts: &Parts, state: &AppState, min: Role) -> Result<SpaceScope, AppError> {
     let site = auth::site(parts)?;
     if *site == Site::Base {
@@ -100,7 +55,7 @@ async fn resolve(parts: &Parts, state: &AppState, min: Role) -> Result<SpaceScop
     let Some(actor) = auth::auth(parts) else {
         return Err(AppError::Unauthenticated);
     };
-    let (scope, _) = find(&state.db, site, Some(actor))
+    let (scope, _) = find_scope(&state.db, site, Some(actor))
         .await?
         .ok_or(AppError::NotFound)?;
     if scope.role < min {

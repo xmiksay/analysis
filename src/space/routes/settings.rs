@@ -1,30 +1,23 @@
-//! A space's own settings: its OIDC provider, SMTP and access policy. Owners
-//! only, people only (not API tokens). Secrets are write-only: responses say
-//! only whether one is set.
+//! `/api/space/settings…`: a space's own settings (OIDC provider, SMTP, access
+//! policy). Owners only, people only (not API tokens). Secrets are write-only:
+//! responses say only whether one is set. Rules: `service::settings`.
 
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
-use sea_orm::{ActiveModelTrait, EntityTrait, Set, TransactionTrait, Unchanged};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use crate::app::AppState;
 use crate::auth::clients::redirect_uri;
-use crate::auth::oidc::{self, Oidc, OidcConfig};
-use crate::auth::session;
-use crate::config::Secret;
-use crate::crypto::Field;
-use crate::entity::{space, user};
 use crate::error::{AppError, ErrorBody};
-use crate::extract::{self, Body};
+use crate::extract::Body;
 use crate::mail;
-use crate::space::access::{self, AccessMode};
+use crate::space::access::AccessMode;
+use crate::space::repo::SpaceModel;
 use crate::space::role::Role;
 use crate::space::scope::UserOwner;
-
-const CLIENT_ID_MAX: usize = 200;
-const SECRET_MAX: usize = 2000;
+use crate::space::service::{self, settings};
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct OidcSettings {
@@ -59,7 +52,7 @@ pub struct SpaceSettings {
     pub access: AccessPolicy,
 }
 
-fn settings_of(state: &AppState, s: space::Model) -> SpaceSettings {
+fn settings_of(state: &AppState, s: SpaceModel) -> SpaceSettings {
     SpaceSettings {
         oidc: OidcSettings {
             redirect_uri: redirect_uri(&state.hosts, &s.slug),
@@ -79,36 +72,6 @@ fn settings_of(state: &AppState, s: space::Model) -> SpaceSettings {
     }
 }
 
-async fn load(state: &AppState, scope: &UserOwner) -> Result<space::Model, AppError> {
-    space::Entity::find_by_id(scope.space_id)
-        .one(&state.db)
-        .await?
-        .ok_or(AppError::NotFound)
-}
-
-async fn save(
-    state: &AppState,
-    active: space::ActiveModel,
-) -> Result<Json<SpaceSettings>, AppError> {
-    let s = active.update(&state.db).await?;
-    state.oidc.forget(s.id);
-    Ok(Json(settings_of(state, s)))
-}
-
-fn unchanged(id: uuid::Uuid) -> space::ActiveModel {
-    space::ActiveModel {
-        id: Unchanged(id),
-        ..Default::default()
-    }
-}
-
-/// Whether the provider at `cfg.issuer` answers discovery as that issuer,
-/// with endpoints the egress rule allows (`allow_private`:
-/// `ANALYSIS__ALLOW_PRIVATE_ENDPOINTS`).
-pub async fn check_discovery(cfg: OidcConfig, allow_private: bool) -> anyhow::Result<()> {
-    Oidc::new(cfg, String::new(), allow_private)?.check().await
-}
-
 #[utoipa::path(
     operation_id = "get_space_settings",
     get, path = "/api/space/settings", tag = "settings",
@@ -121,7 +84,7 @@ pub async fn get(
     State(state): State<AppState>,
     scope: UserOwner,
 ) -> Result<Json<SpaceSettings>, AppError> {
-    let s = load(&state, &scope).await?;
+    let s = service::load(&state.db, scope.space_id).await?;
     Ok(Json(settings_of(&state, s)))
 }
 
@@ -150,40 +113,19 @@ pub async fn set_oidc(
     scope: UserOwner,
     Body(body): Body<SetOidc>,
 ) -> Result<Json<SpaceSettings>, AppError> {
-    let issuer = body.issuer.trim().to_string();
-    if !oidc::issuer_is_valid(&issuer, state.allow_private_endpoints) {
-        return Err(AppError::field("issuer", "invalid"));
-    }
-    let client_id = extract::text("client_id", &body.client_id, CLIENT_ID_MAX)?;
-    let secret = match body.client_secret.as_deref().map(str::trim) {
-        Some(s) if !s.is_empty() => Some(extract::text("client_secret", s, SECRET_MAX)?),
-        _ => None,
+    let input = settings::OidcInput {
+        issuer: &body.issuer,
+        client_id: &body.client_id,
+        client_secret: body.client_secret.as_deref(),
     };
-    let cfg = OidcConfig {
-        issuer: issuer.clone(),
-        client_id: client_id.clone(),
-        client_secret: Secret::new(secret.clone().unwrap_or_default()),
-    };
-    if let Err(e) = check_discovery(cfg, state.allow_private_endpoints).await {
-        tracing::warn!(error = %format!("{e:#}"), "OIDC discovery failed");
-        return Err(AppError::Unprocessable("oidc_discovery_failed"));
-    }
-    let mut active = unchanged(scope.space_id);
-    active.oidc_issuer = Set(issuer);
-    active.oidc_client_id = Set(client_id);
-    if let Some(secret) = secret {
-        let sealed = state
-            .key
-            .encrypt(scope.space_id, Field::OidcClientSecret, &secret)?;
-        active.oidc_client_secret = Set(sealed);
-    }
-    let old = load(&state, &scope).await?;
-    let txn = state.db.begin().await?;
-    let s = active.update(&txn).await?;
-    if s.oidc_issuer != old.oidc_issuer {
-        session::delete_of_issuer(&txn, s.id, &old.oidc_issuer).await?;
-    }
-    txn.commit().await?;
+    let s = settings::set_oidc(
+        &state.db,
+        &state.key,
+        state.allow_private_endpoints,
+        scope.space_id,
+        input,
+    )
+    .await?;
     state.oidc.forget(s.id);
     Ok(Json(settings_of(&state, s)))
 }
@@ -210,22 +152,16 @@ pub async fn set_smtp(
     scope: UserOwner,
     Body(body): Body<SetSmtp>,
 ) -> Result<Json<SpaceSettings>, AppError> {
-    let from = body.from.trim().to_string();
-    if !mail::from_is_valid(&from) {
-        return Err(AppError::field("from", "invalid"));
-    }
-    let mut active = unchanged(scope.space_id);
-    match body.url.as_deref().map(str::trim).filter(|u| !u.is_empty()) {
-        Some(url) if mail::url_is_valid(url) => {
-            let sealed = state.key.encrypt(scope.space_id, Field::SmtpUrl, url)?;
-            active.smtp_url = Set(Some(sealed));
-        }
-        Some(_) => return Err(AppError::field("url", "invalid")),
-        None if load(&state, &scope).await?.smtp_url.is_some() => {}
-        None => return Err(AppError::field("url", "required")),
-    }
-    active.smtp_from = Set(Some(from));
-    save(&state, active).await
+    let s = settings::set_smtp(
+        &state.db,
+        &state.key,
+        scope.space_id,
+        body.url.as_deref(),
+        &body.from,
+    )
+    .await?;
+    state.oidc.forget(s.id);
+    Ok(Json(settings_of(&state, s)))
 }
 
 #[utoipa::path(
@@ -240,10 +176,7 @@ pub async fn clear_smtp(
     State(state): State<AppState>,
     scope: UserOwner,
 ) -> Result<StatusCode, AppError> {
-    let mut active = unchanged(scope.space_id);
-    active.smtp_url = Set(None);
-    active.smtp_from = Set(None);
-    active.update(&state.db).await?;
+    settings::clear_smtp(&state.db, scope.space_id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -264,16 +197,7 @@ pub async fn test_smtp(
     State(state): State<AppState>,
     scope: UserOwner,
 ) -> Result<StatusCode, AppError> {
-    let s = load(&state, &scope).await?;
-    let me = user::Entity::find_by_id(scope.user_id)
-        .one(&state.db)
-        .await?
-        .ok_or(AppError::NotFound)?;
-    // An unverified address may be anyone's: no mail from this space's server to it.
-    let to = me
-        .email
-        .filter(|_| me.email_verified)
-        .ok_or(AppError::Unprocessable("no_email"))?;
+    let (s, to) = settings::smtp_test_target(&state.db, scope.space_id, scope.user_id).await?;
     let mailer =
         mail::mailer_of(&state, &s)?.ok_or(AppError::Unprocessable("smtp_not_configured"))?;
     if let Err(e) = mailer.send(mail::test_mail(&to, &s.name)).await {
@@ -298,9 +222,14 @@ pub async fn set_access(
     scope: UserOwner,
     Body(body): Body<AccessPolicy>,
 ) -> Result<Json<SpaceSettings>, AppError> {
-    let mut active = unchanged(scope.space_id);
-    active.access_mode = Set(body.mode);
-    active.default_role = Set(access::check_default_role(body.default_role)?);
-    active.allowed_email_domains = Set(access::normalize_domains(&body.allowed_email_domains)?);
-    save(&state, active).await
+    let s = settings::set_access(
+        &state.db,
+        scope.space_id,
+        body.mode,
+        body.default_role,
+        &body.allowed_email_domains,
+    )
+    .await?;
+    state.oidc.forget(s.id);
+    Ok(Json(settings_of(&state, s)))
 }

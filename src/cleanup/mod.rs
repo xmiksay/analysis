@@ -1,12 +1,14 @@
-//! Hourly purge of expired sessions, pending logins, invitations and owner grants.
+//! Hourly purge of expired sessions, pending logins, invitations and owner
+//! grants (the deletes: [`repo`]).
+
+mod repo;
 
 use std::time::Duration;
 
 use anyhow::{Context, Result};
 use chrono::Utc;
-use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
+use sea_orm::DatabaseConnection;
 
-use crate::entity::{invitation, login_state, owner_grant, session};
 use crate::space::access::OWNER_GRANT_TTL;
 
 pub const INTERVAL: Duration = Duration::from_secs(3600);
@@ -21,30 +23,18 @@ pub struct Purged {
 
 pub async fn purge(db: &DatabaseConnection) -> Result<Purged> {
     let now = Utc::now();
-    let sessions = session::Entity::delete_many()
-        .filter(session::Column::ExpiresAt.lte(now))
-        .exec(db)
+    let sessions = repo::sessions_expired(db, now)
         .await
-        .context("purge sessions")?
-        .rows_affected;
-    let logins = login_state::Entity::delete_many()
-        .filter(login_state::Column::ExpiresAt.lte(now))
-        .exec(db)
+        .context("purge sessions")?;
+    let logins = repo::logins_expired(db, now)
         .await
-        .context("purge login states")?
-        .rows_affected;
-    let invitations = invitation::Entity::delete_many()
-        .filter(invitation::Column::ExpiresAt.lte(now))
-        .exec(db)
+        .context("purge login states")?;
+    let invitations = repo::invitations_expired(db, now)
         .await
-        .context("purge invitations")?
-        .rows_affected;
-    let owner_grants = owner_grant::Entity::delete_many()
-        .filter(owner_grant::Column::CreatedAt.lte(now - OWNER_GRANT_TTL))
-        .exec(db)
+        .context("purge invitations")?;
+    let owner_grants = repo::owner_grants_created_before(db, now - OWNER_GRANT_TTL)
         .await
-        .context("purge owner grants")?
-        .rows_affected;
+        .context("purge owner grants")?;
     Ok(Purged {
         sessions,
         logins,

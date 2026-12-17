@@ -16,9 +16,9 @@ use uuid::Uuid;
 use crate::auth::oidc::{Oidc, OidcConfig};
 use crate::config::Secret;
 use crate::crypto::{Field, SecretKey, open_space_secret};
-use crate::entity::space;
 use crate::error::AppError;
 use crate::host::Hosts;
+use crate::space::repo::SpaceModel;
 
 /// The redirect URI of a space, to be registered at its provider.
 pub fn redirect_uri(hosts: &Hosts, slug: &str) -> String {
@@ -26,7 +26,7 @@ pub fn redirect_uri(hosts: &Hosts, slug: &str) -> String {
 }
 
 /// The space's OIDC settings with the client secret decrypted (a lost key: 503).
-pub fn config_of(space: &space::Model, key: &SecretKey) -> Result<OidcConfig, AppError> {
+pub fn config_of(space: &SpaceModel, key: &SecretKey) -> Result<OidcConfig, AppError> {
     Ok(OidcConfig {
         issuer: space.oidc_issuer.clone(),
         client_id: space.oidc_client_id.clone(),
@@ -48,7 +48,7 @@ struct Fingerprint {
 }
 
 impl Fingerprint {
-    fn of(space: &space::Model) -> Self {
+    fn of(space: &SpaceModel) -> Self {
         Self {
             slug: space.slug.clone(),
             issuer: space.oidc_issuer.clone(),
@@ -68,7 +68,7 @@ impl Clients {
     /// `ANALYSIS__ALLOW_PRIVATE_ENDPOINTS`.
     pub fn get(
         &self,
-        space: &space::Model,
+        space: &SpaceModel,
         key: &SecretKey,
         hosts: &Hosts,
         allow_private: bool,

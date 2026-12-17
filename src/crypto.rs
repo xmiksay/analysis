@@ -15,8 +15,8 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use uuid::Uuid;
 
-use crate::entity::space;
 use crate::error::AppError;
+use crate::space::repo::SpaceModel;
 
 pub const KEY_LEN: usize = 32;
 
@@ -107,7 +107,7 @@ impl SecretKey {
 /// `503 unavailable` to the client: only re-entering the secret fixes it.
 pub fn open_space_secret(
     key: &SecretKey,
-    space: &space::Model,
+    space: &SpaceModel,
     field: Field,
     stored: &[u8],
 ) -> Result<String, AppError> {
@@ -193,7 +193,7 @@ mod tests {
         let stored = key(8)
             .encrypt(id, Field::SmtpUrl, "smtp://u:p@h")
             .expect("seal");
-        let s = space::Model {
+        let s = SpaceModel {
             id,
             slug: "acme".into(),
             name: "Acme".into(),

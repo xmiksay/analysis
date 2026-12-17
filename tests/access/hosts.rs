@@ -9,8 +9,8 @@ use crate::common::request::req;
 use crate::common::seed::{self, Fixture};
 use crate::common::{BASE_HOST, BASE_ORIGIN, TestDb, space_host, space_origin};
 use analysis::entity::{invitation, login_state, owner_grant, session};
-use analysis::space::invitations;
 use analysis::space::role::Role;
+use analysis::space::service::invitations;
 use analysis::token;
 use serde_json::json;
 

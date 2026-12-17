@@ -8,8 +8,8 @@ use serde_json::json;
 use crate::common::request::req;
 use crate::common::seed::{self, Fixture};
 use crate::common::{TestDb, TestResponse};
-use analysis::space::invitations;
 use analysis::space::role::Role;
+use analysis::space::service::invitations;
 
 async fn post(
     app: &Router,

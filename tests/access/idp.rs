@@ -17,8 +17,8 @@ use crate::{login_with, set_cookie_line, space_with_mock, start_login};
 use analysis::entity::{invitation, session, space, user};
 use analysis::space::access::AccessMode;
 use analysis::space::cli;
-use analysis::space::invitations;
 use analysis::space::role::Role;
+use analysis::space::service::invitations;
 
 async fn setup() -> (TestDb, OidcMock, Router, space::Model) {
     let db = TestDb::new().await;

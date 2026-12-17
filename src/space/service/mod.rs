@@ -1,0 +1,97 @@
+//! The rules of spaces: who acts in which space ([`find_scope`]), rename /
+//! delete, and per concern [`members`], [`invitations`], [`tokens`],
+//! [`settings`], the policy applied at [`login`] and the CLI's [`admin`]
+//! commands. No HTTP types: the routes and the CLI call these.
+
+pub mod admin;
+pub mod invitations;
+pub mod login;
+pub mod members;
+pub mod settings;
+pub mod tokens;
+
+use sea_orm::{ConnectionTrait, DatabaseConnection, DbErr};
+use uuid::Uuid;
+
+use crate::auth::Actor;
+use crate::error::AppError;
+use crate::extract;
+use crate::host::Site;
+use crate::space::NAME_MAX;
+use crate::space::repo::{self, SpaceModel, SpaceUpdate};
+use crate::space::scope::{ActorId, SpaceScope};
+
+pub async fn by_slug(db: &impl ConnectionTrait, slug: &str) -> Result<Option<SpaceModel>, DbErr> {
+    repo::by_slug(db, slug).await
+}
+
+/// The space or 404.
+pub async fn load(db: &impl ConnectionTrait, space_id: Uuid) -> Result<SpaceModel, AppError> {
+    repo::by_id(db, space_id).await?.ok_or(AppError::NotFound)
+}
+
+/// The caller's scope in the space of `site`, with the space row; `None` when
+/// there is no space host, no caller, no such space or no membership.
+pub async fn find_scope(
+    db: &DatabaseConnection,
+    site: &Site,
+    actor: Option<&Actor>,
+) -> Result<Option<(SpaceScope, SpaceModel)>, AppError> {
+    let (Site::Space(slug), Some(actor)) = (site, actor) else {
+        return Ok(None);
+    };
+    match actor {
+        // The auth layer already matched the session's user to this host's space;
+        // the role is re-read: it may have changed since.
+        Actor::User(user) => {
+            let found = repo::by_slug_with_user(db, slug, user.id).await?;
+            Ok(found.and_then(|(s, u)| {
+                let scope = SpaceScope {
+                    space_id: s.id,
+                    role: u?.role?,
+                    actor: ActorId::User(user.id),
+                };
+                Some((scope, s))
+            }))
+        }
+        // The auth layer already matched the token's space to this host.
+        Actor::Token { id, space_id, role } => {
+            let s = repo::by_id(db, *space_id).await?;
+            Ok(s.map(|s| {
+                let scope = SpaceScope {
+                    space_id: s.id,
+                    role: *role,
+                    actor: ActorId::Token(*id),
+                };
+                (scope, s)
+            }))
+        }
+    }
+}
+
+pub async fn rename(
+    db: &DatabaseConnection,
+    space_id: Uuid,
+    raw: &str,
+) -> Result<SpaceModel, AppError> {
+    let name = extract::text("name", raw, NAME_MAX)?;
+    let update = SpaceUpdate {
+        name: Some(name),
+        ..Default::default()
+    };
+    Ok(repo::update(db, space_id, update).await?)
+}
+
+/// Deletes the space when `slug` repeats its slug (422 otherwise); returns it.
+pub async fn delete(
+    db: &DatabaseConnection,
+    space_id: Uuid,
+    slug: &str,
+) -> Result<SpaceModel, AppError> {
+    let s = load(db, space_id).await?;
+    if slug != s.slug {
+        return Err(AppError::field("slug", "mismatch"));
+    }
+    repo::delete(db, s.id).await?;
+    Ok(s)
+}

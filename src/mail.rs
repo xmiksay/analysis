@@ -17,8 +17,8 @@ use crate::app::AppState;
 use crate::config::Secret;
 use crate::crypto::{Field, open_space_secret};
 use crate::egress;
-use crate::entity::space;
 use crate::error::AppError;
+use crate::space::repo::SpaceModel;
 use crate::space::role::Role;
 
 /// A space's outgoing mail settings.
@@ -41,7 +41,7 @@ pub fn from_is_valid(from: &str) -> bool {
 }
 
 /// The space's SMTP settings, decrypted (a lost key: 503); `None` when it has none.
-pub fn smtp_of(state: &AppState, space: &space::Model) -> Result<Option<SmtpConfig>, AppError> {
+pub fn smtp_of(state: &AppState, space: &SpaceModel) -> Result<Option<SmtpConfig>, AppError> {
     let (Some(sealed), Some(from)) = (&space.smtp_url, &space.smtp_from) else {
         return Ok(None);
     };
@@ -56,7 +56,7 @@ pub fn smtp_of(state: &AppState, space: &space::Model) -> Result<Option<SmtpConf
 /// `None` without SMTP.
 pub fn mailer_of(
     state: &AppState,
-    space: &space::Model,
+    space: &SpaceModel,
 ) -> Result<Option<Arc<dyn Mailer>>, AppError> {
     let Some(cfg) = smtp_of(state, space)? else {
         return Ok(None);
@@ -68,7 +68,7 @@ pub fn mailer_of(
 }
 
 /// [`mailer_of`] for background sends: a broken configuration is logged, not returned.
-pub fn for_space(state: &AppState, space: &space::Model) -> Option<Arc<dyn Mailer>> {
+pub fn for_space(state: &AppState, space: &SpaceModel) -> Option<Arc<dyn Mailer>> {
     mailer_of(state, space).unwrap_or_else(|e| {
         tracing::warn!(space = %space.slug, error = %e, "SMTP settings unusable");
         None

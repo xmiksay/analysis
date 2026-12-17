@@ -12,8 +12,8 @@ use crate::common::seed;
 use crate::common::{TestDb, space_host};
 use crate::{login, login_with, space_with_mock};
 use analysis::space::access::AccessMode;
-use analysis::space::invitations;
 use analysis::space::role::Role;
+use analysis::space::service::invitations;
 
 async fn context(app: &Router, token: &str) -> Value {
     req(Method::GET, &space_host("acme"), "/api/context")

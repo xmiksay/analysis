@@ -10,7 +10,9 @@
 pub mod claims;
 pub mod clients;
 pub mod oidc;
+pub mod repo;
 pub mod routes;
+pub mod service;
 pub mod session;
 
 use axum::extract::{FromRequestParts, Request, State};
@@ -19,20 +21,19 @@ use axum::http::{HeaderMap, Method, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use chrono::{DateTime, Utc};
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use uuid::Uuid;
 
 use crate::app::AppState;
-use crate::entity::{space, user};
 use crate::error::AppError;
 use crate::host::Site;
+use crate::space::repo::UserModel;
 use crate::space::role::Role;
-use crate::space::tokens;
+use crate::space::service::{self as spaces, tokens};
 
 #[derive(Clone, Debug)]
 pub enum Actor {
     /// A browser session.
-    User(user::Model),
+    User(UserModel),
     /// An API token; only ever valid on its own space's host.
     Token {
         id: Uuid,
@@ -102,26 +103,24 @@ async fn authenticate_space(
     let Some(cookie) = session::from_headers(&state.hosts, headers) else {
         return Ok(None);
     };
-    let Some(space) = space::Entity::find()
-        .filter(space::Column::Slug.eq(slug))
-        .one(&state.db)
-        .await?
-    else {
+    let Some(space) = spaces::by_slug(&state.db, slug).await? else {
         state.oidc.forget_slug(slug);
         return Ok(None);
     };
-    Ok(match session::lookup(&state.db, cookie, &space).await? {
-        Some(found) => {
-            if is_mutating(method) && !state.hosts.origin_allowed(origin(headers), site) {
-                return Err(AppError::Forbidden);
+    Ok(
+        match service::lookup_session(&state.db, cookie, &space).await? {
+            Some(found) => {
+                if is_mutating(method) && !state.hosts.origin_allowed(origin(headers), site) {
+                    return Err(AppError::Forbidden);
+                }
+                if let Some(expires_at) = found.touched {
+                    *touched = Some((cookie.to_string(), expires_at));
+                }
+                Some(Actor::User(found.user))
             }
-            if let Some(expires_at) = found.touched {
-                *touched = Some((cookie.to_string(), expires_at));
-            }
-            Some(Actor::User(found.user))
-        }
-        None => None,
-    })
+            None => None,
+        },
+    )
 }
 
 /// HTTP/2 carries the host in the URI, HTTP/1.1 in `Host`.
@@ -164,7 +163,7 @@ pub fn auth(parts: &Parts) -> Option<&Actor> {
 
 /// A logged-in person (session) of this space host, member or not. On the
 /// base host 404; API tokens are not users: 401.
-pub struct CurrentUser(pub user::Model);
+pub struct CurrentUser(pub UserModel);
 
 impl<S: Send + Sync> FromRequestParts<S> for CurrentUser {
     type Rejection = AppError;
