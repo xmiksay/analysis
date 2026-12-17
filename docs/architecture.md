@@ -69,7 +69,7 @@ in both commands. `--client-secret-stdin` prompts without echo when stdin is a t
 | `entity/` | SeaORM entities, one per table (generated `tsv` columns are not mapped); named only by repositories, which re-export the row types (`SpaceModel`, `UserModel`, `TopicModel`, …) |
 | `repo_util.rs` | for repositories only: the raw SQL statement builder (`Sql`: numbered binds, pagination), the recursive topic subtree, `xact_lock` (transaction-scoped advisory locks) |
 | `mail.rs` | `Mailer` trait, SMTP (lettre) built per send from the space's decrypted settings after the egress check of its host, bilingual invitation and test texts, send in a spawned task |
-| `ingest/` | the feed and article workers ([Ingest](#ingest)): `mod` (the tasks, `drain`: claim one item per free slot, `off_runtime`: blocking work under a timeout, holding the item's slot), `fetch` (the egress-guarded HTTP client: limits, timeouts, feed slots, redirects, conditional GET, charset, article formats), `parse` (feed-rs → `news::FeedItem`, the `articles` setting), `depth` (the linear nesting cap of untrusted HTML), `html` (depth cap → ammonia → htmd markdown; plain text escaped, markdown re-rendered via pulldown-cmark; markdown-aware cuts), `poll` (poll a feed, poll-now, the worker drain), `articles` (claim, fetch, store), `repo` (the fair `SKIP LOCKED` claims, leases and result writes, database time) |
+| `ingest/` | the feed and article workers ([Ingest](#ingest)): `mod` (the tasks, `drain`: claim one item per free slot, `off_runtime`: blocking work under a timeout, holding the item's slot), `fetch` (the egress-guarded HTTP client: limits, timeouts, feed slots, redirects, conditional GET, charset, article formats), `parse` (feed-rs → `news::FeedItem`, the `articles` setting), `depth` (the linear nesting cap of untrusted HTML), `text` (plain text of HTML: titles), `html` (depth cap → ammonia → htmd markdown; plain text escaped, markdown re-rendered via pulldown-cmark; markdown-aware cuts), `poll` (poll a feed, poll-now, the worker drain), `articles` (claim, fetch, store), `repo` (the fair `SKIP LOCKED` claims, leases and result writes, database time) |
 | `cleanup/` | hourly purge of expired sessions, pending logins, invitations and owner grants (7 days); `repo`: the deletes |
 | `health/` | probes: `GET /api/live` (process only) and `GET /api/health` (DB ping in `repo`, 503 `unavailable` when the DB is down) |
 | `openapi.rs` | utoipa `ApiDoc`, served at `GET /api/openapi.json` |
@@ -257,13 +257,14 @@ stack (workers and blocking threads) as a backstop for the converters.
   local feeds).
 - **Untrusted content**: feed XML through feed-rs / quick-xml (no DTD, no external entities). Input caps
   before any conversion: titles and summaries 64 KiB, an entry's content 256 KiB, an article page 2 MiB
-  (cut at a char boundary; also the HTML rendered from fetched markdown). Every HTML input (summaries,
-  titles, feed content and pages) goes `depth::limit` (html5ever's
+  (cut at a char boundary; also the HTML rendered from fetched markdown). Titles are plain text
+  (`ingest::text`: the tokenizer's text tokens, entities decoded, scripts / styles dropped, one line). Every
+  HTML input (summaries, feed content and pages) goes `depth::limit` (html5ever's
   tokenizer, one linear pass: balanced re-emission, ≤ 64 levels — the tree builder is quadratic and htmd
   recursive in the depth) → ammonia (allow-list; `script`, `style`, `iframe`, `object`, `svg`, `title`, …
   dropped with their content; URLs `http` / `https` / `mailto`, relative ones resolved against the page) →
   htmd (escapes markup-like text, a bare `<pre>` fenced, no raw HTML; deeper subtrees skipped). Plain text
-  is HTML-escaped first; fetched markdown is rendered to HTML (pulldown-cmark) first, never stored verbatim.
+  is HTML-escaped first (paragraphs and line breaks kept); fetched markdown is rendered to HTML (pulldown-cmark) first, never stored verbatim.
   No readability: the whole `<body>` is kept. The UI must render stored markdown with raw HTML disabled and
   the same URL allow-list — both layers are required. Parsing and conversion run through `off_runtime`
   (`spawn_blocking` under a 10 s timeout: a feed poll fails, an article is `failed`, `processing timed

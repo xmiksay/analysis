@@ -73,9 +73,23 @@ fn convert(clean: &str) -> String {
         .to_string()
 }
 
-/// Plain text as markdown: markup-like text stays text.
+/// Plain text as markdown: markup-like text stays text; blank lines
+/// separate paragraphs, a single newline is a line break.
 pub fn text_to_markdown(text: &str) -> String {
-    to_markdown(&escape(text), None)
+    let mut html = String::with_capacity(text.len() + 64);
+    let mut para: Vec<String> = Vec::new();
+    // A trailing empty line ends the last paragraph.
+    for line in text.lines().map(str::trim).chain([""]) {
+        if !line.is_empty() {
+            para.push(escape(line));
+        } else if !para.is_empty() {
+            html.push_str("<p>");
+            html.push_str(&para.join("<br>"));
+            html.push_str("</p>");
+            para.clear();
+        }
+    }
+    to_markdown(&html, None)
 }
 
 /// Untrusted markdown re-rendered through the HTML path (raw HTML in it is
@@ -126,16 +140,17 @@ pub fn cut_chars(text: &str, max: usize) -> String {
     format!("{keep}…")
 }
 
-/// [`cut_chars`] for markdown: a cut never leaves a partial link / image or
-/// a dangling escape (which would escape the `…`).
+/// [`cut_chars`] for markdown: a cut never leaves a partial link / image, an
+/// open code span or a dangling escape (which would escape the `…`).
 pub fn cut_markdown(text: &str, max: usize) -> String {
     if text.chars().count() <= max {
         return text.to_string();
     }
     let mut keep: String = text.chars().take(max.saturating_sub(1)).collect();
-    if let Some(i) = open_link_start(&keep) {
+    if let Some(i) = unfinished_start(&keep) {
+        let link = keep.as_bytes().get(i) == Some(&b'[');
         keep.truncate(i);
-        if keep.ends_with('!') {
+        if link && keep.ends_with('!') {
             keep.pop();
         }
     }
@@ -146,14 +161,26 @@ pub fn cut_markdown(text: &str, max: usize) -> String {
     format!("{}…", keep.trim_end())
 }
 
-/// Where the first link / image left unfinished at the end of `md` starts.
-fn open_link_start(md: &str) -> Option<usize> {
+/// Where the first link / image or code span left unfinished at the end of
+/// `md` starts. A code span (a backtick run up to the next run of the same
+/// length) is skipped: a `[` in it is text.
+fn unfinished_start(md: &str) -> Option<usize> {
     let b = md.as_bytes();
     let mut opens: Vec<usize> = Vec::new();
     let mut i = 0;
     while i < b.len() {
         match b[i] {
             b'\\' => i += 1,
+            b'`' => {
+                let run = backtick_run(&b[i..]);
+                match closing_run(b, i + run, run) {
+                    Some(end) => {
+                        i = end;
+                        continue;
+                    }
+                    None => return Some(opens.first().copied().unwrap_or(i)),
+                }
+            }
             b'[' => opens.push(i),
             b']' if b.get(i + 1) == Some(&b'(') => match md[i + 2..].find(')') {
                 Some(j) => {
@@ -170,6 +197,27 @@ fn open_link_start(md: &str) -> Option<usize> {
         i += 1;
     }
     opens.first().copied()
+}
+
+fn backtick_run(b: &[u8]) -> usize {
+    b.iter().take_while(|&&c| c == b'`').count()
+}
+
+/// The end of the first run of exactly `len` backticks from `from`.
+fn closing_run(b: &[u8], from: usize, len: usize) -> Option<usize> {
+    let mut i = from;
+    while i < b.len() {
+        if b[i] == b'`' {
+            let run = backtick_run(&b[i..]);
+            if run == len {
+                return Some(i + run);
+            }
+            i += run;
+        } else {
+            i += 1;
+        }
+    }
+    None
 }
 
 /// Appended to an article cut at the size cap.

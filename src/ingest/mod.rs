@@ -22,6 +22,7 @@ pub mod html;
 pub mod parse;
 pub mod poll;
 mod repo;
+pub mod text;
 
 use std::sync::Arc;
 use std::time::Duration;

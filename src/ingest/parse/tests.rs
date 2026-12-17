@@ -48,7 +48,8 @@ fn maps_atom_and_rss1() {
           <link rel="alternate" href="https://atom.example/e1"/>
           <content type="html">&lt;p&gt;Body&lt;/p&gt;</content></entry></feed>"#;
     let p = parse(atom.as_bytes(), &base(), now(), FeedArticles::Auto).expect("atom");
-    assert_eq!(p.title, "**Atom** feed");
+    // Titles are plain text, never markdown.
+    assert_eq!(p.title, "Atom feed");
     let e = &p.items[0];
     assert_eq!(e.url, "https://atom.example/e1");
     assert_eq!(e.guid.as_deref(), Some("urn:e1"));
@@ -219,4 +220,32 @@ fn atom_content_text_and_html() {
         assert!(md.contains(expect), "{kind}: {md}");
         assert_eq!(e.summary, "S");
     }
+}
+
+#[test]
+fn titles_are_plain_text_and_text_summaries_keep_paragraphs() {
+    let atom = r#"<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom">
+        <title>T</title><id>urn:f</id><updated>2026-12-01T00:00:00Z</updated>
+        <entry><id>urn:e1</id><updated>2026-12-01T00:00:00Z</updated>
+          <title type="html">&lt;p&gt;A &lt;b&gt;*bold*&lt;/b&gt;&lt;/p&gt;&lt;p&gt;[x](y) &amp;amp; z&lt;script&gt;s()&lt;/script&gt;&lt;/p&gt;</title>
+          <link href="https://atom.example/e1"/>
+          <summary type="text">First line
+second line
+
+Second &lt;para&gt;</summary></entry></feed>"#;
+    let e = &parse(atom.as_bytes(), &base(), now(), FeedArticles::Fetch)
+        .expect("atom")
+        .items[0];
+    // Entities decoded, tags and scripts gone, nothing markdown-escaped.
+    assert_eq!(e.title, "A *bold* [x](y) & z");
+    let (first, second) = e.summary.split_once("\n\n").expect("paragraphs");
+    assert!(
+        first.starts_with("First line") && first.ends_with("second line"),
+        "{first}"
+    );
+    assert!(
+        !first.contains("line second"),
+        "a line break, not a space: {first}"
+    );
+    assert_eq!(second, r"Second \<para>");
 }

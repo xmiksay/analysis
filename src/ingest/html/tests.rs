@@ -205,6 +205,42 @@ fn whole_articles() {
 }
 
 #[test]
+fn markdown_cuts_skip_code_spans() {
+    // A `[` inside a code span is text, not an open link.
+    assert_eq!(
+        cut_markdown("see `a[0]` and more text", 20),
+        "see `a[0]` and more…"
+    );
+    assert_eq!(
+        cut_markdown("x ``b`[c`` [d](https://x.example/) tail", 36),
+        "x ``b`[c`` [d](https://x.example/)…"
+    );
+    // A cut inside a code span drops the unclosed span.
+    assert_eq!(cut_markdown("see `code [here` end", 14), "see…");
+    assert_eq!(cut_markdown("a ![i](u) `bcd", 12), "a ![i](u)…");
+    // An escaped backtick opens nothing.
+    assert_eq!(cut_markdown(r"a \` b [cde", 9), r"a \` b…");
+}
+
+#[test]
+fn plain_text_keeps_paragraphs() {
+    let md = text_to_markdown("One <b>\nline two\r\n\n\n  Para & two  \n\n");
+    assert_eq!(md.matches("\n\n").count(), 1, "{md}");
+    let (first, second) = md.split_once("\n\n").expect("two paragraphs");
+    assert!(
+        first.starts_with(r"One \<b>") && first.ends_with("line two"),
+        "{md}"
+    );
+    // A single newline is a hard line break, not a space.
+    assert!(
+        first.contains("\\<b>  \n") || first.contains("\\<b>\\\n"),
+        "{md}"
+    );
+    assert_eq!(second, r"Para \& two");
+    assert_eq!(text_to_markdown("\n \n"), "");
+}
+
+#[test]
 fn article_input_is_capped_before_conversion() {
     let page = format!(
         "<p>{}</p><p>beyond the cap</p>",

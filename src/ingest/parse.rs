@@ -6,6 +6,7 @@
 //! link is skipped. A title or summary is processed from at most
 //! [`TEXT_INPUT_MAX`] bytes, an entry's content from at most
 //! [`CONTENT_INPUT_MAX`]: sanitizing / converting stays cheap per entry.
+//! Titles are plain text (HTML reduced to its text), summaries markdown.
 //!
 //! An entry's full content (RSS 2.0 `content:encoded`, Atom `<content>`) may
 //! become its article, per the feed's `articles` setting ([`FeedArticles`]):
@@ -16,7 +17,7 @@ use feed_rs::model::{Entry, Text};
 use sha2::{Digest, Sha256};
 use url::Url;
 
-use super::html;
+use super::{html, text};
 use crate::domain::kinds::FeedArticles;
 use crate::domain::news::{ARTICLE_MAX_BYTES, FeedArticle, FeedItem, TITLE_MAX};
 use crate::domain::validate::{self, GUID_MAX_BYTES, SUMMARY_MAX};
@@ -86,7 +87,7 @@ fn is_html(t: &Text) -> bool {
 fn text_line(t: &Text) -> String {
     let content = html::head(&t.content, TEXT_INPUT_MAX);
     if is_html(t) {
-        html::one_line(&html::to_markdown(content, None))
+        text::html_line(content)
     } else {
         html::one_line(content)
     }
