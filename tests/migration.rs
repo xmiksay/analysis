@@ -86,3 +86,88 @@ async fn domain_migrations_roll_back() {
     assert_eq!(pending.len(), 2);
     Migrator::up(&db.conn, None).await.expect("up again");
 }
+
+/// `m20261221_000001_sources` keeps the space defaults of `source_relevance`
+/// as `sources` (the fetch settings at their defaults) and drops the topic
+/// overrides; `down()` restores the relevance rows.
+#[tokio::test]
+async fn source_relevance_rows_become_sources() {
+    let db = TestDb::new().await;
+    let space = common::seed::Fixture::new(&db.conn, "mig").await.space.id;
+    Migrator::down(&db.conn, Some(1)).await.expect("down");
+    let topic = uuid::Uuid::new_v4();
+    db.conn
+        .execute_unprepared(&format!(
+            "INSERT INTO source_relevance (space_id, domain, relevance, updated_at) VALUES \
+               ('{space}', 'hn.cz', 'high', '2026-01-02T03:04:05Z'), \
+               ('{space}', 'spam.cz', 'ignore', now()); \
+             INSERT INTO topics (id, space_id, slug, title) VALUES ('{topic}', '{space}', 't', 'T'); \
+             INSERT INTO topic_source_relevance (space_id, topic_id, domain, relevance) \
+               VALUES ('{space}', '{topic}', 'hn.cz', 'low')"
+        ))
+        .await
+        .expect("seed phase 3 rows");
+    Migrator::up(&db.conn, None).await.expect("up");
+
+    let rows = db
+        .conn
+        .query_all(Statement::from_string(
+            db.conn.get_database_backend(),
+            "SELECT domain, relevance, fetch_articles, try_md_variant, cardinality(include) AS inc, \
+               user_agent IS NULL AS no_ua, created_at = updated_at AS same \
+             FROM sources ORDER BY domain",
+        ))
+        .await
+        .expect("sources");
+    let got: Vec<(String, String, bool, bool, i32, bool, bool)> = rows
+        .iter()
+        .map(|r| {
+            (
+                r.try_get("", "domain").expect("domain"),
+                r.try_get("", "relevance").expect("relevance"),
+                r.try_get("", "fetch_articles").expect("fetch"),
+                r.try_get("", "try_md_variant").expect("md"),
+                r.try_get("", "inc").expect("include"),
+                r.try_get("", "no_ua").expect("ua"),
+                r.try_get("", "same").expect("stamps"),
+            )
+        })
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("hn.cz".into(), "high".into(), true, false, 0, true, true),
+            (
+                "spam.cz".into(),
+                "ignore".into(),
+                true,
+                false,
+                0,
+                true,
+                true
+            ),
+        ]
+    );
+    let overrides = db
+        .conn
+        .query_one(Statement::from_string(
+            db.conn.get_database_backend(),
+            "SELECT to_regclass('topic_source_relevance') IS NULL AS gone",
+        ))
+        .await
+        .expect("query")
+        .expect("row");
+    assert!(overrides.try_get::<bool>("", "gone").expect("gone"));
+
+    Migrator::down(&db.conn, Some(1)).await.expect("down again");
+    let back = db
+        .conn
+        .query_one(Statement::from_string(
+            db.conn.get_database_backend(),
+            "SELECT count(*) AS n FROM source_relevance",
+        ))
+        .await
+        .expect("query")
+        .expect("row");
+    assert_eq!(back.try_get::<i64>("", "n").expect("count"), 2);
+}
