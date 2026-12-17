@@ -5,7 +5,7 @@ use std::fmt;
 use std::net::SocketAddr;
 
 use anyhow::{Result, bail};
-use url::Url;
+use url::{Host, Url};
 
 pub const DEFAULT_LISTEN: &str = "0.0.0.0:3000";
 
@@ -95,24 +95,32 @@ fn listen(get: &impl Fn(&str) -> Option<String>) -> Result<SocketAddr, String> {
         .map_err(|_| format!("{LISTEN} must be an IP:port socket address, got {raw:?}"))
 }
 
+// The value is never echoed: it may carry credentials.
 fn public_url(get: &impl Fn(&str) -> Option<String>) -> Result<Url, String> {
     let raw = value(get, PUBLIC_URL)
         .ok_or_else(|| format!("{PUBLIC_URL} is required (e.g. https://analysis.example.com)"))?;
-    let invalid = || {
-        format!(
+    let url = Url::parse(&raw).ok().filter(|u| {
+        matches!(u.scheme(), "http" | "https")
+            && u.path() == "/"
+            && u.query().is_none()
+            && u.fragment().is_none()
+            && u.username().is_empty()
+            && u.password().is_none()
+    });
+    let Some(url) = url else {
+        return Err(format!(
             "{PUBLIC_URL} must be an http(s) URL of the base host without path, query or \
-             credentials, got {raw:?}"
-        )
+             credentials (e.g. https://analysis.example.com)"
+        ));
     };
-    let url = Url::parse(&raw).map_err(|_| invalid())?;
-    let ok = matches!(url.scheme(), "http" | "https")
-        && url.host_str().is_some_and(|h| !h.is_empty())
-        && url.path() == "/"
-        && url.query().is_none()
-        && url.fragment().is_none()
-        && url.username().is_empty()
-        && url.password().is_none();
-    if ok { Ok(url) } else { Err(invalid()) }
+    // Spaces live on `{slug}.{host}`, which an IP address cannot have.
+    match url.host() {
+        Some(Host::Domain(d)) if !d.is_empty() => Ok(url),
+        _ => Err(format!(
+            "{PUBLIC_URL} must name a DNS host, not an IP address (spaces are served on \
+             {{slug}}.{{host}}; use localhost for local development)"
+        )),
+    }
 }
 
 #[cfg(test)]
@@ -205,6 +213,33 @@ mod tests {
             let e = err(&[(DATABASE_URL, DB), (PUBLIC_URL, bad)]);
             assert!(e.contains(PUBLIC_URL), "{bad}: {e}");
         }
+    }
+
+    #[test]
+    fn public_url_error_does_not_echo_credentials() {
+        for bad in [
+            "https://user:hunter2@analysis.example.com",
+            "https://user:hunter2@analysis.example.com/path",
+            "ftp://user:hunter2@analysis.example.com",
+        ] {
+            let e = err(&[(DATABASE_URL, DB), (PUBLIC_URL, bad)]);
+            assert!(e.contains(PUBLIC_URL), "{e}");
+            assert!(!e.contains("hunter2"), "{e}");
+        }
+    }
+
+    #[test]
+    fn rejects_ip_address_public_url_but_allows_localhost() {
+        for bad in [
+            "http://127.0.0.1:3000",
+            "https://10.0.0.1",
+            "http://[::1]:3000",
+        ] {
+            let e = err(&[(DATABASE_URL, DB), (PUBLIC_URL, bad)]);
+            assert!(e.contains("IP address"), "{bad}: {e}");
+        }
+        let cfg = load(&[(DATABASE_URL, DB), (PUBLIC_URL, "http://localhost:3000")]);
+        assert!(cfg.is_ok());
     }
 
     #[test]
