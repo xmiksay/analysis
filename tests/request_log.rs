@@ -64,3 +64,14 @@ async fn server_error_is_not_logged_twice() {
     assert_eq!(logs.matches(" WARN ").count(), 1, "{logs}");
     assert!(!logs.contains(" ERROR "), "{logs}");
 }
+
+#[tokio::test]
+async fn invitation_tokens_are_redacted() {
+    let logs = logs_of(&["/api/invitations/s3cret/accept", "/invite/s3cret"]).await;
+    assert!(
+        logs.contains("path=/api/invitations/<redacted>/accept"),
+        "{logs}"
+    );
+    assert!(logs.contains("path=/invite/<redacted>"), "{logs}");
+    assert!(!logs.contains("s3cret"), "{logs}");
+}

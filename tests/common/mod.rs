@@ -7,10 +7,18 @@
 
 #![allow(dead_code)]
 
+pub mod mail;
+pub mod oidc;
+pub mod request;
+pub mod seed;
+
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use analysis::app::{self, AppState};
+use analysis::config::{OidcConfig, Secret};
+use analysis::mail::Mailer;
 use analysis::migration;
 use axum::Router;
 use axum::body::Body;
@@ -18,6 +26,39 @@ use axum::http::{HeaderMap, Method, Request, StatusCode};
 use http_body_util::BodyExt;
 use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection};
 use tower::ServiceExt;
+
+/// `ANALYSIS__PUBLIC_URL` of the tests: spaces live on `{slug}.analysis.test`.
+pub const PUBLIC_URL: &str = "http://analysis.test";
+pub const BASE_HOST: &str = "analysis.test";
+pub const BASE_ORIGIN: &str = "http://analysis.test";
+
+pub fn space_host(slug: &str) -> String {
+    format!("{slug}.{BASE_HOST}")
+}
+
+pub fn space_origin(slug: &str) -> String {
+    format!("http://{slug}.{BASE_HOST}")
+}
+
+/// An OIDC config for tests that never log in (nothing listens on port 1).
+pub fn unused_oidc() -> OidcConfig {
+    OidcConfig {
+        issuer: "http://127.0.0.1:1".into(),
+        client_id: oidc::CLIENT_ID.into(),
+        client_secret: Secret::new(oidc::CLIENT_SECRET),
+    }
+}
+
+/// The app state of the tests: `PUBLIC_URL` unless given, `oidc`, `mailer`.
+pub fn state(
+    db: DatabaseConnection,
+    public_url: &str,
+    oidc: OidcConfig,
+    mailer: Option<Arc<dyn Mailer>>,
+) -> AppState {
+    let url = url::Url::parse(public_url).expect("public url");
+    AppState::new(db, &url, oidc, mailer).expect("app state")
+}
 
 pub fn test_database_url() -> String {
     std::env::var("TEST_DATABASE_URL").expect(
@@ -88,10 +129,13 @@ impl TestDb {
         opts
     }
 
+    /// The full router; logins are not possible (see [`TestDb::app_with`]).
     pub fn app(&self) -> Router {
-        app::router(AppState {
-            db: self.conn.clone(),
-        })
+        app::router(state(self.conn.clone(), PUBLIC_URL, unused_oidc(), None))
+    }
+
+    pub fn app_with(&self, oidc: OidcConfig, mailer: Option<Arc<dyn Mailer>>) -> Router {
+        app::router(state(self.conn.clone(), PUBLIC_URL, oidc, mailer))
     }
 }
 
@@ -164,7 +208,7 @@ pub async fn app_without_db() -> Router {
         .acquire_timeout(Duration::from_secs(1))
         .connect_timeout(Duration::from_secs(1));
     let db = Database::connect(opts).await.expect("lazy pool");
-    app::router(AppState { db })
+    app::router(state(db, PUBLIC_URL, unused_oidc(), None))
 }
 
 pub async fn get(app: Router, uri: &str) -> TestResponse {
@@ -177,6 +221,10 @@ pub async fn send(app: Router, method: Method, uri: &str) -> TestResponse {
         .uri(uri)
         .body(Body::empty())
         .expect("request");
+    respond(app, req).await
+}
+
+pub async fn respond(app: Router, req: Request<Body>) -> TestResponse {
     let res = app.oneshot(req).await.expect("infallible router");
     let status = res.status();
     let headers = res.headers().clone();
