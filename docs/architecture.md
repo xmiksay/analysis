@@ -56,7 +56,7 @@ in both commands. `--client-secret-stdin` prompts without echo when stdin is a t
 | `shutdown.rs` | SIGINT / SIGTERM, graceful drain capped at 25 s (under k8s' 30 s grace period) |
 | `config/` | `ANALYSIS__*` env → `Config` (`serve`) / `CliConfig` (`space`), validated at start, every problem reported at once; `Secret` redacts credentials in `Debug` |
 | `crypto.rs` | `SecretKey` (`ANALYSIS__SECRET_KEY`, redacted in `Debug`): AES-256-GCM of the spaces' secrets, random nonce per value, stored `nonce ‖ ciphertext ‖ tag`, associated data = space id + field name; `open_space_secret`: a failed decrypt → ERROR log (space, field) + 503 |
-| `egress.rs` | SSRF rule for member-controlled endpoints (OIDC provider, SMTP; feeds and articles: `fetch_url_allowed`, http too): https only, no loopback / private / link-local / CGNAT / ULA / unspecified / multicast (IPv4-mapped too) — IP literals checked before connecting, names through `PublicResolver` (the OIDC HTTP client's DNS resolver), the SMTP host resolved and checked before its transport is built; all of it off with `ANALYSIS__ALLOW_PRIVATE_ENDPOINTS` |
+| `egress.rs` | SSRF rule for member-controlled endpoints (OIDC provider, SMTP; feeds and articles: `fetch_url_allowed`, http too, ports 80 / 443 / 8080 / 8443): https only, no loopback / private / link-local / CGNAT / ULA / site-local / reserved / benchmarking / unspecified / multicast / local NAT64 (IPv6 forms embedding IPv4 — mapped, compatible, NAT64, 6to4 — judged by the embedded address) — IP literals checked before connecting, names through `PublicResolver` (the DNS resolver of the OIDC client and the fetcher), the SMTP host resolved and checked before its transport is built; all of it off with `ANALYSIS__ALLOW_PRIVATE_ENDPOINTS` |
 | `db.rs` | connection pool options (size 10, 5 s connect / acquire timeout) |
 | `app.rs` | `AppState` (db, hosts, secret key, per-space OIDC client cache, the private-endpoints flag, the ingest `Fetcher`, test mail override), top-level router: probes on any host, every other `/api` route behind `auth::layer`; fallbacks (JSON 404 / 405 under `/api`, else SPA for `GET`/`HEAD`), hardening headers on every response (`X-Frame-Options: DENY`, CSP `frame-ancestors 'none'`, `nosniff`, `Referrer-Policy: same-origin`), request tracing, default log filter |
 | `error.rs` | `AppError` → `{"code": "...", "fields"?}` (`bad_request` 400, `unauthenticated` 401, `forbidden` 403, `not_found` 404, `method_not_allowed` 405, rule codes 409, `validation` 422, `unavailable` / `busy` 503, `internal` 500); causes only logged. Safety net for database errors: SQLSTATE 23503 / 23505 and `RecordNotUpdated` (the row vanished under an update) → 409 `conflict`, 40P01 / 40001 → 503 `busy` (also through `anyhow` context) |
@@ -69,7 +69,7 @@ in both commands. `--client-secret-stdin` prompts without echo when stdin is a t
 | `entity/` | SeaORM entities, one per table (generated `tsv` columns are not mapped); named only by repositories, which re-export the row types (`SpaceModel`, `UserModel`, `TopicModel`, …) |
 | `repo_util.rs` | for repositories only: the raw SQL statement builder (`Sql`: numbered binds, pagination), the recursive topic subtree, `xact_lock` (transaction-scoped advisory locks) |
 | `mail.rs` | `Mailer` trait, SMTP (lettre) built per send from the space's decrypted settings after the egress check of its host, bilingual invitation and test texts, send in a spawned task |
-| `ingest/` | the feed and article workers ([Ingest](#ingest)): `fetch` (the egress-guarded HTTP client: limits, redirects, conditional GET, charset), `parse` (feed-rs → `news::FeedItem`), `html` (ammonia sanitizing → htmd markdown, readability via dom_smoothie), `poll` (poll a feed, backoff, the worker round), `articles` (claim, fetch, store), `repo` (the `SKIP LOCKED` claims and result writes) |
+| `ingest/` | the feed and article workers ([Ingest](#ingest)): `mod` (the tasks, `drain`: claim one item per free slot, `off_runtime`: blocking work under a timeout), `fetch` (the egress-guarded HTTP client: limits, timeouts, feed slots, redirects, conditional GET, charset, article formats), `parse` (feed-rs → `news::FeedItem`, the `articles` setting), `depth` (the linear nesting cap of untrusted HTML), `html` (depth cap → ammonia → htmd markdown; plain text escaped, markdown re-rendered via pulldown-cmark; markdown-aware cuts), `poll` (poll a feed, poll-now, the worker drain), `articles` (claim, fetch, store), `repo` (the fair `SKIP LOCKED` claims, leases and result writes, database time) |
 | `cleanup/` | hourly purge of expired sessions, pending logins, invitations and owner grants (7 days); `repo`: the deletes |
 | `health/` | probes: `GET /api/live` (process only) and `GET /api/health` (DB ping in `repo`, 503 `unavailable` when the DB is down) |
 | `openapi.rs` | utoipa `ApiDoc`, served at `GET /api/openapi.json` |
@@ -171,7 +171,7 @@ tests serve it.
 - `m20261220_000001_ingest`: `feeds` (below); `news (space_id, feed_id) → feeds` with `ON DELETE SET NULL
   (feed_id)` (deleting a feed keeps its news); the partial unique index `news_feed_guid (space_id, feed_id,
   guid) WHERE feed_id IS NOT NULL AND guid IS NOT NULL`; `news.article_lease_until` (the article fetcher's
-  lease) and the partial index `news_article_pending (created_at) WHERE article_status = 'pending'`;
+  lease), `news.article_source` (`html | markdown | feed`) and the partial index `news_article_pending (created_at) WHERE article_status = 'pending'`;
   `feeds_due (next_poll_at) WHERE enabled` for the poller's claim.
 - `m20261218_000001_auth_spaces` (uuid keys, `timestamptz`):
 
@@ -203,8 +203,8 @@ tests serve it.
 | `topics` | tree: `parent_id` → `(space_id, id)` (`NO ACTION`: no delete with children), `slug` unique per space, `title`, `description`, `position`, `tags text[]` (GIN) |
 | `source_relevance` | space defaults: `(space_id, domain)` → `relevance` |
 | `topic_source_relevance` | topic overrides: `(topic_id, domain)` → `relevance`; cascade with the topic |
-| `news` | `url`, `canonical_url` (unique per space; both ≤ 2048 bytes, a `CHECK` that keeps the btree key small), `domain`, `title`, `summary`, `published_at`, `status`, article markdown / status / error, `article_lease_until` (phase 4), `feed_id` (FK to `feeds`, set null on delete) + `guid` (≤ 1024 bytes; unique per feed), `tags text[]` (GIN), `tsv` |
-| `feeds` | `url` unique per space (≤ 2048 bytes), `title` (≤ 500, empty = from the feed), `poll_interval_minutes` (5–1440), `enabled`, `etag` / `last_modified` (≤ 1024 bytes), `last_polled_at`, `next_poll_at` (due time and claim lease), `last_error` (≤ 1024 bytes) / `last_error_at`, `consecutive_failures` |
+| `news` | `url`, `canonical_url` (unique per space; both ≤ 2048 bytes, a `CHECK` that keeps the btree key small), `domain`, `title`, `summary`, `published_at`, `status`, article markdown / status / error / source, `article_lease_until` (phase 4), `feed_id` (FK to `feeds`, set null on delete) + `guid` (≤ 1024 bytes; unique per feed), `tags text[]` (GIN), `tsv` |
+| `feeds` | `url` unique per space (≤ 2048 bytes, ≤ 200 feeds per space), `title` (≤ 500, empty = from the feed), `poll_interval_minutes` (5–1440), `enabled`, `articles` (`auto` / `feed` / `fetch`), `etag` / `last_modified` (≤ 1024 bytes), `last_polled_at`, `next_poll_at` (due time), `poll_lease_until` (a poll in progress), `last_error` (≤ 1024 bytes) / `last_error_at`, `consecutive_failures` |
 | `news_topics` | triage links (cascade from both sides) |
 | `analyses` | `slug` unique per space, texts, `status`, `supersedes_id` (`ON DELETE SET NULL`), `relevance`, `impact`, `confidence`, `tags text[]` (GIN), `keywords text[]` (≤ 30), `tsv` |
 | `analysis_topics`, `analysis_sources` (ordered by `position`), `analysis_news` | an analysis' links, cascade with it |
@@ -225,31 +225,48 @@ tests serve it.
 
 `serve` spawns two Tokio tasks next to the cleanup (`ingest::spawn`); tests never start them and drive the
 same functions directly. Tunables are constants in `ingest/` (not env): tick 30 s (feeds) / 10 s
-(articles), 4 concurrent fetches per worker, 10-minute leases.
+(articles), 2 feed slots per process (`fetch::FEED_SLOTS`, shared with poll-now), 4 concurrent article
+fetches, 10-minute leases, 10 s of processing per job. `main` builds the Tokio runtime with a 16 MiB thread
+stack (workers and blocking threads) as a backstop for the converters.
 
-- **Feed worker**: each tick claims due feeds of **every** space in one statement — `UPDATE feeds SET
-  next_poll_at = now + 10 min WHERE id IN (SELECT … WHERE enabled AND next_poll_at <= now ORDER BY
-  next_poll_at LIMIT 4 FOR UPDATE SKIP LOCKED) RETURNING *` —, polls them concurrently (`JoinSet`) and repeats
-  until none is due. The claim's lease means a second replica never polls the same feed; a crashed poll is
-  retried when the lease ends. A poll records its outcome (validators, schedule, error + backoff
-  `min(interval × 2^failures, 24 h)`); new items go through `news::service::ingest` (one transaction under
-  the per-space `news` lock, so the lock order topics → news → analyses → pages holds).
-  `POST /api/feeds/{id}/poll` runs the same poll synchronously, without a claim.
-- **Article worker**: claims `pending` articles whose `article_lease_until` is null or past (same `SKIP
-  LOCKED` statement, oldest first), fetches 4 at a time, and writes the result only `WHERE article_status =
+- **Feed worker**: each tick drains the due feeds of **every** space: whenever a feed slot is free it claims
+  one feed (`ingest::repo::claim_feeds`: enabled, `next_poll_at <= now()`, no live `poll_lease_until`;
+  `FOR UPDATE SKIP LOCKED`, the lease set to `now() + 10 min`, database time) and polls it in a task. Claims
+  are **fair across spaces**: candidates rank by `ROW_NUMBER() OVER (PARTITION BY space_id ORDER BY
+  next_poll_at)` plus the space's leases in progress, so one space's backlog cannot starve another's single
+  feed. A second replica never polls a leased feed; a crashed poll is retried when the lease ends; an interval
+  change during a poll does not lift the lease. A poll records its outcome in SQL from the row's current
+  values (validators, `next_poll_at = now() + interval`, or the error + `consecutive_failures + 1` + backoff
+  `min(interval × 2^failures, 24 h)`) and clears the lease. New items go through `news::service::ingest`
+  (one transaction under the per-space `news` lock — batch lookups `guid = ANY`, `canonical_url = ANY`, one
+  relevance lookup per domain, one multi-row insert —, so the lock order topics → news → analyses → pages
+  holds). `POST /api/feeds/{id}/poll` (`poll::poll_now`) takes the same lease (`409 poll_in_progress` while
+  one is live) and a feed slot.
+- **Article worker**: the same drain over `pending` articles (lease `article_lease_until`, fair across
+  spaces, oldest first within one), 4 at a time, and writes the result only `WHERE article_status =
   'pending' AND article_lease_until = <its lease>`: a refetch, a manual article or a newer claim meanwhile
   wins over a late result. A crashed worker's rows are claimed again after 10 minutes. No advisory lock:
-  it updates one row.
-- **Egress** (`ingest::fetch::Fetcher`, one reqwest client in `AppState`): the URL and every redirect
-  target (≤ 5) pass `egress::fetch_url_allowed` (http / https, no credentials, IP literals public), names
-  resolve through `PublicResolver`; no proxy; `User-Agent: analysis-feed/<version>`. Feeds: 20 s, 10 MiB;
-  articles: 15 s, 5 MiB, HTML only. The timeout covers the body; the cap counts decompressed bytes (gzip
-  bombs stop at it). `ANALYSIS__ALLOW_PRIVATE_ENDPOINTS` lifts the address rule (tests, local feeds).
-- **Untrusted content**: feed XML through feed-rs / quick-xml (no DTD, no external entities); HTML sanitized
-  by ammonia (allow-list; `script`, `style`, `iframe`, `object`, `svg`, … dropped with their content;
-  URLs `http` / `https` / `mailto`, relative ones resolved against the page) before htmd converts it, which
-  escapes markup-like text. Parsing and readability run in `spawn_blocking`. Stored errors are fixed short
-  texts; logs name feeds and news by id only (fetch errors of articles at DEBUG).
+  it updates one row. A feed whose `articles` setting takes the entry's own content (`auto` from 1500
+  characters of text, `feed`) stores it at ingest (`article_source: feed`) and never queues a fetch.
+- **Egress** (`ingest::fetch::Fetcher`, one reqwest client in `AppState`, with its `Timeouts` and the feed
+  slots): the URL and every redirect target (≤ 5) pass `egress::fetch_url_allowed` (http / https, ports 80 /
+  443 / 8080 / 8443, no credentials, IP literals public), names resolve through `PublicResolver`; no proxy;
+  `User-Agent: analysis-feed/<version>`. Feeds: 20 s, 5 MiB; articles: 15 s, 5 MiB, HTML or markdown
+  (`Accept: text/markdown, text/html;q=0.9, …`). The timeout covers the body; the cap counts decompressed
+  bytes (gzip bombs stop at it). `ANALYSIS__ALLOW_PRIVATE_ENDPOINTS` lifts the address and port rule (tests,
+  local feeds).
+- **Untrusted content**: feed XML through feed-rs / quick-xml (no DTD, no external entities). Every HTML
+  input (summaries and titles from at most 64 KiB, feed content and pages) goes `depth::limit` (html5ever's
+  tokenizer, one linear pass: balanced re-emission, ≤ 64 levels — the tree builder is quadratic and htmd
+  recursive in the depth) → ammonia (allow-list; `script`, `style`, `iframe`, `object`, `svg`, `title`, …
+  dropped with their content; URLs `http` / `https` / `mailto`, relative ones resolved against the page) →
+  htmd (escapes markup-like text, a bare `<pre>` fenced, no raw HTML; deeper subtrees skipped). Plain text
+  is HTML-escaped first; fetched markdown is rendered to HTML (pulldown-cmark) first, never stored verbatim.
+  No readability: the whole `<body>` is kept. The UI must render stored markdown with raw HTML disabled and
+  the same URL allow-list — both layers are required. Parsing and conversion run through `off_runtime`
+  (`spawn_blocking` under a 10 s timeout: a feed poll fails, an article is `failed`, `processing timed
+  out`). Stored errors are fixed short texts; logs name feeds and news by id only (fetch errors of articles
+  at DEBUG).
 
 ## Configuration (env)
 
@@ -334,11 +351,13 @@ roles), `races.rs` (concurrent writers: news status vs analysis linking, topic /
 writers referencing them, tag upsert vs delete).
 Phase 4 tests are the binary `tests/ingest/` (`Ctx`: a schema, the router, a `Fixture` space, a `Fetcher`
 and `server::Server`, an in-process axum server on 127.0.0.1 serving RSS / Atom / RSS 1.0, ETag + 304, a
-redirect chain, a failing, a slow, an oversized and a gzip-bomb feed, articles and a PDF): `feeds.rs`
-(upsert / validation / delete keeping news / the egress rule with the flag off / isolation), `poll.rs`
-(formats, conditional GET, redirects, backoff, limits, dedup by GUID and canonical URL, ignore rule,
-triage order), `articles.rs` (ok / failed, refetch, lease recovery), `claims.rs` (`SKIP LOCKED`: two
-claimers get disjoint feeds; the worker round). The role table has the feed and refetch routes.
+redirect chain, a failing, a slow, an oversized and a gzip-bomb feed, articles, a PDF, a markdown answer,
+a heavy page and a feed with full content — `pages.rs`): `feeds.rs` (upsert / validation / delete keeping
+news / the egress rule and ports with the flag off / isolation / 200 per space), `poll.rs` (formats,
+conditional GET, redirects, backoff, limits, timeouts, dedup by GUID and canonical URL, ignore rule, triage
+order), `articles.rs` (ok / failed, refetch, lease recovery, markdown answers and `Accept`, processing
+timeout), `content.rs` (the `articles` setting), `claims.rs` (`SKIP LOCKED`: two claimers get disjoint
+feeds; leases vs interval change and poll-now; fairness across spaces; the worker drain). The role table has the feed and refetch routes.
 `tests/migration.rs` also rolls the domain and ingest migrations back and forth. `src/layering.rs` (unit test) checks
 the layering rule over the sources.
 

@@ -119,13 +119,14 @@ A news item: `url` (as given, trimmed), `canonical_url` (scheme / host lowercase
 `www.` — `www.x.cz/a` and `x.cz/a` are one item —, no fragment, no `utm_*` / `fbclid` / `gclid`
 parameters, the other parameters untouched), `domain` (normalized, of the canonical
 host), `title`, `summary`, `published_at`, `status` (`new → triaged | ignored → analyzed`), `article_markdown`
-+ `article_status` (`pending | ok | failed | none`) + `article_error`, `feed_id` / `guid` (filled by the feed
++ `article_status` (`pending | ok | failed | none`) + `article_error` + `article_source` (`html | markdown |
+feed`; `null` without an article or for one written here, [`ingest.md`](ingest.md)), `feed_id` / `guid` (filled by the feed
 poller, [`ingest.md`](ingest.md); `feed_id` `null` for manual items and after the feed was deleted). Unique per
 space by canonical URL, a feed's items also by `(feed, guid)`.
 
 | Route | Min | Notes |
 |---|---|---|
-| `PUT /api/news` | editor | `{url, title, summary?, published_at?, guid?, article_markdown?, tags?}` — upsert by canonical URL; answers `NewsView` + `warnings`. A **new** item whose domain is `ignore` by the **space default** is stored as `ignored` (topic overrides do not apply here). An update keeps the status, and `published_at` / `guid` / the article / `tags` when omitted; an article sets `article_status` `ok` (else `none` for a new item) |
+| `PUT /api/news` | editor | `{url, title, summary?, published_at?, guid?, article_markdown?, tags?}` — upsert by canonical URL; answers `NewsView` + `warnings`. A **new** item whose domain is `ignore` by the **space default** is stored as `ignored` (topic overrides do not apply here). An update keeps the status, and `published_at` / `guid` / the article / `tags` when omitted; an article sets `article_status` `ok` and `article_source` `null` (else `none` for a new item) |
 | `GET /api/news` | viewer | `status`, `topic` (incl. descendants; unknown — also a topic of another space — → `422 topic unknown`), `tag`, `since` / `until` (on `published_at`, else `created_at`, inclusive), `q`, `sort` (`published_desc` default: newest first; `published_asc`: oldest first, for triage); items without the article, with `topics` and `tags` (slugs) |
 | `GET /api/news/{id}` | viewer | everything, + `tags` (objects), `topics` and `analyses` (slugs) |
 | `DELETE /api/news/{id}` | editor | `204`, with its links |

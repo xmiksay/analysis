@@ -112,16 +112,22 @@ calls an LLM. Automatic jobs beyond feed polling (and possibly an in-system agen
   "sees" its descendants: listings, search filters and staleness of a topic include its subtopics. A topic with
   subtopics cannot be deleted (409); deleting a topic removes its links, never the linked news/analyses.
 - **Feed** — space-wide RSS/Atom URL (http or https, unique per space), title, `poll_interval_minutes`
-  (default 60, 5–1440), enabled flag, conditional GET state (ETag / Last-Modified), last error; a failing feed
-  backs off (`interval × 2^failures`, ≤ 24 h). Feeds are shared by all topics; deleting one keeps its news.
+  (default 60, 5–1440), enabled flag, `articles` (`auto | feed | fetch`: where the full articles come from),
+  conditional GET state (ETag / Last-Modified), last error; a failing feed backs off (`interval ×
+  2^failures`, ≤ 24 h). At most 200 feeds per space. Feeds are shared by all topics; deleting one keeps its
+  news.
 - **News** — one feed item: title, summary (RSS text → markdown), URL, source domain, published time, the
   full article converted to markdown, and a status: `new → triaged | ignored → analyzed`. Deduplicated per
   space by feed GUID and by canonical URL. Linked M:N to topics (by triage). News is **never deleted** by the
   system. News can also be inserted manually (UI / MCP) without a feed.
-- **Full article** — fetched and converted to markdown **at ingest for every non-ignored item** (readability
-  extraction + HTML → markdown). Article state: `pending | ok | failed` + error; failures do not block the news
-  item and can be retried (UI / MCP `refetch_article`). Fetching refuses private / loopback / link-local
-  addresses (SSRF), has a timeout (15 s), a size cap (5 MiB) and bounded concurrency.
+- **Full article** — for every non-ignored item: the feed entry's own full content (`content:encoded` /
+  Atom `<content>`) when the feed's `articles` setting takes it (`auto`: ≥ 1500 characters of text; `feed`:
+  always, never fetched), else **fetched** at ingest (`Accept: text/markdown, text/html`). The whole page
+  (`<body>`, no content filtering — no readability) is depth-limited, sanitized and converted to markdown; a
+  markdown answer is re-rendered through the same path. Article state: `pending | ok | failed | none` + error
+  + source (`html | markdown | feed`); failures do not block the news item and can be retried (UI / MCP
+  `refetch_article`). Fetching refuses private / loopback / link-local addresses and unusual ports (SSRF), has
+  a timeout (15 s), a size cap (5 MiB), a processing timeout (10 s) and bounded concurrency.
 - **Source relevance** — credibility of a source domain: `ignore | low | normal | high | primary`. A source is
   the hostname without `www.`; a lookup matches the longest configured suffix (`zpravy.hn.cz` → `hn.cz`).
   Space default per domain, **override per topic, inherited by subtopics**; effective value = nearest topic
@@ -201,6 +207,21 @@ Agreed direction only, to be detailed (grilled) before the phase starts:
   (market data API, financial statements, …) on its own schedule.
 - Simple **queries** over a series for a function and a period (e.g. `avg / min / max / last / change` over
   the last 30 days), exposed over REST and MCP so the agent can ground its analyses in numbers.
+- Not part of phases 1–7.
+
+### Later: site settings
+
+Agreed direction, to be detailed before the phase starts:
+
+- **Per-domain / per-site settings**, configured by the user (UI) or the agent (MCP): a **content selector**
+  (XPath / CSS) keeping only the article out of the page, optional **custom headers** (e.g. a cookie consent).
+- More source types per site: **`.md` URL variants** of a page, and **`llms.txt` / `llms-full.txt`** as a
+  source (also set per domain over MCP).
+- **JS rendering (headless browser) is postponed indefinitely** — only if a measured need appears (many
+  `failed` or near-empty articles). Reasons: the egress guard (`egress.rs`) does not apply to the requests a
+  browser makes, and the cluster's flannel CNI does not enforce NetworkPolicy, so isolating a browser would
+  need a separate service outside the cluster or an external rendering API. Meanwhile the agent fills in a
+  JS-only article itself over MCP (it reads the page and writes `article_markdown`).
 - Not part of phases 1–7.
 
 ### Later: share & export
