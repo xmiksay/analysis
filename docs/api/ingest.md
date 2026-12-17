@@ -45,7 +45,7 @@ error then: `URL not allowed` / `redirect refused …`).
    URL); `summary` = the summary (`description`) or else the content: HTML converted to safe markdown
    ([What the markdown looks like](#what-the-markdown-looks-like)), plain text escaped (never raw HTML or
    link syntax; blank lines separate paragraphs, a single newline is a line break), from at most 64 KiB of
-   input, ≤ 2000 bytes (so ≤ 2000 chars; a cut ends with `…` and never leaves a link or code span open); `published_at` = published, else updated, else
+   input, ≤ 2000 bytes (so ≤ 2000 chars; a cut ends with `…` — after a code block in a paragraph of its own — and never leaves a link or code span open); `published_at` = published, else updated, else
    now — a future date becomes now.
 4. Dedup, in one transaction under the `news` lock: an entry whose `(feed, guid)` or canonical URL is
    already stored (by any feed or manually) is a duplicate and skipped (the stored item is not changed).
@@ -84,12 +84,15 @@ The same for summaries, feed content and fetched articles (HTML, markdown or pla
 | `script`, `style`, `template`, `head`, `title`, `svg`, `math`, `iframe`, `object`, `embed`, `select`, `button`, form controls | dropped with their content (`noscript` content is kept) |
 | comments, doctypes, raw HTML inside markdown | dropped |
 
-Text is always escaped (`\*`, `\_`, `\[`, `\<`, …; list / heading markers at a line start), so text that
-looks like markup stays text; whitespace is collapsed outside code blocks. A conversion stops at its output
+Text is always escaped (`\*`, `\_`, `\[`, `\<`, `\|`, …; list / heading markers at a line start; GFM
+autolink triggers: `https\://`, `www\.`), so text that looks like markup stays text — also for a GFM
+renderer (no autolinks or tables from text); whitespace is collapsed outside code blocks, line endings are
+`\n`. `$` is not escaped. A conversion stops at its output
 limit and closes what is open (a link cut short is dropped).
 
 **Rendering stored markdown** (summaries, articles): it is safe by construction at ingest, **and** every client must
-render it with raw HTML disabled and links / images restricted to `http` / `https` / `mailto`. Both layers
+render it with raw HTML disabled, links / images restricted to `http` / `https` / `mailto` and no math
+extension (`$` stays text). Both layers
 are required: the ingest is one parser's view of hostile input, the renderer is the last line.
 
 ## Full articles

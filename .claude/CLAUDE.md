@@ -52,5 +52,6 @@ Everything goes through `make` (`make help` lists targets). `CARGO_BUILD_JOBS=4`
   reset with `make db-reset`.
 - Every utoipa path has a unique `operation_id` (unit-tested).
 - `src/ingest/convert/` (the HTML / markdown → safe markdown converter, a crate candidate) stays self-contained:
-  `use` only from `std`, `html5ever` (tokenizer, never the tree builder), `pulldown_cmark`, `url`, its own
-  modules; never `crate::` (`src/layering/converter.rs` checks it).
+  paths (`use` and inline, e.g. `serde_json::…`) only from `std`, `html5ever` / `markup5ever` (tokenizer,
+  never the tree builder), `pulldown_cmark`, `url`, its own modules; never `crate::`
+  (`src/layering/converter.rs` checks it).

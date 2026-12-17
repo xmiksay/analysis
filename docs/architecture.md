@@ -262,7 +262,7 @@ stack (workers and blocking threads) as a backstop for the parsers (feed XML, ma
   and plain text (escaped; paragraphs and line breaks kept) become escaped, allow-listed markdown; titles
   are plain text (`convert::plain_text`). Output caps (`ingest::markdown`): an article 1 MiB (a cut ends
   with `*[Article truncated]*`), a summary 2000 bytes (`SUMMARY_MAX`, so never over the API's 2000
-  characters; a cut ends with `…`), a title 500 characters. No readability: the whole `<body>` is kept.
+  characters; a cut ends with `…`, in a paragraph of its own after a code block), a title 500 characters. No readability: the whole `<body>` is kept.
   The UI must render stored markdown with raw HTML disabled and the same URL allow-list — both layers are
   required. Parsing and conversion run through `off_runtime`
   (`spawn_blocking` under a 10 s timeout: a feed poll fails, an article is `failed`, `processing timed
@@ -274,7 +274,8 @@ stack (workers and blocking threads) as a backstop for the parsers (feed XML, ma
 
 `ingest::convert` turns untrusted HTML, markdown or plain text into safe markdown in one streaming pass.
 It is self-contained (only `std`, html5ever's **tokenizer**, pulldown-cmark, `url`; checked by
-`src/layering/`) so it can become a crate; a fuzz target is planned for then.
+`src/layering/converter.rs`, which also rejects inline paths like `serde_json::…` from any other crate) so
+it can become a crate; a fuzz target is planned for then.
 
 - **Why no tree.** html5ever's tree builder reconstructs the open formatting elements at every block and
   runs the adoption agency for misnested ones: hostile pages amplify 50–85× (a 2 MiB page of `<ul><li>` +
@@ -287,13 +288,21 @@ It is self-contained (only `std`, html5ever's **tokenizer**, pulldown-cmark, `ur
   outside `head`'s content closes `head`); an end tag without an open element is ignored, nothing is ever
   reopened, everything open is closed at EOF. Every token costs O(depth). Dropped with their content:
   `script`, `style`, `template`, `head`, `title`, `svg`, `math`, `iframe`, `object`, `embed`, `noembed`,
-  `noframes`, `canvas`, `select`, `button`, form controls (raw text of a dropped element is dropped even
-  beyond the stack's capacity); `noscript` is kept.
+  `noframes`, `canvas`, `select`, `button`, form controls (a dropped element stays dropped even beyond the
+  stack's capacity: its name and nesting are tracked until its end tag); `noscript` is kept. Raw text is
+  switched on by name alone, also in foreign content (`<svg><style>` is raw text here, markup in a browser):
+  intentionally conservative, since `svg` / `math` are dropped anyway.
 - **Tokenizer guard** (`tokens`): the tokenizer compares each attribute with the tag's earlier ones
-  (quadratic: one 2 MiB tag took 52 s). The input is fed in 2 KiB chunks; after 8 KiB without a token (only
-  a tag, comment or doctype accumulates that long) the construct is abandoned and reading resumes after the
-  next `>` with a fresh tokenizer. A comment or data-URI image longer than that degrades (the rest of a long
-  comment may appear as text, escaped).
+  (quadratic: one 2 MiB tag took 52 s). The input is fed in pieces that end before every `<` (at most
+  2 KiB); after 8 KiB without a token (only a tag, comment or doctype accumulates that long) the construct
+  is abandoned and reading resumes with a fresh tokenizer, by what the construct was (the first piece
+  opening one after the last tag / comment / doctype token): a comment after its `-->` (or `--!>`); a start
+  tag of a raw-text element (`script`, `style`, `title`, `textarea`, `xmp`, `iframe`, `noembed`,
+  `noframes`, `plaintext`) or of `svg`, `math`, `template` at its end tag (`</name`, any case), the
+  content skipped (also of `xmp` / `plaintext`, which are otherwise kept; none: the rest); anything else
+  (tag, doctype, `<!…`, `<?…`) after the next `>`. Searches start where feeding stopped: nothing is fed
+  twice. A long data-URI image or attribute-heavy tag is dropped; markup inside a long comment or a
+  script never surfaces.
 - **Markdown** (`markdown`): pulldown-cmark (tables, strikethrough) events drive the same emitter; raw HTML
   events (inline and block) are dropped.
 - **Emitter** (`emit`): allow-list → markdown — ATX headings, paragraphs, hard breaks (`\`), `---`,
@@ -302,17 +311,27 @@ It is self-contained (only `std`, html5ever's **tokenizer**, pulldown-cmark, `ur
   text), strong / emphasis (opened lazily: an empty span leaves nothing; reopened after a block
   boundary), code spans (a backtick run longer than any inside), fenced code blocks (a fence longer than
   any backtick run; content verbatim), block quotes (≤ `max_depth`), tables as lines of cells joined by
-  ` | ` (structure inside a cell flattened). Text is always escaped (`\`, `` ` ``, `*`, `_`, `[`, `]`, `<`,
-  `>`, `!`, `~`; at a line start `#`, `-`, `+`, `=`, digits + `.` / `)`; `#` in headings; `|` in tables; `&`
-  before an entity-like sequence), whitespace collapsed outside code blocks.
-- **Invariants**: outside code no raw `<` and no raw HTML; links and images only with the allowed schemes;
+  ` | ` (structure inside a cell flattened; a row never starts with a bare `|`). Text is always escaped
+  (`\`, `` ` ``, `*`, `_`, `[`, `]`, `<`, `>`, `!`, `~`, `|`; at a line start `#`, `-`, `+`, `=`, `:`,
+  digits + `.` / `)`; `#` in headings; `&` before an entity-like sequence; the GFM autolink triggers: `:`
+  before `/` (`https\://`), after `xmpp`, the `.` of `www.`), whitespace collapsed outside code blocks. A
+  code span gets a space before it after text (else it could extend an autolink before it). All text
+  enters through one choke point (`Emitter::text`) that normalises line endings (`\r\n`, a lone `\r` →
+  `\n`: a `\r` would end a code block line without its `> ` / indent prefix) and drops NUL. `$` is not
+  escaped (prices stay readable): **the UI renderer must not enable math** (`$…$`).
+- **Invariants**: outside code no raw `<` and no raw HTML; links and images only with the allowed schemes,
+  also through a GFM renderer (autolinks, tables, strikethrough: no tables or other tags appear); no CR or
+  NUL;
   the output never exceeds `output_bytes` — each write is all or nothing, the closers of open spans are
   reserved, a link cut short is dropped, code is written whole or cut inside its fence. Limits
   (`convert::Limits`, ingest defaults): input 2 MiB, output 1 MiB, depth 64, list depth 8, 2 000 000
   tokens / events; any cut sets `truncated`. Tests: per-construct unit tests, property tests (`proptest`:
   random HTML-ish / markdown-ish input → bounded, safe, no panic, checked by an independent parse with
-  pulldown-cmark), amplification regressions (2 MiB patterns, output ≤ 4 × input, timed), fixtures.
-  html5ever, its atoms and pulldown-cmark build optimized in dev / test profiles (`Cargo.toml`).
+  pulldown-cmark), a differential property test (`tests/gfm.rs`: every output rendered by comrak with GFM
+  autolinks / tables / strikethrough and raw HTML **on** holds only allow-listed tags and URL schemes; 1000
+  cases in the gate, `PROPTEST_CASES=100000 make test-unit` for a long run), amplification regressions
+  (2 MiB patterns, output ≤ 4 × input, timed), fixtures. html5ever, its atoms, pulldown-cmark and comrak
+  build optimized in dev / test profiles (`Cargo.toml`).
 
 ## Configuration (env)
 
