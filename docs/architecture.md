@@ -58,13 +58,13 @@ in both commands. `--client-secret-stdin` prompts without echo when stdin is a t
 | `egress.rs` | SSRF rule for owner-controlled endpoints (OIDC provider, SMTP): https only, no loopback / private / link-local / CGNAT / ULA / unspecified / multicast (IPv4-mapped too) — IP literals checked before connecting, names through `PublicResolver` (the OIDC HTTP client's DNS resolver), the SMTP host resolved and checked before its transport is built; all of it off with `ANALYSIS__ALLOW_PRIVATE_ENDPOINTS` |
 | `db.rs` | connection pool options (size 10, 5 s connect / acquire timeout) |
 | `app.rs` | `AppState` (db, hosts, secret key, per-space OIDC client cache, the private-endpoints flag, test mail override), top-level router: probes on any host, every other `/api` route behind `auth::layer`; fallbacks (JSON 404 / 405 under `/api`, else SPA for `GET`/`HEAD`), hardening headers on every response (`X-Frame-Options: DENY`, CSP `frame-ancestors 'none'`, `nosniff`, `Referrer-Policy: same-origin`), request tracing, default log filter |
-| `error.rs` | `AppError` → `{"code": "...", "fields"?}` (`bad_request` 400, `unauthenticated` 401, `forbidden` 403, `not_found` 404, `method_not_allowed` 405, rule codes 409, `validation` 422, `unavailable` / `busy` 503, `internal` 500); causes only logged. Safety net for database errors: SQLSTATE 23503 / 23505 → 409 `conflict`, 40P01 / 40001 → 503 `busy` (also through `anyhow` context) |
+| `error.rs` | `AppError` → `{"code": "...", "fields"?}` (`bad_request` 400, `unauthenticated` 401, `forbidden` 403, `not_found` 404, `method_not_allowed` 405, rule codes 409, `validation` 422, `unavailable` / `busy` 503, `internal` 500); causes only logged. Safety net for database errors: SQLSTATE 23503 / 23505 and `RecordNotUpdated` (the row vanished under an update) → 409 `conflict`, 40P01 / 40001 → 503 `busy` (also through `anyhow` context) |
 | `extract.rs` | `Body<T>` (JSON body, bad → 400 JSON), `Params<T>` (query string, bad → 400 JSON), path ids, text / e-mail validation |
 | `host.rs` | host classification (`Site::Base` / `Site::Space(slug)` / unknown), origins, CSRF `Origin` check (own space origin only), `return_to` validation (a path on the space host) |
 | `token.rs` | random tokens, SHA-256 digests, constant-time comparison, PKCE challenge, API token format `an_{prefix}_{secret}` |
 | `auth/` | `layer` (host → `Site`; on a space host Bearer / cookie of that space → `Auth`, CSRF, session refresh cookie; the base host has no credentials), `CurrentUser` / `SpaceHost` extractors; `session` (the cookies, pure: host-only session cookie — `__Host-analysis_session` on https, `analysis_session` on http —, 30-day sliding expiry or 24 h absolute in `idp` mode; the `analysis_login` cookie binding a login to its browser), `service` (session create / lookup — valid only for a user of the space's current issuer — / end, the database side of a login: pending login, user upsert, access policy, session in one transaction), `repo` (sessions, pending logins), `oidc` (`OidcConfig`, issuer rule, discovery with its endpoints checked by `egress`, discovery / JWKS cached 1 h, a failed discovery cached 60 s, code + PKCE exchange, ID token verification against JWKS: issuer, audience / `azp`, `exp`, `nbf`, nonce), `claims` (the ID token claims incl. `roles`, the `azp` rule), `clients` (one `Oidc` per space, cached and rebuilt when the space row's settings differ — also after a change on another replica; an entry is evicted when its slug is looked up and missing, or taken by another space), `routes` (login, callback, logout, me, context) |
 | `space/` | pure rules: `slug`, `role`, `access` (access modes, the role a login gets, `idp` role mapping, domain list); `scope` (`SpaceScope` + `Viewer` / `Editor` / `Admin` / `Owner` extractors — the only way a handler gets a space id — and `UserViewer` / `UserAdmin` / `UserOwner`, which also refuse API tokens: management is for people); `repo/` (spaces, `users`, `invitations`, `tokens`, `grants` = owner grants); `service/` (scope lookup, rename / delete, `members`, `invitations`, `tokens` incl. Bearer authentication, `settings`, `login` = owner grant + policy applied at login, `admin` = the CLI's operations); `routes/` (rename / delete, `members`, `invitations`, `tokens`, `settings`); `cli` (flag validation and output of `analysis space …`, over `service::admin`) |
-| `domain/` | the content of a space ([`api/domain.md`](api/domain.md)); per module `repo` (data access), `service` (functions over a connection + space id, shared with the MCP tools of phase 5) and thin `routes`, the module root holds its types and pure rules: `tags` (CRUD; `soft`: soft references — `service::keep` drops unknown slugs at write with a `Warning`, `Lookup` / `repo::live_slugs` resolve stored arrays at read, `service::filter` checks a `tag=` filter; `Saved<T>` = a record + `warnings`), `topics` (+ `tree`: depth / cycle rules in memory), `relevance` (`Resolver`: effective relevance, pure once loaded), `news`, `analyses` (`service/write`: upsert / delete + supersede bookkeeping, `service/read`: view and list), `pages` (overview pages and reviews + versions), `staleness` (one set-based SQL query: join + `GROUP BY`; work queue), `search`; shared: `kinds` (the text enums), `urls` (domain normalization, canonical URLs), `validate` (slugs, keywords, texts, URL / list size caps), `paging` (`Page`, `Paged`), `repo` (the per-space write locks `Lock`: `pg_advisory_xact_lock[_shared]('analysis:{what}:{space}')`, order `topics` → `news` → `analyses` → `pages`; writers referencing topics hold `topics` shared, analysis upserts `news` shared too; news status / triage lock the news row `FOR UPDATE`; tag upserts take a `tags` lock alone) |
+| `domain/` | the content of a space ([`api/domain.md`](api/domain.md)); per module `repo` (data access), `service` (functions over a connection + space id, shared with the MCP tools of phase 5) and thin `routes`, the module root holds its types and pure rules: `tags` (CRUD; `soft`: soft references — `service::keep` drops unknown slugs at write with a `Warning`, `Lookup` / `repo::live_slugs` resolve stored arrays at read, `service::filter` checks a `tag=` filter; `Saved<T>` = a record + `warnings`), `topics` (+ `tree`: depth / cycle rules in memory), `relevance` (`Resolver`: effective relevance, pure once loaded), `news`, `analyses` (`service/write`: upsert / delete + supersede bookkeeping, `service/read`: view and list), `pages` (overview pages and reviews + versions), `staleness` (one set-based SQL query: join + `GROUP BY`; work queue), `search`; shared: `kinds` (the text enums), `urls` (domain normalization, canonical URLs), `validate` (slugs, keywords, texts, URL / list size caps), `paging` (`Page`, `Paged`), `repo` (the per-space write locks `Lock`: `pg_advisory_xact_lock[_shared]('analysis:{what}:{space}')`, order `topics` → `news` → `analyses` → `pages`; writers referencing topics hold `topics` shared, analysis upserts `news` shared too; news status / triage lock the news row `FOR UPDATE`; tag upserts and deletes take a `tags` lock alone) |
 | `entity/` | SeaORM entities, one per table (generated `tsv` columns are not mapped); named only by repositories, which re-export the row types (`SpaceModel`, `UserModel`, `TopicModel`, …) |
 | `repo_util.rs` | for repositories only: the raw SQL statement builder (`Sql`: numbered binds, pagination), the recursive topic subtree, `xact_lock` (transaction-scoped advisory locks) |
 | `mail.rs` | `Mailer` trait, SMTP (lettre) built per send from the space's decrypted settings after the egress check of its host, bilingual invitation and test texts, send in a spawned task |
@@ -72,13 +72,19 @@ in both commands. `--client-secret-stdin` prompts without echo when stdin is a t
 | `health/` | probes: `GET /api/live` (process only) and `GET /api/health` (DB ping in `repo`, 503 `unavailable` when the DB is down) |
 | `openapi.rs` | utoipa `ApiDoc`, served at `GET /api/openapi.json` |
 | `spa.rs` | rust-embed of `frontend/dist`: files, `index.html` fallback for client routes, cache headers |
-| `migration/` | sea-orm-migration `Migrator`, `up_locked` (runs it under an advisory lock); append-only `mYYYYMMDD_NNNNNN_<name>.rs` files on the schema builder; `ddl` (column / key / index helpers), `domain_idens` / `domain_tables` (the domain migration's names and tables): frozen with the migrations that use them |
+| `migration/` | sea-orm-migration `Migrator`, `up_locked` (runs it under an advisory lock); `mYYYYMMDD_NNNNNN_<name>.rs` files on the schema builder (append-only once released: Database below); `ddl` (column / key / index helpers), `domain_idens` / `domain_tables` (the domain migration's names and tables): frozen with the migrations that use them |
 
 ### Layers
 
 Every module that touches the database has three layers; `src/layering.rs` (a unit test) fails when code
 outside a repository names the entities, SeaORM's query APIs (`EntityTrait`, `ActiveModelTrait`,
-`QueryFilter`, …), `Statement` / `execute_unprepared` or `repo_util`.
+`ModelTrait`, `QueryFilter`, `Set(`, …), `Statement` / `execute_unprepared`, `sea_query` or `repo_util`, or
+any `sea_orm::` path (also in a multi-line `use` group) off its allowlist: `ConnectionTrait`,
+`DatabaseConnection` / `DatabaseTransaction` / `TransactionTrait`, `ConnectOptions` / `Database` (the pool),
+`DbErr` / `RuntimeErr` / `sqlx::Error` (error mapping), `DeriveActiveEnum` / `EnumIter` / `ActiveEnum` /
+`Iterable`, `FromQueryResult`; no glob imports. Only the one item after a `#[cfg(test)]` is skipped.
+Services never use entity APIs or query builders; row models (the `*Model` aliases re-exported by repos)
+are fine, and services return `AppError` / `anyhow`, never `DbErr`.
 
 | Layer | Holds | Never |
 |---|---|---|
@@ -142,7 +148,10 @@ tests serve it.
 
 ### Database
 
-- Migrations run on `serve` start and with `analysis migrate`. They are append-only.
+- Migrations run on `serve` start and with `analysis migrate`. They are append-only once released (a `v*`
+  tag, or deployed anywhere). Before the first release a migration may be rewritten in place only if
+  `pg_dump --schema-only` of a migrated database stays identical, or the migration is not on `master` yet; a
+  local dev database that applied the earlier version is then reset with `make db-reset`.
 - `migration::up_locked` runs them on a dedicated connection holding the session advisory lock
   `hashtext('analysis:migrate:' || current_schema())`, so concurrently starting replicas and migrate jobs
   wait for each other instead of racing. The key is per schema: parallel test schemas do not serialize.
@@ -244,10 +253,13 @@ resolves to loopback in browsers), each with its own OIDC client (README: local 
 
 Integration harness: `TestDb::new()` connects to `TEST_DATABASE_URL`, creates a unique schema
 (`test_<pid>_<nanos>_<n>`), runs every migration into it (`up_locked`) with that schema as `search_path`, and
-drops it on `Drop` (a failed drop is printed to stderr). Tests run in parallel; without Postgres they fail
-with a pointer to `.env.example`, never skip. `TestDb::app()` gives the full router; tests that never touch
-the database use `common::app_without_db()` (lazy pool to a closed port, no schema). `common::get` /
-`common::send` send one request through the router in-process.
+drops it on `Drop`, also when the test panics (first terminating the sessions that still hold locks in
+it: a current-thread test blocks its runtime in `Drop`, so a pooled connection after a rolled-back
+transaction is never returned; a failed drop is printed to stderr). The first `TestDb` of a process drops
+`test_*` schemas older than 1 h (the name's `<nanos>`), left by killed runs; `make test-db-clean` drops all.
+Tests run in parallel; without Postgres they fail with a pointer to `.env.example`, never skip.
+`TestDb::app()` gives the full router; tests that never touch the database use `common::app_without_db()`
+(lazy pool to a closed port, no schema). `common::get` / `common::send` send one request through the router in-process.
 
 Phase 2 tests live in one binary, `tests/access/` (one link step): `common::request::req` sends a request
 with `Host` and a session cookie (+ the page's `Origin` on mutations) or a Bearer token; `common::seed`
@@ -280,7 +292,7 @@ queue), `search.rs` (diacritics, snippets, filters, ranking), `tags.rs` (tag CRU
 warnings on every kind, a deleted tag gone from reads with the arrays untouched), `tag_filters.rs` (`tag=` on
 news / analyses / search, keywords in full-text search, tags across spaces), `access.rs` (space isolation, viewer / token
 roles), `races.rs` (concurrent writers: news status vs analysis linking, topic / news deletes vs the
-writers referencing them).
+writers referencing them, tag upsert vs delete).
 `tests/migration.rs` also rolls the domain migration back and forth. `src/layering.rs` (unit test) checks
 the layering rule over the sources.
 
