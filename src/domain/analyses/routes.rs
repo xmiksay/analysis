@@ -22,8 +22,10 @@ use crate::space::scope::{Editor, Viewer};
         (status = 201, description = "Created", body = AnalysisView),
         (status = 409, description = "`supersede_cycle`", body = ErrorBody),
         (status = 422, description = "`validation` (`slug`, `title`, `summary`, `body`, \
-            `status`, `supersedes` = `self` / `unknown`, `tags`, `topics` = `required` / \
-            `unknown`, `sources`, `sources[i].url`, `news` = `unknown`)", body = ErrorBody),
+            `status`, `supersedes` = `self` / `unknown`, `tags` (`too_many`: > 20 distinct or \
+            > 100 sent), `topics` = `required` / `unknown` / `too_many` (> 100), `sources` = \
+            `too_many` (> 200), `sources[i].url` = `invalid` / `too_long` (> 2048 bytes), \
+            `news` = `unknown` / `too_many` (> 200))", body = ErrorBody),
     )
 )]
 pub async fn put(
@@ -64,7 +66,7 @@ pub async fn get(
     responses(
         (status = 200, description = "Newest update first (viewer+)",
             body = Paged<AnalysisSummary>),
-        (status = 422, description = "`validation` (`limit`, `status`, `topic` = `unknown`)",
+        (status = 422, description = "`validation` (`limit`, `topic` = `unknown`)",
             body = ErrorBody),
     )
 )]
@@ -80,7 +82,7 @@ pub async fn list(
     operation_id = "remove_analysis",
     delete, path = "/api/analyses/{slug}", tag = "analyses", params(("slug" = String, Path)),
     responses((status = 204, description = "Deleted; the analysis it superseded becomes active \
-        again unless something else supersedes it (editor+)"))
+        again unless another non-retracted analysis supersedes it (editor+)"))
 )]
 pub async fn delete(
     State(state): State<AppState>,

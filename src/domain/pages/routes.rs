@@ -3,14 +3,12 @@
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use sea_orm::EntityTrait;
 use serde::Deserialize;
 use utoipa::IntoParams;
 
 use super::{PageInput, PageView, ReviewInput, Target, VersionSummary, VersionView, Write};
 use crate::app::AppState;
 use crate::domain::sql::{Page, Paged};
-use crate::entity::page;
 use crate::error::{AppError, ErrorBody};
 use crate::extract::{self, Body, Params};
 use crate::space::scope::{Editor, Viewer};
@@ -125,8 +123,7 @@ pub async fn delete_page(
     scope: Editor,
     Path((topic, slug)): Path<(String, String)>,
 ) -> Result<StatusCode, AppError> {
-    let (_, p) = super::get(&state.db, scope.space_id, &topic, &Target::Page(slug)).await?;
-    page::Entity::delete_by_id(p.id).exec(&state.db).await?;
+    super::delete(&state.db, scope.space_id, &topic, &slug).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

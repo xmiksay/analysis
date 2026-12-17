@@ -9,7 +9,7 @@ pub mod routes;
 use chrono::{DateTime, Utc};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait,
-    FromQueryResult, QueryFilter, Set, TransactionTrait,
+    FromQueryResult, QueryFilter, QuerySelect, Set, TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use crate::domain::kinds::{ArticleStatus, NewsStatus, SourceRelevance};
 use crate::domain::sql::{self, Sql};
-use crate::domain::{relevance, topics, urls, validate};
+use crate::domain::{relevance, topics, validate};
 use crate::entity::{news, news_topic};
 use crate::error::AppError;
 
@@ -101,8 +101,14 @@ pub async fn upsert(
     space_id: Uuid,
     input: NewsInput,
 ) -> Result<(news::Model, bool), AppError> {
-    let (canonical, domain) =
-        urls::canonical_url(&input.url).ok_or_else(|| AppError::field("url", "invalid"))?;
+    let (url, canonical, domain) = validate::url("url", &input.url)?;
+    if input
+        .guid
+        .as_ref()
+        .is_some_and(|g| g.len() > validate::GUID_MAX_BYTES)
+    {
+        return Err(AppError::field("guid", "too_long"));
+    }
     let title = crate::extract::text("title", &input.title, TITLE_MAX)?;
     let summary = validate::optional("summary", input.summary.as_deref(), validate::SUMMARY_MAX)?;
     if input
@@ -124,7 +130,7 @@ pub async fn upsert(
     let saved = match existing {
         Some(n) => {
             let mut am: news::ActiveModel = n.into();
-            am.url = Set(input.url.trim().to_string());
+            am.url = Set(url);
             am.title = Set(title);
             am.summary = Set(summary);
             if input.published_at.is_some() {
@@ -156,7 +162,7 @@ pub async fn upsert(
                 space_id: Set(space_id),
                 feed_id: Set(None),
                 guid: Set(input.guid),
-                url: Set(input.url.trim().to_string()),
+                url: Set(url),
                 canonical_url: Set(canonical),
                 domain: Set(domain),
                 title: Set(title),
@@ -177,6 +183,21 @@ pub async fn upsert(
     Ok((saved, created))
 }
 
+/// The item, its row locked until the transaction ends: status changes are
+/// read-modify-writes, and an analysis linking it may set `analyzed` meanwhile.
+async fn find_for_update(
+    txn: &impl ConnectionTrait,
+    space_id: Uuid,
+    id: Uuid,
+) -> Result<news::Model, AppError> {
+    news::Entity::find_by_id(id)
+        .filter(news::Column::SpaceId.eq(space_id))
+        .lock_exclusive()
+        .one(txn)
+        .await?
+        .ok_or(AppError::NotFound)
+}
+
 /// Replaces the item's topic links; a non-empty set makes a `new` item `triaged`.
 pub async fn set_topics(
     db: &DatabaseConnection,
@@ -184,8 +205,10 @@ pub async fn set_topics(
     id: Uuid,
     slugs: &[String],
 ) -> Result<news::Model, AppError> {
+    validate::at_most("topics", slugs, validate::TOPICS_MAX)?;
     let txn = db.begin().await?;
-    let n = find(&txn, space_id, id).await?;
+    sql::lock_shared(&txn, space_id, "topics").await?;
+    let n = find_for_update(&txn, space_id, id).await?;
     let linked = topics::by_slugs(&txn, space_id, "topics", slugs).await?;
     news_topic::Entity::delete_many()
         .filter(news_topic::Column::SpaceId.eq(space_id))
@@ -201,12 +224,11 @@ pub async fn set_topics(
         .exec(&txn)
         .await?;
     }
-    let status = match n.status {
-        NewsStatus::New if !linked.is_empty() => NewsStatus::Triaged,
-        s => s,
-    };
+    let triage = n.status == NewsStatus::New && !linked.is_empty();
     let mut am: news::ActiveModel = n.into();
-    am.status = Set(status);
+    if triage {
+        am.status = Set(NewsStatus::Triaged);
+    }
     am.updated_at = Set(Utc::now());
     let saved = am.update(&txn).await?;
     txn.commit().await?;
@@ -220,7 +242,7 @@ pub async fn set_status(
     requested: NewsStatus,
 ) -> Result<news::Model, AppError> {
     let txn = db.begin().await?;
-    let n = find(&txn, space_id, id).await?;
+    let n = find_for_update(&txn, space_id, id).await?;
     let linked = news_topic::Entity::find()
         .filter(news_topic::Column::SpaceId.eq(space_id))
         .filter(news_topic::Column::NewsId.eq(n.id))
@@ -234,6 +256,23 @@ pub async fn set_status(
     let saved = am.update(&txn).await?;
     txn.commit().await?;
     Ok(saved)
+}
+
+/// Deletes the item with its links, under the `news` lock: an analysis write
+/// (which holds it shared) never links an item deleted under its feet.
+pub async fn delete(db: &DatabaseConnection, space_id: Uuid, id: Uuid) -> Result<(), AppError> {
+    let txn = db.begin().await?;
+    sql::lock(&txn, space_id, "news").await?;
+    let res = news::Entity::delete_many()
+        .filter(news::Column::Id.eq(id))
+        .filter(news::Column::SpaceId.eq(space_id))
+        .exec(&txn)
+        .await?;
+    if res.rows_affected == 0 {
+        return Err(AppError::NotFound);
+    }
+    txn.commit().await?;
+    Ok(())
 }
 
 #[derive(Debug, FromQueryResult)]

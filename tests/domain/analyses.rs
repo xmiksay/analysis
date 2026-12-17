@@ -244,7 +244,124 @@ async fn list_filters() {
     assert_eq!(page["items"][0]["topics"], json!(["nvidia"]));
     assert!(page["items"][0].get("body").is_none());
     assert_eq!(
-        field(&c.get("/api/analyses?status=bogus").await, "status"),
-        "invalid"
+        c.get("/api/analyses?status=bogus").await.status,
+        StatusCode::BAD_REQUEST,
+        "a typed enum, like the other filters"
     );
+}
+
+#[tokio::test]
+async fn a_retracted_analysis_does_not_hold_its_target() {
+    let c = Ctx::new("retract").await;
+    c.topic("t", None).await;
+    c.analysis("x", &["t"], json!({})).await;
+    c.analysis("a", &["t"], json!({"supersedes": "x"})).await;
+    assert_eq!(c.json("/api/analyses/x").await["status"], "superseded");
+
+    // Retracting a releases x; un-retracting takes it again.
+    c.analysis(
+        "a",
+        &["t"],
+        json!({"supersedes": "x", "status": "retracted"}),
+    )
+    .await;
+    assert_eq!(c.json("/api/analyses/x").await["status"], "active");
+    c.analysis("a", &["t"], json!({"supersedes": "x"})).await;
+    assert_eq!(c.json("/api/analyses/x").await["status"], "superseded");
+
+    // Another active holder keeps x superseded; once only retracted ones are
+    // left, x is active again, and rewriting x as active keeps it active.
+    c.analysis("b", &["t"], json!({"supersedes": "x"})).await;
+    c.analysis(
+        "a",
+        &["t"],
+        json!({"supersedes": "x", "status": "retracted"}),
+    )
+    .await;
+    assert_eq!(c.json("/api/analyses/x").await["status"], "superseded");
+    c.analysis(
+        "b",
+        &["t"],
+        json!({"supersedes": "x", "status": "retracted"}),
+    )
+    .await;
+    assert_eq!(c.json("/api/analyses/x").await["status"], "active");
+    c.analysis("x", &["t"], json!({})).await;
+    assert_eq!(c.json("/api/analyses/x").await["status"], "active");
+
+    // Written as retracted from the start: the target is never superseded.
+    c.analysis("y", &["t"], json!({})).await;
+    c.analysis(
+        "r",
+        &["t"],
+        json!({"supersedes": "y", "status": "retracted"}),
+    )
+    .await;
+    assert_eq!(c.json("/api/analyses/y").await["status"], "active");
+    // A retracted target stays retracted.
+    c.analysis("y", &["t"], json!({"status": "retracted"}))
+        .await;
+    c.analysis("s", &["t"], json!({"supersedes": "y"})).await;
+    c.analysis(
+        "s",
+        &["t"],
+        json!({"supersedes": "y", "status": "retracted"}),
+    )
+    .await;
+    assert_eq!(c.json("/api/analyses/y").await["status"], "retracted");
+}
+
+#[tokio::test]
+async fn input_lists_and_urls_are_capped() {
+    let c = Ctx::new("caps").await;
+    c.topic("t", None).await;
+    let base = json!({"title": "T", "body": "B", "relevance": "low", "impact": "mixed",
+                      "confidence": "low", "topics": ["t"]});
+    let with = |k: &str, v: serde_json::Value| {
+        let mut b = base.clone();
+        b[k] = v;
+        b
+    };
+    let src = |url: String| json!({"url": url});
+    let many = |n: usize, f: &dyn Fn(usize) -> serde_json::Value| (0..n).map(f).collect::<Vec<_>>();
+    for (body, name, reason) in [
+        (with("tags", json!(vec!["same"; 101])), "tags", "too_many"),
+        (
+            with("topics", json!(many(101, &|_| json!("t")))),
+            "topics",
+            "too_many",
+        ),
+        (
+            with("news", json!(many(201, &|_| json!(uuid::Uuid::nil())))),
+            "news",
+            "too_many",
+        ),
+        (
+            with(
+                "sources",
+                json!(many(201, &|i| src(format!("https://x.cz/{i}")))),
+            ),
+            "sources",
+            "too_many",
+        ),
+        (
+            with(
+                "sources",
+                json!([src(format!("https://x.cz/{}", "a".repeat(2048)))]),
+            ),
+            "sources[0].url",
+            "too_long",
+        ),
+    ] {
+        let res = c.put("/api/analyses/capped", body).await;
+        assert_eq!(field(&res, name), reason, "{name}");
+    }
+    // At the limits it is accepted.
+    let body = with(
+        "sources",
+        json!(many(200, &|i| src(format!("https://x.cz/{i}")))),
+    );
+    let mut body = body;
+    body["tags"] = json!(vec!["same"; 100]);
+    c.ok("/api/analyses/capped", body).await;
 }

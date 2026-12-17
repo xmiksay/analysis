@@ -50,7 +50,8 @@ pub fn matches_suffix(domain: &str, suffix: &str) -> bool {
 }
 
 /// An http(s) URL in canonical form and its source domain: scheme and host
-/// lowercase (the URL parser's normalization), no fragment, no tracking
+/// lowercase (the URL parser's normalization), host without a leading `www.`
+/// (`www.x.cz/a` and `x.cz/a` are one item), no fragment, no tracking
 /// parameters (`utm_*`, `fbclid`, `gclid`; the others keep their order and
 /// encoding). `None` when it is not an absolute http(s) URL of a domain name.
 pub fn canonical_url(raw: &str) -> Option<(String, String)> {
@@ -59,6 +60,9 @@ pub fn canonical_url(raw: &str) -> Option<(String, String)> {
         return None;
     }
     let domain = normalize_domain(url.host_str()?)?;
+    if let Some(bare) = url.host_str()?.strip_prefix("www.").map(str::to_string) {
+        url.set_host(Some(&bare)).ok()?;
+    }
     url.set_fragment(None);
     let kept: Vec<String> = url
         .query()
@@ -133,7 +137,7 @@ mod tests {
         for (raw, url, domain) in [
             (
                 "HTTPS://WWW.Example.com/A/b?utm_source=x&id=5&fbclid=1#top",
-                "https://www.example.com/A/b?id=5",
+                "https://example.com/A/b?id=5",
                 "example.com",
             ),
             (
@@ -155,6 +159,19 @@ mod tests {
             let got = canonical_url(raw).unwrap_or_else(|| panic!("{raw}"));
             assert_eq!(got, (url.to_string(), domain.to_string()), "{raw}");
         }
+        assert_eq!(
+            canonical_url("https://www.x.cz/a"),
+            canonical_url("https://x.cz/a")
+        );
+        // Only a leading `www.` label goes; `www2.` and inner ones stay.
+        assert_eq!(
+            canonical_url("http://www2.x.cz/").map(|c| c.0).as_deref(),
+            Some("http://www2.x.cz/")
+        );
+        assert_eq!(
+            canonical_url("http://a.www.x.cz/").map(|c| c.0).as_deref(),
+            Some("http://a.www.x.cz/")
+        );
         for bad in [
             "ftp://x.cz/a",
             "x.cz/a",

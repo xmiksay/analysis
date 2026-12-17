@@ -9,12 +9,15 @@ pub mod routes;
 use std::collections::HashMap;
 
 use sea_orm::sea_query::OnConflict;
-use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder,
+    QuerySelect, TransactionTrait,
+};
 use uuid::Uuid;
 
 use crate::domain::kinds::SourceRelevance;
 use crate::domain::topics::tree::Tree;
-use crate::domain::urls;
+use crate::domain::{sql, topics, urls};
 use crate::entity::{source_relevance, topic, topic_source_relevance};
 use crate::error::AppError;
 
@@ -184,13 +187,18 @@ pub async fn set_default(
     Ok(row)
 }
 
+/// Sets the override of `domain` in the topic `topic_slug`, holding `topics`
+/// shared so the topic cannot be deleted in between.
 pub async fn set_override(
-    db: &impl ConnectionTrait,
+    db: &DatabaseConnection,
     space_id: Uuid,
-    topic_id: Uuid,
+    topic_slug: &str,
     domain: &str,
     relevance: SourceRelevance,
 ) -> Result<topic_source_relevance::Model, AppError> {
+    let txn = db.begin().await?;
+    sql::lock_shared(&txn, space_id, "topics").await?;
+    let topic_id = topics::find(&txn, space_id, topic_slug).await?.id;
     let row = topic_source_relevance::Model {
         space_id,
         topic_id,
@@ -210,8 +218,9 @@ pub async fn set_override(
             ])
             .to_owned(),
         )
-        .exec(db)
+        .exec(&txn)
         .await?;
+    txn.commit().await?;
     Ok(row)
 }
 

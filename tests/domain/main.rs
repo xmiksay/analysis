@@ -8,6 +8,7 @@ mod access;
 mod analyses;
 mod news;
 mod pages;
+mod races;
 mod relevance;
 mod search;
 mod topics;
@@ -97,6 +98,17 @@ impl Ctx {
             b.extend(e.clone());
         }
         self.ok(&format!("/api/analyses/{slug}"), body).await
+    }
+
+    /// Another space `space` with a topic `slug` (for isolation checks).
+    pub async fn foreign_topic(&self, space: &str, slug: &str) {
+        let other = Fixture::new(&self.db.conn, space).await;
+        let res = req(Method::PUT, &other.host(), &format!("/api/topics/{slug}"))
+            .session(&other.editor.session)
+            .json(json!({"title": "Foreign"}))
+            .send(&self.app)
+            .await;
+        assert_eq!(res.status, StatusCode::CREATED, "{}", res.text());
     }
 
     /// Inserts a news item of `url`; returns its id.

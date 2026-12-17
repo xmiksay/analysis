@@ -4,7 +4,7 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
-use sea_orm::{ColumnTrait, EntityTrait, FromQueryResult, QueryFilter};
+use sea_orm::FromQueryResult;
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
@@ -14,7 +14,6 @@ use crate::app::AppState;
 use crate::domain::kinds::{ArticleStatus, NewsStatus};
 use crate::domain::sql::{self, Page, Paged, Sql};
 use crate::domain::topics;
-use crate::entity::news;
 use crate::error::{AppError, ErrorBody};
 use crate::extract::{self, Body, Params};
 use crate::space::scope::{Editor, Viewer};
@@ -71,8 +70,9 @@ pub struct SetStatus {
             body = NewsView),
         (status = 201, description = "Created (`ignored` when the space ignores its domain)",
             body = NewsView),
-        (status = 422, description = "`validation` (`url`, `title`, `summary`, \
-            `article_markdown`)", body = ErrorBody),
+        (status = 422, description = "`validation` (`url` = `invalid` / `too_long` (> 2048 \
+            bytes), `guid` = `too_long` (> 1024 bytes), `title`, `summary`, `article_markdown`)",
+            body = ErrorBody),
     )
 )]
 pub async fn put(
@@ -185,14 +185,7 @@ pub async fn delete(
     scope: Editor,
     Path(id): Path<String>,
 ) -> Result<StatusCode, AppError> {
-    let res = news::Entity::delete_many()
-        .filter(news::Column::Id.eq(extract::id(&id)?))
-        .filter(news::Column::SpaceId.eq(scope.space_id))
-        .exec(&state.db)
-        .await?;
-    if res.rows_affected == 0 {
-        return Err(AppError::NotFound);
-    }
+    super::delete(&state.db, scope.space_id, extract::id(&id)?).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -203,7 +196,8 @@ pub async fn delete(
     responses(
         (status = 200, description = "Links replaced; a `new` item with topics becomes \
             `triaged` (editor+)", body = NewsView),
-        (status = 422, description = "`validation` (`topics` = `unknown`)", body = ErrorBody),
+        (status = 422, description = "`validation` (`topics` = `unknown` / `too_many` (> 100))",
+            body = ErrorBody),
     )
 )]
 pub async fn set_topics(

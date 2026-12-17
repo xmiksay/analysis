@@ -50,17 +50,25 @@ pub enum AppError {
     #[error("service unavailable: {0:#}")]
     Unavailable(anyhow::Error),
 
+    /// A transient database conflict (deadlock, serialization failure): retry.
+    #[error("busy: {0:#}")]
+    Busy(anyhow::Error),
+
     #[error("internal error: {0:#}")]
-    Internal(#[from] anyhow::Error),
+    Internal(anyhow::Error),
 }
 
 /// Body of every error response.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ErrorBody {
-    /// Stable machine-readable code: `bad_request`, `unauthenticated`, `forbidden`,
-    /// `not_found`, `method_not_allowed`, `validation`, `unavailable`, `internal`, the
-    /// rule of a 409 (`last_owner`, `managed_by_idp`) or the reason of a 422
-    /// (`oidc_discovery_failed`, `smtp_failed`, `smtp_not_configured`).
+    /// Stable machine-readable code: `bad_request` (400), `unauthenticated` (401),
+    /// `forbidden` (403), `not_found` (404), `method_not_allowed` (405), `validation`
+    /// (422), `unavailable` / `busy` (503: the database is down / a transient conflict
+    /// such as a deadlock, retry), `internal` (500); the rule of a 409 (`last_owner`,
+    /// `managed_by_idp`, `topic_cycle`, `topic_has_children`, `supersede_cycle`,
+    /// `news_analyzed`, `news_not_ignored`, or `conflict`: a concurrent change won)
+    /// or the reason of a 422 (`oidc_discovery_failed`, `smtp_failed`,
+    /// `smtp_not_configured`).
     pub code: &'static str,
     /// `validation` only: field name → reason code.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -82,7 +90,7 @@ impl AppError {
             Self::Conflict(_) => StatusCode::CONFLICT,
             Self::Validation(_) | Self::Unprocessable(_) => StatusCode::UNPROCESSABLE_ENTITY,
             Self::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
-            Self::Unavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
+            Self::Unavailable(_) | Self::Busy(_) => StatusCode::SERVICE_UNAVAILABLE,
             Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
@@ -97,14 +105,49 @@ impl AppError {
             Self::Validation(_) => "validation",
             Self::MethodNotAllowed => "method_not_allowed",
             Self::Unavailable(_) => "unavailable",
+            Self::Busy(_) => "busy",
             Self::Internal(_) => "internal",
         }
     }
 }
 
+/// The SQLSTATE of a database error, if the server sent one.
+fn sqlstate(e: &DbErr) -> Option<String> {
+    use sea_orm::RuntimeErr::SqlxError;
+    use sea_orm::sqlx::Error::Database;
+    match e {
+        DbErr::Exec(SqlxError(Database(d))) | DbErr::Query(SqlxError(Database(d))) => {
+            d.code().map(|c| c.into_owned())
+        }
+        _ => None,
+    }
+}
+
+/// Safety net for races the locks do not rule out: a constraint a concurrent
+/// write broke is a 409, a deadlock / serialization failure a retryable 503,
+/// never a 500.
+fn classify(e: anyhow::Error, state: Option<String>) -> AppError {
+    match state.as_deref() {
+        Some("23503" | "23505") => {
+            tracing::info!(error = %format!("{e:#}"), "constraint conflict");
+            AppError::Conflict("conflict")
+        }
+        Some("40P01" | "40001") => AppError::Busy(e),
+        _ => AppError::Internal(e),
+    }
+}
+
 impl From<DbErr> for AppError {
     fn from(e: DbErr) -> Self {
-        Self::Internal(e.into())
+        let state = sqlstate(&e);
+        classify(e.into(), state)
+    }
+}
+
+impl From<anyhow::Error> for AppError {
+    fn from(e: anyhow::Error) -> Self {
+        let state = e.downcast_ref::<DbErr>().and_then(sqlstate);
+        classify(e, state)
     }
 }
 
@@ -113,6 +156,7 @@ impl IntoResponse for AppError {
         match &self {
             Self::Internal(e) => tracing::error!(error = ?e, "internal error"),
             Self::Unavailable(e) => tracing::warn!(error = %format!("{e:#}"), "unavailable"),
+            Self::Busy(e) => tracing::warn!(error = %format!("{e:#}"), "busy"),
             _ => {}
         }
         let (status, code) = (self.status(), self.code());
@@ -190,6 +234,35 @@ mod tests {
         let (status, json) = body(AppError::Unprocessable("oidc_discovery_failed")).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
         assert_eq!(json, serde_json::json!({"code": "oidc_discovery_failed"}));
+    }
+
+    #[tokio::test]
+    async fn busy_maps_to_503() {
+        let (status, json) = body(AppError::Busy(anyhow::anyhow!("deadlock"))).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(json, serde_json::json!({"code": "busy"}));
+    }
+
+    #[test]
+    fn errors_without_a_sqlstate_stay_internal() {
+        let e = anyhow::Error::from(DbErr::Custom("x".into())).context("query");
+        assert!(matches!(AppError::from(e), AppError::Internal(_)));
+        assert!(matches!(
+            classify(anyhow::anyhow!("fk"), Some("23503".into())),
+            AppError::Conflict("conflict")
+        ));
+        assert!(matches!(
+            classify(anyhow::anyhow!("dup"), Some("23505".into())),
+            AppError::Conflict("conflict")
+        ));
+        assert!(matches!(
+            classify(anyhow::anyhow!("deadlock"), Some("40P01".into())),
+            AppError::Busy(_)
+        ));
+        assert!(matches!(
+            classify(anyhow::anyhow!("other"), Some("22001".into())),
+            AppError::Internal(_)
+        ));
     }
 
     #[tokio::test]

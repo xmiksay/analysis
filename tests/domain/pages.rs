@@ -66,14 +66,15 @@ async fn page_versions() {
         (&json!("Body 1"), &json!(false))
     );
 
-    // A second page goes last; a version id of another page is not found.
+    // A second page goes last (highest position + 1); a version id of another
+    // page is not found.
     let other = c
         .ok(
             "/api/topics/t/overview/outlook",
             json!({"title": "Outlook", "body": "x"}),
         )
         .await;
-    assert_eq!(other["position"], 1);
+    assert_eq!(other["position"], 6);
     let foreign = other["version_id"].as_str().expect("id");
     assert_eq!(
         c.get(&format!("{path}/versions/{foreign}")).await.status,
@@ -87,7 +88,7 @@ async fn page_versions() {
     let detail = c.json("/api/topics/t").await;
     assert_eq!(
         keys(&json!({"items": detail["pages"]}), "slug"),
-        ["outlook", "intro"]
+        ["intro", "outlook"]
     );
 
     assert_eq!(c.delete(path).await.status, StatusCode::NO_CONTENT);

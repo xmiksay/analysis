@@ -1,6 +1,8 @@
 //! Upsert and delete of analyses, with the supersede bookkeeping. Both run in
 //! one transaction under the space's `analyses` lock, so concurrent writers
-//! cannot build a supersede cycle or miss a restore.
+//! cannot build a supersede cycle or miss a restore. An upsert first takes
+//! `topics` and `news` shared (see [`sql::lock`]): the topics and news it links
+//! cannot be deleted before it commits.
 
 use std::collections::HashMap;
 
@@ -14,7 +16,7 @@ use uuid::Uuid;
 
 use super::{AnalysisInput, NEWS_MAX, SOURCE_TITLE_MAX, SOURCES_MAX, SourceInput};
 use crate::domain::kinds::{AnalysisStatus, NewsStatus};
-use crate::domain::{sql, topics, urls, validate};
+use crate::domain::{sql, topics, validate};
 use crate::entity::{analysis, analysis_news, analysis_source, analysis_topic, news};
 use crate::error::AppError;
 
@@ -22,33 +24,37 @@ use crate::error::AppError;
 type Source = (String, String, String, Option<DateTime<Utc>>);
 
 fn sources(input: &[SourceInput]) -> Result<Vec<Source>, AppError> {
-    if input.len() > SOURCES_MAX {
-        return Err(AppError::field("sources", "too_many"));
-    }
+    validate::at_most("sources", input, SOURCES_MAX)?;
     input
         .iter()
         .enumerate()
         .map(|(i, s)| {
-            let (_, domain) = urls::canonical_url(&s.url)
-                .ok_or_else(|| AppError::field(&format!("sources[{i}].url"), "invalid"))?;
+            let (url, _, domain) = validate::url(&format!("sources[{i}].url"), &s.url)?;
             let title = validate::optional(
                 &format!("sources[{i}].title"),
                 s.title.as_deref(),
                 SOURCE_TITLE_MAX,
             )?;
-            Ok((s.url.trim().to_string(), domain, title, s.published_at))
+            Ok((url, domain, title, s.published_at))
         })
         .collect()
 }
 
-/// Sets `id` back to `active` if it is `superseded` and nothing supersedes it any more.
-async fn restore(db: &impl ConnectionTrait, space_id: Uuid, id: Uuid) -> Result<(), AppError> {
-    let still = analysis::Entity::find()
+/// Whether an analysis other than a retracted one supersedes `id` (a retracted
+/// analysis never holds its target `superseded`).
+async fn held(db: &impl ConnectionTrait, space_id: Uuid, id: Uuid) -> Result<bool, AppError> {
+    Ok(analysis::Entity::find()
         .filter(analysis::Column::SpaceId.eq(space_id))
         .filter(analysis::Column::SupersedesId.eq(id))
+        .filter(analysis::Column::Status.ne(AnalysisStatus::Retracted))
         .one(db)
-        .await?;
-    if still.is_none() {
+        .await?
+        .is_some())
+}
+
+/// Sets `id` back to `active` if it is `superseded` and nothing holds it any more.
+async fn restore(db: &impl ConnectionTrait, space_id: Uuid, id: Uuid) -> Result<(), AppError> {
+    if !held(db, space_id, id).await? {
         analysis::Entity::update_many()
             .col_expr(
                 analysis::Column::Status,
@@ -80,14 +86,15 @@ pub async fn upsert(
     if input.topics.is_empty() {
         return Err(AppError::field("topics", "required"));
     }
-    if input.news.len() > NEWS_MAX {
-        return Err(AppError::field("news", "too_many"));
-    }
+    validate::at_most("topics", &input.topics, validate::TOPICS_MAX)?;
+    validate::at_most("news", &input.news, NEWS_MAX)?;
     if input.supersedes.as_deref() == Some(slug.as_str()) {
         return Err(AppError::field("supersedes", "self"));
     }
 
     let txn = db.begin().await?;
+    sql::lock_shared(&txn, space_id, "topics").await?;
+    sql::lock_shared(&txn, space_id, "news").await?;
     sql::lock(&txn, space_id, "analyses").await?;
     let existing = super::find(&txn, space_id, &slug).await?;
     let id = existing.as_ref().map_or_else(Uuid::new_v4, |a| a.id);
@@ -130,12 +137,7 @@ pub async fn upsert(
         return Err(AppError::field("news", "unknown"));
     }
     let superseded_by_other = match &existing {
-        Some(a) => analysis::Entity::find()
-            .filter(analysis::Column::SpaceId.eq(space_id))
-            .filter(analysis::Column::SupersedesId.eq(a.id))
-            .one(&txn)
-            .await?
-            .is_some(),
+        Some(a) => held(&txn, space_id, a.id).await?,
         None => false,
     };
     let status = super::stored_status(input.status, superseded_by_other)?;
@@ -170,18 +172,23 @@ pub async fn upsert(
     };
     replace_links(&txn, space_id, id, &linked, sources, &news_ids).await?;
 
-    if let Some(t) = &target {
-        analysis::Entity::update_many()
-            .col_expr(
-                analysis::Column::Status,
-                Expr::value(AnalysisStatus::Superseded),
-            )
-            .col_expr(analysis::Column::UpdatedAt, Expr::value(now))
-            .filter(analysis::Column::SpaceId.eq(space_id))
-            .filter(analysis::Column::Id.eq(t.id))
-            .filter(analysis::Column::Status.eq(AnalysisStatus::Active))
-            .exec(&txn)
-            .await?;
+    match &target {
+        Some(t) if status != AnalysisStatus::Retracted => {
+            analysis::Entity::update_many()
+                .col_expr(
+                    analysis::Column::Status,
+                    Expr::value(AnalysisStatus::Superseded),
+                )
+                .col_expr(analysis::Column::UpdatedAt, Expr::value(now))
+                .filter(analysis::Column::SpaceId.eq(space_id))
+                .filter(analysis::Column::Id.eq(t.id))
+                .filter(analysis::Column::Status.eq(AnalysisStatus::Active))
+                .exec(&txn)
+                .await?;
+        }
+        // A retracted analysis releases its target (it may have held it before).
+        Some(t) => restore(&txn, space_id, t.id).await?,
+        None => {}
     }
     if let Some(prev) = previous.filter(|p| Some(*p) != target.as_ref().map(|t| t.id)) {
         restore(&txn, space_id, prev).await?;

@@ -17,7 +17,7 @@ async fn upsert_dedups_by_canonical_url() {
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.text());
     let first = res.json();
-    assert_eq!(first["canonical_url"], "https://www.hn.cz/a?id=1");
+    assert_eq!(first["canonical_url"], "https://hn.cz/a?id=1", "no `www.`");
     assert_eq!(first["domain"], "hn.cz");
     assert_eq!(first["status"], "new");
     assert_eq!(first["article_status"], "none");
@@ -40,6 +40,16 @@ async fn upsert_dedups_by_canonical_url() {
         second["published_at"], first["published_at"],
         "kept when omitted"
     );
+    let bare = c
+        .ok(
+            "/api/news",
+            json!({"url": "https://hn.cz/a?id=1", "title": "Bare"}),
+        )
+        .await;
+    assert_eq!(
+        bare["id"], first["id"],
+        "`www.x.cz/a` and `x.cz/a` are one item"
+    );
 
     for (body, name, reason) in [
         (
@@ -56,6 +66,21 @@ async fn upsert_dedups_by_canonical_url() {
             json!({"url": "https://x.cz/a", "title": ""}),
             "title",
             "required",
+        ),
+        (
+            json!({"url": format!("https://x.cz/{}", "a".repeat(2048)), "title": "T"}),
+            "url",
+            "too_long",
+        ),
+        (
+            json!({"url": "https://x.cz/g", "title": "T", "guid": "g".repeat(1025)}),
+            "guid",
+            "too_long",
+        ),
+        (
+            json!({"url": "https://x.cz/t", "title": "t".repeat(501)}),
+            "title",
+            "too_long",
         ),
     ] {
         assert_eq!(field(&c.put("/api/news", body).await, name), reason);
@@ -140,6 +165,20 @@ async fn ignore_rule_triage_and_restore() {
         )
         .await;
     assert_eq!(field(&res, "topics"), "unknown");
+    // A topic of another space is unknown here, exactly like a missing one.
+    c.foreign_topic("triage-other", "foreign").await;
+    let res = c
+        .put(
+            &format!("/api/news/{hn}/topics"),
+            json!({"topics": ["foreign"]}),
+        )
+        .await;
+    assert_eq!(field(&res, "topics"), "unknown");
+    let many: Vec<String> = (0..101).map(|i| format!("t{i}")).collect();
+    let res = c
+        .put(&format!("/api/news/{hn}/topics"), json!({"topics": many}))
+        .await;
+    assert_eq!(field(&res, "topics"), "too_many");
 
     // Ignoring a triaged item and restoring it lands on `triaged` (it has topics).
     c.ok(

@@ -200,9 +200,8 @@ pub async fn set_override(
     Path((slug, raw)): Path<(String, String)>,
     Body(body): Body<SetRelevance>,
 ) -> Result<Json<DomainRelevance>, AppError> {
-    let t = topics::find(&state.db, scope.space_id, &slug).await?;
     let domain = super::domain(&raw)?;
-    let r = super::set_override(&state.db, scope.space_id, t.id, &domain, body.relevance).await?;
+    let r = super::set_override(&state.db, scope.space_id, &slug, &domain, body.relevance).await?;
     Ok(Json(DomainRelevance::from(r)))
 }
 

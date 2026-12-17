@@ -3,7 +3,7 @@
 use chrono::{DateTime, Utc};
 use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder};
 use serde::Deserialize;
-use utoipa::IntoParams;
+use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::{AnalysisSummary, AnalysisView, NewsRef, SourceView, TopicRelevance};
@@ -18,8 +18,9 @@ use crate::error::AppError;
 pub struct AnalysesQuery {
     /// Topic slug: analyses linked to it or any of its descendants.
     pub topic: Option<String>,
-    /// `active` (default), `superseded`, `retracted` or `any`.
-    pub status: Option<String>,
+    /// Default `active`.
+    #[param(inline)]
+    pub status: Option<StatusFilter>,
     pub tag: Option<String>,
     /// Minimum relevance.
     pub relevance: Option<AnalysisRelevance>,
@@ -35,14 +36,26 @@ pub struct AnalysesQuery {
     pub offset: Option<u64>,
 }
 
-/// `None` = any status.
-fn status_filter(raw: Option<&str>) -> Result<Option<AnalysisStatus>, AppError> {
-    match raw.unwrap_or("active") {
-        "any" => Ok(None),
-        "active" => Ok(Some(AnalysisStatus::Active)),
-        "superseded" => Ok(Some(AnalysisStatus::Superseded)),
-        "retracted" => Ok(Some(AnalysisStatus::Retracted)),
-        _ => Err(AppError::field("status", "invalid")),
+/// The `status` filter of the list: one status or `any`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum StatusFilter {
+    #[default]
+    Active,
+    Superseded,
+    Retracted,
+    Any,
+}
+
+impl StatusFilter {
+    /// `None` = any status.
+    pub fn status(self) -> Option<AnalysisStatus> {
+        match self {
+            Self::Active => Some(AnalysisStatus::Active),
+            Self::Superseded => Some(AnalysisStatus::Superseded),
+            Self::Retracted => Some(AnalysisStatus::Retracted),
+            Self::Any => None,
+        }
     }
 }
 
@@ -59,7 +72,7 @@ pub async fn list(
     let mut q = Sql::new("");
     let s = q.bind(space_id);
     let mut cond = format!("a.space_id = {s}");
-    if let Some(st) = status_filter(f.status.as_deref())? {
+    if let Some(st) = f.status.unwrap_or_default().status() {
         cond += &format!(" AND a.status = {}", q.bind(st));
     }
     if let Some(slug) = &f.topic {
@@ -198,8 +211,13 @@ mod tests {
 
     #[test]
     fn status_filter_defaults_to_active() {
-        assert_eq!(status_filter(None).ok(), Some(Some(AnalysisStatus::Active)));
-        assert_eq!(status_filter(Some("any")).ok(), Some(None));
-        assert!(status_filter(Some("nope")).is_err());
+        assert_eq!(
+            StatusFilter::default().status(),
+            Some(AnalysisStatus::Active)
+        );
+        assert_eq!(StatusFilter::Any.status(), None);
+        let parse = |v: &str| serde_json::from_value::<StatusFilter>(serde_json::json!(v));
+        assert_eq!(parse("retracted").ok(), Some(StatusFilter::Retracted));
+        assert!(parse("nope").is_err());
     }
 }

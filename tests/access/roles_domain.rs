@@ -29,13 +29,13 @@ pub async fn targets(db: &DatabaseConnection, f: &Fixture) -> Targets {
         parent: None,
         position: None,
     };
-    let (t, _) = topics::upsert(db, space, "t", input("T"))
+    topics::upsert(db, space, "t", input("T"))
         .await
         .expect("topic");
     relevance::set_default(db, space, "hn.cz", SourceRelevance::High)
         .await
         .expect("default");
-    relevance::set_override(db, space, t.id, "hn.cz", SourceRelevance::Low)
+    relevance::set_override(db, space, "t", "hn.cz", SourceRelevance::Low)
         .await
         .expect("override");
     let scope = SpaceScope {

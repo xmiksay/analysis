@@ -36,7 +36,8 @@ pub struct PageInput {
     pub summary: Option<String>,
     /// Markdown, ≤ 200 KiB.
     pub body: String,
-    /// Order among the topic's pages; omitted: kept (a new page goes last).
+    /// Order among the topic's pages; omitted: kept (a new page goes last:
+    /// the highest position + 1, 0 for the first).
     #[serde(default)]
     pub position: Option<i32>,
 }
@@ -206,6 +207,7 @@ pub async fn write(
         validate::slug("slug", slug)?;
     }
     let txn = db.begin().await?;
+    sql::lock_shared(&txn, space_id, "topics").await?;
     sql::lock(&txn, space_id, "pages").await?;
     let t = topics::find(&txn, space_id, topic_slug).await?;
     let existing = find(&txn, space_id, t.id, &target).await?;
@@ -242,13 +244,16 @@ pub async fn write(
             let position = match w.position {
                 Some(p) => p,
                 None => page::Entity::find()
+                    .select_only()
+                    .column_as(page::Column::Position.max(), "max")
                     .filter(page::Column::SpaceId.eq(space_id))
                     .filter(page::Column::TopicId.eq(t.id))
                     .filter(page::Column::Kind.eq(PageKind::Page))
-                    .count(&txn)
+                    .into_tuple::<Option<i32>>()
+                    .one(&txn)
                     .await?
-                    .try_into()
-                    .unwrap_or(i32::MAX),
+                    .flatten()
+                    .map_or(0, |m| m.saturating_add(1)),
             };
             let (kind, slug) = match &target {
                 Target::Page(s) => (PageKind::Page, Some(s.clone())),
@@ -291,6 +296,22 @@ pub async fn write(
     }
     txn.commit().await?;
     Ok((t, saved, created))
+}
+
+/// Deletes an overview page with its versions, under the `pages` lock (a
+/// concurrent write of it cannot add a version to a deleted page).
+pub async fn delete(
+    db: &DatabaseConnection,
+    space_id: Uuid,
+    topic_slug: &str,
+    slug: &str,
+) -> Result<(), AppError> {
+    let txn = db.begin().await?;
+    sql::lock(&txn, space_id, "pages").await?;
+    let (_, p) = get(&txn, space_id, topic_slug, &Target::Page(slug.to_string())).await?;
+    page::Entity::delete_by_id(p.id).exec(&txn).await?;
+    txn.commit().await?;
+    Ok(())
 }
 
 pub async fn view(

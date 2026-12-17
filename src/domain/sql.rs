@@ -1,6 +1,6 @@
 //! Raw SQL for the queries SeaORM's builder cannot express (recursive topic
 //! subtrees, full-text search, dynamic filters), plus pagination and the
-//! per-space write lock.
+//! per-space write locks.
 
 use anyhow::Context as _;
 use sea_orm::{ConnectionTrait, DbBackend, FromQueryResult, Statement, Value};
@@ -75,10 +75,34 @@ pub fn subtree(space: &str, topic: &str) -> String {
 /// Serializes content writes of one kind (`what`) in one space until the
 /// transaction ends: tree moves, supersede chains and upserts by natural key
 /// stay consistent under concurrent writers.
+///
+/// Lock order, to stay deadlock-free: `topics` → `news` → `analyses` → `pages`.
+/// A write that only *references* rows of a kind takes that kind's lock shared
+/// ([`lock_shared`]) — e.g. every writer linking topics takes `topics` shared
+/// first, so a topic delete (exclusive) cannot remove a topic it has just read.
 pub async fn lock(db: &impl ConnectionTrait, space_id: Uuid, what: &str) -> anyhow::Result<()> {
+    advisory(db, "pg_advisory_xact_lock", space_id, what).await
+}
+
+/// The shared form of [`lock`]: concurrent with other shared holders, excludes
+/// the exclusive one.
+pub async fn lock_shared(
+    db: &impl ConnectionTrait,
+    space_id: Uuid,
+    what: &str,
+) -> anyhow::Result<()> {
+    advisory(db, "pg_advisory_xact_lock_shared", space_id, what).await
+}
+
+async fn advisory(
+    db: &impl ConnectionTrait,
+    function: &str,
+    space_id: Uuid,
+    what: &str,
+) -> anyhow::Result<()> {
     db.execute(Statement::from_sql_and_values(
         DbBackend::Postgres,
-        "SELECT pg_advisory_xact_lock(hashtext($1))",
+        format!("SELECT {function}(hashtext($1))"),
         [format!("analysis:{what}:{space_id}").into()],
     ))
     .await
@@ -95,8 +119,18 @@ pub struct Page {
 
 impl Page {
     pub fn new(limit: Option<u64>, offset: Option<u64>) -> Result<Self, AppError> {
-        let limit = limit.unwrap_or(LIMIT_DEFAULT);
-        if limit == 0 || limit > LIMIT_MAX {
+        Self::bounded(limit, offset, LIMIT_DEFAULT, LIMIT_MAX)
+    }
+
+    /// `limit` in 1..=`max`, `default` when omitted.
+    pub fn bounded(
+        limit: Option<u64>,
+        offset: Option<u64>,
+        default: u64,
+        max: u64,
+    ) -> Result<Self, AppError> {
+        let limit = limit.unwrap_or(default);
+        if limit == 0 || limit > max {
             return Err(AppError::field("limit", "out_of_range"));
         }
         Ok(Self {
@@ -152,5 +186,10 @@ mod tests {
         assert!(Page::new(Some(200), Some(5)).is_ok());
         assert!(Page::new(Some(0), None).is_err());
         assert!(Page::new(Some(201), None).is_err());
+        assert_eq!(
+            Page::bounded(None, None, 20, 50).expect("default").limit,
+            20
+        );
+        assert!(Page::bounded(Some(51), None, 20, 50).is_err());
     }
 }

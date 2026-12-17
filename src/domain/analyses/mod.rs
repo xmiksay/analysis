@@ -1,7 +1,8 @@
 //! Analyses: ADR-like markdown records, unique slug per space, upserted as a
-//! whole (created_at kept). Supersede: writing A with `supersedes = X` makes an
-//! active X `superseded`; when A is deleted or stops superseding X, X becomes
-//! `active` again if it is still `superseded` and nothing else supersedes it.
+//! whole (created_at kept). Supersede: writing a non-retracted A with
+//! `supersedes = X` makes an active X `superseded`; when A is deleted, stops
+//! superseding X or is retracted, X becomes `active` again if it is still
+//! `superseded` and no other non-retracted analysis supersedes it.
 
 pub mod read;
 pub mod routes;
@@ -22,8 +23,8 @@ use crate::domain::validate;
 use crate::entity::analysis;
 use crate::error::AppError;
 
-pub const SOURCES_MAX: usize = 100;
-pub const NEWS_MAX: usize = 100;
+pub const SOURCES_MAX: usize = 200;
+pub const NEWS_MAX: usize = 200;
 pub const SOURCE_TITLE_MAX: usize = 500;
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -52,15 +53,15 @@ pub struct AnalysisInput {
     pub relevance: AnalysisRelevance,
     pub impact: Impact,
     pub confidence: Confidence,
-    /// Lowercased, deduplicated; ≤ 20 of ≤ 40 characters.
+    /// Lowercased, deduplicated; ≤ 20 of ≤ 40 characters (≤ 100 entries as sent).
     #[serde(default)]
     pub tags: Vec<String>,
-    /// Topic slugs, at least one.
+    /// Topic slugs, 1–100.
     pub topics: Vec<String>,
-    /// Ordered; ≤ 100.
+    /// Ordered; ≤ 200, each `url` ≤ 2048 bytes.
     #[serde(default)]
     pub sources: Vec<SourceInput>,
-    /// Ids of the news that triggered it (they become `analyzed`); ≤ 100.
+    /// Ids of the news that triggered it (they become `analyzed`); ≤ 200.
     #[serde(default)]
     pub news: Vec<Uuid>,
 }
@@ -128,7 +129,7 @@ pub struct AnalysisSummary {
 
 /// The status stored for a write that asks for `requested` (default
 /// `active`): clients never set `superseded`; an active analysis that another
-/// one supersedes stays `superseded`; `retracted` always wins.
+/// non-retracted one supersedes stays `superseded`; `retracted` always wins.
 pub fn stored_status(
     requested: Option<AnalysisStatus>,
     superseded_by_other: bool,
