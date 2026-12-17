@@ -154,3 +154,30 @@ fn selectors_stay_linear() {
     let html = fill("", |_| "<p class=c>z</p>".into());
     assert_linear_with("unmatched paragraphs", &html, Format::Html, &filter);
 }
+
+/// 20 include and 20 exclude selectors of the most parts (32), over tags
+/// carrying every class and attribute named: each part check is a bit test.
+#[test]
+fn selector_parts_stay_linear() {
+    let classes: Vec<String> = (0..24).map(|i| format!("c{i}")).collect();
+    let attrs: Vec<String> = (0..8).map(|i| format!("a{i}")).collect();
+    let selector = format!(
+        "div.{}{}",
+        classes.join("."),
+        attrs.iter().map(|a| format!("[{a}=v]")).collect::<String>()
+    );
+    let near = selector.replace("[a7=v]", "[a7=w]");
+    let filter = super::select::filter(&vec![selector.as_str(); 20], &vec![near.as_str(); 20]);
+    let tag = format!(
+        "<div class='{}' {}>",
+        classes.join(" "),
+        attrs.iter().map(|a| format!("{a}=v ")).collect::<String>()
+    );
+    let html = fill("", |i| format!("{tag}x{i}</div>"));
+    let out = assert_linear_with("many-part selectors", &html, Format::Html, &filter);
+    assert!(
+        out.markdown.contains("x100"),
+        "{:?}",
+        out.markdown.get(..40)
+    );
+}

@@ -8,13 +8,19 @@
 //! ([`Matcher::step`]): `M` — the selector's compounds up to this one match
 //! with this one at the element — and `A` — `M` holds at the element or an
 //! ancestor. A child's bits follow from its parent's alone, so a start tag
-//! costs O(compounds) whatever the depth, and nothing is ever backtracked.
+//! costs O(compounds + parts) whatever the depth, and nothing is ever
+//! backtracked: every id, class and attribute (with its value) the
+//! selectors name is interned once, a start tag becomes a bit set of the
+//! interned facts it has (one hash lookup per attribute and class), and a
+//! part check is a bit test.
 
-use std::collections::HashSet;
+mod matcher;
+
 use std::fmt::{Display, Formatter, Result as FmtResult};
 
 use html5ever::LocalName;
-use html5ever::tokenizer::Tag;
+
+pub use matcher::{Hit, Matcher};
 
 /// Characters of one selector.
 pub const MAX_LEN: usize = 200;
@@ -22,9 +28,6 @@ pub const MAX_LEN: usize = 200;
 pub const MAX_COMPOUNDS: usize = 16;
 /// `#id`, `.class` and `[attr]` parts of one selector, all compounds together.
 pub const MAX_PARTS: usize = 32;
-/// Classes (named by the selectors) and attributes (named by the selectors)
-/// of one element looked at; the rest never match.
-const MAX_ELEMENT_FACTS: usize = 32;
 
 /// What the HTML conversion keeps: with `include` selectors only the content
 /// of a matching element (the outermost one), never the content of an element
@@ -228,159 +231,5 @@ impl Selector {
             };
         }
         Ok(Selector { compounds })
-    }
-}
-
-/// The facts of one start tag a selector may test: its name, id, the
-/// classes and attributes the selectors name (at most
-/// [`MAX_ELEMENT_FACTS`] of each).
-struct Facts<'t> {
-    name: &'t LocalName,
-    id: Option<&'t str>,
-    classes: Vec<&'t str>,
-    attrs: Vec<(&'t LocalName, &'t str)>,
-}
-
-impl Compound {
-    fn matches(&self, f: &Facts) -> bool {
-        if self.tag.as_ref().is_some_and(|t| t != f.name) {
-            return false;
-        }
-        self.parts.iter().all(|p| match p {
-            Part::Id(id) => f.id == Some(id.as_str()),
-            Part::Class(c) => f.classes.contains(&c.as_str()),
-            Part::Attr(name, value) => f
-                .attrs
-                .iter()
-                .find(|(n, _)| *n == name)
-                .is_some_and(|(_, v)| value.as_ref().is_none_or(|want| want == v)),
-        })
-    }
-}
-
-/// Whether include / exclude selectors match an element.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Hit {
-    pub include: bool,
-    pub exclude: bool,
-}
-
-/// The matching state of a [`Filter`] (see the module doc).
-pub struct Matcher<'f> {
-    filter: &'f Filter,
-    /// Words of one bit set (`M` and `A` are stored back to back).
-    words: usize,
-    /// The state above the outermost element.
-    root: Vec<u64>,
-    attrs: HashSet<&'f LocalName>,
-    classes: HashSet<&'f str>,
-}
-
-fn bit(set: &[u64], i: usize) -> bool {
-    set.get(i / 64).is_some_and(|w| w & (1 << (i % 64)) != 0)
-}
-
-fn set_bit(set: &mut [u64], i: usize) {
-    if let Some(w) = set.get_mut(i / 64) {
-        *w |= 1 << (i % 64);
-    }
-}
-
-impl<'f> Matcher<'f> {
-    /// `None` for an empty filter.
-    pub fn new(filter: &'f Filter) -> Option<Self> {
-        if filter.is_empty() {
-            return None;
-        }
-        let all = || filter.include.iter().chain(&filter.exclude);
-        let total: usize = all().map(|s| s.compounds.len()).sum();
-        let words = total.div_ceil(64);
-        let mut attrs = HashSet::new();
-        let mut classes = HashSet::new();
-        for part in all().flat_map(|s| &s.compounds).flat_map(|c| &c.parts) {
-            match part {
-                Part::Class(c) => {
-                    classes.insert(c.as_str());
-                }
-                Part::Attr(name, _) => {
-                    attrs.insert(name);
-                }
-                Part::Id(_) => {}
-            }
-        }
-        Some(Self {
-            filter,
-            words,
-            root: vec![0; 2 * words],
-            attrs,
-            classes,
-        })
-    }
-
-    fn facts<'t>(&self, tag: &'t Tag) -> Facts<'t> {
-        let mut f = Facts {
-            name: &tag.name,
-            id: None,
-            classes: Vec::new(),
-            attrs: Vec::new(),
-        };
-        for a in &tag.attrs {
-            let name = &a.name.local;
-            if *name == html5ever::local_name!("id") {
-                f.id = Some(&a.value);
-            } else if *name == html5ever::local_name!("class") && !self.classes.is_empty() {
-                let named = a.value.split_ascii_whitespace();
-                f.classes = named
-                    .filter(|c| self.classes.contains(c))
-                    .take(MAX_ELEMENT_FACTS)
-                    .collect();
-            }
-            if f.attrs.len() < MAX_ELEMENT_FACTS && self.attrs.contains(name) {
-                f.attrs.push((name, &a.value));
-            }
-        }
-        f
-    }
-
-    /// The state of an element `tag` whose parent's state is `parent`
-    /// (`None`: no parent) and what it matches.
-    pub fn step(&self, tag: &Tag, parent: Option<&[u64]>) -> (Vec<u64>, Hit) {
-        let parent = parent.filter(|p| p.len() == 2 * self.words);
-        let parent = parent.unwrap_or(&self.root);
-        let (pm, pa) = parent.split_at(self.words);
-        let facts = self.facts(tag);
-        let mut state = vec![0; 2 * self.words];
-        let mut hit = Hit::default();
-        let mut i = 0;
-        let groups = [(&self.filter.include, true), (&self.filter.exclude, false)];
-        for (selectors, include) in groups {
-            for s in selectors {
-                let mut last = false;
-                for (n, c) in s.compounds.iter().enumerate() {
-                    let ready = n == 0
-                        || match c.comb {
-                            Comb::Child => bit(pm, i - 1),
-                            Comb::Descendant => bit(pa, i - 1),
-                        };
-                    last = ready && c.matches(&facts);
-                    let (m, a) = state.split_at_mut(self.words);
-                    if last {
-                        set_bit(m, i);
-                    }
-                    if last || bit(pa, i) {
-                        set_bit(a, i);
-                    }
-                    i += 1;
-                }
-                if last {
-                    if include {
-                        hit.include = true;
-                    } else {
-                        hit.exclude = true;
-                    }
-                }
-            }
-        }
-        (state, hit)
     }
 }

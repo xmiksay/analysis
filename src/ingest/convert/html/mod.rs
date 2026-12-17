@@ -20,8 +20,12 @@ use super::tokens::{self, Handler};
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Opened {
     Nothing,
-    /// Content dropped until it ends.
+    /// Content dropped until it ends (`script`, `template`, … or inside one).
     Drop,
+    /// Content dropped until it ends: an element an exclude selector matched,
+    /// or inside one. Unlike [`Opened::Drop`] it still ends implicitly (an
+    /// excluded `li` at the next `li`, an excluded `p` at a block).
+    Excluded,
     Block,
     Heading,
     Span,
@@ -51,8 +55,10 @@ struct Converter<'a> {
     max_depth: usize,
     max_tokens: usize,
     tokens: usize,
-    /// Open [`Opened::Drop`] elements.
+    /// Open [`Opened::Drop`] and [`Opened::Excluded`] elements.
     dropping: usize,
+    /// Open [`Opened::Drop`] elements.
+    hard_dropping: usize,
     /// A dropped element open beyond the stack's capacity and how many of
     /// its name are open: content is dropped until its end tag.
     overflow_drop: Option<(LocalName, usize)>,
@@ -66,6 +72,10 @@ struct Converter<'a> {
     has_include: bool,
     /// An included element is open.
     including: bool,
+    /// The emitter's text characters when the included element opened.
+    include_chars: usize,
+    /// Text was emitted inside an included element (an empty match — a
+    /// script-rendered shell — does not count).
     include_matched: bool,
 }
 
@@ -87,12 +97,14 @@ pub fn convert(
         max_tokens: limits.max_tokens,
         tokens: 0,
         dropping: 0,
+        hard_dropping: 0,
         overflow_drop: None,
         raw_drop: false,
         head_open: false,
         matcher: Matcher::new(filter),
         has_include: !filter.include.is_empty(),
         including: false,
+        include_chars: 0,
         include_matched: false,
     });
     tokens::run(input, &conv);
@@ -150,18 +162,31 @@ impl Converter<'_> {
         if self.head_open && !tags::in_head(name) {
             self.close_up_to(|o| o.name == local_name!("head"), |_| false);
         }
+        // Only excluded elements open: they end implicitly like any other.
+        if self.hard_dropping == 0 && self.overflow_drop.is_none() {
+            self.implied_closings(name);
+        }
         if self.is_dropping() {
             // Foreign content (`<svg>`) honors `/>`.
             if !tags::is_void(name) && !tag.self_closing {
-                self.push(&tag.name, Opened::Drop);
+                let opened = if self.hard_dropping > 0 || tags::is_dropped(name) {
+                    Opened::Drop
+                } else {
+                    Opened::Excluded
+                };
+                self.push(&tag.name, opened);
             }
             return switch;
         }
-        self.implied_closings(name);
         let (state, hit) = self.select(tag);
         if hit.exclude {
             if !tags::is_void(name) {
-                self.push(&tag.name, Opened::Drop);
+                let opened = if tags::is_dropped(name) {
+                    Opened::Drop
+                } else {
+                    Opened::Excluded
+                };
+                self.push(&tag.name, opened);
             }
             return switch;
         }
@@ -180,7 +205,7 @@ impl Converter<'_> {
             return switch;
         }
         if entering {
-            self.include_matched = true;
+            self.include_chars = self.emit.text_chars();
             self.emit.block(Sep::Blank);
         }
         match *name {
@@ -196,6 +221,7 @@ impl Converter<'_> {
         }
         // An included void element stands alone.
         if entering {
+            self.include_matched |= self.emit.text_chars() > self.include_chars;
             self.emit.block(Sep::Blank);
         }
         switch
@@ -253,15 +279,20 @@ impl Converter<'_> {
             match &mut self.overflow_drop {
                 Some((root, open)) if root == name => *open += 1,
                 Some(_) => {}
-                None if opened == Opened::Drop && self.dropping == 0 => {
+                None if matches!(opened, Opened::Drop | Opened::Excluded) && self.dropping == 0 => {
                     self.overflow_drop = Some((name.clone(), 1));
                 }
                 None => {}
             }
             return;
         }
-        if opened == Opened::Drop {
-            self.dropping += 1;
+        match opened {
+            Opened::Drop => {
+                self.dropping += 1;
+                self.hard_dropping += 1;
+            }
+            Opened::Excluded => self.dropping += 1,
+            _ => {}
         }
         self.head_open |= *name == local_name!("head");
         self.including |= include;
@@ -281,7 +312,11 @@ impl Converter<'_> {
         let e = &mut *self.emit;
         match open.opened {
             Opened::Nothing => {}
-            Opened::Drop => self.dropping = self.dropping.saturating_sub(1),
+            Opened::Drop => {
+                self.dropping = self.dropping.saturating_sub(1);
+                self.hard_dropping = self.hard_dropping.saturating_sub(1);
+            }
+            Opened::Excluded => self.dropping = self.dropping.saturating_sub(1),
             Opened::Block => e.block(Sep::Blank),
             Opened::Heading => e.heading_end(),
             Opened::Span => e.span_end(),
@@ -301,6 +336,7 @@ impl Converter<'_> {
         }
         if open.include {
             self.including = false;
+            self.include_matched |= e.text_chars() > self.include_chars;
             e.block(Sep::Blank);
         }
     }

@@ -100,7 +100,7 @@ pub struct Stats {
     pub text_chars: usize,
     /// Tokens (HTML) or events (markdown) processed.
     pub tokens: usize,
-    /// An include selector of the [`Filter`] matched an element; `true`
+    /// An include selector of the [`Filter`] matched an element with text; `true`
     /// without include selectors and for markdown or text (never filtered).
     pub include_matched: bool,
 }

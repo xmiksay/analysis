@@ -14,7 +14,8 @@ pub const TRUNCATED: &str = "\n\n*[Article truncated]*";
 /// Appended to a cut summary / title.
 const CUT: &str = "…";
 /// The stored `article_error` of an article whose include selectors matched
-/// nothing (stored `ok` all the same).
+/// nothing — or only elements without text, like a script-rendered shell's
+/// empty container (stored `ok` all the same).
 pub const INCLUDE_MISSED: &str = "include selector matched nothing; full page stored";
 
 /// An article converted by [`article`].

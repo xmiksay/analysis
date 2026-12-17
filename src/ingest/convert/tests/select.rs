@@ -217,3 +217,61 @@ fn nothing_matches_beyond_the_depth_limit() {
     let out = convert(html, Format::Html, None, &limits, &f);
     assert_eq!(out.markdown, "deep");
 }
+
+#[test]
+fn excluded_elements_end_implicitly() {
+    for (html, exclude, want) in [
+        (
+            "<ul><li class=ad>Ad<li>Real item</ul><p>after</p>",
+            "li.ad",
+            "- Real item\n\nafter",
+        ),
+        (
+            "<p class=promo>Promo<div>Article body</div><p>more</p>",
+            ".promo",
+            "Article body\n\nmore",
+        ),
+        ("<dl><dd class=x>a<dd>b</dl>", ".x", "b"),
+        ("<table><tr><td class=x>a<td>b</table>", ".x", "b"),
+        (
+            "<h2 class=ad>Ad<h3>Title</h3>text",
+            ".ad",
+            "### Title\n\ntext",
+        ),
+        // Not an `li` of the excluded item's own nested list.
+        (
+            "<ul><li class=ad>Ad<ul><li>inner</ul><li>Real</ul>",
+            ".ad",
+            "- Real",
+        ),
+        // A `script` inside an excluded element is still dropped as a whole.
+        (
+            "<p class=ad>a<script>x<p>y</script><div>b</div>",
+            ".ad",
+            "b",
+        ),
+    ] {
+        assert_eq!(run(html, &[], &[exclude]).markdown, want, "{html}");
+    }
+}
+
+#[test]
+fn an_empty_include_match_is_a_miss() {
+    // A script-rendered shell: the included element has no text.
+    let out = run(
+        "<div class=post></div><p>noscript text</p>",
+        &[".post"],
+        &[],
+    );
+    assert!(!out.stats.include_matched);
+    let out = run("<div class=post> <img src=/i> </div>", &[".post"], &[]);
+    assert!(!out.stats.include_matched);
+    // Text in any of the matches counts.
+    let out = run(
+        "<div class=post></div><div class=post>a</div>",
+        &[".post"],
+        &[],
+    );
+    assert!(out.stats.include_matched);
+    assert_eq!(out.markdown, "a");
+}

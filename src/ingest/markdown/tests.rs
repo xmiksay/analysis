@@ -64,7 +64,17 @@ fn filtered_articles() {
     let (md, note) = article_markdown(html, Format::Html, &base(), &f).expect("article");
     assert_eq!(md, "Body\n\nFoot");
     assert_eq!(note, Some(INCLUDE_MISSED));
+    // An include matching only empty elements (a script-rendered shell) is a
+    // miss too: the whole page, not "no readable content".
+    let shell = "<div class=post></div><noscript>Read the story here.</noscript>";
+    let f = filter(&[".post"], &[]);
+    let (md, note) = article_markdown(shell, Format::Html, &base(), &f).expect("article");
+    assert_eq!(
+        (md.as_str(), note),
+        ("Read the story here.", Some(INCLUDE_MISSED))
+    );
     // Markdown is never filtered.
+    let f = filter(&["main"], &[".ad", "nav"]);
     let (md, note) = article_markdown("# A", Format::Markdown, &base(), &f).expect("md");
     assert_eq!((md.as_str(), note), ("# A", None));
     // Feed content: the text length of the filtered article.
