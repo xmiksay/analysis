@@ -21,6 +21,7 @@ CREATE TABLE users (
     issuer text NOT NULL,
     subject text NOT NULL,
     email text,
+    email_verified boolean NOT NULL DEFAULT false,
     name text,
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),

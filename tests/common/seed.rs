@@ -16,6 +16,7 @@ pub async fn user(db: &DatabaseConnection, email: &str) -> user::Model {
         issuer: Set("https://seed.example".into()),
         subject: Set(Uuid::new_v4().to_string()),
         email: Set(Some(email.into())),
+        email_verified: Set(true),
         name: Set(Some(email.split('@').next().unwrap_or_default().into())),
         created_at: Set(now),
         updated_at: Set(now),

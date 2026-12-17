@@ -27,6 +27,12 @@ pub fn pkce_challenge(verifier: &str) -> String {
     URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
 }
 
+/// Equality whose time does not depend on where `a` and `b` differ (lengths are not secret).
+pub fn eq_ct(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len()
+        && std::hint::black_box(a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y))) == 0
+}
+
 /// `len` chars of [`ALPHABET`], unbiased (rejection sampling).
 fn alnum(len: usize) -> Result<String> {
     // 252 = 7 * 36: bytes above it would favour the first letters.
@@ -78,6 +84,14 @@ mod tests {
         assert_eq!(digest("abc").len(), 32);
         assert_eq!(digest("abc"), digest("abc"));
         assert_ne!(digest("abc"), digest("abd"));
+    }
+
+    #[test]
+    fn constant_time_equality() {
+        assert!(eq_ct(b"abc", b"abc"));
+        assert!(eq_ct(b"", b""));
+        assert!(!eq_ct(b"abc", b"abd"));
+        assert!(!eq_ct(b"abc", b"ab"));
     }
 
     #[test]

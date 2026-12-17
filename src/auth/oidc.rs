@@ -1,6 +1,6 @@
 //! Generic OpenID Connect relying party: discovery, authorization code flow
 //! with PKCE (S256), state and nonce; the ID token is verified against the
-//! provider's JWKS (signature, issuer, audience, expiry, nonce).
+//! provider's JWKS (signature, issuer, audience / `azp`, expiry, `nbf`, nonce).
 
 use std::time::Duration;
 
@@ -49,10 +49,42 @@ pub struct Claims {
     pub sub: String,
     #[serde(default)]
     pub email: Option<String>,
+    /// Some providers send it as the string `"true"`.
+    #[serde(default, deserialize_with = "lenient_bool")]
+    pub email_verified: bool,
     #[serde(default)]
     pub name: Option<String>,
     #[serde(default)]
     nonce: Option<String>,
+    /// Checked by `jsonwebtoken`; read here only for its length (the `azp` rule).
+    #[serde(default)]
+    aud: serde_json::Value,
+    #[serde(default)]
+    azp: Option<String>,
+}
+
+fn lenient_bool<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum B {
+        Bool(bool),
+        Str(String),
+    }
+    Ok(match Option::<B>::deserialize(d)? {
+        Some(B::Bool(b)) => b,
+        Some(B::Str(s)) => s.eq_ignore_ascii_case("true"),
+        None => false,
+    })
+}
+
+/// OIDC Core 3.1.3.7: with several audiences `azp` must be us; a present `azp` must be us too.
+fn check_azp(claims: &Claims, client_id: &str) -> Result<()> {
+    let audiences = claims.aud.as_array().map_or(1, Vec::len);
+    match claims.azp.as_deref() {
+        Some(azp) => ensure!(azp == client_id, "ID token azp is another client"),
+        None => ensure!(audiences <= 1, "ID token has several audiences but no azp"),
+    }
+    Ok(())
 }
 
 pub struct Oidc {
@@ -210,6 +242,7 @@ impl Oidc {
         v.set_issuer(&[&self.cfg.issuer]);
         v.set_audience(&[&self.cfg.client_id]);
         v.set_required_spec_claims(&["exp", "iss", "aud", "sub"]);
+        v.validate_nbf = true;
         let claims = jsonwebtoken::decode::<Claims>(id_token, &key, &v)
             .context("ID token validation")?
             .claims;
@@ -217,6 +250,40 @@ impl Oidc {
             claims.nonce.as_deref() == Some(nonce),
             "ID token nonce mismatch"
         );
+        check_azp(&claims, &self.cfg.client_id)?;
         Ok(claims)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn claims(extra: serde_json::Value) -> Claims {
+        let mut v = serde_json::json!({"sub": "s"});
+        if let (Some(m), Some(e)) = (v.as_object_mut(), extra.as_object()) {
+            m.extend(e.clone());
+        }
+        serde_json::from_value(v).expect("claims")
+    }
+
+    #[test]
+    fn email_verified_accepts_bool_and_string_and_defaults_to_false() {
+        assert!(!claims(serde_json::json!({})).email_verified);
+        assert!(claims(serde_json::json!({"email_verified": true})).email_verified);
+        assert!(claims(serde_json::json!({"email_verified": "true"})).email_verified);
+        assert!(!claims(serde_json::json!({"email_verified": "false"})).email_verified);
+        assert!(!claims(serde_json::json!({"email_verified": null})).email_verified);
+    }
+
+    #[test]
+    fn azp_rule() {
+        let ok = |extra| check_azp(&claims(extra), "me").is_ok();
+        assert!(ok(serde_json::json!({"aud": "me"})));
+        assert!(ok(serde_json::json!({"aud": ["me"]})));
+        assert!(ok(serde_json::json!({"aud": ["me", "x"], "azp": "me"})));
+        assert!(!ok(serde_json::json!({"aud": ["me", "x"]})));
+        assert!(!ok(serde_json::json!({"aud": ["me", "x"], "azp": "x"})));
+        assert!(!ok(serde_json::json!({"aud": "me", "azp": "x"})));
     }
 }

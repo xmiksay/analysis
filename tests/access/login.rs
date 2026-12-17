@@ -1,4 +1,5 @@
-//! OIDC login: the happy path, every rejected callback, sessions, logout.
+//! OIDC login: the happy path, the browser binding of `state`, sessions, logout.
+//! ID token verification cases: `oidc.rs`.
 
 use axum::http::{Method, StatusCode};
 use chrono::{TimeDelta, Utc};
@@ -7,12 +8,12 @@ use sea_orm::{ActiveModelTrait, EntityTrait, Set};
 use crate::common::oidc::{CLIENT_ID, OidcMock, REDIRECT_URI};
 use crate::common::request::req;
 use crate::common::{BASE_HOST, BASE_ORIGIN, TestDb, space_host};
-use crate::{callback, login, set_session, start_login};
+use crate::{callback, login, set_cookie, set_cookie_line, set_session, start_login};
 use analysis::entity::{login_state, session, user};
 
-const FAILED: &str = "http://analysis.test/?login=failed";
+pub const FAILED: &str = "http://analysis.test/?login=failed";
 
-async fn setup() -> (TestDb, OidcMock, axum::Router) {
+pub async fn setup() -> (TestDb, OidcMock, axum::Router) {
     let db = TestDb::new().await;
     let mock = OidcMock::start().await;
     let app = db.app_with(mock.config(), None);
@@ -33,10 +34,24 @@ async fn login_creates_user_and_session_and_returns() {
     assert_eq!(get("scope"), Some("openid email profile"));
 
     mock.grant("c1", &s.challenge, mock.claims("alice", &s.nonce));
-    let res = callback(&app, "c1", &s.state).await;
+    let login_cookie = set_cookie_line_of_start(&app).await;
+    for attr in [
+        "Path=/api/auth/callback",
+        "Max-Age=600",
+        "HttpOnly",
+        "SameSite=Lax",
+    ] {
+        assert!(login_cookie.contains(attr), "{attr} in {login_cookie}");
+    }
+    assert!(
+        !login_cookie.contains("Domain"),
+        "host-only: {login_cookie}"
+    );
+    let res = s.callback(&app, "c1").await;
     assert_eq!(res.status, StatusCode::SEE_OTHER);
     assert_eq!(res.header("location"), "http://acme.analysis.test/members");
-    let cookie = res.header("set-cookie");
+    assert_eq!(set_cookie(&res, "analysis_login").as_deref(), Some(""));
+    let cookie = set_cookie_line(&res, "analysis_session").expect("session cookie");
     for attr in [
         "Domain=analysis.test",
         "Path=/",
@@ -80,7 +95,7 @@ async fn second_login_updates_the_same_user() {
     let mut claims = mock.claims("bob", &s.nonce);
     claims["email"] = "bob@new.example".into();
     mock.grant("c2", &s.challenge, claims);
-    let res = callback(&app, "c2", &s.state).await;
+    let res = s.callback(&app, "c2").await;
     assert_eq!(res.header("location"), "http://analysis.test/");
     let users = user::Entity::find().all(&db.conn).await.expect("users");
     assert_eq!(users.len(), 1);
@@ -107,92 +122,19 @@ async fn https_public_url_sets_secure_cookie() {
     assert!(cookie.to_str().expect("ascii").ends_with("; Secure"));
 }
 
-/// `(PKCE challenge, claims)` a case registers at the provider.
-type Breaker = Box<dyn Fn(&OidcMock, &crate::Started) -> (String, serde_json::Value)>;
-
-/// Each case breaks one thing; the callback must redirect to the failure page without a cookie.
-#[tokio::test]
-async fn rejected_callbacks_set_no_session() {
-    let (db, mock, app) = setup().await;
-    let cases: Vec<(&str, Breaker)> = vec![
-        (
-            "pkce mismatch",
-            Box::new(|m, s| ("wrong-challenge".into(), m.claims("x", &s.nonce))),
-        ),
-        (
-            "nonce mismatch",
-            Box::new(|m, s| (s.challenge.clone(), m.claims("x", "other"))),
-        ),
-        (
-            "wrong audience",
-            Box::new(|m, s| {
-                let mut c = m.claims("x", &s.nonce);
-                c["aud"] = "someone-else".into();
-                (s.challenge.clone(), c)
-            }),
-        ),
-        (
-            "wrong issuer",
-            Box::new(|m, s| {
-                let mut c = m.claims("x", &s.nonce);
-                c["iss"] = "https://evil.example".into();
-                (s.challenge.clone(), c)
-            }),
-        ),
-        (
-            "expired",
-            Box::new(|m, s| {
-                let mut c = m.claims("x", &s.nonce);
-                c["exp"] = (Utc::now().timestamp() - 3600).into();
-                (s.challenge.clone(), c)
-            }),
-        ),
-    ];
-    for (name, case) in cases {
-        let s = start_login(&app, None).await;
-        let (challenge, claims) = case(&mock, &s);
-        mock.grant("c", &challenge, claims);
-        let res = callback(&app, "c", &s.state).await;
-        assert_eq!(res.status, StatusCode::SEE_OTHER, "{name}");
-        assert_eq!(res.header("location"), FAILED, "{name}");
-        assert_eq!(set_session(&res), None, "{name}");
-    }
-    assert!(
-        session::Entity::find()
-            .all(&db.conn)
-            .await
-            .expect("sessions")
-            .is_empty()
-    );
-}
-
-#[tokio::test]
-async fn token_signed_by_unpublished_key_is_rejected() {
-    let (_db, mock, app) = setup().await;
-    mock.sign_with_unpublished_key();
-    let s = start_login(&app, None).await;
-    mock.grant("c", &s.challenge, mock.claims("x", &s.nonce));
-    let res = callback(&app, "c", &s.state).await;
-    assert_eq!(res.header("location"), FAILED);
-    assert_eq!(set_session(&res), None);
-}
-
 #[tokio::test]
 async fn state_is_single_use_and_expires() {
     let (db, mock, app) = setup().await;
     // Unknown state.
-    let res = callback(&app, "c", "nope").await;
+    let res = callback(&app, "c", "nope", Some("nope")).await;
     assert_eq!(res.header("location"), FAILED);
 
     // Reused state: the second callback fails even with a fresh grant.
     let s = start_login(&app, None).await;
     mock.grant("c1", &s.challenge, mock.claims("x", &s.nonce));
-    assert!(set_session(&callback(&app, "c1", &s.state).await).is_some());
+    assert!(set_session(&s.callback(&app, "c1").await).is_some());
     mock.grant("c2", &s.challenge, mock.claims("x", &s.nonce));
-    assert_eq!(
-        callback(&app, "c2", &s.state).await.header("location"),
-        FAILED
-    );
+    assert_eq!(s.callback(&app, "c2").await.header("location"), FAILED);
 
     // Expired state.
     let s = start_login(&app, None).await;
@@ -205,19 +147,79 @@ async fn state_is_single_use_and_expires() {
     active.expires_at = Set(Utc::now() - TimeDelta::seconds(1));
     active.update(&db.conn).await.expect("expire");
     mock.grant("c3", &s.challenge, mock.claims("x", &s.nonce));
-    assert_eq!(
-        callback(&app, "c3", &s.state).await.header("location"),
-        FAILED
-    );
+    assert_eq!(s.callback(&app, "c3").await.header("location"), FAILED);
+}
+
+/// The `Set-Cookie` line of `analysis_login` a fresh login start sets.
+async fn set_cookie_line_of_start(app: &axum::Router) -> String {
+    let res = req(Method::GET, BASE_HOST, "/api/auth/login")
+        .send(app)
+        .await;
+    set_cookie_line(&res, "analysis_login")
+        .expect("login cookie")
+        .to_string()
+}
+
+/// Login CSRF: a callback from a browser that did not start the login (no or another
+/// `analysis_login` cookie) fails like any other, and leaves the pending login intact.
+#[tokio::test]
+async fn callback_needs_the_browser_that_started_the_login() {
+    let (db, mock, app) = setup().await;
+    let s = start_login(&app, None).await;
+    assert_eq!(s.cookie, s.state);
+    let other = start_login(&app, None).await;
+    for (name, cookie) in [
+        ("no cookie", None),
+        ("another login's cookie", Some(other.cookie.as_str())),
+        ("empty cookie", Some("")),
+        ("prefix of the state", Some(&s.state[..10])),
+    ] {
+        mock.grant("c", &s.challenge, mock.claims("x", &s.nonce));
+        let res = callback(&app, "c", &s.state, cookie).await;
+        assert_eq!(res.header("location"), FAILED, "{name}");
+        assert_eq!(set_session(&res), None, "{name}");
+        assert_eq!(
+            set_cookie(&res, "analysis_login").as_deref(),
+            Some(""),
+            "{name}: cleared"
+        );
+        let pending = login_state::Entity::find_by_id(s.state.clone())
+            .one(&db.conn)
+            .await
+            .expect("query");
+        assert!(pending.is_some(), "{name}: the state was consumed");
+    }
+    // The right browser still completes it.
+    mock.grant("ok", &s.challenge, mock.claims("x", &s.nonce));
+    assert!(set_session(&s.callback(&app, "ok").await).is_some_and(|t| !t.is_empty()));
 }
 
 #[tokio::test]
 async fn provider_error_fails_the_login() {
     let (_db, _mock, app) = setup().await;
     let s = start_login(&app, None).await;
-    let uri = format!("/api/auth/callback?error=access_denied&state={}", s.state);
-    let res = req(Method::GET, BASE_HOST, &uri).send(&app).await;
+    // Attacker-controlled text: a forged log line and a flood.
+    let error = format!("denied\nFORGED line{}", "A".repeat(500));
+    let error: String = url::form_urlencoded::byte_serialize(error.as_bytes()).collect();
+    let uri = format!("/api/auth/callback?error={error}&state={}", s.state);
+    let (logs, guard) = crate::common::logs::capture();
+    let res = req(Method::GET, BASE_HOST, &uri)
+        .cookie(&format!("analysis_login={}", s.cookie))
+        .send(&app)
+        .await;
+    drop(guard);
     assert_eq!(res.header("location"), FAILED);
+    let logs = logs.text();
+    let line = logs
+        .lines()
+        .find(|l| l.contains("login failed"))
+        .unwrap_or_else(|| panic!("no failure line in:\n{logs}"));
+    assert!(line.contains(r"denied\nFORGED line"), "escaped: {line}");
+    assert!(!logs.lines().any(|l| l.starts_with("FORGED")), "{logs}");
+    assert!(
+        line.contains(&"A".repeat(80)) && !line.contains(&"A".repeat(101)),
+        "{line}"
+    );
 }
 
 #[tokio::test]
@@ -257,7 +259,7 @@ async fn logout_ends_the_session() {
         .send(&app)
         .await;
     assert_eq!(res.status, StatusCode::NO_CONTENT);
-    assert!(res.header("set-cookie").contains("Max-Age=0"));
+    assert!(set_cookie_line(&res, "analysis_session").is_some_and(|c| c.contains("Max-Age=0")));
     assert_eq!(set_session(&res).as_deref(), Some(""));
     let me = req(Method::GET, BASE_HOST, "/api/me")
         .session(&token)

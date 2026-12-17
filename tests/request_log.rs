@@ -3,42 +3,15 @@
 
 mod common;
 
-use std::io::Write;
-use std::sync::{Arc, Mutex};
-
-use analysis::app::DEFAULT_LOG;
-use common::{app_without_db, get};
-use tracing_subscriber::EnvFilter;
-
-#[derive(Clone, Default)]
-struct Captured(Arc<Mutex<Vec<u8>>>);
-
-impl Write for Captured {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().expect("log buffer").extend_from_slice(buf);
-        Ok(buf.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
+use common::{app_without_db, get, logs};
 
 /// Logs of the requests to `uris`, through the full router, with the default filter.
 async fn logs_of(uris: &[&str]) -> String {
-    let captured = Captured::default();
-    let writer = captured.clone();
-    let subscriber = tracing_subscriber::fmt()
-        .with_env_filter(EnvFilter::new(DEFAULT_LOG))
-        .with_ansi(false)
-        .with_writer(move || writer.clone())
-        .finish();
-    // Current-thread runtime: every span and event of the request stays on this thread.
-    let _guard = tracing::subscriber::set_default(subscriber);
+    let (captured, _guard) = logs::capture();
     for uri in uris {
         get(app_without_db().await, uri).await;
     }
-    let bytes = captured.0.lock().expect("log buffer").clone();
-    String::from_utf8(bytes).expect("utf-8 logs")
+    captured.text()
 }
 
 #[tokio::test]

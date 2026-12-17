@@ -10,6 +10,8 @@ pub struct Model {
     pub subject: String,
     /// Informational (from the ID token, updated on every login).
     pub email: Option<String>,
+    /// The provider's `email_verified` (false when absent).
+    pub email_verified: bool,
     pub name: Option<String>,
     pub created_at: DateTimeUtc,
     pub updated_at: DateTimeUtc,

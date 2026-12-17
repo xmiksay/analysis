@@ -4,7 +4,7 @@ use anyhow::Context as _;
 use axum::Json;
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
-use axum::response::{IntoResponse, Redirect, Response};
+use axum::response::{AppendHeaders, IntoResponse, Redirect, Response};
 use chrono::{TimeDelta, Utc};
 use sea_orm::sea_query::OnConflict;
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, Set};
@@ -23,6 +23,8 @@ use crate::token;
 
 /// How long a started login may take at the provider.
 const LOGIN_TTL: TimeDelta = TimeDelta::minutes(10);
+/// A provider's `error` is attacker-controlled text: logged escaped and cut to this many chars.
+const PROVIDER_ERROR_MAX: usize = 100;
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct UserInfo {
@@ -109,7 +111,8 @@ pub struct LoginQuery {
 #[utoipa::path(
     get, path = "/api/auth/login", tag = "auth", params(LoginQuery),
     responses(
-        (status = 303, description = "Redirect to the OpenID provider"),
+        (status = 303, description = "Redirect to the OpenID provider; sets the host-only \
+            `analysis_login` cookie binding the login to this browser"),
         (status = 422, description = "`return_to` is not one of our hosts", body = ErrorBody),
         (status = 503, description = "The provider's discovery failed", body = ErrorBody),
     )
@@ -118,7 +121,7 @@ pub async fn login(
     _: BaseHost,
     State(state): State<AppState>,
     Query(q): Query<LoginQuery>,
-) -> Result<Redirect, AppError> {
+) -> Result<Response, AppError> {
     let raw = q.return_to.as_deref().unwrap_or("/");
     let return_to = state
         .hosts
@@ -130,6 +133,7 @@ pub async fn login(
         .authorize_url(&state_value, &nonce, &token::pkce_challenge(&verifier))
         .await
         .map_err(AppError::Unavailable)?;
+    let cookie = session::set_login_cookie(&state.hosts, &state_value, LOGIN_TTL);
     login_state::Entity::insert(login_state::ActiveModel {
         state: Set(state_value),
         nonce: Set(nonce),
@@ -139,7 +143,7 @@ pub async fn login(
     })
     .exec(&state.db)
     .await?;
-    Ok(Redirect::to(&url))
+    Ok(([(header::SET_COOKIE, cookie)], Redirect::to(&url)).into_response())
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
@@ -153,32 +157,54 @@ pub struct CallbackQuery {
 #[utoipa::path(
     get, path = "/api/auth/callback", tag = "auth", params(CallbackQuery),
     responses((status = 303, description = "Logged in → `return_to` with the session cookie; \
-        any failure → the base host with `?login=failed`"))
+        any failure (also a missing or different `analysis_login` cookie) → the base host with \
+        `?login=failed`"))
 )]
 pub async fn callback(
     _: BaseHost,
     State(state): State<AppState>,
+    headers: HeaderMap,
     Query(q): Query<CallbackQuery>,
 ) -> Response {
-    match finish_login(&state, q).await {
+    let bound = session::cookie_value(&headers, session::LOGIN_COOKIE);
+    let clear = (
+        header::SET_COOKIE,
+        session::clear_login_cookie(&state.hosts),
+    );
+    match finish_login(&state, bound, q).await {
         Ok((return_to, token)) => (
-            [(
-                header::SET_COOKIE,
-                session::set_cookie(&state.hosts, &token),
-            )],
+            AppendHeaders([
+                clear,
+                (
+                    header::SET_COOKIE,
+                    session::set_cookie(&state.hosts, &token),
+                ),
+            ]),
             Redirect::to(&return_to),
         )
             .into_response(),
         Err(e) => {
             tracing::warn!(error = %format!("{e:#}"), "login failed");
-            Redirect::to(&format!("{}/?login=failed", state.hosts.base_url())).into_response()
+            let failed = format!("{}/?login=failed", state.hosts.base_url());
+            (AppendHeaders([clear]), Redirect::to(&failed)).into_response()
         }
     }
 }
 
-/// `(return_to, session token)`.
-async fn finish_login(state: &AppState, q: CallbackQuery) -> anyhow::Result<(String, String)> {
+/// `(return_to, session token)`. `bound` is the `analysis_login` cookie.
+async fn finish_login(
+    state: &AppState,
+    bound: Option<&str>,
+    q: CallbackQuery,
+) -> anyhow::Result<(String, String)> {
     let state_value = q.state.context("callback without state")?;
+    // Checked before the row is consumed, so a callback from another browser (login
+    // CSRF) cannot use up a pending login either.
+    let bound = bound.context("callback without the login cookie")?;
+    anyhow::ensure!(
+        token::eq_ct(bound.as_bytes(), state_value.as_bytes()),
+        "login cookie does not match the state"
+    );
     // Consumed whatever happens next: a state is single-use.
     let pending = login_state::Entity::delete_many()
         .filter(login_state::Column::State.eq(&state_value))
@@ -190,7 +216,8 @@ async fn finish_login(state: &AppState, q: CallbackQuery) -> anyhow::Result<(Str
         .context("unknown or used login state")?;
     anyhow::ensure!(pending.expires_at > Utc::now(), "login state expired");
     if let Some(error) = q.error {
-        anyhow::bail!("provider refused the login: {error}");
+        let error: String = error.chars().take(PROVIDER_ERROR_MAX).collect();
+        anyhow::bail!("provider refused the login: {error:?}");
     }
     let code = q.code.context("callback without code")?;
     let claims = state
@@ -204,6 +231,7 @@ async fn finish_login(state: &AppState, q: CallbackQuery) -> anyhow::Result<(Str
         issuer: Set(state.oidc.issuer().to_string()),
         subject: Set(claims.sub),
         email: Set(claims.email),
+        email_verified: Set(claims.email_verified),
         name: Set(claims.name),
         created_at: Set(now),
         updated_at: Set(now),
@@ -212,6 +240,7 @@ async fn finish_login(state: &AppState, q: CallbackQuery) -> anyhow::Result<(Str
         OnConflict::columns([user::Column::Issuer, user::Column::Subject])
             .update_columns([
                 user::Column::Email,
+                user::Column::EmailVerified,
                 user::Column::Name,
                 user::Column::UpdatedAt,
             ])

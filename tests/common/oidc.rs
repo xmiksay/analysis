@@ -1,7 +1,9 @@
 //! An in-process mock OpenID provider on 127.0.0.1: discovery, a JWKS, and a
 //! token endpoint that checks the client credentials, the redirect URI and
 //! PKCE, then answers an ID token (ES256, keys generated per run) with the
-//! claims a test registered for the code.
+//! claims a test registered for the code (or a raw token a test crafted).
+//! The JWKS can carry extra keys, the signing key can rotate, and JWKS fetches
+//! are counted.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -46,13 +48,23 @@ impl SigningKey {
     pub fn sign(&self, claims: &Value) -> String {
         let mut h = Header::new(Algorithm::ES256);
         h.kid = Some(self.kid.into());
-        jsonwebtoken::encode(&h, claims, &EncodingKey::from_ec_der(&self.der)).expect("sign")
+        self.sign_with(&h, claims)
     }
+
+    pub fn sign_with(&self, header: &Header, claims: &Value) -> String {
+        jsonwebtoken::encode(header, claims, &EncodingKey::from_ec_der(&self.der)).expect("sign")
+    }
+}
+
+enum IdToken {
+    /// Signed with the current key at exchange time.
+    Claims(Value),
+    Raw(String),
 }
 
 struct Grant {
     challenge: String,
-    claims: Value,
+    id_token: IdToken,
 }
 
 struct Inner {
@@ -61,6 +73,9 @@ struct Inner {
     key: SigningKey,
     rogue: SigningKey,
     sign_with_rogue: bool,
+    /// Published besides `key`.
+    extra_jwks: Vec<Value>,
+    jwks_fetches: usize,
 }
 
 #[derive(Clone)]
@@ -82,6 +97,8 @@ impl OidcMock {
                 key: SigningKey::generate("key-1"),
                 rogue: SigningKey::generate("key-1"),
                 sign_with_rogue: false,
+                extra_jwks: Vec::new(),
+                jwks_fetches: 0,
             })),
         };
         let app = Router::new()
@@ -107,13 +124,42 @@ impl OidcMock {
 
     /// Answer `code` with an ID token of `claims` when the PKCE verifier matches `challenge`.
     pub fn grant(&self, code: &str, challenge: &str, claims: Value) {
+        self.insert_grant(code, challenge, IdToken::Claims(claims));
+    }
+
+    /// Answer `code` with exactly `id_token`.
+    pub fn grant_raw(&self, code: &str, challenge: &str, id_token: String) {
+        self.insert_grant(code, challenge, IdToken::Raw(id_token));
+    }
+
+    fn insert_grant(&self, code: &str, challenge: &str, id_token: IdToken) {
         self.lock().grants.insert(
             code.into(),
             Grant {
                 challenge: challenge.into(),
-                claims,
+                id_token,
             },
         );
+    }
+
+    /// `claims` signed by the published key with `header` (its `alg` must be ES256).
+    pub fn sign_with(&self, header: &Header, claims: &Value) -> String {
+        self.lock().key.sign_with(header, claims)
+    }
+
+    /// Publish one more key (never used for signing) in the JWKS.
+    pub fn publish_extra_key(&self, kid: &'static str) {
+        let jwk = SigningKey::generate(kid).jwk;
+        self.lock().extra_jwks.push(jwk);
+    }
+
+    /// Replace the signing key, in the JWKS too (key rotation).
+    pub fn rotate_key(&self, kid: &'static str) {
+        self.lock().key = SigningKey::generate(kid);
+    }
+
+    pub fn jwks_fetches(&self) -> usize {
+        self.lock().jwks_fetches
     }
 
     /// Sign ID tokens with a key the JWKS does not publish (same `kid`).
@@ -127,7 +173,8 @@ impl OidcMock {
         json!({
             "iss": self.issuer, "aud": CLIENT_ID, "sub": sub, "nonce": nonce,
             "iat": now, "exp": now + 300,
-            "email": format!("{sub}@example.com"), "name": format!("User {sub}"),
+            "email": format!("{sub}@example.com"), "email_verified": true,
+            "name": format!("User {sub}"),
         })
     }
 }
@@ -144,7 +191,11 @@ async fn discovery(State(m): State<OidcMock>) -> Json<Value> {
 }
 
 async fn jwks(State(m): State<OidcMock>) -> Json<Value> {
-    Json(json!({ "keys": [m.lock().key.jwk.clone()] }))
+    let mut inner = m.lock();
+    inner.jwks_fetches += 1;
+    let mut keys = vec![inner.key.jwk.clone()];
+    keys.extend(inner.extra_jwks.iter().cloned());
+    Json(json!({ "keys": keys }))
 }
 
 fn error(code: &str) -> Response {
@@ -188,9 +239,13 @@ async fn token(
     } else {
         &inner.key
     };
+    let id_token = match grant.id_token {
+        IdToken::Claims(claims) => key.sign(&claims),
+        IdToken::Raw(token) => token,
+    };
     Json(json!({
         "access_token": "unused", "token_type": "Bearer", "expires_in": 300,
-        "id_token": key.sign(&grant.claims),
+        "id_token": id_token,
     }))
     .into_response()
 }

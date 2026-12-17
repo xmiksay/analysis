@@ -1,5 +1,5 @@
 //! One request through the router with a `Host`, and optionally a session
-//! cookie, a Bearer token, an `Origin` and a JSON body.
+//! cookie (or any raw `Cookie` header), a Bearer token, an `Origin` and a JSON body.
 
 use axum::Router;
 use axum::body::Body;
@@ -12,6 +12,7 @@ pub struct Req {
     uri: String,
     host: String,
     cookie: Option<String>,
+    raw_cookie: Option<String>,
     bearer: Option<String>,
     origin: Option<String>,
     body: Option<serde_json::Value>,
@@ -24,6 +25,7 @@ pub fn req(method: Method, host: &str, uri: &str) -> Req {
         uri: uri.to_string(),
         host: host.to_string(),
         cookie: None,
+        raw_cookie: None,
         bearer: None,
         origin: None,
         body: None,
@@ -35,6 +37,12 @@ impl Req {
     /// (what a browser on that page sends), unless `origin` overrides it.
     pub fn session(mut self, token: &str) -> Self {
         self.cookie = Some(token.to_string());
+        self
+    }
+
+    /// A raw `Cookie` header (e.g. `analysis_login=…`), without implying an `Origin`.
+    pub fn cookie(mut self, raw: &str) -> Self {
+        self.raw_cookie = Some(raw.to_string());
         self
     }
 
@@ -70,6 +78,9 @@ impl Req {
             }
         } else if let Some(o) = self.origin.as_deref().filter(|o| !o.is_empty()) {
             b = b.header(header::ORIGIN, o);
+        }
+        if let Some(c) = &self.raw_cookie {
+            b = b.header(header::COOKIE, c);
         }
         if let Some(t) = &self.bearer {
             b = b.header(header::AUTHORIZATION, format!("Bearer {t}"));
