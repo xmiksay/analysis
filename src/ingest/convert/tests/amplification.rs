@@ -25,12 +25,16 @@ fn bold60() -> String {
 }
 
 fn assert_linear(name: &str, input: &str, format: Format) -> Output {
+    assert_linear_with(name, input, format, &Filter::default())
+}
+
+fn assert_linear_with(name: &str, input: &str, format: Format, filter: &Filter) -> Output {
     let limits = Limits {
         output_bytes: usize::MAX,
         ..Limits::default()
     };
     let start = Instant::now();
-    let out = convert(input, format, None, &limits);
+    let out = convert(input, format, None, &limits, filter);
     let took = start.elapsed();
     assert!(
         out.markdown.len() <= 4 * input.len().min(MIB2),
@@ -125,4 +129,28 @@ fn an_abandoned_construct_is_skipped_by_its_kind() {
     assert_eq!(md(&format!("a<!doctype {big}>b")), "ab");
     // `</>` opens nothing: the comment after it is what stalls.
     assert_eq!(md(&format!("a</>b<!-- {big} <p>x -->c")), "abc");
+}
+
+/// 20 include and 20 exclude selectors of the largest shape (16 compounds),
+/// every compound matching, over deep nesting and many classed tags.
+#[test]
+fn selectors_stay_linear() {
+    let deep = vec!["div.c[k]"; 16].join(" ");
+    let child = vec!["div"; 16].join(" > ");
+    let mut include = vec![deep.as_str(); 10];
+    include.extend(vec![child.as_str(); 10]);
+    let exclude = vec![".never .c > div#x"; 20];
+    let filter = super::select::filter(&include, &exclude);
+    let tag = "<div class='a b c d e f g h' k=1 id=i>";
+    let html = fill("", |i| format!("{tag}x{i}"));
+    let out = assert_linear_with("nested classed divs", &html, Format::Html, &filter);
+    assert!(
+        out.markdown.contains("x100"),
+        "{:?}",
+        out.markdown.get(..40)
+    );
+    let html = fill("", |_| format!("{tag}y</div>"));
+    assert_linear_with("flat classed divs", &html, Format::Html, &filter);
+    let html = fill("", |_| "<p class=c>z</p>".into());
+    assert_linear_with("unmatched paragraphs", &html, Format::Html, &filter);
 }

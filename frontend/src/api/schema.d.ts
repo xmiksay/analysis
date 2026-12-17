@@ -372,14 +372,14 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/source-relevance": {
+    "/api/sources": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        get: operations["list_source_relevance"];
+        get: operations["list_sources"];
         put?: never;
         post?: never;
         delete?: never;
@@ -388,23 +388,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/source-relevance/effective": {
+    "/api/sources/{domain}": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        get: operations["effective_source_relevance"];
-        put?: never;
+        get: operations["get_source"];
+        put: operations["put_source"];
         post?: never;
-        delete?: never;
+        delete: operations["remove_source"];
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/source-relevance/{domain}": {
+    "/api/sources/{domain}/refetch": {
         parameters: {
             query?: never;
             header?: never;
@@ -412,9 +412,9 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        put: operations["set_source_relevance"];
-        post?: never;
-        delete: operations["remove_source_relevance"];
+        put?: never;
+        post: operations["refetch_source_articles"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -708,38 +708,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/topics/{slug}/source-relevance": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["list_topic_source_relevance"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/topics/{slug}/source-relevance/{domain}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put: operations["set_topic_source_relevance"];
-        post?: never;
-        delete: operations["remove_topic_source_relevance"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/work-queue": {
         parameters: {
             query?: never;
@@ -909,25 +877,6 @@ export interface components {
         DeleteSpace: {
             /** @description Must repeat the space's slug. */
             slug: string;
-        };
-        DomainRelevance: {
-            domain: string;
-            relevance: components["schemas"]["SourceRelevance"];
-            /** Format: date-time */
-            updated_at: string;
-        };
-        EffectiveRelevance: {
-            /** @description The normalized domain. */
-            domain: string;
-            /** @description The configured domain that matched (a suffix of `domain`). */
-            matched?: string | null;
-            /**
-             * @description `topic`: an override of `topic` (the asked one or an ancestor); `space`:
-             *     the space default; `default`: nothing configured (`normal`).
-             */
-            origin: components["schemas"]["OriginKind"];
-            relevance: components["schemas"]["SourceRelevance"];
-            topic?: string | null;
         };
         /** @description Body of every error response. */
         ErrorBody: {
@@ -1116,8 +1065,6 @@ export interface components {
             /** @description `{space origin}/api/auth/callback`: register it at the provider. */
             redirect_uri: string;
         };
-        /** @enum {string} */
-        OriginKind: "topic" | "space" | "default";
         PageInput: {
             /** @description Markdown, ≤ 200 KiB. */
             body: string;
@@ -1195,17 +1142,6 @@ export interface components {
                 tags: string[];
                 title: string;
                 topics: string[];
-                /** Format: date-time */
-                updated_at: string;
-            }[];
-            /** Format: int64 */
-            total: number;
-        };
-        /** @description One page of a list and the number of all matching items. */
-        Paged_DomainRelevance: {
-            items: {
-                domain: string;
-                relevance: components["schemas"]["SourceRelevance"];
                 /** Format: date-time */
                 updated_at: string;
             }[];
@@ -1293,6 +1229,28 @@ export interface components {
             total: number;
         };
         /** @description One page of a list and the number of all matching items. */
+        Paged_SourceView: {
+            items: {
+                accept_language?: string | null;
+                /** @description `false`: no stored record, every field is the default (and the times null). */
+                configured: boolean;
+                /** Format: date-time */
+                created_at?: string | null;
+                /** @description The normalized domain (exactly this host, not its subdomains). */
+                domain: string;
+                exclude: string[];
+                fetch_articles: boolean;
+                include: string[];
+                relevance: components["schemas"]["SourceRelevance"];
+                try_md_variant: boolean;
+                /** Format: date-time */
+                updated_at?: string | null;
+                user_agent?: string | null;
+            }[];
+            /** Format: int64 */
+            total: number;
+        };
+        /** @description One page of a list and the number of all matching items. */
         Paged_Tag: {
             items: {
                 color: string;
@@ -1368,6 +1326,13 @@ export interface components {
              * @description Entries without a usable http(s) link, or that do not fit the columns.
              */
             skipped: number;
+        };
+        RefetchQueued: {
+            /**
+             * Format: int64
+             * @description News items whose article became `pending`.
+             */
+            count: number;
         };
         RenameSpace: {
             name: string;
@@ -1532,9 +1497,6 @@ export interface components {
             client_secret?: string | null;
             issuer: string;
         };
-        SetRelevance: {
-            relevance: components["schemas"]["SourceRelevance"];
-        };
         SetRole: {
             role: components["schemas"]["Role"];
         };
@@ -1580,8 +1542,11 @@ export interface components {
             domain: string;
             /** Format: date-time */
             published_at?: string | null;
-            /** @description The source's effective relevance in each of the analysis' topics (in `topics` order). */
-            relevance: components["schemas"]["TopicRelevance"][];
+            /**
+             * @description The relevance of the source's domain in the space (exact domain;
+             *     `normal` without a source record).
+             */
+            relevance: components["schemas"]["SourceRelevance"];
             title: string;
             url: string;
         };
@@ -1699,10 +1664,6 @@ export interface components {
             tags?: string[] | null;
             title: string;
         };
-        TopicRelevance: {
-            relevance: components["schemas"]["SourceRelevance"];
-            topic: string;
-        };
         UserInfo: {
             email?: string | null;
             /** Format: uuid */
@@ -1813,7 +1774,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description With topics, sources (+ their effective relevance per topic), news and supersede links (viewer+) */
+            /** @description With topics, sources (+ the relevance of their domain), news and supersede links (viewer+) */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2750,9 +2711,11 @@ export interface operations {
             };
         };
     };
-    list_source_relevance: {
+    list_sources: {
         parameters: {
             query?: {
+                /** @description Only records of this relevance. */
+                relevance?: components["schemas"]["SourceRelevance"];
                 /** @description 1–200, default 50. */
                 limit?: number;
                 offset?: number;
@@ -2763,42 +2726,39 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Space defaults by domain (viewer+) */
+            /** @description Stored records by domain (viewer+) */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Paged_DomainRelevance"];
+                    "application/json": components["schemas"]["Paged_SourceView"];
                 };
             };
         };
     };
-    effective_source_relevance: {
+    get_source: {
         parameters: {
-            query: {
-                /** @description A host name (normalized like the stored domains). */
-                domain: string;
-                /** @description Topic slug; omitted: the space default only. */
-                topic?: string;
-            };
+            query?: never;
             header?: never;
-            path?: never;
+            path: {
+                domain: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description Effective relevance of a domain (viewer+) */
+            /** @description The record of exactly this domain, or its defaults (`configured: false`) (viewer+) */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["EffectiveRelevance"];
+                    "application/json": components["schemas"]["SourceView"];
                 };
             };
-            /** @description `validation` (`domain`) */
-            422: {
+            /** @description Not a valid domain */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2808,7 +2768,7 @@ export interface operations {
             };
         };
     };
-    set_source_relevance: {
+    put_source: {
         parameters: {
             query?: never;
             header?: never;
@@ -2819,20 +2779,29 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["SetRelevance"];
+                "application/json": components["schemas"]["SourceInput"];
             };
         };
         responses: {
-            /** @description Space default set (editor+) */
+            /** @description Replaced (every field; editor+) */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DomainRelevance"];
+                    "application/json": components["schemas"]["SourceView"];
                 };
             };
-            /** @description `validation` (`domain`) */
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SourceView"];
+                };
+            };
+            /** @description `validation` (`domain` = `invalid`; `include` / `exclude` = `too_many`; `include[i]` / `exclude[i]` = `too_long` / `invalid_selector`; `user_agent` / `accept_language` = `too_long` / `invalid`); `too_many_sources` (a new record beyond 500 per space) */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -2843,7 +2812,7 @@ export interface operations {
             };
         };
     };
-    remove_source_relevance: {
+    remove_source: {
         parameters: {
             query?: never;
             header?: never;
@@ -2854,12 +2823,61 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Space default removed (editor+) */
+            /** @description Removed: the domain has the defaults again (editor+) */
             204: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description No record */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    refetch_source_articles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                domain: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The articles of every non-ignored news item of exactly this domain are `pending` again (editor+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RefetchQueued"];
+                };
+            };
+            /** @description Not a valid domain */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `fetch_disabled` (`fetch_articles = false` or relevance `ignore`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
             };
         };
     };
@@ -3714,89 +3732,6 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["VersionView"];
                 };
-            };
-        };
-    };
-    list_topic_source_relevance: {
-        parameters: {
-            query?: {
-                /** @description 1–200, default 50. */
-                limit?: number;
-                offset?: number;
-            };
-            header?: never;
-            path: {
-                slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Overrides of this topic only (viewer+) */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Paged_DomainRelevance"];
-                };
-            };
-        };
-    };
-    set_topic_source_relevance: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                slug: string;
-                domain: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SetRelevance"];
-            };
-        };
-        responses: {
-            /** @description Topic override set (editor+) */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DomainRelevance"];
-                };
-            };
-            /** @description `validation` (`domain`) */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    remove_topic_source_relevance: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                slug: string;
-                domain: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Topic override removed (editor+) */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
             };
         };
     };

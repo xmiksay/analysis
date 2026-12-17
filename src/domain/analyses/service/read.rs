@@ -4,11 +4,10 @@ use sea_orm::ConnectionTrait;
 use uuid::Uuid;
 
 use crate::domain::analyses::repo::{self, AnalysisModel, Filter};
-use crate::domain::analyses::{
-    AnalysesQuery, AnalysisSummary, AnalysisView, SourceView, TopicRelevance,
-};
+use crate::domain::analyses::{AnalysesQuery, AnalysisSummary, AnalysisView, SourceView};
+use crate::domain::kinds::SourceRelevance;
 use crate::domain::paging::{Page, Paged};
-use crate::domain::{relevance, tags, topics};
+use crate::domain::{sources, tags, topics};
 use crate::error::AppError;
 
 pub async fn list(
@@ -47,18 +46,16 @@ pub async fn view(db: &impl ConnectionTrait, a: AnalysisModel) -> Result<Analysi
     let space_id = a.space_id;
     let topic_ids = repo::topic_ids(db, space_id, a.id).await?;
     let linked = topics::repo::by_ids(db, space_id, topic_ids).await?;
-    let resolver = relevance::service::resolver(db, space_id).await?;
-    let sources = repo::sources(db, space_id, a.id)
-        .await?
+    let rows = repo::sources(db, space_id, a.id).await?;
+    let domains = rows.iter().map(|s| s.domain.clone()).collect();
+    let relevance = sources::service::relevance_of(db, space_id, domains).await?;
+    let sources = rows
         .into_iter()
         .map(|s| SourceView {
-            relevance: linked
-                .iter()
-                .map(|t| TopicRelevance {
-                    topic: t.slug.clone(),
-                    relevance: resolver.resolve(&s.domain, Some(t.id)).relevance,
-                })
-                .collect(),
+            relevance: relevance
+                .get(&s.domain)
+                .copied()
+                .unwrap_or(SourceRelevance::Normal),
             url: s.url,
             domain: s.domain,
             title: s.title,

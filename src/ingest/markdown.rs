@@ -3,7 +3,7 @@
 
 use url::Url;
 
-use super::convert::{self, Format, Limits};
+use super::convert::{self, Filter, Format, Limits};
 use crate::domain::news::{ARTICLE_MAX_BYTES, TITLE_MAX};
 use crate::domain::validate::{self, SUMMARY_MAX};
 
@@ -13,32 +13,70 @@ pub const ARTICLE_INPUT_MAX: usize = 2 * 1024 * 1024;
 pub const TRUNCATED: &str = "\n\n*[Article truncated]*";
 /// Appended to a cut summary / title.
 const CUT: &str = "…";
+/// The stored `article_error` of an article whose include selectors matched
+/// nothing (stored `ok` all the same).
+pub const INCLUDE_MISSED: &str = "include selector matched nothing; full page stored";
+
+/// An article converted by [`article`].
+#[derive(Debug, PartialEq, Eq)]
+pub struct Article {
+    /// At most [`ARTICLE_MAX_BYTES`], with [`TRUNCATED`] when cut.
+    pub markdown: String,
+    /// Its text length (see [`convert::Stats::text_chars`]).
+    pub text_chars: usize,
+    /// [`INCLUDE_MISSED`]: the include selectors matched nothing, the whole
+    /// page (still without the excluded elements) was converted.
+    pub note: Option<&'static str>,
+}
 
 /// An article (page or feed content) from at most `input_max` bytes of
-/// `text`: markdown of at most [`ARTICLE_MAX_BYTES`] (with [`TRUNCATED`] when
-/// cut) and its text length.
-pub fn article(text: &str, format: Format, base: &Url, input_max: usize) -> (String, usize) {
+/// `text`, HTML reduced by `filter`.
+pub fn article(
+    text: &str,
+    format: Format,
+    base: &Url,
+    input_max: usize,
+    filter: &Filter,
+) -> Article {
     let limits = Limits {
         input_bytes: input_max,
         output_bytes: ARTICLE_MAX_BYTES - TRUNCATED.len(),
         ..Limits::default()
     };
-    let out = convert::convert(text, format, Some(base), &limits);
-    let mut md = out.markdown;
-    if out.truncated && !md.is_empty() {
-        md.push_str(TRUNCATED);
+    let mut out = convert::convert(text, format, Some(base), &limits, filter);
+    let mut note = None;
+    if !out.stats.include_matched {
+        let exclude_only = Filter {
+            include: Vec::new(),
+            exclude: filter.exclude.clone(),
+        };
+        out = convert::convert(text, format, Some(base), &limits, &exclude_only);
+        note = Some(INCLUDE_MISSED);
     }
-    (md, out.stats.text_chars)
+    let mut markdown = out.markdown;
+    if out.truncated && !markdown.is_empty() {
+        markdown.push_str(TRUNCATED);
+    }
+    Article {
+        markdown,
+        text_chars: out.stats.text_chars,
+        note,
+    }
 }
 
-/// A fetched article page as markdown; `Err` with a short reason when
-/// nothing readable is left.
-pub fn article_markdown(text: &str, format: Format, page: &Url) -> Result<String, &'static str> {
-    let (md, _) = article(text, format, page, ARTICLE_INPUT_MAX);
-    if md.is_empty() {
+/// A fetched article page as markdown (HTML reduced by `filter`) and its
+/// note; `Err` with a short reason when nothing readable is left.
+pub fn article_markdown(
+    text: &str,
+    format: Format,
+    page: &Url,
+    filter: &Filter,
+) -> Result<(String, Option<&'static str>), &'static str> {
+    let a = article(text, format, page, ARTICLE_INPUT_MAX, filter);
+    if a.markdown.is_empty() {
         return Err("no readable content");
     }
-    Ok(md)
+    Ok((a.markdown, a.note))
 }
 
 /// A summary from at most `input_max` bytes: markdown of at most
@@ -50,7 +88,7 @@ pub fn summary(text: &str, format: Format, base: &Url, input_max: usize) -> Stri
         output_bytes: SUMMARY_MAX - PARAGRAPH.len() - CUT.len(),
         ..Limits::default()
     };
-    let out = convert::convert(text, format, Some(base), &limits);
+    let out = convert::convert(text, format, Some(base), &limits, &Filter::default());
     let mut md = out.markdown;
     if out.truncated && !md.is_empty() {
         // After a closing fence `…` would be its info string: the fence

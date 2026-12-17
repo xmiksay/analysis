@@ -16,7 +16,7 @@ use axum::routing::get;
 use flate2::Compression;
 use flate2::write::GzEncoder;
 
-use crate::pages;
+use crate::{pages, site_pages};
 
 const MIB: usize = 1024 * 1024;
 
@@ -32,6 +32,8 @@ pub struct Knobs {
     pub article_hits: AtomicU32,
     /// The `Accept` header of the last article request.
     pub article_accept: Mutex<Option<String>>,
+    /// Requests of `/site/…`.
+    pub seen: site_pages::Seen,
 }
 
 #[derive(Clone)]
@@ -81,6 +83,7 @@ impl Server {
             .route("/md", get(pages::markdown))
             .route("/heavy", get(pages::heavy))
             .route("/content", get(pages::content))
+            .merge(site_pages::routes())
             .with_state(st);
         tokio::spawn(async move { axum::serve(listener, app).await });
         Self {

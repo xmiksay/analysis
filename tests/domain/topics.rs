@@ -146,12 +146,6 @@ async fn deleting_a_topic_keeps_news_and_analyses() {
         json!({"title": "Intro", "body": "x"}),
     )
     .await;
-    c.ok(
-        "/api/topics/a/source-relevance/hn.cz",
-        json!({"relevance": "high"}),
-    )
-    .await;
-
     assert_eq!(
         c.delete("/api/topics/a").await.status,
         StatusCode::NO_CONTENT
@@ -167,5 +161,4 @@ async fn deleting_a_topic_keeps_news_and_analyses() {
         c.get("/api/topics/a/overview/intro").await.status,
         StatusCode::NOT_FOUND
     );
-    assert_eq!(c.json("/api/topics/a/source-relevance").await["total"], 0);
 }

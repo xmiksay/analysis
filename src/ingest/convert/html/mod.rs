@@ -2,6 +2,8 @@
 //! spec's simple implied closings (never a reconstruction), an allow-list of
 //! tags with markdown; the rest is ignored, its text kept.
 
+mod structure;
+
 use std::cell::RefCell;
 
 use html5ever::tokenizer::{Tag, TagKind, Token, TokenSinkResult};
@@ -10,20 +12,9 @@ use url::Url;
 
 use super::Limits;
 use super::emit::{Emitter, Sep};
-use super::escape;
+use super::select::{Filter, Hit, Matcher};
 use super::tags;
 use super::tokens::{self, Handler};
-
-static LI: [LocalName; 1] = [local_name!("li")];
-static LIST_SCOPE: [LocalName; 3] = [local_name!("ul"), local_name!("ol"), local_name!("table")];
-static DT_DD: [LocalName; 2] = [local_name!("dt"), local_name!("dd")];
-static DL_SCOPE: [LocalName; 2] = [local_name!("dl"), local_name!("table")];
-static TR: [LocalName; 1] = [local_name!("tr")];
-static TABLE: [LocalName; 1] = [local_name!("table")];
-static CELL: [LocalName; 2] = [local_name!("td"), local_name!("th")];
-static ROW_SCOPE: [LocalName; 2] = [local_name!("tr"), local_name!("table")];
-static P: [LocalName; 1] = [local_name!("p")];
-static P_SCOPE: [LocalName; 3] = [local_name!("table"), local_name!("td"), local_name!("th")];
 
 /// What an open element started in the emitter (ended when it is popped).
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -47,6 +38,10 @@ enum Opened {
 struct Open {
     name: LocalName,
     opened: Opened,
+    /// The selectors' state ([`Matcher::step`]); empty without a filter.
+    state: Vec<u64>,
+    /// The outermost element an include selector matched.
+    include: bool,
 }
 
 struct Converter<'a> {
@@ -66,10 +61,23 @@ struct Converter<'a> {
     raw_drop: bool,
     /// A `head` is open (any other start tag closes it).
     head_open: bool,
+    matcher: Option<Matcher<'a>>,
+    /// The filter has include selectors: only included content is emitted.
+    has_include: bool,
+    /// An included element is open.
+    including: bool,
+    include_matched: bool,
 }
 
-/// Converts `input` through `emit`; the tokens processed.
-pub fn convert(input: &str, base: Option<&Url>, limits: &Limits, emit: &mut Emitter) -> usize {
+/// Converts `input` through `emit`; the tokens processed and whether an
+/// include selector matched (`true` without include selectors).
+pub fn convert(
+    input: &str,
+    base: Option<&Url>,
+    limits: &Limits,
+    filter: &Filter,
+    emit: &mut Emitter,
+) -> (usize, bool) {
     let conv = RefCell::new(Converter {
         emit,
         base,
@@ -82,13 +90,17 @@ pub fn convert(input: &str, base: Option<&Url>, limits: &Limits, emit: &mut Emit
         overflow_drop: None,
         raw_drop: false,
         head_open: false,
+        matcher: Matcher::new(filter),
+        has_include: !filter.include.is_empty(),
+        including: false,
+        include_matched: false,
     });
     tokens::run(input, &conv);
     let mut conv = conv.into_inner();
     while !conv.stack.is_empty() {
         conv.pop();
     }
-    conv.tokens
+    (conv.tokens, !conv.has_include || conv.include_matched)
 }
 
 impl Handler for Converter<'_> {
@@ -107,7 +119,7 @@ impl Handler for Converter<'_> {
                     TagKind::EndTag => self.end(&tag.name),
                 }
             }
-            Token::CharacterTokens(t) if !self.raw_drop && !self.is_dropping() => {
+            Token::CharacterTokens(t) if !self.raw_drop && !self.is_dropping() && self.inside() => {
                 self.emit.text(&t);
             }
             _ => {}
@@ -146,6 +158,31 @@ impl Converter<'_> {
             return switch;
         }
         self.implied_closings(name);
+        let (state, hit) = self.select(tag);
+        if hit.exclude {
+            if !tags::is_void(name) {
+                self.push(&tag.name, Opened::Drop);
+            }
+            return switch;
+        }
+        let entering = hit.include && !self.including;
+        if !entering && !self.inside() {
+            // Outside every included element: the structure only (a dropped
+            // element's content stays dropped, included or not).
+            if !tags::is_void(name) {
+                let opened = if tags::is_dropped(name) {
+                    Opened::Drop
+                } else {
+                    Opened::Nothing
+                };
+                self.push_with(&tag.name, opened, state, false);
+            }
+            return switch;
+        }
+        if entering {
+            self.include_matched = true;
+            self.emit.block(Sep::Blank);
+        }
         match *name {
             local_name!("br") => self.emit.hard_break(),
             local_name!("hr") => self.emit.rule(),
@@ -153,127 +190,31 @@ impl Converter<'_> {
             _ if tags::is_void(name) => {}
             _ => {
                 let opened = self.open(name, tag);
-                self.push(&tag.name, opened);
+                self.push_with(&tag.name, opened, state, entering);
+                return switch;
             }
+        }
+        // An included void element stands alone.
+        if entering {
+            self.emit.block(Sep::Blank);
         }
         switch
     }
 
-    /// The emitter side of a start tag (before it is pushed).
-    fn open(&mut self, name: &LocalName, tag: &Tag) -> Opened {
-        if tags::is_dropped(name) {
-            return Opened::Drop;
-        }
-        if self.stack.len() >= self.max_depth {
-            return Opened::Nothing;
-        }
-        let started = |yes: bool, opened: Opened| if yes { opened } else { Opened::Nothing };
-        match *name {
-            // Markup inside a code block is ignored (only `br` is a newline).
-            _ if self.emit.in_pre() => Opened::Nothing,
-            _ if tags::is_block(name) => {
-                self.emit.block(Sep::Blank);
-                Opened::Block
+    /// The selectors' state of a start tag and what it matches; nothing
+    /// matches beyond the stack's capacity.
+    fn select(&self, tag: &Tag) -> (Vec<u64>, Hit) {
+        match &self.matcher {
+            Some(m) if self.stack.len() < self.max_depth => {
+                m.step(tag, self.stack.last().map(|o| o.state.as_slice()))
             }
-            local_name!("b") | local_name!("strong") => {
-                started(self.emit.span_start(true), Opened::Span)
-            }
-            local_name!("i") | local_name!("em") => {
-                started(self.emit.span_start(false), Opened::Span)
-            }
-            local_name!("a") => {
-                let url = attr(tag, "href").and_then(|h| escape::allowed_url(h, self.base, true));
-                started(url.is_some_and(|u| self.emit.link_start(&u)), Opened::Span)
-            }
-            local_name!("code") => started(self.emit.code_start(), Opened::Code),
-            local_name!("pre") | local_name!("xmp") | local_name!("listing") => {
-                started(self.emit.pre_start(), Opened::Pre)
-            }
-            local_name!("blockquote") => started(self.emit.quote_start(), Opened::Quote),
-            local_name!("ul") | local_name!("ol") => {
-                let start = attr(tag, "start").and_then(|s| s.trim().parse::<u64>().ok());
-                let ordered = (*name == local_name!("ol")).then(|| start.unwrap_or(1));
-                Opened::List(self.emit.list_start(ordered))
-            }
-            local_name!("li") => self.item(),
-            local_name!("table") => started(self.emit.table_start(), Opened::Table),
-            local_name!("tr") => {
-                self.emit.row_start();
-                Opened::Nothing
-            }
-            local_name!("td") | local_name!("th") => started(self.emit.cell_start(), Opened::Cell),
-            _ => match tags::heading_level(name) {
-                Some(level) => started(self.emit.heading_start(level), Opened::Heading),
-                None => Opened::Nothing,
-            },
+            _ => (Vec::new(), Hit::default()),
         }
     }
 
-    /// An `li`: an item of its list if that list nests, else a paragraph.
-    fn item(&mut self) -> Opened {
-        let list = self
-            .stack
-            .iter()
-            .rev()
-            .find(|o| matches!(o.opened, Opened::List(_)))
-            .map(|o| o.opened);
-        if list == Some(Opened::List(true)) && self.emit.item_start() {
-            Opened::Item
-        } else {
-            self.emit.block(Sep::Blank);
-            Opened::Block
-        }
-    }
-
-    fn image(&mut self, tag: &Tag) {
-        let src = attr(tag, "src").and_then(|s| escape::allowed_url(s, self.base, false));
-        self.emit
-            .image(src.as_ref(), attr(tag, "alt").unwrap_or_default());
-    }
-
-    /// The spec's simple cases: a block closes an open `p`; `li`, `dt` /
-    /// `dd`, `tr`, `td` / `th` close their open sibling; a heading closes an
-    /// open heading right above.
-    fn implied_closings(&mut self, name: &LocalName) {
-        let is = |names: &'static [LocalName]| move |o: &Open| names.contains(&o.name);
-        match *name {
-            local_name!("li") => self.close_up_to(is(&LI), is(&LIST_SCOPE)),
-            local_name!("dt") | local_name!("dd") => self.close_up_to(is(&DT_DD), is(&DL_SCOPE)),
-            local_name!("tr") => self.close_up_to(is(&TR), is(&TABLE)),
-            local_name!("td") | local_name!("th") => self.close_up_to(is(&CELL), is(&ROW_SCOPE)),
-            _ => {}
-        }
-        if tags::closes_p(name) {
-            self.close_up_to(is(&P), is(&P_SCOPE));
-        }
-        if tags::heading_level(name).is_some()
-            && self
-                .stack
-                .last()
-                .is_some_and(|o| tags::heading_level(&o.name).is_some())
-        {
-            self.pop();
-        }
-    }
-
-    /// Pops up to and including the innermost element matching `target`,
-    /// unless a `boundary` element is open above it. O(depth).
-    fn close_up_to(&mut self, target: impl Fn(&Open) -> bool, boundary: impl Fn(&Open) -> bool) {
-        let mut found = None;
-        for (i, o) in self.stack.iter().enumerate().rev() {
-            if target(o) {
-                found = Some(i);
-                break;
-            }
-            if boundary(o) {
-                return;
-            }
-        }
-        if let Some(i) = found {
-            while self.stack.len() > i {
-                self.pop();
-            }
-        }
+    /// Content here is emitted (no include selectors, or inside an included element).
+    fn inside(&self) -> bool {
+        !self.has_include || self.including
     }
 
     fn end(&mut self, name: &LocalName) {
@@ -288,7 +229,7 @@ impl Converter<'_> {
         }
         match *name {
             // `</br>` is a `<br>` in browsers.
-            local_name!("br") if self.dropping == 0 => self.emit.hard_break(),
+            local_name!("br") if self.dropping == 0 && self.inside() => self.emit.hard_break(),
             // Any heading end closes the open heading.
             _ if tags::heading_level(name).is_some() => {
                 self.close_up_to(|o| tags::heading_level(&o.name).is_some(), |_| false);
@@ -302,6 +243,10 @@ impl Converter<'_> {
     }
 
     fn push(&mut self, name: &LocalName, opened: Opened) {
+        self.push_with(name, opened, Vec::new(), false);
+    }
+
+    fn push_with(&mut self, name: &LocalName, opened: Opened, state: Vec<u64>, include: bool) {
         // Beyond the capacity the structure is ignored (its text is kept),
         // except that a dropped element's content stays dropped.
         if self.stack.len() >= self.max_depth {
@@ -319,9 +264,12 @@ impl Converter<'_> {
             self.dropping += 1;
         }
         self.head_open |= *name == local_name!("head");
+        self.including |= include;
         self.stack.push(Open {
             name: name.clone(),
             opened,
+            state,
+            include,
         });
     }
 
@@ -350,6 +298,10 @@ impl Converter<'_> {
             Opened::Item => e.item_end(),
             Opened::Table => e.table_end(),
             Opened::Cell => e.cell_end(),
+        }
+        if open.include {
+            self.including = false;
+            e.block(Sep::Blank);
         }
     }
 }

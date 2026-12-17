@@ -67,7 +67,7 @@ fn blockquotes_nest_up_to_the_depth() {
         ..Limits::default()
     };
     let html = format!("{}deep", "<blockquote>".repeat(10));
-    let out = convert(&html, Format::Html, None, &limits).markdown;
+    let out = convert(&html, Format::Html, None, &limits, &Filter::default()).markdown;
     assert_eq!(out, "> > > deep");
 }
 
@@ -112,6 +112,7 @@ fn links_and_images() {
         Format::Html,
         None,
         &Limits::default(),
+        &Filter::default(),
     );
     assert_eq!(out.markdown, "rel");
     // Characters that would end the destination are encoded.
@@ -242,7 +243,7 @@ fn deep_structure_beyond_the_stack_is_ignored() {
         ..Limits::default()
     };
     let html = "<div><div><div><div><b>x</b><h1>y</h1></div></div></div></div>z";
-    let out = convert(html, Format::Html, None, &limits).markdown;
+    let out = convert(html, Format::Html, None, &limits, &Filter::default()).markdown;
     assert_eq!(out, "xy\n\nz");
 }
 
@@ -267,7 +268,13 @@ fn the_output_limit_closes_open_constructs() {
             output_bytes: n,
             ..Limits::default()
         };
-        let out = convert(html, Format::Html, Some(&base()), &limits);
+        let out = convert(
+            html,
+            Format::Html,
+            Some(&base()),
+            &limits,
+            &Filter::default(),
+        );
         assert!(out.markdown.len() <= n, "{n}: {:?}", out.markdown);
         assert_safe(&out.markdown);
         (out.markdown, out.truncated)
@@ -297,7 +304,13 @@ fn the_token_limit_cuts() {
         max_tokens: 4,
         ..Limits::default()
     };
-    let out = convert("<p>a</p><p>b</p><p>c</p>", Format::Html, None, &limits);
+    let out = convert(
+        "<p>a</p><p>b</p><p>c</p>",
+        Format::Html,
+        None,
+        &limits,
+        &Filter::default(),
+    );
     // `<p>`, `a`, `</p>`, `<p>`: `b` is the fifth.
     assert_eq!(out.markdown, "a");
     assert!(out.truncated);

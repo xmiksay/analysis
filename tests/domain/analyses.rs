@@ -32,26 +32,17 @@ async fn upsert_replaces_the_whole_record() {
     assert_eq!(first["topics"], json!(["markets", "nvidia"]));
     assert_eq!(first["sources"][0]["domain"], "hn.cz");
     assert_eq!(first["sources"][1]["title"], "");
-    assert_eq!(
-        first["sources"][0]["relevance"],
-        json!([{"topic": "markets", "relevance": "normal"}, {"topic": "nvidia", "relevance": "normal"}])
-    );
+    assert_eq!(first["sources"][0]["relevance"], "normal");
     assert_eq!(first["news"][0]["id"], n1.as_str());
     let news = c.json(&format!("/api/news/{n1}")).await;
     assert_eq!(news["status"], "analyzed");
     assert_eq!(news["analyses"], json!(["gpu-demand"]));
 
-    // Effective relevance per topic: the nvidia override applies to nvidia only.
-    c.ok(
-        "/api/topics/nvidia/source-relevance/hn.cz",
-        json!({"relevance": "primary"}),
-    )
-    .await;
+    // The source's space-level relevance, of its exact domain.
+    c.ok("/api/sources/hn.cz", json!({"relevance": "primary"}))
+        .await;
     let got = c.json("/api/analyses/gpu-demand").await;
-    assert_eq!(
-        got["sources"][0]["relevance"],
-        json!([{"topic": "markets", "relevance": "normal"}, {"topic": "nvidia", "relevance": "primary"}])
-    );
+    assert_eq!(got["sources"][0]["relevance"], "primary");
 
     let res = c
         .put(

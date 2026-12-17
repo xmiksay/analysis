@@ -29,26 +29,6 @@ pub fn normalize_domain(raw: &str) -> Option<String> {
     labels_ok.then(|| d.to_string())
 }
 
-/// The domain and each of its parent domains, longest first
-/// (`a.b.cz` → `a.b.cz`, `b.cz`, `cz`).
-pub fn suffixes(domain: &str) -> Vec<&str> {
-    let mut out = vec![domain];
-    let mut rest = domain;
-    while let Some((_, tail)) = rest.split_once('.') {
-        out.push(tail);
-        rest = tail;
-    }
-    out
-}
-
-/// `domain` equals `suffix` or is a subdomain of it.
-pub fn matches_suffix(domain: &str, suffix: &str) -> bool {
-    domain == suffix
-        || domain
-            .strip_suffix(suffix)
-            .is_some_and(|head| head.ends_with('.'))
-}
-
 /// An http(s) URL in canonical form and its source domain: scheme and host
 /// lowercase (the URL parser's normalization), host without a leading `www.`
 /// (`www.x.cz/a` and `x.cz/a` are one item), no fragment, no tracking
@@ -121,15 +101,6 @@ mod tests {
         ] {
             assert_eq!(normalize_domain(raw), None, "{raw:?}");
         }
-    }
-
-    #[test]
-    fn suffixes_longest_first() {
-        assert_eq!(suffixes("a.b.cz"), ["a.b.cz", "b.cz", "cz"]);
-        assert_eq!(suffixes("cz"), ["cz"]);
-        assert!(matches_suffix("zpravy.hn.cz", "hn.cz"));
-        assert!(matches_suffix("hn.cz", "hn.cz"));
-        assert!(!matches_suffix("ihn.cz", "hn.cz"));
     }
 
     #[test]

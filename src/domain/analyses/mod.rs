@@ -71,19 +71,14 @@ pub struct AnalysisInput {
 }
 
 #[derive(Debug, Serialize, ToSchema)]
-pub struct TopicRelevance {
-    pub topic: String,
-    pub relevance: SourceRelevance,
-}
-
-#[derive(Debug, Serialize, ToSchema)]
 pub struct SourceView {
     pub url: String,
     pub domain: String,
     pub title: String,
     pub published_at: Option<DateTime<Utc>>,
-    /// The source's effective relevance in each of the analysis' topics (in `topics` order).
-    pub relevance: Vec<TopicRelevance>,
+    /// The relevance of the source's domain in the space (exact domain;
+    /// `normal` without a source record).
+    pub relevance: SourceRelevance,
 }
 
 #[derive(Debug, Serialize, ToSchema, FromQueryResult)]

@@ -14,6 +14,9 @@ mod feeds;
 mod pages;
 mod poll;
 mod server;
+mod site_pages;
+mod sites;
+mod sites_api;
 
 use analysis::ingest::{Fetcher, articles as worker};
 use axum::Router;

@@ -24,13 +24,18 @@
 //! - At most [`Limits::output_bytes`]; a cut closes the open constructs
 //!   (a link cut short is dropped, code is never left open).
 //!
+//! HTML may be reduced by a [`Filter`] of CSS selectors (`select`): the
+//! content of excluded elements is dropped like a `script`'s; with include
+//! selectors only the content of the outermost matching elements is emitted
+//! ([`Stats::include_matched`] tells whether any matched).
+//!
 //! The consumer must still render the markdown with raw HTML disabled and the
 //! same URL allow-list: this is one parser's view of hostile input.
 //!
 //! # Usage
 //!
 //! ```ignore
-//! let out = convert(html, Format::Html, Some(&page_url), &Limits::default());
+//! let out = convert(html, Format::Html, Some(&page_url), &Limits::default(), &filter);
 //! if out.truncated { /* mark the cut */ }
 //! ```
 
@@ -39,12 +44,14 @@ mod escape;
 mod html;
 mod markdown;
 mod plain;
+mod select;
 mod tags;
 mod tokens;
 
 use url::Url;
 
 use self::emit::Emitter;
+pub use self::select::{Filter, Selector, SelectorError};
 
 /// What the input is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,6 +100,9 @@ pub struct Stats {
     pub text_chars: usize,
     /// Tokens (HTML) or events (markdown) processed.
     pub tokens: usize,
+    /// An include selector of the [`Filter`] matched an element; `true`
+    /// without include selectors and for markdown or text (never filtered).
+    pub include_matched: bool,
 }
 
 /// The result of [`convert`].
@@ -106,16 +116,22 @@ pub struct Output {
 }
 
 /// `input` as safe markdown within `limits`; relative URLs resolve against
-/// `base`. Never panics, linear in the input.
-pub fn convert(input: &str, format: Format, base: Option<&Url>, limits: &Limits) -> Output {
+/// `base`, HTML is reduced by `filter`. Never panics, linear in the input.
+pub fn convert(
+    input: &str,
+    format: Format,
+    base: Option<&Url>,
+    limits: &Limits,
+    filter: &Filter,
+) -> Output {
     let cut = head(input, limits.input_bytes);
     let mut emit = Emitter::new(limits);
-    let tokens = match format {
-        Format::Html => html::convert(cut, base, limits, &mut emit),
-        Format::Markdown => markdown::convert(cut, base, limits, &mut emit),
+    let (tokens, include_matched) = match format {
+        Format::Html => html::convert(cut, base, limits, filter, &mut emit),
+        Format::Markdown => (markdown::convert(cut, base, limits, &mut emit), true),
         Format::Text => {
             text(cut, &mut emit);
-            0
+            (0, true)
         }
     };
     let truncated = cut.len() < input.len() || tokens > limits.max_tokens || emit.is_full();
@@ -123,7 +139,11 @@ pub fn convert(input: &str, format: Format, base: Option<&Url>, limits: &Limits)
     Output {
         markdown: emit.finish(),
         truncated,
-        stats: Stats { text_chars, tokens },
+        stats: Stats {
+            text_chars,
+            tokens,
+            include_matched,
+        },
     }
 }
 

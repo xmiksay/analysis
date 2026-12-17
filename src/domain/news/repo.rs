@@ -3,7 +3,6 @@
 use std::collections::HashSet;
 
 use chrono::{DateTime, Utc};
-use sea_orm::sea_query::Expr;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, FromQueryResult,
     QueryFilter, QuerySelect, Set,
@@ -218,22 +217,26 @@ pub async fn set_article_pending(
     am.update(db).await
 }
 
-/// Sets `analyzed` on the items `ids` of the space not analyzed yet.
+/// Sets `analyzed` on the items `ids` of the space not analyzed yet, their
+/// rows locked in id order first (as `sources::repo::queue_refetch`): two
+/// multi-row news updates never deadlock.
 pub async fn mark_analyzed(
     db: &impl ConnectionTrait,
     space_id: Uuid,
     ids: Vec<Uuid>,
     now: DateTime<Utc>,
-) -> Result<(), DbErr> {
-    news::Entity::update_many()
-        .col_expr(news::Column::Status, Expr::value(NewsStatus::Analyzed))
-        .col_expr(news::Column::UpdatedAt, Expr::value(now))
-        .filter(news::Column::SpaceId.eq(space_id))
-        .filter(news::Column::Id.is_in(ids))
-        .filter(news::Column::Status.ne(NewsStatus::Analyzed))
-        .exec(db)
-        .await
-        .map(drop)
+) -> anyhow::Result<()> {
+    let mut q = Sql::new("");
+    let (space, ids, now) = (q.bind(space_id), q.bind(ids), q.bind(now));
+    q.push(&format!(
+        "WITH locked AS (SELECT id FROM news \
+           WHERE space_id = {space} AND id = ANY({ids}) AND status <> 'analyzed' \
+           ORDER BY id FOR NO KEY UPDATE) \
+         UPDATE news SET status = 'analyzed', updated_at = {now} \
+         WHERE id IN (SELECT id FROM locked)"
+    ));
+    db.execute(q.stmt()).await?;
+    Ok(())
 }
 
 /// Replaces the item's topic links.

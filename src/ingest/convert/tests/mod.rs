@@ -8,6 +8,7 @@ mod gfm;
 mod html;
 mod markdown;
 mod props;
+mod select;
 
 pub fn base() -> Url {
     Url::parse("https://news.example/a/page.html").expect("url")
@@ -15,7 +16,13 @@ pub fn base() -> Url {
 
 /// `html` converted with the default limits against [`base`].
 pub fn md(html: &str) -> String {
-    let out = convert(html, Format::Html, Some(&base()), &Limits::default());
+    let out = convert(
+        html,
+        Format::Html,
+        Some(&base()),
+        &Limits::default(),
+        &Filter::default(),
+    );
     assert_safe(&out.markdown);
     out.markdown
 }
@@ -66,10 +73,10 @@ fn input_is_cut_at_a_char_boundary() {
         input_bytes: 3,
         ..Limits::default()
     };
-    let out = convert("žžž", Format::Text, None, &limits);
+    let out = convert("žžž", Format::Text, None, &limits, &Filter::default());
     assert_eq!(out.markdown, "ž");
     assert!(out.truncated);
-    assert!(!convert("ž", Format::Text, None, &limits).truncated);
+    assert!(!convert("ž", Format::Text, None, &limits, &Filter::default()).truncated);
 }
 
 #[test]
@@ -97,7 +104,16 @@ fn plain_text_of_html() {
 
 #[test]
 fn plain_text_input() {
-    let text = |t: &str| convert(t, Format::Text, None, &Limits::default()).markdown;
+    let text = |t: &str| {
+        convert(
+            t,
+            Format::Text,
+            None,
+            &Limits::default(),
+            &Filter::default(),
+        )
+        .markdown
+    };
     let md = text("One <b>\nline two\r\n\n\n  Para & two &amp;  \n\n");
     assert_eq!(md, "One \\<b\\>\\\nline two\n\nPara & two \\&amp;");
     assert_safe(&md);
@@ -113,6 +129,7 @@ fn stats_count_text() {
         Format::Html,
         None,
         &Limits::default(),
+        &Filter::default(),
     );
     assert_eq!(out.stats.text_chars, 8, "{:?}", out.markdown);
     assert!(out.stats.tokens > 5);

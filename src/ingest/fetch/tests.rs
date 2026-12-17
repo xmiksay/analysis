@@ -88,7 +88,14 @@ async fn refuses_disallowed_urls_before_connecting() {
         "not a url",
     ] {
         assert_eq!(
-            f.get(url, Target::Feed, Conditional::default()).await.err(),
+            f.get(
+                url,
+                Target::Feed,
+                Conditional::default(),
+                Headers::default()
+            )
+            .await
+            .err(),
             Some(FetchError::Refused),
             "{url}"
         );
@@ -97,10 +104,36 @@ async fn refuses_disallowed_urls_before_connecting() {
         f.get(
             "http://localhost/feed",
             Target::Feed,
-            Conditional::default()
+            Conditional::default(),
+            Headers::default()
         )
         .await
         .err(),
         Some(FetchError::PrivateAddress)
     );
+}
+
+#[test]
+fn markdown_variants_are_recognised() {
+    let url = |u: &str| Url::parse(u).expect("url");
+    let md = url("https://a.example/p.md");
+    for ct in [
+        "text/markdown",
+        "text/x-markdown; charset=utf-8",
+        "TEXT/PLAIN",
+    ] {
+        assert!(is_markdown_variant(Some(ct), &md), "{ct}");
+    }
+    assert!(is_markdown_variant(
+        Some("text/markdown"),
+        &url("https://a.example/p")
+    ));
+    // `text/plain` only from a `.md` URL (a redirect may land elsewhere).
+    assert!(!is_markdown_variant(
+        Some("text/plain"),
+        &url("https://a.example/p.txt")
+    ));
+    for ct in [None, Some("text/html"), Some("application/octet-stream")] {
+        assert!(!is_markdown_variant(ct, &md), "{ct:?}");
+    }
 }

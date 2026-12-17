@@ -48,8 +48,8 @@ pub async fn put(
 #[utoipa::path(
     operation_id = "get_analysis",
     get, path = "/api/analyses/{slug}", tag = "analyses", params(("slug" = String, Path)),
-    responses((status = 200, description = "With topics, sources (+ their effective relevance \
-        per topic), news and supersede links (viewer+)", body = AnalysisView))
+    responses((status = 200, description = "With topics, sources (+ the relevance of their \
+        domain), news and supersede links (viewer+)", body = AnalysisView))
 )]
 pub async fn get(
     State(state): State<AppState>,

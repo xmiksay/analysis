@@ -1,6 +1,6 @@
 //! News: upsert by canonical URL, the ignore rule, triage, status changes, filters.
 
-use axum::http::StatusCode;
+use axum::http::{Method, StatusCode};
 use serde_json::json;
 
 use crate::{Ctx, code, field, keys};
@@ -105,26 +105,20 @@ async fn ignore_rule_triage_and_restore() {
     let c = Ctx::new("triage").await;
     c.topic("markets", None).await;
     c.topic("nvidia", Some("markets")).await;
-    c.ok(
-        "/api/source-relevance/spam.cz",
-        json!({"relevance": "ignore"}),
-    )
-    .await;
-    // A topic override does not apply at insert.
-    c.ok(
-        "/api/topics/nvidia/source-relevance/hn.cz",
-        json!({"relevance": "ignore"}),
-    )
-    .await;
+    c.ok("/api/sources/spam.cz", json!({"relevance": "ignore"}))
+        .await;
 
     let spam = c
         .ok(
             "/api/news",
-            json!({"url": "https://x.spam.cz/1", "title": "Spam"}),
+            json!({"url": "https://www.spam.cz/1", "title": "Spam"}),
         )
         .await;
     assert_eq!(spam["status"], "ignored");
     let spam_id = spam["id"].as_str().expect("id");
+    // Exact domain only: a subdomain of an ignored source is not ignored.
+    let sub = c.news("https://x.spam.cz/1", "Sub").await;
+    assert_eq!(c.json(&format!("/api/news/{sub}")).await["status"], "new");
     let hn = c.news("https://hn.cz/gpu", "GPU").await;
     assert_eq!(c.json(&format!("/api/news/{hn}")).await["status"], "new");
 
@@ -135,6 +129,11 @@ async fn ignore_rule_triage_and_restore() {
         )
         .await;
     assert_eq!(restored["status"], "new");
+    // Restored, but its source is still ignored: never fetched.
+    let res = c
+        .call(Method::POST, &format!("/api/news/{spam_id}/refetch"), None)
+        .await;
+    assert_eq!(code(&res, StatusCode::CONFLICT), "fetch_disabled");
     let res = c
         .put(
             &format!("/api/news/{spam_id}/status"),

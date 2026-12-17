@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context as _;
-use reqwest::header::{self, HeaderMap};
+use reqwest::header::{self, HeaderMap, HeaderValue};
 use reqwest::{StatusCode, redirect};
 use tokio::sync::Semaphore;
 use url::Url;
@@ -130,6 +130,14 @@ impl FetchError {
     }
 }
 
+/// Headers a site's settings add to an article fetch (feeds never send any).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Headers<'a> {
+    /// Replaces [`USER_AGENT`].
+    pub user_agent: Option<&'a str>,
+    pub accept_language: Option<&'a str>,
+}
+
 /// The validators of a previous fetch, sent as `If-None-Match` / `If-Modified-Since`.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Conditional<'a> {
@@ -228,13 +236,15 @@ impl Fetcher {
         acquire(&self.article_slots).await
     }
 
-    /// `GET url` within `target`'s limits; `304` (only with validators) →
-    /// [`Fetched::NotModified`], any other non-2xx → [`FetchError::Status`].
+    /// `GET url` within `target`'s limits, with `headers`; `304` (only with
+    /// validators) → [`Fetched::NotModified`], any other non-2xx →
+    /// [`FetchError::Status`].
     pub async fn get(
         &self,
         url: &str,
         target: Target,
         cond: Conditional<'_>,
+        headers: Headers<'_>,
     ) -> Result<Fetched, FetchError> {
         let url = Url::parse(url).map_err(|_| FetchError::Refused)?;
         if !egress::fetch_url_allowed(&url, self.allow_private) {
@@ -254,6 +264,14 @@ impl Fetcher {
         }
         if let Some(lm) = cond.last_modified {
             req = req.header(header::IF_MODIFIED_SINCE, lm);
+        }
+        // Validated at save (printable ASCII); a value refused here is a refusal.
+        let value = |v: &str| HeaderValue::from_str(v).map_err(|_| FetchError::Refused);
+        if let Some(ua) = headers.user_agent {
+            req = req.header(header::USER_AGENT, value(ua)?);
+        }
+        if let Some(lang) = headers.accept_language {
+            req = req.header(header::ACCEPT_LANGUAGE, value(lang)?);
         }
         let mut res = req.send().await.map_err(|e| FetchError::classify(&e))?;
         let status = res.status();
@@ -311,6 +329,20 @@ pub fn article_format(content_type: Option<&str>) -> Option<Format> {
         "text/html" | "application/xhtml+xml" => Some(Format::Html),
         "text/markdown" | "text/x-markdown" => Some(Format::Markdown),
         _ => None,
+    }
+}
+
+/// Whether the answer of a `.md` variant (from `url`, after redirects) is
+/// markdown: `text/markdown`, `text/x-markdown`, or `text/plain` from a URL
+/// whose path ends with `.md`.
+pub fn is_markdown_variant(content_type: Option<&str>, url: &Url) -> bool {
+    let Some(ct) = content_type else {
+        return false;
+    };
+    match essence(ct).as_str() {
+        "text/markdown" | "text/x-markdown" => true,
+        "text/plain" => url.path().to_ascii_lowercase().ends_with(".md"),
+        _ => false,
     }
 }
 
