@@ -107,3 +107,28 @@ async fn deleting_news_races_an_analysis_linking_it_cleanly() {
         }
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn upserting_and_deleting_a_tag_race_cleanly() {
+    let c = Ctx::new("race-tag").await;
+    for i in 0..ROUNDS * 2 {
+        let path = format!("/api/tags/t{i}");
+        c.tag(&format!("t{i}")).await;
+        let (update, delete, again) = tokio::join!(
+            c.put(&path, json!({"name": "First"})),
+            c.delete(&path),
+            c.put(&path, json!({"name": "Second"})),
+        );
+        // The tag lock orders them: an upsert updates the tag before the delete
+        // or creates it again after; the row never vanishes under an update.
+        assert_eq!(delete.status, StatusCode::NO_CONTENT, "{}", delete.text());
+        for res in [&update, &again] {
+            assert!(
+                [StatusCode::OK, StatusCode::CREATED].contains(&res.status),
+                "{} {}",
+                res.status,
+                res.text()
+            );
+        }
+    }
+}

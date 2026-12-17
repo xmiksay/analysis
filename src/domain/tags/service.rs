@@ -64,9 +64,12 @@ pub async fn upsert(
 /// Deletes the tag; the arrays naming it stay as they are (reads skip it).
 pub async fn delete(db: &DatabaseConnection, space_id: Uuid, slug: &str) -> Result<(), AppError> {
     slug::shape(slug, 1, SLUG_MAX).map_err(|_| AppError::NotFound)?;
-    if repo::delete(db, space_id, slug).await? == 0 {
+    let txn = db.begin().await?;
+    lock(&txn, space_id, Lock::Tags).await?;
+    if repo::delete(&txn, space_id, slug).await? == 0 {
         return Err(AppError::NotFound);
     }
+    txn.commit().await?;
     Ok(())
 }
 

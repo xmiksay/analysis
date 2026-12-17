@@ -124,12 +124,14 @@ fn sqlstate(e: &DbErr) -> Option<String> {
 }
 
 /// Safety net for races the locks do not rule out: a constraint a concurrent
-/// write broke is a 409, a deadlock / serialization failure a retryable 503,
-/// never a 500.
+/// write broke or a row a concurrent delete removed before its update is a
+/// 409, a deadlock / serialization failure a retryable 503, never a 500.
 fn classify(e: anyhow::Error, state: Option<String>) -> AppError {
+    let row_gone = matches!(e.downcast_ref::<DbErr>(), Some(DbErr::RecordNotUpdated));
+    let constraint = matches!(state.as_deref(), Some("23503" | "23505"));
     match state.as_deref() {
-        Some("23503" | "23505") => {
-            tracing::info!(error = %format!("{e:#}"), "constraint conflict");
+        _ if constraint || row_gone => {
+            tracing::info!(error = %format!("{e:#}"), "concurrent change conflict");
             AppError::Conflict("conflict")
         }
         Some("40P01" | "40001") => AppError::Busy(e),
@@ -263,6 +265,16 @@ mod tests {
             classify(anyhow::anyhow!("other"), Some("22001".into())),
             AppError::Internal(_)
         ));
+    }
+
+    #[test]
+    fn an_update_of_a_vanished_row_is_a_conflict() {
+        assert!(matches!(
+            AppError::from(DbErr::RecordNotUpdated),
+            AppError::Conflict("conflict")
+        ));
+        let e = anyhow::Error::from(DbErr::RecordNotUpdated).context("update tag");
+        assert!(matches!(AppError::from(e), AppError::Conflict("conflict")));
     }
 
     #[tokio::test]
