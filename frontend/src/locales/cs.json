@@ -1,0 +1,21 @@
+{
+  "app": {
+    "name": "Analysis",
+    "tagline": "Zdrojované analýzy témat, která sledujete."
+  },
+  "health": {
+    "label": "Stav API",
+    "loading": "Ověřuji…",
+    "ok": "V provozu",
+    "unavailable": "Databáze je nedostupná",
+    "error": "API je nedostupné",
+    "retry": "Ověřit znovu"
+  },
+  "locale": {
+    "label": "Jazyk"
+  },
+  "notFound": {
+    "title": "Stránka nenalezena",
+    "home": "Zpět na úvodní stránku"
+  }
+}
