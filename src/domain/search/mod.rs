@@ -1,0 +1,132 @@
+//! Full-text search over analyses, news and overview pages (stored `tsv`
+//! columns, `simple` config over unaccented text), ranked by `ts_rank`, with
+//! `ts_headline` snippets that keep the original diacritics.
+
+pub mod repo;
+pub mod routes;
+pub mod service;
+
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use utoipa::{IntoParams, ToSchema};
+
+use crate::domain::kinds::{AnalysisRelevance, AnalysisStatus, NewsStatus, SearchKind};
+
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct SearchQuery {
+    /// Web search syntax (`"phrase"`, `or`, `-word`), diacritics-insensitive.
+    pub q: Option<String>,
+    pub kind: Option<SearchKind>,
+    /// Topic slug, descendants included.
+    pub topic: Option<String>,
+    /// An analysis status (then only analyses), a news status (then only news),
+    /// or `any` (default: no filter).
+    #[param(inline)]
+    pub status: Option<SearchStatus>,
+    /// Tag slug (it must exist in the space): every kind.
+    pub tag: Option<String>,
+    /// Minimum analysis relevance (analyses only).
+    pub relevance: Option<AnalysisRelevance>,
+    /// Analyses: `updated_at`; news: `published_at` (else `created_at`); pages: current version.
+    pub since: Option<DateTime<Utc>>,
+    pub until: Option<DateTime<Utc>>,
+    /// 1–50, default 20.
+    pub limit: Option<u64>,
+    pub offset: Option<u64>,
+}
+
+pub const SEARCH_LIMIT_DEFAULT: u64 = 20;
+pub const SEARCH_LIMIT_MAX: u64 = 50;
+
+/// The `status` filter of a search: the union of analysis and news statuses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SearchStatus {
+    Any,
+    Active,
+    Superseded,
+    Retracted,
+    New,
+    Triaged,
+    Ignored,
+    Analyzed,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SearchHit {
+    pub kind: SearchKind,
+    /// Analysis slug, news id, or `{topic}/{page}` of an overview page.
+    pub key: String,
+    /// The overview page's topic slug.
+    pub topic: Option<String>,
+    pub title: String,
+    /// Matching fragments, matches in `<b>…</b>` (the text is markdown, not HTML-escaped).
+    pub snippet: String,
+    pub rank: f32,
+    pub updated_at: DateTime<Utc>,
+}
+
+/// A status filter, of analyses or of news.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Status {
+    Analysis(AnalysisStatus),
+    News(NewsStatus),
+}
+
+/// `None` for `any`.
+pub fn status(s: SearchStatus) -> Option<Status> {
+    use SearchStatus as S;
+    Some(match s {
+        S::Any => return None,
+        S::Active => Status::Analysis(AnalysisStatus::Active),
+        S::Superseded => Status::Analysis(AnalysisStatus::Superseded),
+        S::Retracted => Status::Analysis(AnalysisStatus::Retracted),
+        S::New => Status::News(NewsStatus::New),
+        S::Triaged => Status::News(NewsStatus::Triaged),
+        S::Ignored => Status::News(NewsStatus::Ignored),
+        S::Analyzed => Status::News(NewsStatus::Analyzed),
+    })
+}
+
+/// The kinds a query can match: a filter that exists for one kind only
+/// (relevance, a status) rules out the others.
+pub fn kinds(
+    kind: Option<SearchKind>,
+    status: Option<Status>,
+    analysis_only: bool,
+) -> Vec<SearchKind> {
+    let all = [SearchKind::Analysis, SearchKind::News, SearchKind::Overview];
+    all.into_iter()
+        .filter(|k| kind.is_none_or(|want| want == *k))
+        .filter(|k| !analysis_only || *k == SearchKind::Analysis)
+        .filter(|k| match status {
+            None => true,
+            Some(Status::Analysis(_)) => *k == SearchKind::Analysis,
+            Some(Status::News(_)) => *k == SearchKind::News,
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use SearchKind as K;
+
+    #[test]
+    fn filters_narrow_the_kinds() {
+        assert_eq!(
+            kinds(None, None, false),
+            [K::Analysis, K::News, K::Overview]
+        );
+        assert_eq!(kinds(Some(K::News), None, false), [K::News]);
+        assert_eq!(kinds(None, None, true), [K::Analysis]);
+        assert_eq!(kinds(Some(K::News), None, true), []);
+        let ignored = status(SearchStatus::Ignored);
+        assert_eq!(kinds(None, ignored, false), [K::News]);
+        let retracted = status(SearchStatus::Retracted);
+        assert_eq!(kinds(None, retracted, false), [K::Analysis]);
+        let any = status(SearchStatus::Any);
+        assert_eq!(kinds(None, any, false), [K::Analysis, K::News, K::Overview]);
+    }
+}

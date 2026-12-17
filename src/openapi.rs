@@ -15,24 +15,59 @@ use utoipa::OpenApi;
         crate::auth::routes::login,
         crate::auth::routes::callback,
         crate::auth::routes::logout,
-        crate::space::rename,
-        crate::space::delete,
-        crate::space::settings::get,
-        crate::space::settings::set_oidc,
-        crate::space::settings::set_smtp,
-        crate::space::settings::clear_smtp,
-        crate::space::settings::test_smtp,
-        crate::space::settings::set_access,
-        crate::space::members::list,
-        crate::space::members::set_role,
-        crate::space::members::remove,
-        crate::space::invitations::list,
-        crate::space::invitations::create,
-        crate::space::invitations::revoke,
-        crate::space::invitations::accept,
-        crate::space::tokens::list,
-        crate::space::tokens::create,
-        crate::space::tokens::revoke,
+        crate::space::routes::rename,
+        crate::space::routes::delete,
+        crate::space::routes::settings::get,
+        crate::space::routes::settings::set_oidc,
+        crate::space::routes::settings::set_smtp,
+        crate::space::routes::settings::clear_smtp,
+        crate::space::routes::settings::test_smtp,
+        crate::space::routes::settings::set_access,
+        crate::space::routes::members::list,
+        crate::space::routes::members::set_role,
+        crate::space::routes::members::remove,
+        crate::space::routes::invitations::list,
+        crate::space::routes::invitations::create,
+        crate::space::routes::invitations::revoke,
+        crate::space::routes::invitations::accept,
+        crate::space::routes::tokens::list,
+        crate::space::routes::tokens::create,
+        crate::space::routes::tokens::revoke,
+        crate::domain::topics::routes::list,
+        crate::domain::topics::routes::get,
+        crate::domain::topics::routes::put,
+        crate::domain::topics::routes::delete,
+        crate::domain::relevance::routes::list_defaults,
+        crate::domain::relevance::routes::set_default,
+        crate::domain::relevance::routes::remove_default,
+        crate::domain::relevance::routes::list_overrides,
+        crate::domain::relevance::routes::set_override,
+        crate::domain::relevance::routes::remove_override,
+        crate::domain::relevance::routes::effective,
+        crate::domain::news::routes::put,
+        crate::domain::news::routes::list,
+        crate::domain::news::routes::get,
+        crate::domain::news::routes::delete,
+        crate::domain::news::routes::set_topics,
+        crate::domain::news::routes::set_status,
+        crate::domain::analyses::routes::put,
+        crate::domain::analyses::routes::get,
+        crate::domain::analyses::routes::list,
+        crate::domain::analyses::routes::delete,
+        crate::domain::pages::routes::put_page,
+        crate::domain::pages::routes::get_page,
+        crate::domain::pages::routes::delete_page,
+        crate::domain::pages::routes::page_versions,
+        crate::domain::pages::routes::page_version,
+        crate::domain::pages::routes::put_review,
+        crate::domain::pages::routes::get_review,
+        crate::domain::pages::routes::review_versions,
+        crate::domain::pages::routes::review_version,
+        crate::domain::tags::routes::list,
+        crate::domain::tags::routes::put,
+        crate::domain::tags::routes::delete,
+        crate::domain::staleness::routes::get_work_queue,
+        crate::domain::search::routes::get_search,
     ),
     components(schemas(crate::error::ErrorBody))
 )]
@@ -75,5 +110,31 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// `IntoParams` defaults to `in: path`: a query struct without
+    /// `parameter_in = Query` would type its filters as path params in `schema.d.ts`.
+    #[test]
+    fn path_params_appear_in_their_template() {
+        use utoipa::openapi::path::ParameterIn;
+        let doc = ApiDoc::openapi();
+        let mut checked = 0;
+        for (path, item) in &doc.paths.paths {
+            let ops = [&item.get, &item.put, &item.post, &item.delete, &item.patch];
+            for op in ops.into_iter().flatten() {
+                for p in op.parameters.iter().flatten() {
+                    if matches!(p.parameter_in, ParameterIn::Path) {
+                        let placeholder = format!("{{{}}}", p.name);
+                        assert!(
+                            path.contains(&placeholder),
+                            "{path}: `{}` is in: path but not in the template",
+                            p.name
+                        );
+                        checked += 1;
+                    }
+                }
+            }
+        }
+        assert!(checked > 0, "no path params found: the walk is broken");
     }
 }

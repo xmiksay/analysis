@@ -74,3 +74,15 @@ async fn other_schemas_do_not_wait() {
     .expect("another schema's lock must not block")
     .expect("migrations");
 }
+
+/// The domain migration's `down()` undoes it completely: it applies again.
+#[tokio::test]
+async fn domain_migration_rolls_back() {
+    let db = TestDb::new().await;
+    Migrator::down(&db.conn, Some(1)).await.expect("down");
+    let pending = Migrator::get_pending_migrations(&db.conn)
+        .await
+        .expect("pending");
+    assert_eq!(pending.len(), 1);
+    Migrator::up(&db.conn, None).await.expect("up again");
+}

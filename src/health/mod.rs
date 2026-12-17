@@ -1,6 +1,8 @@
 //! Probes: liveness (`/api/live`, process only) and readiness (`/api/health`,
 //! database ping). Liveness must not touch the database: a DB outage would
-//! otherwise make k8s restart every healthy pod.
+//! otherwise make k8s restart every healthy pod. The ping: [`repo`].
+
+mod repo;
 
 use anyhow::Context;
 use axum::Json;
@@ -45,9 +47,7 @@ pub async fn live() -> Json<HealthResponse> {
     )
 )]
 pub async fn health(State(state): State<AppState>) -> Result<Json<HealthResponse>, AppError> {
-    state
-        .db
-        .ping()
+    repo::ping(&state.db)
         .await
         .context("health check: database ping")
         .map_err(AppError::Unavailable)?;

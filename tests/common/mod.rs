@@ -14,7 +14,7 @@ pub mod request;
 pub mod seed;
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use analysis::app::{self, AppState};
@@ -25,7 +25,9 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::{HeaderMap, Method, Request, StatusCode};
 use http_body_util::BodyExt;
-use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection};
+use sea_orm::{
+    ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement,
+};
 use tower::ServiceExt;
 
 /// `ANALYSIS__PUBLIC_URL` of the tests: spaces live on `{slug}.analysis.test`.
@@ -75,6 +77,46 @@ fn unique_schema() -> String {
     )
 }
 
+/// `test_<pid>_<nanos>_<n>` schemas created more than an hour ago: left by a
+/// killed run (Ctrl-C, timeout) whose `Drop` never ran. Once per process.
+async fn drop_stale_schemas(admin: &DatabaseConnection) {
+    static DONE: AtomicBool = AtomicBool::new(false);
+    if DONE.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let stale = admin
+        .query_all(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT nspname FROM pg_namespace WHERE nspname ~ '^test_[0-9]+_[0-9]+_[0-9]+$' \
+             AND split_part(nspname, '_', 3)::numeric \
+                 < (extract(epoch FROM now()) - 3600) * 1e9",
+        ))
+        .await
+        .unwrap_or_default();
+    for row in stale {
+        let Ok(schema) = row.try_get_by_index::<String>(0) else {
+            continue;
+        };
+        // One statement each: a single transaction would run out of lock slots.
+        if let Err(e) = admin.execute_unprepared(&drop_schema_sql(&schema)).await {
+            eprintln!("stale test schema {schema} not dropped: {e}");
+        }
+    }
+}
+
+/// Drops `schema` (one of ours, so safe to quote verbatim). Its pooled
+/// connections are terminated first: a current-thread test blocks its runtime
+/// in `Drop`, so the task returning a connection after a rolled-back
+/// transaction never runs, and that session would keep its table locks.
+fn drop_schema_sql(schema: &str) -> String {
+    format!(
+        "SELECT pg_terminate_backend(l.pid) FROM pg_locks l \
+         JOIN pg_class c ON c.oid = l.relation JOIN pg_namespace n ON n.oid = c.relnamespace \
+         WHERE n.nspname = '{schema}' AND l.pid <> pg_backend_pid(); \
+         SET lock_timeout = '10s'; DROP SCHEMA IF EXISTS \"{schema}\" CASCADE"
+    )
+}
+
 pub struct TestDb {
     pub conn: DatabaseConnection,
     pub schema: String,
@@ -90,6 +132,7 @@ impl TestDb {
         let admin = Database::connect(&base_url)
             .await
             .expect("connect to TEST_DATABASE_URL (is the local Postgres running?)");
+        drop_stale_schemas(&admin).await;
         admin
             .execute_unprepared(&format!("CREATE SCHEMA \"{schema}\""))
             .await
@@ -163,9 +206,7 @@ impl Drop for TestDb {
             rt.block_on(async move {
                 let dropped = match Database::connect(&url).await {
                     Ok(conn) => conn
-                        .execute_unprepared(&format!(
-                            "SET lock_timeout = '10s'; DROP SCHEMA IF EXISTS \"{schema}\" CASCADE"
-                        ))
+                        .execute_unprepared(&drop_schema_sql(&schema))
                         .await
                         .map(drop),
                     Err(e) => Err(e),

@@ -11,10 +11,20 @@ pub const RESERVED: &[&str] = &[
 /// `Err(reason)`: `too_short`, `too_long`, `invalid_chars` (only `[a-z0-9-]`),
 /// `edge_hyphen` (starts or ends with `-`), `reserved`.
 pub fn validate(slug: &str) -> Result<(), &'static str> {
-    if slug.len() < MIN_LEN {
+    shape(slug, MIN_LEN, MAX_LEN)?;
+    if RESERVED.contains(&slug) {
+        return Err("reserved");
+    }
+    Ok(())
+}
+
+/// The label rules without the reserved list, `min..=max` bytes: also the slugs
+/// of topics, analyses and overview pages.
+pub fn shape(slug: &str, min: usize, max: usize) -> Result<(), &'static str> {
+    if slug.len() < min {
         return Err("too_short");
     }
-    if slug.len() > MAX_LEN {
+    if slug.len() > max {
         return Err("too_long");
     }
     if !slug
@@ -25,9 +35,6 @@ pub fn validate(slug: &str) -> Result<(), &'static str> {
     }
     if slug.starts_with('-') || slug.ends_with('-') {
         return Err("edge_hyphen");
-    }
-    if RESERVED.contains(&slug) {
-        return Err("reserved");
     }
     Ok(())
 }

@@ -1,18 +1,20 @@
 //! The access decision of every route, for every kind of caller, in one table.
-//! Each cell runs against a fresh space, so allowed mutations do not leak
-//! into the next cell. Every `/api` operation of the OpenAPI document must be in
+//! Each allowed write runs against a fresh space, so mutations do not leak into
+//! another cell; the other cells of a route (reads, refusals) share one space.
+//! Cells run concurrently. Every `/api` operation of the OpenAPI document must be in
 //! the table or in [`NOT_SPACE_ROUTES`], so a new route cannot skip it.
 
 use axum::http::{Method, StatusCode};
+use futures::stream::{self, StreamExt};
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::common::request::{Req, req};
 use crate::common::seed::{self, Fixture};
-use crate::common::{BASE_HOST, TestDb};
+use crate::common::{BASE_HOST, PUBLIC_URL, TestDb};
 use analysis::entity::api_token;
-use analysis::space::invitations;
 use analysis::space::role::Role;
+use analysis::space::service::invitations;
 use analysis::token;
 use utoipa::OpenApi as _;
 
@@ -36,11 +38,20 @@ const CALLERS: [Caller; 9] = [
     Caller::Token(Role::Admin),
 ];
 
+/// The space routes of phase 2 (members, invitations, tokens, settings).
+#[path = "roles_space.rs"]
+mod space;
+
+/// The domain routes of phase 3 (topics, news, analyses, pages, …).
+#[path = "roles_domain.rs"]
+mod domain;
+
 /// Ids a route's path or body refers to, created per cell.
 struct Targets {
     member: String,
     invitation: String,
     token: String,
+    domain: domain::Targets,
 }
 
 struct Route {
@@ -70,161 +81,9 @@ const NOT_SPACE_ROUTES: &[(&str, &str)] = &[
 ];
 
 fn routes() -> Vec<Route> {
-    use Method as M;
-    use StatusCode as S;
-    let r = |method, template, path: fn(&Targets) -> String, body, min, allowed| Route {
-        method,
-        template,
-        path,
-        body,
-        min,
-        tokens: false,
-        allowed,
-    };
-    vec![
-        Route {
-            tokens: true,
-            ..r(
-                M::GET,
-                "/api/members",
-                |_| "/api/members".into(),
-                None,
-                Role::Viewer,
-                S::OK,
-            )
-        },
-        r(
-            M::PUT,
-            "/api/members/{user_id}",
-            |t| format!("/api/members/{}", t.member),
-            Some(json!({"role": "editor"})),
-            Role::Admin,
-            S::OK,
-        ),
-        r(
-            M::DELETE,
-            "/api/members/{user_id}",
-            |t| format!("/api/members/{}", t.member),
-            None,
-            Role::Admin,
-            S::NO_CONTENT,
-        ),
-        r(
-            M::PUT,
-            "/api/space",
-            |_| "/api/space".into(),
-            Some(json!({"name": "New"})),
-            Role::Admin,
-            S::OK,
-        ),
-        // A wrong confirmation slug: allowed callers get past the role check to the 422.
-        r(
-            M::DELETE,
-            "/api/space",
-            |_| "/api/space".into(),
-            Some(json!({"slug": "wrong"})),
-            Role::Owner,
-            S::UNPROCESSABLE_ENTITY,
-        ),
-        r(
-            M::GET,
-            "/api/invitations",
-            |_| "/api/invitations".into(),
-            None,
-            Role::Admin,
-            S::OK,
-        ),
-        r(
-            M::POST,
-            "/api/invitations",
-            |_| "/api/invitations".into(),
-            Some(json!({"email": "n@x.cz", "role": "viewer"})),
-            Role::Admin,
-            S::CREATED,
-        ),
-        r(
-            M::DELETE,
-            "/api/invitations/{id}",
-            |t| format!("/api/invitations/{}", t.invitation),
-            None,
-            Role::Admin,
-            S::NO_CONTENT,
-        ),
-        r(
-            M::GET,
-            "/api/tokens",
-            |_| "/api/tokens".into(),
-            None,
-            Role::Admin,
-            S::OK,
-        ),
-        r(
-            M::POST,
-            "/api/tokens",
-            |_| "/api/tokens".into(),
-            Some(json!({"name": "t", "role": "viewer"})),
-            Role::Admin,
-            S::CREATED,
-        ),
-        r(
-            M::DELETE,
-            "/api/tokens/{id}",
-            |t| format!("/api/tokens/{}", t.token),
-            None,
-            Role::Admin,
-            S::NO_CONTENT,
-        ),
-        r(
-            M::GET,
-            "/api/space/settings",
-            |_| "/api/space/settings".into(),
-            None,
-            Role::Owner,
-            S::OK,
-        ),
-        // An invalid issuer: allowed callers get past the role check to the 422.
-        r(
-            M::PUT,
-            "/api/space/settings/oidc",
-            |_| "/api/space/settings/oidc".into(),
-            Some(json!({"issuer": "http://id.example.com", "client_id": "x"})),
-            Role::Owner,
-            S::UNPROCESSABLE_ENTITY,
-        ),
-        r(
-            M::PUT,
-            "/api/space/settings/smtp",
-            |_| "/api/space/settings/smtp".into(),
-            Some(json!({"url": "smtp://mail.example.com", "from": "a@x.cz"})),
-            Role::Owner,
-            S::OK,
-        ),
-        r(
-            M::DELETE,
-            "/api/space/settings/smtp",
-            |_| "/api/space/settings/smtp".into(),
-            None,
-            Role::Owner,
-            S::NO_CONTENT,
-        ),
-        // No SMTP configured: allowed callers reach the 422.
-        r(
-            M::POST,
-            "/api/space/settings/smtp/test",
-            |_| "/api/space/settings/smtp/test".into(),
-            None,
-            Role::Owner,
-            S::UNPROCESSABLE_ENTITY,
-        ),
-        r(
-            M::PUT,
-            "/api/space/settings/access",
-            |_| "/api/space/settings/access".into(),
-            Some(json!({"mode": "open", "default_role": "viewer", "allowed_email_domains": []})),
-            Role::Owner,
-            S::OK,
-        ),
-    ]
+    let mut table = space::routes();
+    table.extend(domain::routes());
+    table
 }
 
 async fn targets(db: &sea_orm::DatabaseConnection, f: &Fixture) -> Targets {
@@ -249,6 +108,7 @@ async fn targets(db: &sea_orm::DatabaseConnection, f: &Fixture) -> Targets {
         member: extra.id.to_string(),
         invitation: inv.id.to_string(),
         token: t.id.to_string(),
+        domain: domain::targets(db, f).await,
     }
 }
 
@@ -273,42 +133,94 @@ fn expected(route: &Route, caller: Caller) -> StatusCode {
     }
 }
 
+/// The cell changes state: an allowed write. Every other cell (reads, refusals)
+/// leaves its space as it was, so the cells of one route can share one space.
+fn mutates(route: &Route, caller: Caller) -> bool {
+    route.method != Method::GET && expected(route, caller) == route.allowed
+}
+
+/// One cell; the failures it found.
+async fn check(
+    app: &axum::Router,
+    route: &Route,
+    caller: Caller,
+    f: &Fixture,
+    t: &Targets,
+) -> Vec<String> {
+    let mut failures = Vec::new();
+    let path = (route.path)(t);
+    let mut r = req(route.method.clone(), &f.host(), &path);
+    if let Some(b) = &route.body {
+        r = r.json(b.clone());
+    }
+    let got = as_caller(r, f, caller).send(app).await.status;
+    let want = expected(route, caller);
+    if got != want {
+        failures.push(format!(
+            "{} {path} as {caller:?}: got {got}, want {want}",
+            route.method
+        ));
+    }
+    // Space routes do not exist on the base host, whoever asks.
+    let mut base = req(route.method.clone(), BASE_HOST, &path).session(&f.owner.session);
+    if let Some(b) = &route.body {
+        base = base.json(b.clone());
+    }
+    let got = base.send(app).await.status;
+    if got != StatusCode::NOT_FOUND {
+        failures.push(format!(
+            "{} {path} on the base host: got {got}",
+            route.method
+        ));
+    }
+    failures
+}
+
+/// Cells in flight at once (the pool below has room for them).
+const PARALLEL: usize = 8;
+
 #[tokio::test]
 async fn every_space_route_enforces_its_minimum_role() {
     let db = TestDb::new().await;
-    let app = db.app();
-    let mut failures = Vec::new();
-    for (i, route) in routes().iter().enumerate() {
-        for (j, caller) in CALLERS.iter().enumerate() {
-            let f = Fixture::new(&db.conn, &format!("r{i:02}-{j:02}")).await;
-            let t = targets(&db.conn, &f).await;
-            let path = (route.path)(&t);
-            let mut r = req(route.method.clone(), &f.host(), &path);
-            if let Some(b) = &route.body {
-                r = r.json(b.clone());
+    let mut opts = db.connect_options();
+    opts.max_connections(2 * PARALLEL as u32);
+    let conn = sea_orm::Database::connect(opts).await.expect("pool");
+    let app = analysis::app::router(crate::common::state(conn.clone(), PUBLIC_URL, None));
+    let conn = &conn;
+    let routes = routes();
+    let space = |slug: String| async move {
+        let f = Fixture::new(conn, &slug).await;
+        let t = targets(conn, &f).await;
+        (f, t)
+    };
+    // One space per route for its non-mutating cells, a fresh one per allowed write.
+    let shared: Vec<(Fixture, Targets)> = stream::iter(0..routes.len())
+        .map(|i| space(format!("r{i:02}-sh")))
+        .buffered(PARALLEL)
+        .collect()
+        .await;
+    let cells = routes.iter().enumerate().flat_map(|(i, route)| {
+        CALLERS
+            .iter()
+            .enumerate()
+            .map(move |(j, caller)| (i, j, route, *caller))
+    });
+    let (app, shared) = (&app, &shared);
+    let failures: Vec<Vec<String>> = stream::iter(cells)
+        .map(|(i, j, route, caller)| async move {
+            if mutates(route, caller) {
+                let (f, t) = space(format!("r{i:02}-{j:02}")).await;
+                check(app, route, caller, &f, &t).await
+            } else {
+                let (f, t) = &shared[i];
+                check(app, route, caller, f, t).await
             }
-            let got = as_caller(r, &f, *caller).send(&app).await.status;
-            let want = expected(route, *caller);
-            if got != want {
-                failures.push(format!(
-                    "{} {path} as {caller:?}: got {got}, want {want}",
-                    route.method
-                ));
-            }
-            // Space routes do not exist on the base host, whoever asks.
-            let mut base = req(route.method.clone(), BASE_HOST, &path).session(&f.owner.session);
-            if let Some(b) = &route.body {
-                base = base.json(b.clone());
-            }
-            let got = base.send(&app).await.status;
-            if got != StatusCode::NOT_FOUND {
-                failures.push(format!(
-                    "{} {path} on the base host: got {got}",
-                    route.method
-                ));
-            }
-        }
-    }
+        })
+        .buffer_unordered(PARALLEL)
+        .collect()
+        .await;
+    let mut failures = failures.concat();
+    failures.sort();
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 

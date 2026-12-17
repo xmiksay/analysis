@@ -1,7 +1,8 @@
 //! Request extractors whose rejections answer the JSON error format.
 
-use axum::extract::rejection::JsonRejection;
-use axum::extract::{FromRequest, Request};
+use axum::extract::rejection::{JsonRejection, QueryRejection};
+use axum::extract::{FromRequest, FromRequestParts, Request};
+use axum::http::request::Parts;
 use serde::de::DeserializeOwned;
 use uuid::Uuid;
 
@@ -18,6 +19,20 @@ impl<T: DeserializeOwned, S: Send + Sync> FromRequest<S> for Body<T> {
             .await
             .map(|axum::Json(v)| Body(v))
             .map_err(|_: JsonRejection| AppError::BadRequest)
+    }
+}
+
+/// `axum::extract::Query`, but an unparsable query string is `400 {"code":"bad_request"}`.
+pub struct Params<T>(pub T);
+
+impl<T: DeserializeOwned, S: Send + Sync> FromRequestParts<S> for Params<T> {
+    type Rejection = AppError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, AppError> {
+        axum::extract::Query::<T>::from_request_parts(parts, state)
+            .await
+            .map(|axum::extract::Query(v)| Params(v))
+            .map_err(|_: QueryRejection| AppError::BadRequest)
     }
 }
 

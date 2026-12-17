@@ -23,7 +23,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:18
+        image: postgres:17  # = production (Sourcelab/ansible group_vars/pg postgres_version); bump together
         env:
           POSTGRES_USER: analysis
           POSTGRES_PASSWORD: analysis

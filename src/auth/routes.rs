@@ -9,20 +9,20 @@ use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{AppendHeaders, IntoResponse, Redirect, Response};
 use chrono::{DateTime, TimeDelta, Utc};
-use sea_orm::sea_query::OnConflict;
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, Set, TransactionTrait};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::app::AppState;
 use crate::auth::oidc::Oidc;
+use crate::auth::service::{self, PendingLogin};
 use crate::auth::{Actor, Auth, CurrentUser, SpaceHost, session};
-use crate::entity::{login_state, space, user};
 use crate::error::{AppError, ErrorBody};
 use crate::host::Site;
+use crate::space::SpaceInfo;
+use crate::space::repo::{SpaceModel, UserModel};
 use crate::space::role::Role;
-use crate::space::{SpaceInfo, access, scope};
+use crate::space::service as spaces;
 use crate::token;
 
 /// How long a started login may take at the provider.
@@ -37,8 +37,8 @@ pub struct UserInfo {
     pub name: Option<String>,
 }
 
-impl From<&user::Model> for UserInfo {
-    fn from(u: &user::Model) -> Self {
+impl From<&UserModel> for UserInfo {
+    fn from(u: &UserModel) -> Self {
         Self {
             id: u.id,
             email: u.email.clone(),
@@ -81,7 +81,7 @@ pub async fn context(
         Some(Actor::User(u)) => Some(UserInfo::from(u)),
         _ => None,
     };
-    let found = scope::find(&state.db, &site, actor.as_ref()).await?;
+    let found = spaces::find_scope(&state.db, &site, actor.as_ref()).await?;
     Ok(Json(Context {
         kind: match site {
             Site::Base => SiteKind::Base,
@@ -105,24 +105,22 @@ pub async fn me(CurrentUser(user): CurrentUser) -> Json<UserInfo> {
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct LoginQuery {
     /// Where to go after login: a path on this space host (default `/`).
     pub return_to: Option<String>,
 }
 
 /// The space of `slug`; when there is none, its cached OIDC client (if any) goes too.
-async fn space_by_slug(state: &AppState, slug: &str) -> Result<space::Model, AppError> {
-    let found = space::Entity::find()
-        .filter(space::Column::Slug.eq(slug))
-        .one(&state.db)
-        .await?;
+async fn space_by_slug(state: &AppState, slug: &str) -> Result<SpaceModel, AppError> {
+    let found = spaces::by_slug(&state.db, slug).await?;
     found.ok_or_else(|| {
         state.oidc.forget_slug(slug);
         AppError::NotFound
     })
 }
 
-fn oidc_of(state: &AppState, space: &space::Model) -> Result<Arc<Oidc>, AppError> {
+fn oidc_of(state: &AppState, space: &SpaceModel) -> Result<Arc<Oidc>, AppError> {
     state.oidc.get(
         space,
         &state.key,
@@ -159,20 +157,18 @@ pub async fn login(
         .await
         .map_err(AppError::Unavailable)?;
     let cookie = session::set_login_cookie(&state.hosts, &state_value, LOGIN_TTL);
-    login_state::Entity::insert(login_state::ActiveModel {
-        state: Set(state_value),
-        space_id: Set(space.id),
-        nonce: Set(nonce),
-        pkce_verifier: Set(verifier),
-        return_to: Set(return_to),
-        expires_at: Set(Utc::now() + LOGIN_TTL),
-    })
-    .exec(&state.db)
-    .await?;
+    let pending = PendingLogin {
+        state: state_value,
+        nonce,
+        pkce_verifier: verifier,
+        return_to,
+    };
+    service::start_login(&state.db, space.id, pending, LOGIN_TTL).await?;
     Ok(([(header::SET_COOKIE, cookie)], Redirect::to(&url)).into_response())
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct CallbackQuery {
     pub code: Option<String>,
     pub state: Option<String>,
@@ -236,17 +232,7 @@ async fn finish_login(
         "login cookie does not match the state"
     );
     let space = space_by_slug(state, slug).await?;
-    // Consumed whatever happens next: a state is single-use, and only its own space finishes it.
-    let pending = login_state::Entity::delete_many()
-        .filter(login_state::Column::State.eq(&state_value))
-        .filter(login_state::Column::SpaceId.eq(space.id))
-        .exec_with_returning(&state.db)
-        .await
-        .context("consume login state")?
-        .into_iter()
-        .next()
-        .context("unknown or used login state")?;
-    anyhow::ensure!(pending.expires_at > Utc::now(), "login state expired");
+    let pending = service::consume_login(&state.db, space.id, &state_value).await?;
     if let Some(error) = q.error {
         let error: String = error.chars().take(PROVIDER_ERROR_MAX).collect();
         anyhow::bail!("provider refused the login: {error:?}");
@@ -257,42 +243,8 @@ async fn finish_login(
         .finish(&code, &pending.pkce_verifier, &pending.nonce)
         .await?;
 
-    let now = Utc::now();
-    let txn = state.db.begin().await.context("begin")?;
-    let user = user::Entity::insert(user::ActiveModel {
-        id: Set(Uuid::new_v4()),
-        space_id: Set(space.id),
-        issuer: Set(oidc.issuer().to_string()),
-        subject: Set(claims.sub),
-        email: Set(claims.email),
-        email_verified: Set(claims.email_verified),
-        name: Set(claims.name),
-        role: Set(None),
-        created_at: Set(now),
-        updated_at: Set(now),
-        last_login_at: Set(Some(now)),
-    })
-    .on_conflict(
-        OnConflict::columns([
-            user::Column::SpaceId,
-            user::Column::Issuer,
-            user::Column::Subject,
-        ])
-        .update_columns([
-            user::Column::Email,
-            user::Column::EmailVerified,
-            user::Column::Name,
-            user::Column::UpdatedAt,
-            user::Column::LastLoginAt,
-        ])
-        .to_owned(),
-    )
-    .exec_with_returning(&txn)
-    .await
-    .context("upsert user")?;
-    let user = access::on_login(&txn, &space, user, &claims.roles).await?;
-    let (token, expires_at) = session::create(&txn, user.id, space.access_mode).await?;
-    txn.commit().await.context("commit login")?;
+    let (user, token, expires_at) =
+        service::complete_login(&state.db, &space, oidc.issuer(), claims).await?;
     tracing::info!(space = %space.slug, user = %user.id, "logged in");
     Ok((pending.return_to, token, expires_at))
 }
@@ -310,7 +262,7 @@ pub async fn logout(
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
     if let Some(token) = session::from_headers(&state.hosts, &headers) {
-        session::delete(&state.db, token).await?;
+        service::end_session(&state.db, token).await?;
     }
     Ok((
         StatusCode::NO_CONTENT,

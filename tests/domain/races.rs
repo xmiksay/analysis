@@ -1,0 +1,134 @@
+//! Concurrent writers: the row and advisory locks keep the status rules and
+//! the links consistent, and a lost race is a 4xx, never a 500.
+
+use axum::http::StatusCode;
+use serde_json::json;
+
+use crate::{Ctx, field};
+
+const ROUNDS: usize = 8;
+
+fn analysis_body(topics: &[&str], news: &[&str]) -> serde_json::Value {
+    json!({"title": "A", "body": "B", "relevance": "low", "impact": "mixed",
+           "confidence": "low", "topics": topics, "news": news})
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn ignoring_or_triaging_news_never_undoes_analyzed() {
+    let c = Ctx::new("race-news").await;
+    c.topic("t", None).await;
+    for i in 0..ROUNDS {
+        let id = c.news(&format!("https://x.cz/{i}"), "N").await;
+        let (status, topics, analysis) = (
+            format!("/api/news/{id}/status"),
+            format!("/api/news/{id}/topics"),
+            format!("/api/analyses/a{i}"),
+        );
+        let (ignore, triage, link) = tokio::join!(
+            c.put(&status, json!({"status": "ignored"})),
+            c.put(&topics, json!({"topics": ["t"]})),
+            c.put(&analysis, analysis_body(&["t"], &[&id])),
+        );
+        assert_eq!(link.status, StatusCode::CREATED, "{}", link.text());
+        assert_eq!(triage.status, StatusCode::OK, "{}", triage.text());
+        match ignore.status {
+            StatusCode::OK => {}
+            StatusCode::CONFLICT => assert_eq!(ignore.json()["code"], "news_analyzed"),
+            other => panic!("ignore: {other} {}", ignore.text()),
+        }
+        let n = c.json(&format!("/api/news/{id}")).await;
+        assert_eq!(n["status"], "analyzed", "round {i}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn deleting_a_topic_races_its_referencing_writers_cleanly() {
+    let c = Ctx::new("race-topic").await;
+    c.topic("keep", None).await;
+    for i in 0..ROUNDS {
+        let slug = format!("t{i}");
+        c.topic(&slug, None).await;
+        let news = c.news(&format!("https://x.cz/{i}"), "N").await;
+        let paths = [
+            format!("/api/topics/{slug}"),
+            format!("/api/analyses/a{i}"),
+            format!("/api/topics/{slug}/overview/p"),
+            format!("/api/news/{news}/topics"),
+            format!("/api/topics/{slug}/source-relevance/hn.cz"),
+        ];
+        let (delete, analysis, page, triage, overridden) = tokio::join!(
+            c.delete(&paths[0]),
+            c.put(&paths[1], analysis_body(&["keep", &slug], &[])),
+            c.put(&paths[2], json!({"title": "P", "body": "B"})),
+            c.put(&paths[3], json!({"topics": [&slug]})),
+            c.put(&paths[4], json!({"relevance": "low"})),
+        );
+        assert_eq!(delete.status, StatusCode::NO_CONTENT, "{}", delete.text());
+        // Each writer either ran before the delete or saw the topic gone.
+        if analysis.status != StatusCode::CREATED {
+            assert_eq!(field(&analysis, "topics"), "unknown");
+        }
+        if triage.status != StatusCode::OK {
+            assert_eq!(field(&triage, "topics"), "unknown");
+        }
+        for res in [&page, &overridden] {
+            assert!(
+                [StatusCode::OK, StatusCode::CREATED, StatusCode::NOT_FOUND].contains(&res.status),
+                "{} {}",
+                res.status,
+                res.text()
+            );
+        }
+        assert_eq!(
+            c.get(&format!("/api/topics/{slug}")).await.status,
+            StatusCode::NOT_FOUND
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn deleting_news_races_an_analysis_linking_it_cleanly() {
+    let c = Ctx::new("race-unlink").await;
+    c.topic("t", None).await;
+    for i in 0..ROUNDS {
+        let id = c.news(&format!("https://x.cz/{i}"), "N").await;
+        let (news, analysis) = (format!("/api/news/{id}"), format!("/api/analyses/a{i}"));
+        let (delete, link) = tokio::join!(
+            c.delete(&news),
+            c.put(&analysis, analysis_body(&["t"], &[&id])),
+        );
+        assert_eq!(delete.status, StatusCode::NO_CONTENT, "{}", delete.text());
+        if link.status != StatusCode::CREATED {
+            assert_eq!(field(&link, "news"), "unknown");
+        }
+        let a = c.get(&format!("/api/analyses/a{i}")).await;
+        if a.status == StatusCode::OK {
+            assert_eq!(a.json()["news"], json!([]), "the link went with the news");
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn upserting_and_deleting_a_tag_race_cleanly() {
+    let c = Ctx::new("race-tag").await;
+    for i in 0..ROUNDS * 2 {
+        let path = format!("/api/tags/t{i}");
+        c.tag(&format!("t{i}")).await;
+        let (update, delete, again) = tokio::join!(
+            c.put(&path, json!({"name": "First"})),
+            c.delete(&path),
+            c.put(&path, json!({"name": "Second"})),
+        );
+        // The tag lock orders them: an upsert updates the tag before the delete
+        // or creates it again after; the row never vanishes under an update.
+        assert_eq!(delete.status, StatusCode::NO_CONTENT, "{}", delete.text());
+        for res in [&update, &again] {
+            assert!(
+                [StatusCode::OK, StatusCode::CREATED].contains(&res.status),
+                "{} {}",
+                res.status,
+                res.text()
+            );
+        }
+    }
+}

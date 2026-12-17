@@ -18,8 +18,8 @@ use crate::crypto::SecretKey;
 use crate::error::AppError;
 use crate::host::Hosts;
 use crate::mail::Mailer;
-use crate::space::{invitations, members, settings, tokens};
-use crate::{auth, health, openapi, spa, space};
+use crate::space::routes::{self as space_routes, invitations, members, settings, tokens};
+use crate::{auth, domain, health, openapi, spa};
 
 /// Log filter when `RUST_LOG` is unset: one INFO line per request
 /// (`tower_http`), migrations and the app's own events.
@@ -69,7 +69,10 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/login", get(auth::routes::login))
         .route("/auth/callback", get(auth::routes::callback))
         .route("/auth/logout", post(auth::routes::logout))
-        .route("/space", put(space::rename).delete(space::delete))
+        .route(
+            "/space",
+            put(space_routes::rename).delete(space_routes::delete),
+        )
         .route("/space/settings", get(settings::get))
         .route("/space/settings/oidc", put(settings::set_oidc))
         .route(
@@ -94,6 +97,7 @@ pub fn router(state: AppState) -> Router {
         .route("/invitations/{token}/accept", post(invitations::accept))
         .route("/tokens", get(tokens::list).post(tokens::create))
         .route("/tokens/{id}", axum::routing::delete(tokens::revoke))
+        .merge(domain::router())
         .route_layer(middleware::from_fn_with_state(state.clone(), auth::layer));
 
     // Probes answer on any host (k8s calls them by pod IP).

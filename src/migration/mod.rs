@@ -9,8 +9,12 @@ use anyhow::Context;
 use sea_orm::{ConnectOptions, Database};
 pub use sea_orm_migration::prelude::*;
 
+mod ddl;
+mod domain_idens;
+mod domain_tables;
 mod m20261217_000001_unaccent;
 mod m20261218_000001_auth_spaces;
+mod m20261219_000001_domain;
 
 pub struct Migrator;
 
@@ -20,6 +24,7 @@ impl MigratorTrait for Migrator {
         vec![
             Box::new(m20261217_000001_unaccent::Migration),
             Box::new(m20261218_000001_auth_spaces::Migration),
+            Box::new(m20261219_000001_domain::Migration),
         ]
     }
 }

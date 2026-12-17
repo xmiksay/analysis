@@ -5,18 +5,20 @@ an external agent (Claude over MCP) writes small, sourced, ADR-like **analyses**
 topic's **overview** pages and **review** current. Analysis itself is storage + RSS ingest + REST/MCP + a web
 UI; it never calls an LLM.
 
-Rust (Axum, SeaORM, PostgreSQL 18) with the Vue 3 SPA embedded in the binary. Scope and phases:
+Rust (Axum, SeaORM, PostgreSQL 17) with the Vue 3 SPA embedded in the binary. Scope and phases:
 [`docs/plan.md`](docs/plan.md); module layout, env vars and tests: [`docs/architecture.md`](docs/architecture.md);
 HTTP routes and the access model: [`docs/api.md`](docs/api.md).
 
-Status: phase 2 (auth + spaces) — spaces on subdomains (created by the CLI), each autonomous: its own OIDC
+Status: phase 3 (domain core) — spaces on subdomains (created by the CLI), each autonomous: its own OIDC
 provider, SMTP, users and access policy (invite only / open / roles from the IdP); sessions, members and
-roles, invitations, API tokens; minimal UI for all of it.
+roles, invitations, API tokens; minimal UI for all of it. The content REST API (no UI yet): topic tree,
+source relevance, news (manual), analyses with supersede, versioned overview pages and reviews with
+staleness, the agent's work queue and full-text search ([`docs/api/domain.md`](docs/api/domain.md)).
 
 ## Development setup
 
 Requirements: Rust (the toolchain in `rust-toolchain.toml` is picked up automatically), Node 22
-(`frontend/.nvmrc`), PostgreSQL 18 on `localhost:5432`.
+(`frontend/.nvmrc`), PostgreSQL ≥ 17 on `localhost:5432` (production and CI run 17).
 
 ```sh
 # one-time, as a Postgres superuser
@@ -66,12 +68,14 @@ The Makefile defaults match the setup above; put overrides into `.env`.
 | `build` | build the SPA, then the release binary with the SPA embedded |
 | `dev-server` / `dev-frontend` | run the backend / the Vite dev server |
 | `migrate` | apply pending migrations and exit |
+| `db-reset` | local dev only: drop the dev database's schema `public` and migrate afresh (after an unreleased migration was rewritten) |
 | `space` | space CLI: `ARGS='create <slug> --name … --owner-email … --oidc-issuer … --oidc-client-id … --oidc-client-secret-stdin'`, `ARGS='oidc set <slug> …'`, `ARGS='owner add <slug> --email …'` (also `owner list <slug>`, `owner revoke <slug> --email …`), `ARGS='mode set <slug> --mode …'`, `ARGS=list`, `ARGS='delete <slug> --yes'` |
 | `frontend-install` / `frontend-build` | `npm ci` / build the SPA into `frontend/dist` |
 | `frontend-api-types` | regenerate `frontend/src/api/schema.d.ts` from the backend's OpenAPI document |
 | `fmt` | `cargo fmt` |
 | `lint` | `pins-check` (Rust / Node versions agree), `lint-backend` (fmt check + clippy `-D warnings`), `lint-frontend` (ESLint + vue-tsc), `api-types-check` |
 | `test` | `test-unit`, `test-integration` (needs Postgres, builds the SPA), `test-frontend` |
+| `test-db-clean` | drop every leftover `test_*` schema in the test database (not while tests run) |
 | `docker-build` | build the image (`IMAGE=…` to tag) |
 | `clean` | remove build artifacts |
 

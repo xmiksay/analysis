@@ -2,21 +2,16 @@
 //! space's access policy. `invite_only` gives nothing (access comes from an
 //! invitation); `open` gives the default role to a user without one, limited
 //! to verified e-mails of the allowed domains when the list is not empty;
-//! `idp` sets the role from the ID token's `roles` claim on every login.
+//! `idp` sets the role from the ID token's `roles` claim on every login. Pure
+//! rules; applied at login by `service::login`.
 
-use anyhow::Context as _;
-use chrono::{TimeDelta, Utc};
-use sea_orm::{
-    ActiveModelTrait, ColumnTrait, DatabaseTransaction, DeriveActiveEnum, EntityTrait, EnumIter,
-    QueryFilter, Set,
-};
+use chrono::TimeDelta;
+use sea_orm::{DeriveActiveEnum, EnumIter};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use crate::auth::session;
-use crate::entity::{owner_grant, space, user};
 use crate::error::AppError;
-use crate::space::members;
+use crate::space::repo::{SpaceModel, UserModel};
 use crate::space::role::Role;
 
 /// At most this many allowed e-mail domains per space.
@@ -70,7 +65,7 @@ pub fn email_allowed(domains: &[String], email: Option<&str>, verified: bool) ->
 }
 
 /// The role an `open` space gives a user without one at login.
-pub fn open_role(space: &space::Model, email: Option<&str>, verified: bool) -> Option<Role> {
+pub fn open_role(space: &SpaceModel, email: Option<&str>, verified: bool) -> Option<Role> {
     (space.access_mode == AccessMode::Open
         && email_allowed(&space.allowed_email_domains, email, verified))
     .then_some(space.default_role)
@@ -110,10 +105,11 @@ pub fn normalize_domains(raw: &[String]) -> Result<Vec<String>, AppError> {
     Ok(out)
 }
 
-/// The role `user` should have after this login, or `None` for no change.
-fn target_role(
-    space: &space::Model,
-    user: &user::Model,
+/// The role `user` should have after this login, or `None` for no change
+/// (`granted`: a pending owner grant was consumed).
+pub fn target_role(
+    space: &SpaceModel,
+    user: &UserModel,
     granted: bool,
     roles: &[String],
 ) -> Option<Option<Role>> {
@@ -131,51 +127,6 @@ fn target_role(
         }
         AccessMode::Open | AccessMode::InviteOnly => None,
     }
-}
-
-/// Applies the owner grant and the access policy to `user` right after a
-/// login (`roles`: the ID token's claim). Outside `idp` mode it never lowers a
-/// role. In `idp` mode a lower role drops the user's grants above it, like a
-/// demotion; no role also ends their sessions (the IdP is the authority, the
-/// last-owner rule does not apply).
-pub async fn on_login(
-    txn: &DatabaseTransaction,
-    space: &space::Model,
-    user: user::Model,
-    roles: &[String],
-) -> anyhow::Result<user::Model> {
-    let granted = match (&user.email, user.email_verified) {
-        (Some(email), true) => {
-            owner_grant::Entity::delete_many()
-                .filter(owner_grant::Column::SpaceId.eq(space.id))
-                .filter(owner_grant::Column::Email.eq(email.to_lowercase()))
-                .filter(owner_grant::Column::CreatedAt.gt(Utc::now() - OWNER_GRANT_TTL))
-                .exec(txn)
-                .await
-                .context("consume owner grant")?
-                .rows_affected
-                > 0
-        }
-        _ => false,
-    };
-    let Some(role) = target_role(space, &user, granted, roles) else {
-        return Ok(user);
-    };
-    if role < user.role {
-        members::lock_space(txn, space.id).await?;
-        members::drop_grants(txn, space.id, user.id, role).await?;
-        if role.is_none() {
-            session::delete_all(txn, user.id).await?;
-        }
-    }
-    let mut active: user::ActiveModel = user.into();
-    active.role = Set(role);
-    let user = active.update(txn).await.context("set role at login")?;
-    tracing::info!(
-        space = %space.slug, user = %user.id, role = role.map(Role::as_str), granted,
-        "role set at login"
-    );
-    Ok(user)
 }
 
 #[cfg(test)]

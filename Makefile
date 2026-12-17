@@ -39,6 +39,16 @@ dev-frontend: ## Run the Vite dev server on analysis.localhost:5173 (proxies /ap
 migrate: ## Apply pending migrations to ANALYSIS__DATABASE_URL and exit
 	$(DOTENV) cargo run -- migrate
 
+# Local dev only: wipes the database of ANALYSIS__DATABASE_URL (schema public: every table and
+# the migration history; `unaccent` is recreated by the migrations), then migrates it afresh.
+db-reset: ## Drop and re-migrate the local dev database (needed after an unreleased migration was rewritten)
+	@$(DOTENV) case "$$ANALYSIS__DATABASE_URL" in \
+		*@localhost[:/]*|*@127.0.0.1[:/]*) ;; \
+		*) echo "db-reset refuses a non-local ANALYSIS__DATABASE_URL"; exit 1;; \
+	esac; \
+	psql "$$ANALYSIS__DATABASE_URL" -v ON_ERROR_STOP=1 -q -c 'DROP SCHEMA public CASCADE' -c 'CREATE SCHEMA public'
+	$(DOTENV) cargo run -- migrate
+
 space: ## Space CLI, e.g. make space ARGS='list' (create / oidc set / owner add / mode set / delete: see README)
 	$(DOTENV) cargo run -- space $(ARGS)
 
@@ -102,6 +112,14 @@ test-frontend: ## Frontend tests (Vitest)
 
 test: test-unit test-integration test-frontend ## All tests
 
+# Each test drops its schema, and a run drops those older than 1 h; this drops all of them (not
+# while tests run). One commit per schema: a single transaction would run out of lock slots.
+test-db-clean: ## Drop every test_* schema left in the TEST_DATABASE_URL database
+	@$(DOTENV) PGOPTIONS=-cclient_min_messages=warning psql "$$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -q -c "DO \$$\$$ DECLARE s text; BEGIN \
+		FOR s IN SELECT nspname FROM pg_namespace WHERE nspname LIKE 'test\_%' LOOP \
+		EXECUTE format('DROP SCHEMA %I CASCADE', s); COMMIT; END LOOP; END \$$\$$"
+	@$(DOTENV) psql "$$TEST_DATABASE_URL" -Atc "SELECT count(*) || ' test schemas left' FROM pg_namespace WHERE nspname LIKE 'test\_%'"
+
 # ===== Docker / housekeeping =================================================
 docker-build: ## Build the Docker image (tag with IMAGE=...)
 	docker build -t $(IMAGE) .
@@ -110,6 +128,6 @@ clean: ## Remove build artifacts
 	cargo clean
 	rm -rf frontend/dist frontend/.tsbuild-node frontend/tsconfig.tsbuildinfo
 
-.PHONY: help build dev-server dev-frontend migrate space frontend-install frontend-build \
+.PHONY: help build dev-server dev-frontend migrate db-reset space frontend-install frontend-build \
 	frontend-api-types api-types-check fmt fmt-check clippy lint-backend lint-frontend pins-check lint \
-	test-unit test-integration test-frontend test docker-build clean
+	test-unit test-integration test-frontend test test-db-clean docker-build clean

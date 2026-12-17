@@ -10,21 +10,14 @@
 //! the cookie's `Max-Age`). In a space whose roles come from the IdP
 //! (`idp` mode) a session ends [`IDP_MAX_AGE`] after its login whatever its
 //! use, so a role change at the IdP reaches the user's sessions within that
-//! time (API tokens follow their creator's logins: `space/tokens.rs`).
+//! time (API tokens follow their creator's logins: `space/service/tokens.rs`). The
+//! sessions' rows: `auth::service`.
 
-use anyhow::{Context, Result};
 use axum::http::{HeaderMap, HeaderValue, header};
 use chrono::{DateTime, TimeDelta, Utc};
-use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter,
-    QuerySelect, QueryTrait, Set,
-};
-use uuid::Uuid;
 
-use crate::entity::{session, space, user};
 use crate::host::Hosts;
 use crate::space::access::AccessMode;
-use crate::token;
 
 /// The session cookie on http (local development).
 pub const COOKIE: &str = "analysis_session";
@@ -114,111 +107,6 @@ pub fn clear_login_cookie(hosts: &Hosts) -> HeaderValue {
 
 pub fn needs_touch(last_seen: DateTime<Utc>, now: DateTime<Utc>) -> bool {
     now - last_seen >= TOUCH_EVERY
-}
-
-/// A new session for `user_id` in a `mode` space; returns the cookie value and its expiry.
-pub async fn create(
-    db: &impl ConnectionTrait,
-    user_id: Uuid,
-    mode: AccessMode,
-) -> Result<(String, DateTime<Utc>)> {
-    let token = token::random()?;
-    let now = Utc::now();
-    let expires_at = expiry(mode, now, now);
-    session::ActiveModel {
-        id: Set(Uuid::new_v4()),
-        user_id: Set(user_id),
-        token_digest: Set(token::digest(&token)),
-        created_at: Set(now),
-        last_seen_at: Set(now),
-        expires_at: Set(expires_at),
-    }
-    .insert(db)
-    .await
-    .context("insert session")?;
-    Ok((token, expires_at))
-}
-
-pub struct Found {
-    pub user: user::Model,
-    /// `Some(new expiry)`: it moved, the response re-sets the cookie.
-    pub touched: Option<DateTime<Utc>>,
-}
-
-/// The live session of `token` of a user of `space`, sliding its expiry when
-/// due. A session of another space, or of a user of another issuer than the
-/// space's current one, is no session here; in `idp` mode neither is one older
-/// than [`IDP_MAX_AGE`] (also one created before the switch).
-pub async fn lookup(
-    db: &DatabaseConnection,
-    token: &str,
-    space: &space::Model,
-) -> Result<Option<Found>> {
-    let now = Utc::now();
-    let found = session::Entity::find()
-        .filter(session::Column::TokenDigest.eq(token::digest(token)))
-        .filter(session::Column::ExpiresAt.gt(now))
-        .find_also_related(user::Entity)
-        .filter(user::Column::SpaceId.eq(space.id))
-        .filter(user::Column::Issuer.eq(&space.oidc_issuer))
-        .one(db)
-        .await
-        .context("look up session")?;
-    let Some((s, Some(user))) = found else {
-        return Ok(None);
-    };
-    let limit = expiry(space.access_mode, s.created_at, now);
-    if limit <= now {
-        return Ok(None);
-    }
-    let mut touched = None;
-    if needs_touch(s.last_seen_at, now) || limit < s.expires_at {
-        let mut active: session::ActiveModel = s.into();
-        active.last_seen_at = Set(now);
-        active.expires_at = Set(limit);
-        active.update(db).await.context("touch session")?;
-        touched = Some(limit);
-    }
-    Ok(Some(Found { user, touched }))
-}
-
-/// Ends every session of `user_id` (access revoked by the IdP).
-pub async fn delete_all(db: &impl ConnectionTrait, user_id: Uuid) -> Result<()> {
-    session::Entity::delete_many()
-        .filter(session::Column::UserId.eq(user_id))
-        .exec(db)
-        .await
-        .context("delete sessions")?;
-    Ok(())
-}
-
-/// Ends the sessions of the users of `space_id` from `issuer` (the space's issuer changed).
-pub async fn delete_of_issuer(
-    db: &impl ConnectionTrait,
-    space_id: Uuid,
-    issuer: &str,
-) -> Result<u64> {
-    let users = user::Entity::find()
-        .select_only()
-        .column(user::Column::Id)
-        .filter(user::Column::SpaceId.eq(space_id))
-        .filter(user::Column::Issuer.eq(issuer))
-        .into_query();
-    let res = session::Entity::delete_many()
-        .filter(session::Column::UserId.in_subquery(users))
-        .exec(db)
-        .await
-        .context("delete sessions of the old issuer")?;
-    Ok(res.rows_affected)
-}
-
-pub async fn delete(db: &DatabaseConnection, token: &str) -> Result<()> {
-    session::Entity::delete_many()
-        .filter(session::Column::TokenDigest.eq(token::digest(token)))
-        .exec(db)
-        .await
-        .context("delete session")?;
-    Ok(())
 }
 
 #[cfg(test)]

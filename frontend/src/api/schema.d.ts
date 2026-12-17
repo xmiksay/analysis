@@ -4,6 +4,38 @@
  */
 
 export interface paths {
+    "/api/analyses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_analyses"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/analyses/{slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_analysis"];
+        put: operations["upsert_analysis"];
+        post?: never;
+        delete: operations["remove_analysis"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/callback": {
         parameters: {
             query?: never;
@@ -196,6 +228,134 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/news": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_news"];
+        put: operations["upsert_news"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/news/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_news"];
+        put?: never;
+        post?: never;
+        delete: operations["remove_news"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/news/{id}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["set_news_status"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/news/{id}/topics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["triage_news"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["search"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/source-relevance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_source_relevance"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/source-relevance/effective": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["effective_source_relevance"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/source-relevance/{domain}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["set_source_relevance"];
+        post?: never;
+        delete: operations["remove_source_relevance"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/space": {
         parameters: {
             query?: never;
@@ -292,6 +452,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_tags"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tags/{slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["upsert_tag"];
+        post?: never;
+        delete: operations["remove_tag"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tokens": {
         parameters: {
             query?: never;
@@ -324,6 +516,182 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/topics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_topics"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/topics/{slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_topic"];
+        put: operations["upsert_topic"];
+        post?: never;
+        delete: operations["remove_topic"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/topics/{slug}/overview/{page}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_overview_page"];
+        put: operations["upsert_overview_page"];
+        post?: never;
+        delete: operations["remove_overview_page"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/topics/{slug}/overview/{page}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_overview_page_versions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/topics/{slug}/overview/{page}/versions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_overview_page_version"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/topics/{slug}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_review"];
+        put: operations["upsert_review"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/topics/{slug}/review/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_review_versions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/topics/{slug}/review/versions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_review_version"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/topics/{slug}/source-relevance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_topic_source_relevance"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/topics/{slug}/source-relevance/{domain}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["set_topic_source_relevance"];
+        post?: never;
+        delete: operations["remove_topic_source_relevance"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/work-queue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["work_queue"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -343,6 +711,102 @@ export interface components {
             default_role: components["schemas"]["Role"];
             mode: components["schemas"]["AccessMode"];
         };
+        /** @description The whole record: a write replaces every field and link. */
+        AnalysisInput: {
+            /** @description Markdown, ≤ 200 KiB. */
+            body: string;
+            confidence: components["schemas"]["Confidence"];
+            impact: components["schemas"]["Impact"];
+            /**
+             * @description Free-form descriptors, searchable: lowercased, deduplicated; ≤ 30 of
+             *     ≤ 60 characters (≤ 100 entries as sent).
+             */
+            keywords?: string[];
+            /** @description Ids of the news that triggered it (they become `analyzed`); ≤ 200. */
+            news?: string[];
+            relevance: components["schemas"]["AnalysisRelevance"];
+            /** @description Ordered; ≤ 200, each `url` ≤ 2048 bytes. */
+            sources?: components["schemas"]["SourceInput"][];
+            status?: null | components["schemas"]["AnalysisStatus"];
+            summary?: string | null;
+            /** @description Slug of the analysis this one supersedes (same space, not itself, no cycle). */
+            supersedes?: string | null;
+            /**
+             * @description Tag slugs of the space (≤ 100 entries as sent, ≤ 20 kept): lowercased,
+             *     deduplicated; unknown ones are dropped with a warning.
+             */
+            tags?: string[];
+            title: string;
+            /** @description Topic slugs, 1–100. */
+            topics: string[];
+        };
+        /**
+         * @description Relevance of an analysis to its topics, lowest first.
+         * @enum {string}
+         */
+        AnalysisRelevance: "low" | "normal" | "high" | "critical";
+        /**
+         * @description `superseded` is set by the system only (another analysis supersedes it).
+         * @enum {string}
+         */
+        AnalysisStatus: "active" | "superseded" | "retracted";
+        /** @description A list item: no body, sources or news. */
+        AnalysisSummary: {
+            confidence: components["schemas"]["Confidence"];
+            /** Format: date-time */
+            created_at: string;
+            impact: components["schemas"]["Impact"];
+            keywords: string[];
+            relevance: components["schemas"]["AnalysisRelevance"];
+            slug: string;
+            status: components["schemas"]["AnalysisStatus"];
+            summary: string;
+            /** @description Slugs of the existing tags (details: `GET /api/tags`). */
+            tags: string[];
+            title: string;
+            topics: string[];
+            /** Format: date-time */
+            updated_at: string;
+        };
+        AnalysisView: {
+            body: string;
+            confidence: components["schemas"]["Confidence"];
+            /** Format: date-time */
+            created_at: string;
+            impact: components["schemas"]["Impact"];
+            keywords: string[];
+            news: components["schemas"]["NewsRef"][];
+            relevance: components["schemas"]["AnalysisRelevance"];
+            slug: string;
+            sources: components["schemas"]["SourceView"][];
+            status: components["schemas"]["AnalysisStatus"];
+            summary: string;
+            /** @description Slugs of the analyses that supersede this one. */
+            superseded_by: string[];
+            supersedes?: string | null;
+            /** @description The existing tags, in stored order. */
+            tags: components["schemas"]["TagRef"][];
+            title: string;
+            /** @description Topic slugs, alphabetical. */
+            topics: string[];
+            /** Format: date-time */
+            updated_at: string;
+        };
+        /**
+         * @description State of a news item's full article (`none`: never fetched, e.g. manual news).
+         * @enum {string}
+         */
+        ArticleStatus: "pending" | "ok" | "failed" | "none";
+        /** @description Who wrote a version: a user or an API token, with its label at the time. */
+        Author: {
+            label: string;
+            /** Format: uuid */
+            token_id?: string | null;
+            /** Format: uuid */
+            user_id?: string | null;
+        };
+        /** @enum {string} */
+        Confidence: "low" | "medium" | "high";
         /**
          * @description What the SPA needs to boot: which host it runs on and, on a space host,
          *     who is logged in there and the space + their role (only for members).
@@ -376,13 +840,36 @@ export interface components {
             /** @description Must repeat the space's slug. */
             slug: string;
         };
+        DomainRelevance: {
+            domain: string;
+            relevance: components["schemas"]["SourceRelevance"];
+            /** Format: date-time */
+            updated_at: string;
+        };
+        EffectiveRelevance: {
+            /** @description The normalized domain. */
+            domain: string;
+            /** @description The configured domain that matched (a suffix of `domain`). */
+            matched?: string | null;
+            /**
+             * @description `topic`: an override of `topic` (the asked one or an ancestor); `space`:
+             *     the space default; `default`: nothing configured (`normal`).
+             */
+            origin: components["schemas"]["OriginKind"];
+            relevance: components["schemas"]["SourceRelevance"];
+            topic?: string | null;
+        };
         /** @description Body of every error response. */
         ErrorBody: {
             /**
-             * @description Stable machine-readable code: `bad_request`, `unauthenticated`, `forbidden`,
-             *     `not_found`, `method_not_allowed`, `validation`, `unavailable`, `internal`, the
-             *     rule of a 409 (`last_owner`, `managed_by_idp`) or the reason of a 422
-             *     (`oidc_discovery_failed`, `smtp_failed`, `smtp_not_configured`).
+             * @description Stable machine-readable code: `bad_request` (400), `unauthenticated` (401),
+             *     `forbidden` (403), `not_found` (404), `method_not_allowed` (405), `validation`
+             *     (422), `unavailable` / `busy` (503: the database is down / a transient conflict
+             *     such as a deadlock, retry), `internal` (500); the rule of a 409 (`last_owner`,
+             *     `managed_by_idp`, `topic_cycle`, `topic_has_children`, `supersede_cycle`,
+             *     `news_analyzed`, `news_not_ignored`, or `conflict`: a concurrent change won)
+             *     or the reason of a 422 (`oidc_discovery_failed`, `smtp_failed`,
+             *     `smtp_not_configured`).
              */
             code: string;
             /** @description `validation` only: field name → reason code. */
@@ -396,6 +883,8 @@ export interface components {
         };
         /** @enum {string} */
         HealthStatus: "ok";
+        /** @enum {string} */
+        Impact: "positive" | "negative" | "neutral" | "mixed";
         InvitationInfo: {
             /** Format: date-time */
             created_at: string;
@@ -417,6 +906,81 @@ export interface components {
             /** Format: uuid */
             user_id: string;
         };
+        NewsInput: {
+            /** @description The full article as markdown (`article_status` becomes `ok`); omitted: kept. */
+            article_markdown?: string | null;
+            guid?: string | null;
+            /** Format: date-time */
+            published_at?: string | null;
+            /** @description Markdown. */
+            summary?: string | null;
+            /**
+             * @description Tag slugs (≤ 100 sent, ≤ 20 kept; unknown ones dropped with a warning);
+             *     omitted: kept (none for a new item).
+             */
+            tags?: string[] | null;
+            title: string;
+            url: string;
+        };
+        NewsRef: {
+            /** Format: uuid */
+            id: string;
+            title: string;
+            url: string;
+        };
+        /**
+         * @description `new → triaged | ignored → analyzed`.
+         * @enum {string}
+         */
+        NewsStatus: "new" | "triaged" | "ignored" | "analyzed";
+        /** @description A list item: no article text. */
+        NewsSummary: {
+            article_status: components["schemas"]["ArticleStatus"];
+            /** Format: date-time */
+            created_at: string;
+            domain: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            published_at?: string | null;
+            status: components["schemas"]["NewsStatus"];
+            summary: string;
+            /** @description Slugs of the existing tags (details: `GET /api/tags`). */
+            tags: string[];
+            title: string;
+            topics: string[];
+            /** Format: date-time */
+            updated_at: string;
+            url: string;
+        };
+        NewsView: {
+            /** @description Slugs of the analyses that link it. */
+            analyses: string[];
+            article_error?: string | null;
+            article_markdown?: string | null;
+            article_status: components["schemas"]["ArticleStatus"];
+            canonical_url: string;
+            /** Format: date-time */
+            created_at: string;
+            domain: string;
+            /** Format: uuid */
+            feed_id?: string | null;
+            guid?: string | null;
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            published_at?: string | null;
+            status: components["schemas"]["NewsStatus"];
+            summary: string;
+            /** @description The existing tags, in stored order. */
+            tags: components["schemas"]["TagRef"][];
+            title: string;
+            /** @description Slugs of the linked topics. */
+            topics: string[];
+            /** Format: date-time */
+            updated_at: string;
+            url: string;
+        };
         OidcSettings: {
             client_id: string;
             /** @description The secret itself is never returned. */
@@ -425,19 +989,362 @@ export interface components {
             /** @description `{space origin}/api/auth/callback`: register it at the provider. */
             redirect_uri: string;
         };
+        /** @enum {string} */
+        OriginKind: "topic" | "space" | "default";
+        PageInput: {
+            /** @description Markdown, ≤ 200 KiB. */
+            body: string;
+            /**
+             * Format: int32
+             * @description Order among the topic's pages; omitted: kept (a new page goes last:
+             *     the highest position + 1, 0 for the first).
+             */
+            position?: number | null;
+            summary?: string | null;
+            /**
+             * @description Tag slugs (≤ 100 sent, ≤ 20 kept; unknown ones dropped with a warning);
+             *     omitted: kept (none for a new page).
+             */
+            tags?: string[] | null;
+            title: string;
+        };
+        /**
+         * @description A row of `pages`: an overview page, or the topic's review.
+         * @enum {string}
+         */
+        PageKind: "page" | "review";
+        PageSummary: {
+            /** Format: int64 */
+            newer_analyses: number;
+            /** Format: int32 */
+            position: number;
+            slug: string;
+            stale: boolean;
+            summary: string;
+            tags: components["schemas"]["TagRef"][];
+            title: string;
+            /**
+             * Format: date-time
+             * @description When the current version was written.
+             */
+            updated_at: string;
+        };
+        PageView: {
+            author: components["schemas"]["Author"];
+            body: string;
+            /** Format: date-time */
+            created_at: string;
+            kind: components["schemas"]["PageKind"];
+            /** Format: int64 */
+            newer_analyses: number;
+            /** Format: int32 */
+            position: number;
+            /** @description `null` for the review. */
+            slug?: string | null;
+            stale: boolean;
+            summary: string;
+            /** @description The existing tags, in stored order (of the page, not the version). */
+            tags: components["schemas"]["TagRef"][];
+            title?: string | null;
+            topic: string;
+            /** Format: date-time */
+            version_at: string;
+            /** Format: uuid */
+            version_id: string;
+        };
+        /** @description One page of a list and the number of all matching items. */
+        Paged_AnalysisSummary: {
+            items: {
+                confidence: components["schemas"]["Confidence"];
+                /** Format: date-time */
+                created_at: string;
+                impact: components["schemas"]["Impact"];
+                keywords: string[];
+                relevance: components["schemas"]["AnalysisRelevance"];
+                slug: string;
+                status: components["schemas"]["AnalysisStatus"];
+                summary: string;
+                /** @description Slugs of the existing tags (details: `GET /api/tags`). */
+                tags: string[];
+                title: string;
+                topics: string[];
+                /** Format: date-time */
+                updated_at: string;
+            }[];
+            /** Format: int64 */
+            total: number;
+        };
+        /** @description One page of a list and the number of all matching items. */
+        Paged_DomainRelevance: {
+            items: {
+                domain: string;
+                relevance: components["schemas"]["SourceRelevance"];
+                /** Format: date-time */
+                updated_at: string;
+            }[];
+            /** Format: int64 */
+            total: number;
+        };
+        /** @description One page of a list and the number of all matching items. */
+        Paged_NewsSummary: {
+            items: {
+                article_status: components["schemas"]["ArticleStatus"];
+                /** Format: date-time */
+                created_at: string;
+                domain: string;
+                /** Format: uuid */
+                id: string;
+                /** Format: date-time */
+                published_at?: string | null;
+                status: components["schemas"]["NewsStatus"];
+                summary: string;
+                /** @description Slugs of the existing tags (details: `GET /api/tags`). */
+                tags: string[];
+                title: string;
+                topics: string[];
+                /** Format: date-time */
+                updated_at: string;
+                url: string;
+            }[];
+            /** Format: int64 */
+            total: number;
+        };
+        /** @description One page of a list and the number of all matching items. */
+        Paged_SearchHit: {
+            items: {
+                /** @description Analysis slug, news id, or `{topic}/{page}` of an overview page. */
+                key: string;
+                kind: components["schemas"]["SearchKind"];
+                /** Format: float */
+                rank: number;
+                /** @description Matching fragments, matches in `<b>…</b>` (the text is markdown, not HTML-escaped). */
+                snippet: string;
+                title: string;
+                /** @description The overview page's topic slug. */
+                topic?: string | null;
+                /** Format: date-time */
+                updated_at: string;
+            }[];
+            /** Format: int64 */
+            total: number;
+        };
+        /** @description One page of a list and the number of all matching items. */
+        Paged_Tag: {
+            items: {
+                color: string;
+                /** Format: date-time */
+                created_at: string;
+                description: string;
+                name: string;
+                slug: string;
+                /** Format: date-time */
+                updated_at: string;
+            }[];
+            /** Format: int64 */
+            total: number;
+        };
+        /** @description One page of a list and the number of all matching items. */
+        Paged_Topic: {
+            items: {
+                /** Format: date-time */
+                created_at: string;
+                description: string;
+                /** Format: uuid */
+                id: string;
+                /** @description Slug of the parent. */
+                parent?: string | null;
+                /** Format: uuid */
+                parent_id?: string | null;
+                /** Format: int32 */
+                position: number;
+                slug: string;
+                /** @description The existing tags, in stored order. */
+                tags: components["schemas"]["TagRef"][];
+                title: string;
+                /** Format: date-time */
+                updated_at: string;
+            }[];
+            /** Format: int64 */
+            total: number;
+        };
+        /** @description One page of a list and the number of all matching items. */
+        Paged_VersionSummary: {
+            items: {
+                author: components["schemas"]["Author"];
+                /** Format: date-time */
+                created_at: string;
+                current: boolean;
+                /** Format: uuid */
+                id: string;
+                summary: string;
+            }[];
+            /** Format: int64 */
+            total: number;
+        };
         RenameSpace: {
             name: string;
+        };
+        ReviewInput: {
+            /** @description Markdown, ≤ 200 KiB. */
+            body: string;
+            summary?: string | null;
+            /** @description Tag slugs, as for a page; omitted: kept. */
+            tags?: string[] | null;
+        };
+        ReviewState: {
+            /** @description `false`: never written (then stale as soon as an active analysis exists). */
+            exists: boolean;
+            /** Format: int64 */
+            newer_analyses: number;
+            stale: boolean;
+            summary?: string | null;
+            /** @description Empty when never written. */
+            tags: components["schemas"]["TagRef"][];
+            /** Format: date-time */
+            updated_at?: string | null;
         };
         /**
          * @description `viewer < editor < admin < owner`. A space has one or more owners.
          * @enum {string}
          */
         Role: "viewer" | "editor" | "admin" | "owner";
+        /** @description The response of a write carrying tags: the record and what was dropped. */
+        Saved_AnalysisView: {
+            body: string;
+            confidence: components["schemas"]["Confidence"];
+            /** Format: date-time */
+            created_at: string;
+            impact: components["schemas"]["Impact"];
+            keywords: string[];
+            news: components["schemas"]["NewsRef"][];
+            relevance: components["schemas"]["AnalysisRelevance"];
+            slug: string;
+            sources: components["schemas"]["SourceView"][];
+            status: components["schemas"]["AnalysisStatus"];
+            summary: string;
+            /** @description Slugs of the analyses that supersede this one. */
+            superseded_by: string[];
+            supersedes?: string | null;
+            /** @description The existing tags, in stored order. */
+            tags: components["schemas"]["TagRef"][];
+            title: string;
+            /** @description Topic slugs, alphabetical. */
+            topics: string[];
+            /** Format: date-time */
+            updated_at: string;
+        } & {
+            /** @description Empty when nothing was dropped. */
+            warnings: components["schemas"]["Warning"][];
+        };
+        /** @description The response of a write carrying tags: the record and what was dropped. */
+        Saved_NewsView: {
+            /** @description Slugs of the analyses that link it. */
+            analyses: string[];
+            article_error?: string | null;
+            article_markdown?: string | null;
+            article_status: components["schemas"]["ArticleStatus"];
+            canonical_url: string;
+            /** Format: date-time */
+            created_at: string;
+            domain: string;
+            /** Format: uuid */
+            feed_id?: string | null;
+            guid?: string | null;
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            published_at?: string | null;
+            status: components["schemas"]["NewsStatus"];
+            summary: string;
+            /** @description The existing tags, in stored order. */
+            tags: components["schemas"]["TagRef"][];
+            title: string;
+            /** @description Slugs of the linked topics. */
+            topics: string[];
+            /** Format: date-time */
+            updated_at: string;
+            url: string;
+        } & {
+            /** @description Empty when nothing was dropped. */
+            warnings: components["schemas"]["Warning"][];
+        };
+        /** @description The response of a write carrying tags: the record and what was dropped. */
+        Saved_PageView: {
+            author: components["schemas"]["Author"];
+            body: string;
+            /** Format: date-time */
+            created_at: string;
+            kind: components["schemas"]["PageKind"];
+            /** Format: int64 */
+            newer_analyses: number;
+            /** Format: int32 */
+            position: number;
+            /** @description `null` for the review. */
+            slug?: string | null;
+            stale: boolean;
+            summary: string;
+            /** @description The existing tags, in stored order (of the page, not the version). */
+            tags: components["schemas"]["TagRef"][];
+            title?: string | null;
+            topic: string;
+            /** Format: date-time */
+            version_at: string;
+            /** Format: uuid */
+            version_id: string;
+        } & {
+            /** @description Empty when nothing was dropped. */
+            warnings: components["schemas"]["Warning"][];
+        };
+        /** @description The response of a write carrying tags: the record and what was dropped. */
+        Saved_Topic: {
+            /** Format: date-time */
+            created_at: string;
+            description: string;
+            /** Format: uuid */
+            id: string;
+            /** @description Slug of the parent. */
+            parent?: string | null;
+            /** Format: uuid */
+            parent_id?: string | null;
+            /** Format: int32 */
+            position: number;
+            slug: string;
+            /** @description The existing tags, in stored order. */
+            tags: components["schemas"]["TagRef"][];
+            title: string;
+            /** Format: date-time */
+            updated_at: string;
+        } & {
+            /** @description Empty when nothing was dropped. */
+            warnings: components["schemas"]["Warning"][];
+        };
+        SearchHit: {
+            /** @description Analysis slug, news id, or `{topic}/{page}` of an overview page. */
+            key: string;
+            kind: components["schemas"]["SearchKind"];
+            /** Format: float */
+            rank: number;
+            /** @description Matching fragments, matches in `<b>…</b>` (the text is markdown, not HTML-escaped). */
+            snippet: string;
+            title: string;
+            /** @description The overview page's topic slug. */
+            topic?: string | null;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        /**
+         * @description What a search hit is.
+         * @enum {string}
+         */
+        SearchKind: "analysis" | "news" | "overview";
         SetOidc: {
             client_id: string;
             /** @description Omitted or empty: keep the stored secret. */
             client_secret?: string | null;
             issuer: string;
+        };
+        SetRelevance: {
+            relevance: components["schemas"]["SourceRelevance"];
         };
         SetRole: {
             role: components["schemas"]["Role"];
@@ -448,12 +1355,46 @@ export interface components {
             /** @description `smtp://` / `smtps://user:pass@host:port`; omitted or empty: keep the stored URL. */
             url?: string | null;
         };
+        SetStatus: {
+            /** @description `ignored`, or `new` to restore an ignored item. */
+            status: components["schemas"]["NewsStatus"];
+        };
+        SetTopics: {
+            /**
+             * @description Tag slugs, replacing the item's tags (unknown ones dropped with a
+             *     warning); omitted: kept.
+             */
+            tags?: string[] | null;
+            /** @description Topic slugs; replaces the links (empty: none). */
+            topics: string[];
+        };
         /** @enum {string} */
         SiteKind: "base" | "space";
         SmtpSettings: {
             from?: string | null;
             /** @description An SMTP URL is stored (it carries credentials and is never returned). */
             smtp_set: boolean;
+        };
+        SourceInput: {
+            /** Format: date-time */
+            published_at?: string | null;
+            title?: string | null;
+            url: string;
+        };
+        /**
+         * @description Credibility of a source domain, lowest first (`ignore`: news of the domain
+         *     is stored as `ignored`).
+         * @enum {string}
+         */
+        SourceRelevance: "ignore" | "low" | "normal" | "high" | "primary";
+        SourceView: {
+            domain: string;
+            /** Format: date-time */
+            published_at?: string | null;
+            /** @description The source's effective relevance in each of the analysis' topics (in `topics` order). */
+            relevance: components["schemas"]["TopicRelevance"][];
+            title: string;
+            url: string;
         };
         SpaceInfo: {
             /**
@@ -468,6 +1409,40 @@ export interface components {
             access: components["schemas"]["AccessPolicy"];
             oidc: components["schemas"]["OidcSettings"];
             smtp: components["schemas"]["SmtpSettings"];
+        };
+        StaleItem: {
+            /** @description `false` for a review that was never written. */
+            exists: boolean;
+            kind: components["schemas"]["PageKind"];
+            /** Format: int64 */
+            newer_analyses: number;
+            /** @description The overview page's slug (`null` for the review). */
+            page?: string | null;
+            topic: string;
+        };
+        Tag: {
+            color: string;
+            /** Format: date-time */
+            created_at: string;
+            description: string;
+            name: string;
+            slug: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        TagInput: {
+            /** @description `#rrggbb` (stored lowercase); omitted: kept (`#64748b` for a new tag). */
+            color?: string | null;
+            /** @description Markdown, ≤ 4 KiB: tells the agent when to use the tag. Omitted: empty. */
+            description?: string | null;
+            /** @description 1–80 characters. */
+            name: string;
+        };
+        /** @description A tag as a record shows it. */
+        TagRef: {
+            color: string;
+            name: string;
+            slug: string;
         };
         /** @description Who created a token (in `idp` mode the token lives on their role and logins). */
         TokenCreator: {
@@ -491,11 +1466,95 @@ export interface components {
             prefix: string;
             role: components["schemas"]["Role"];
         };
+        Topic: {
+            /** Format: date-time */
+            created_at: string;
+            description: string;
+            /** Format: uuid */
+            id: string;
+            /** @description Slug of the parent. */
+            parent?: string | null;
+            /** Format: uuid */
+            parent_id?: string | null;
+            /** Format: int32 */
+            position: number;
+            slug: string;
+            /** @description The existing tags, in stored order. */
+            tags: components["schemas"]["TagRef"][];
+            title: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        TopicDetail: {
+            /** @description Slugs of the direct subtopics. */
+            children: string[];
+            /** @description Overview pages by position. */
+            pages: components["schemas"]["PageSummary"][];
+            review: components["schemas"]["ReviewState"];
+            topic: components["schemas"]["Topic"];
+        };
+        TopicInput: {
+            /** @description Markdown. */
+            description?: string | null;
+            /** @description Slug of the parent topic; omitted / `null`: a root topic. */
+            parent?: string | null;
+            /**
+             * Format: int32
+             * @description Order among its siblings; omitted: kept (0 for a new topic).
+             */
+            position?: number | null;
+            /**
+             * @description Tag slugs (≤ 100 sent, ≤ 20 kept; unknown ones dropped with a warning);
+             *     omitted: kept (none for a new topic).
+             */
+            tags?: string[] | null;
+            title: string;
+        };
+        TopicRelevance: {
+            relevance: components["schemas"]["SourceRelevance"];
+            topic: string;
+        };
         UserInfo: {
             email?: string | null;
             /** Format: uuid */
             id: string;
             name?: string | null;
+        };
+        VersionSummary: {
+            author: components["schemas"]["Author"];
+            /** Format: date-time */
+            created_at: string;
+            current: boolean;
+            /** Format: uuid */
+            id: string;
+            summary: string;
+        };
+        VersionView: {
+            author: components["schemas"]["Author"];
+            body: string;
+            /** Format: date-time */
+            created_at: string;
+            current: boolean;
+            /** Format: uuid */
+            id: string;
+            summary: string;
+        };
+        /** @description Something a successful write ignored. */
+        Warning: {
+            code: components["schemas"]["WarningCode"];
+            field: string;
+            value: string;
+        };
+        /** @enum {string} */
+        WarningCode: "unknown_tag";
+        WorkQueue: {
+            /**
+             * Format: int64
+             * @description News waiting for triage (status `new`).
+             */
+            new_news: number;
+            /** @description Stale overview pages and reviews, by topic slug. */
+            stale: components["schemas"]["StaleItem"][];
         };
     };
     responses: never;
@@ -506,16 +1565,159 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
-    callback: {
+    list_analyses: {
+        parameters: {
+            query?: {
+                /** @description Topic slug: analyses linked to it or any of its descendants. */
+                topic?: string;
+                /** @description Default `active`. */
+                status?: "active" | "superseded" | "retracted" | "any";
+                /** @description Tag slug (it must exist in the space). */
+                tag?: string;
+                /** @description Minimum relevance. */
+                relevance?: components["schemas"]["AnalysisRelevance"];
+                impact?: components["schemas"]["Impact"];
+                /** @description `updated_at` ≥ since. */
+                since?: string;
+                /** @description `updated_at` ≤ until. */
+                until?: string;
+                /** @description Full-text query (web search syntax, diacritics-insensitive). */
+                q?: string;
+                /** @description 1–200, default 50. */
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Newest update first (viewer+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Paged_AnalysisSummary"];
+                };
+            };
+            /** @description `validation` (`limit`, `topic` / `tag` = `unknown`) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_analysis: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                code: string | null;
-                state: string | null;
-                /** @description Set by the provider when the user cancelled or the request was refused. */
-                error: string | null;
+                slug: string;
             };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description With topics, sources (+ their effective relevance per topic), news and supersede links (viewer+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalysisView"];
+                };
+            };
+        };
+    };
+    upsert_analysis: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnalysisInput"];
+            };
+        };
+        responses: {
+            /** @description Replaced, links included; `created_at` kept; `warnings` names each dropped unknown tag (editor+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Saved_AnalysisView"];
+                };
+            };
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Saved_AnalysisView"];
+                };
+            };
+            /** @description `supersede_cycle` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `validation` (`slug`, `title`, `summary`, `body`, `status`, `supersedes` = `self` / `unknown`, `tags` (`too_many`: > 20 kept or > 100 sent), `keywords` (`invalid` (blank), `too_long` (> 60), `too_many`: > 30 distinct or > 100 sent), `topics` = `required` / `unknown` / `too_many` (> 100), `sources` = `too_many` (> 200), `sources[i].url` = `invalid` / `too_long` (> 2048 bytes), `news` = `unknown` / `too_many` (> 200)) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    remove_analysis: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted; the analysis it superseded becomes active again unless another non-retracted analysis supersedes it (editor+) */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    callback: {
+        parameters: {
+            query?: {
+                code?: string;
+                state?: string;
+                /** @description Set by the provider when the user cancelled or the request was refused. */
+                error?: string;
+            };
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -540,12 +1742,12 @@ export interface operations {
     };
     login: {
         parameters: {
-            query?: never;
-            header?: never;
-            path: {
+            query?: {
                 /** @description Where to go after login: a path on this space host (default `/`). */
-                return_to: string | null;
+                return_to?: string;
             };
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -953,6 +2155,376 @@ export interface operations {
             };
         };
     };
+    list_news: {
+        parameters: {
+            query?: {
+                status?: components["schemas"]["NewsStatus"];
+                /** @description Topic slug: items linked to it or any of its descendants. */
+                topic?: string;
+                /** @description Tag slug (it must exist in the space). */
+                tag?: string;
+                /** @description `published_at` (else `created_at`) ≥ since. */
+                since?: string;
+                /** @description `published_at` (else `created_at`) ≤ until. */
+                until?: string;
+                /** @description Full-text query (web search syntax, diacritics-insensitive). */
+                q?: string;
+                /** @description 1–200, default 50. */
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Newest first (viewer+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Paged_NewsSummary"];
+                };
+            };
+            /** @description `validation` (`limit`, `topic` / `tag` = `unknown`) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    upsert_news: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewsInput"];
+            };
+        };
+        responses: {
+            /** @description Updated the item of the same canonical URL; `warnings` names each dropped unknown tag (editor+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Saved_NewsView"];
+                };
+            };
+            /** @description Created (`ignored` when the space ignores its domain) */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Saved_NewsView"];
+                };
+            };
+            /** @description `validation` (`url` = `invalid` / `too_long` (> 2048 bytes), `guid` = `too_long` (> 1024 bytes), `title`, `summary`, `article_markdown`, `tags` = `too_many` (> 20 kept or > 100 sent)) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_news: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description With the article, topics and analyses (viewer+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NewsView"];
+                };
+            };
+        };
+    };
+    remove_news: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted with its links (editor+) */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    set_news_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetStatus"];
+            };
+        };
+        responses: {
+            /** @description `ignored`; or `new`: restored (to `triaged` when it has topics) (editor+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NewsView"];
+                };
+            };
+            /** @description `news_analyzed` (cannot ignore), `news_not_ignored` (nothing to restore) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `validation` (`status`: only `ignored` / `new`) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    triage_news: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetTopics"];
+            };
+        };
+        responses: {
+            /** @description Links (and tags, when sent) replaced; a `new` item with topics becomes `triaged`; `warnings` names each dropped unknown tag (editor+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Saved_NewsView"];
+                };
+            };
+            /** @description `validation` (`topics` = `unknown` / `too_many` (> 100), `tags` = `too_many`) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    search: {
+        parameters: {
+            query?: {
+                /** @description Web search syntax (`"phrase"`, `or`, `-word`), diacritics-insensitive. */
+                q?: string;
+                kind?: components["schemas"]["SearchKind"];
+                /** @description Topic slug, descendants included. */
+                topic?: string;
+                /**
+                 * @description An analysis status (then only analyses), a news status (then only news),
+                 *     or `any` (default: no filter).
+                 */
+                status?: "any" | "active" | "superseded" | "retracted" | "new" | "triaged" | "ignored" | "analyzed";
+                /** @description Tag slug (it must exist in the space): every kind. */
+                tag?: string;
+                /** @description Minimum analysis relevance (analyses only). */
+                relevance?: components["schemas"]["AnalysisRelevance"];
+                /** @description Analyses: `updated_at`; news: `published_at` (else `created_at`); pages: current version. */
+                since?: string;
+                until?: string;
+                /** @description 1–50, default 20. */
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Ranked hits of every kind (viewer+); `total` counts all hits (0 when `offset` is past the end) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Paged_SearchHit"];
+                };
+            };
+            /** @description `validation` (`q` = `required`, `limit` (1–50), `topic` / `tag` = `unknown`) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_source_relevance: {
+        parameters: {
+            query?: {
+                /** @description 1–200, default 50. */
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Space defaults by domain (viewer+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Paged_DomainRelevance"];
+                };
+            };
+        };
+    };
+    effective_source_relevance: {
+        parameters: {
+            query: {
+                /** @description A host name (normalized like the stored domains). */
+                domain: string;
+                /** @description Topic slug; omitted: the space default only. */
+                topic?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Effective relevance of a domain (viewer+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EffectiveRelevance"];
+                };
+            };
+            /** @description `validation` (`domain`) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    set_source_relevance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                domain: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetRelevance"];
+            };
+        };
+        responses: {
+            /** @description Space default set (editor+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DomainRelevance"];
+                };
+            };
+            /** @description `validation` (`domain`) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    remove_source_relevance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                domain: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Space default removed (editor+) */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     rename_space: {
         parameters: {
             query?: never;
@@ -1262,6 +2834,90 @@ export interface operations {
             };
         };
     };
+    list_tags: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every tag of the space by slug, never paginated (viewer+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Paged_Tag"];
+                };
+            };
+        };
+    };
+    upsert_tag: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TagInput"];
+            };
+        };
+        responses: {
+            /** @description Replaced: name, description, color (the slug is immutable) (editor+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Tag"];
+                };
+            };
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Tag"];
+                };
+            };
+            /** @description `validation` (`slug` (1–40, `[a-z0-9-]`), `name` (1–80), `description` = `too_long` (> 4 KiB), `color` = `invalid`) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    remove_tag: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted; records keep the slug in their arrays, reads no longer show it (editor+) */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     list_tokens: {
         parameters: {
             query?: never;
@@ -1341,6 +2997,488 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    list_topics: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The whole tree as a flat list (by position, then title; `parent_id` links it), never paginated (viewer+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Paged_Topic"];
+                };
+            };
+        };
+    };
+    get_topic: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Topic, overview page summaries and review, with staleness (viewer+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TopicDetail"];
+                };
+            };
+        };
+    };
+    upsert_topic: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TopicInput"];
+            };
+        };
+        responses: {
+            /** @description Replaced; `warnings` names each dropped unknown tag (editor+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Saved_Topic"];
+                };
+            };
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Saved_Topic"];
+                };
+            };
+            /** @description `topic_cycle`: the parent is the topic or below it */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `validation` (`slug`, `title`, `description`, `parent` = `unknown` / `too_deep`, `tags` = `too_many`) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    remove_topic: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted with its links, overrides, overview pages and review; never the linked news / analyses (editor+) */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `topic_has_children` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_overview_page: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                page: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current version + staleness (viewer+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageView"];
+                };
+            };
+        };
+    };
+    upsert_overview_page: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                page: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PageInput"];
+            };
+        };
+        responses: {
+            /** @description Updated: a new version when summary or body changed; `warnings` names each dropped unknown tag (editor+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Saved_PageView"];
+                };
+            };
+            /** @description Created with its first version */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Saved_PageView"];
+                };
+            };
+            /** @description `validation` (`slug`, `title`, `summary`, `body`, `tags` = `too_many`) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    remove_overview_page: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                page: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted with its versions (editor+) */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list_overview_page_versions: {
+        parameters: {
+            query?: {
+                /** @description 1–200, default 50. */
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                slug: string;
+                page: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Versions, newest first, without bodies (viewer+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Paged_VersionSummary"];
+                };
+            };
+        };
+    };
+    get_overview_page_version: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                page: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One version (viewer+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VersionView"];
+                };
+            };
+        };
+    };
+    get_review: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current version + staleness; 404 before the first write (viewer+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageView"];
+                };
+            };
+        };
+    };
+    upsert_review: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewInput"];
+            };
+        };
+        responses: {
+            /** @description Updated: a new version when summary or body changed; `warnings` names each dropped unknown tag (editor+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Saved_PageView"];
+                };
+            };
+            /** @description Created with its first version */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Saved_PageView"];
+                };
+            };
+            /** @description `validation` (`summary`, `body`, `tags` = `too_many`) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_review_versions: {
+        parameters: {
+            query?: {
+                /** @description 1–200, default 50. */
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Versions, newest first, without bodies (viewer+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Paged_VersionSummary"];
+                };
+            };
+        };
+    };
+    get_review_version: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One version (viewer+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VersionView"];
+                };
+            };
+        };
+    };
+    list_topic_source_relevance: {
+        parameters: {
+            query?: {
+                /** @description 1–200, default 50. */
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Overrides of this topic only (viewer+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Paged_DomainRelevance"];
+                };
+            };
+        };
+    };
+    set_topic_source_relevance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                domain: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetRelevance"];
+            };
+        };
+        responses: {
+            /** @description Topic override set (editor+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DomainRelevance"];
+                };
+            };
+            /** @description `validation` (`domain`) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    remove_topic_source_relevance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                domain: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Topic override removed (editor+) */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    work_queue: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Stale pages / reviews and untriaged news (viewer+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkQueue"];
+                };
             };
         };
     };

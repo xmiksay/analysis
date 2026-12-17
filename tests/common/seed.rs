@@ -2,7 +2,7 @@
 //! sessions, API tokens, and a [`Fixture`] space with one session per role.
 
 use analysis::auth::oidc::OidcConfig;
-use analysis::auth::session;
+use analysis::auth::service::create_session;
 use analysis::config::Secret;
 use analysis::crypto::Field;
 use analysis::entity::{api_token, space, user};
@@ -123,7 +123,7 @@ pub async fn role_of(db: &DatabaseConnection, user_id: Uuid) -> Option<Role> {
 
 /// A session cookie value for `user_id` (30 days).
 pub async fn session(db: &DatabaseConnection, user_id: Uuid) -> String {
-    session::create(db, user_id, AccessMode::InviteOnly)
+    create_session(db, user_id, AccessMode::InviteOnly)
         .await
         .expect("session")
         .0

@@ -6,7 +6,8 @@ backend, Vue 3 SPA embedded in the binary. The system never calls an LLM.
 
 - Agreed scope, decisions and phases: [`docs/plan.md`](../docs/plan.md) — read before any feature work.
 - Architecture and module layout: [`docs/architecture.md`](../docs/architecture.md).
-- HTTP routes, access model, role rules: [`docs/api.md`](../docs/api.md).
+- HTTP routes, access model, role rules: [`docs/api.md`](../docs/api.md); the content routes (tags, topics, news,
+  analyses, overview, search): [`docs/api/domain.md`](../docs/api/domain.md).
 
 ## Commands
 
@@ -21,11 +22,11 @@ Everything goes through `make` (`make help` lists targets). `CARGO_BUILD_JOBS=4`
 | Release build (SPA embedded) | `make build` |
 | Format | `make fmt` |
 | Lint parts | `make pins-check`, `make lint-backend`, `make lint-frontend`, `make api-types-check` |
-| Test parts | `make test-unit`, `make test-integration` (Postgres; builds the SPA), `make test-frontend` |
+| Test parts | `make test-unit`, `make test-integration` (Postgres; builds the SPA), `make test-frontend`; `make test-db-clean` drops leftover `test_*` schemas |
 | After changing an API route / schema | `make frontend-api-types` (generated `frontend/src/api/schema.d.ts`) |
-| Migrations | `make migrate`; new file in `src/migration/`, append-only |
+| Migrations | `make migrate`; new file in `src/migration/`, append-only once released (Rules); `make db-reset` re-creates the dev DB |
 | Image | `make docker-build` |
-| Database | local Postgres 18 on `localhost:5432`: `analysis` (dev), `analysis_test` (tests); see `.env.example` |
+| Database | local Postgres ≥ 17 (production + CI: 17) on `localhost:5432`: `analysis` (dev), `analysis_test` (tests); see `.env.example` |
 
 ## Rules
 
@@ -36,4 +37,16 @@ Everything goes through `make` (`make help` lists targets). `CARGO_BUILD_JOBS=4`
 - Integration tests need Postgres (`TEST_DATABASE_URL`); they fail, not skip, without it.
 - Every domain query is scoped by `space_id`; never trust an id from the client without its space. A handler
   gets the space only through the `Viewer` / `Editor` / `Admin` / `Owner` extractors (`space/scope.rs`).
+- Layers (`docs/architecture.md` → Layers): only a **repository** (`repo.rs` or a `repo/` directory) touches the
+  database — `crate::entity`, SeaORM query builders / `ActiveModel`, `Statement` / raw SQL, `repo_util` (SQL
+  builder, advisory locks). Elsewhere a `sea_orm::` path must be on the allowlist in `src/layering.rs`
+  (connections, transactions, `DbErr`, the enum derives); no globs. Repos are plain data access over
+  `&impl ConnectionTrait` (they work inside a transaction). A **service** holds the rules, validation, transactions and lock order, no HTTP types (MCP calls
+  it). **Routes** are axum only: extractors, wire DTOs, call the service. The unit test `src/layering.rs` fails on
+  a violation. Migrations use the sea-orm-migration schema builder; raw SQL only for what it cannot express,
+  each with a one-line why.
+- Migrations are append-only once released (a `v*` tag, or deployed anywhere). Before the first release a
+  migration may be rewritten in place only if `pg_dump --schema-only` of a migrated database stays identical,
+  or the migration is not on `master` yet; a local dev database that applied the earlier version is then
+  reset with `make db-reset`.
 - Every utoipa path has a unique `operation_id` (unit-tested).

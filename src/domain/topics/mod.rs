@@ -1,0 +1,110 @@
+//! Topics: a tree per space (`parent_id`), unique slug per space, upserted by
+//! slug. A topic with subtopics cannot be deleted; deleting one removes its
+//! links (news, analyses), overrides and overview pages / review, never the
+//! linked news or analyses.
+
+pub mod repo;
+pub mod routes;
+pub mod service;
+pub mod tree;
+
+use std::collections::HashMap;
+
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+use crate::domain::tags::{Lookup, TagRef};
+use repo::TopicModel;
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct TopicInput {
+    pub title: String,
+    /// Markdown.
+    #[serde(default)]
+    pub description: Option<String>,
+    /// Slug of the parent topic; omitted / `null`: a root topic.
+    #[serde(default)]
+    pub parent: Option<String>,
+    /// Order among its siblings; omitted: kept (0 for a new topic).
+    #[serde(default)]
+    pub position: Option<i32>,
+    /// Tag slugs (≤ 100 sent, ≤ 20 kept; unknown ones dropped with a warning);
+    /// omitted: kept (none for a new topic).
+    #[serde(default)]
+    pub tags: Option<Vec<String>>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct Topic {
+    pub id: Uuid,
+    pub slug: String,
+    pub parent_id: Option<Uuid>,
+    /// Slug of the parent.
+    pub parent: Option<String>,
+    pub title: String,
+    pub description: String,
+    pub position: i32,
+    /// The existing tags, in stored order.
+    pub tags: Vec<TagRef>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+/// The views of `models`, parent slugs resolved within `all`, tags within `tags`.
+pub fn views(models: &[TopicModel], all: &[TopicModel], tags: &Lookup) -> Vec<Topic> {
+    let slugs: HashMap<Uuid, &str> = all.iter().map(|t| (t.id, t.slug.as_str())).collect();
+    models
+        .iter()
+        .map(|t| Topic {
+            id: t.id,
+            slug: t.slug.clone(),
+            parent_id: t.parent_id,
+            parent: t
+                .parent_id
+                .and_then(|p| slugs.get(&p).map(|s| (*s).to_string())),
+            title: t.title.clone(),
+            description: t.description.clone(),
+            position: t.position,
+            tags: tags.refs(&t.tags),
+            created_at: t.created_at,
+            updated_at: t.updated_at,
+        })
+        .collect()
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct PageSummary {
+    pub slug: String,
+    pub title: String,
+    pub summary: String,
+    pub position: i32,
+    pub tags: Vec<TagRef>,
+    /// When the current version was written.
+    pub updated_at: DateTime<Utc>,
+    pub stale: bool,
+    pub newer_analyses: i64,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ReviewState {
+    /// `false`: never written (then stale as soon as an active analysis exists).
+    pub exists: bool,
+    pub summary: Option<String>,
+    /// Empty when never written.
+    pub tags: Vec<TagRef>,
+    pub updated_at: Option<DateTime<Utc>>,
+    pub stale: bool,
+    pub newer_analyses: i64,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct TopicDetail {
+    pub topic: Topic,
+    /// Slugs of the direct subtopics.
+    pub children: Vec<String>,
+    /// Overview pages by position.
+    pub pages: Vec<PageSummary>,
+    pub review: ReviewState,
+}

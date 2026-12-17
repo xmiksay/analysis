@@ -102,6 +102,12 @@ calls an LLM. Automatic jobs beyond feed polling (and possibly an in-system agen
 
 ### Domain (inside a space)
 
+- **Tags** — space-global (`slug` immutable, `name`, `description` telling the agent when to use it,
+  `color`), managed by editors. Topics, news, analyses, overview pages and reviews carry tag slugs as
+  **soft references** (no foreign key): a write keeps only tags that exist at save time, an unknown one is
+  **dropped with a warning** in the response (the write succeeds); deleting a tag leaves the references,
+  reads show only existing tags. Tags are filters (lists, search), not full-text indexed; analyses get
+  free-form **keywords** for search instead.
 - **Topic** — a tree (`parent_id`), unique `slug` per space, title, short description (markdown). A parent
   "sees" its descendants: listings, search filters and staleness of a topic include its subtopics. A topic with
   subtopics cannot be deleted (409); deleting a topic removes its links, never the linked news/analyses.
@@ -126,7 +132,8 @@ calls an LLM. Automatic jobs beyond feed polling (and possibly an in-system agen
     supersedes X sets X to `superseded`.
   - `relevance` to its topics (set by the agent): `low | normal | high | critical`.
   - `impact`: `positive | negative | neutral | mixed`; `confidence`: `low | medium | high`.
-  - title, short summary, body (markdown), tags (free strings per space), topics (M:N, ≥ 1),
+  - title, short summary, body (markdown), tags (see Tags), keywords (free-form descriptors, ≤ 30,
+    indexed for full-text search), topics (M:N, ≥ 1),
     sources (ordered list: URL, title, published date; the UI shows each source's effective relevance),
     news that triggered it (linking marks the news `analyzed`).
 - **Overview** — per topic, a set of free **pages** (unique slug per topic, title, position, short summary,
@@ -139,8 +146,8 @@ calls an LLM. Automatic jobs beyond feed polling (and possibly an in-system agen
 ### Search
 
 - Postgres full-text search: `tsvector` with the `simple` config over `unaccent`-ed text (works for cs and en),
-  over analyses (title, summary, body, tags), news (title, summary, article) and overview pages; filters: topic
-  (incl. descendants), kind, status, tag, relevance, date range. Ranked with `ts_rank`.
+  over analyses (title, summary, body, keywords), news (title, summary, article) and overview pages; filters:
+  topic (incl. descendants), kind, status, tag (every kind), relevance, date range. Ranked with `ts_rank`.
 - Semantic search (embeddings / pgvector, hybrid ranking) is a **later** phase; the schema must not block it.
 
 ### Interfaces
@@ -161,7 +168,7 @@ calls an LLM. Automatic jobs beyond feed polling (and possibly an in-system agen
 
 ### Stack, delivery
 
-- Rust (Axum, Tokio, SeaORM + Postgres 18, `anyhow`, `tracing`, `clap`), Vue 3 + TS + Vite + Tailwind + Pinia,
+- Rust (Axum, Tokio, SeaORM + Postgres 17 (the production version; 18 waits for Debian 14), `anyhow`, `tracing`, `clap`), Vue 3 + TS + Vite + Tailwind + Pinia,
   SPA embedded in the binary. One binary (`analysis serve | migrate | space …`), one image.
 - Feed polling is a Tokio task inside the binary (single replica in the MVP; the poller claims due feeds with
   `FOR UPDATE SKIP LOCKED` so a second replica would not double-poll).
@@ -176,8 +183,8 @@ calls an LLM. Automatic jobs beyond feed polling (and possibly an in-system agen
 |---|---|---|
 | 1 | Skeleton | Cargo crate, config (env `ANALYSIS__*`), tracing, `serve` / `migrate` CLI, health + OpenAPI, SeaORM migrations scaffold, integration test harness (schema per test), Vue skeleton embedded in the binary, Makefile, CI, Dockerfile, release workflow, docs |
 | 2 | Auth + spaces | host classification (base / space), per-space OIDC login + SMTP + access policy (encrypted settings), sessions, per-space users, spaces + `space` CLI (bootstrap, recovery), members + roles, invitations, API tokens, role extractors |
-| 3 | Domain core | topics (tree), source relevance, analyses (+ sources, tags, news links, supersede), overview pages + versions, review + versions, staleness, full-text search, REST |
-| 4 | Ingest | feeds CRUD, poller (conditional GET, dedup, ignore rule), article fetch + markdown, news REST + triage |
+| 3 | Domain core | tags (space-global, soft references), topics (tree), source relevance, news table + manual news REST (upsert by canonical URL, ignore rule, triage, status), analyses (+ sources, tags, keywords, news links, supersede), overview pages + versions, review + versions, staleness + work queue, full-text search, REST |
+| 4 | Ingest | feeds CRUD (+ the `news.feed_id` foreign key), poller (conditional GET, GUID + canonical URL dedup, ignore rule), article fetch + markdown, refetch |
 | 5 | MCP | tools above over the phase 3–4 services |
 | 6 | UI | all screens above, cs + en |
 | 7 | Deploy | chart + Application in `Sourcelab/deploy`, DB + Secrets in `ansible`, first release; Traefik rate-limit middleware on `/api/auth/*` |
