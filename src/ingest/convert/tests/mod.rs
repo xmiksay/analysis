@@ -4,6 +4,7 @@ use super::*;
 
 mod amplification;
 mod fixtures;
+mod gfm;
 mod html;
 mod markdown;
 mod props;
@@ -20,9 +21,10 @@ pub fn md(html: &str) -> String {
 }
 
 /// The output invariants, checked by an independent markdown parser: no raw
-/// HTML (inline or block), no unescaped `<` in text and only http / https / mailto link and image
-/// targets (images http / https).
+/// HTML (inline or block), no unescaped `<` in text, only http / https /
+/// mailto link and image targets (images http / https), no CR or NUL.
 pub fn assert_safe(md: &str) {
+    assert!(!md.contains(['\r', '\0']), "CR or NUL in {md:?}");
     let opts = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH;
     let mut in_block = false;
     for (event, range) in Parser::new_ext(md, opts).into_offset_iter() {

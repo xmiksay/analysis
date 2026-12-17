@@ -40,7 +40,7 @@ fn links_follow_the_same_rules() {
         from_md(
             "[x](javascript:alert(3)) [ok](/rel) <https://a.example/> ![i](/p.png) ![d](data:x)"
         ),
-        "x [ok](https://news.example/rel) [https://a.example/](https://a.example/) ![i](https://news.example/p.png) d"
+        "x [ok](https://news.example/rel) [https\\://a.example/](https://a.example/) ![i](https://news.example/p.png) d"
     );
     assert_eq!(
         from_md("[a [*b*]](/x)"),

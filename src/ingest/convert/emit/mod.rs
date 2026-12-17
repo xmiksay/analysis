@@ -79,6 +79,8 @@ pub struct Emitter {
     raw: Option<Raw>,
     /// Raw content beyond the free space was not kept.
     raw_overflow: bool,
+    /// The last text ended with a `\r` ([`escape::normalize`]).
+    after_cr: bool,
     table: Option<Table>,
     /// Open table cells: block structure inside is flattened to spaces.
     cell: usize,
@@ -110,6 +112,7 @@ impl Emitter {
             spans: Vec::new(),
             raw: None,
             raw_overflow: false,
+            after_cr: false,
             table: None,
             cell: 0,
             text_chars: 0,
@@ -137,12 +140,15 @@ impl Emitter {
     }
 
     /// Text: collapsed whitespace, escaped (verbatim inside a code block).
+    /// All text content enters here: line endings are normalised once for
+    /// every path (escaped, code span, code block).
     pub fn text(&mut self, text: &str) {
         if self.full {
             return;
         }
+        let text = escape::normalize(text, &mut self.after_cr);
         if self.raw.is_some() {
-            self.raw_text(text);
+            self.raw_text(&text);
             return;
         }
         let mut chars = text.chars().peekable();
@@ -152,14 +158,12 @@ impl Emitter {
                 continue;
             }
             let start = self.begin(true);
-            let table = self.table.is_some();
             self.pos = escape::push_char(
                 &mut self.out,
                 c,
                 chars.peek().copied(),
                 self.pos,
                 self.heading,
-                table,
             );
             self.text_chars += 1;
             if !self.commit(start) {
@@ -202,6 +206,7 @@ impl Emitter {
 
     /// A hard line break before the next content of this block.
     pub fn hard_break(&mut self) {
+        self.after_cr = false;
         match &mut self.raw {
             Some(Raw::Pre(b)) => b.push('\n'),
             Some(Raw::Code(_)) => self.soft_space(),
@@ -276,8 +281,17 @@ impl Emitter {
             self.space = false;
         }
         if self.cell_seps > 0 {
-            // ` | ` once, ` |` per empty cell skipped before.
-            self.out.push_str(&" |".repeat(self.cell_seps));
+            // ` | ` once, ` |` per empty cell skipped before; never a bare `|`
+            // at a line start (a GFM table delimiter row: `| --`).
+            for i in 0..self.cell_seps {
+                let lead = if i == 0 && self.pos == LinePos::Start {
+                    '\\'
+                } else {
+                    ' '
+                };
+                self.out.push(lead);
+                self.out.push('|');
+            }
             self.out.push(' ');
             self.cell_seps = 0;
             self.space = false;

@@ -15,6 +15,7 @@ impl Emitter {
         }
         self.raw = Some(Raw::Code(String::new()));
         self.raw_overflow = false;
+        self.after_cr = false;
         true
     }
 
@@ -33,11 +34,13 @@ impl Emitter {
         if content.is_empty() || self.full {
             return;
         }
-        let start = self.begin(true);
-        // Adjacent backticks would join this span's delimiter run.
-        if self.out.ends_with('`') {
-            self.out.push(' ');
+        // Right after text the span could join a GFM autolink before it
+        // (`www.a.b` + `` `x` `` → one link) or its backticks a delimiter
+        // run: a space unless at a line start (or after whitespace).
+        if !self.out.ends_with(char::is_whitespace) {
+            self.soft_space();
         }
+        let start = self.begin(true);
         self.out.push_str(&escape::code_span(content));
         self.pos = LinePos::Mid;
         if self.commit(start) {
@@ -53,6 +56,7 @@ impl Emitter {
         self.block(Sep::Blank);
         self.raw = Some(Raw::Pre(String::new()));
         self.raw_overflow = false;
+        self.after_cr = false;
         true
     }
 
@@ -283,6 +287,7 @@ impl Emitter {
         }
         let start = self.begin(true);
         self.out.push_str("![");
+        let alt = escape::normalize(alt, &mut false);
         let mut chars = alt
             .split_whitespace()
             .flat_map(|w| " ".chars().chain(w.chars()));
@@ -290,14 +295,7 @@ impl Emitter {
         chars.next();
         let mut chars = chars.peekable();
         while let Some(c) = chars.next() {
-            escape::push_char(
-                &mut self.out,
-                c,
-                chars.peek().copied(),
-                LinePos::Mid,
-                false,
-                true,
-            );
+            escape::push_char(&mut self.out, c, chars.peek().copied(), LinePos::Mid, false);
         }
         self.out.push_str("](");
         self.out.push_str(&escape::destination(src));

@@ -3,7 +3,7 @@
 //!
 //! Self-contained (a crate candidate): it depends only on `std`,
 //! `html5ever`'s **tokenizer**, `pulldown-cmark`, `url` and its own modules
-//! (`src/layering.rs` checks this).
+//! (`src/layering/converter.rs` checks this).
 //!
 //! # Why no tree
 //!
@@ -135,7 +135,8 @@ pub fn plain_text(input_html: &str, limits: &Limits) -> String {
 }
 
 fn text(input: &str, emit: &mut Emitter) {
-    for line in input.lines() {
+    // A lone `\r` ends a line too.
+    for line in escape::normalize(input, &mut false).lines() {
         if emit.is_full() {
             return;
         }

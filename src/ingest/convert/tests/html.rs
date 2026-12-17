@@ -165,7 +165,7 @@ fn tables_are_rows_of_cells() {
 fn text_is_escaped() {
     assert_eq!(
         md(r"<p>\ ` * _ [ ] &lt; &gt; ! ~ a_b *c* | AT&amp;T &amp;amp; &amp;#1;</p>"),
-        r"\\ \` \* \_ \[ \] \< \> \! \~ a\_b \*c\* | AT\&T \&amp; \&#1;"
+        r"\\ \` \* \_ \[ \] \< \> \! \~ a\_b \*c\* \| AT\&T \&amp; \&#1;"
     );
     for (line, out) in [
         ("# h", r"\# h"),

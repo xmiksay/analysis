@@ -48,6 +48,8 @@ utoipa = { version = "5", features = ["uuid", "chrono"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 
 [dev-dependencies]
+# A second, GFM renderer of the converter's output (differential property test).
+comrak = { version = "1", default-features = false }
 # The gzip bomb served by the ingest tests.
 flate2 = "1"
 # Concurrent test cells (`buffer_unordered`).
@@ -65,3 +67,5 @@ markup5ever.opt-level = 3
 string_cache.opt-level = 3
 tendril.opt-level = 3
 pulldown-cmark.opt-level = 3
+# The differential property test renders every output with it.
+comrak.opt-level = 3

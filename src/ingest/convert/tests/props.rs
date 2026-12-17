@@ -5,7 +5,7 @@ use proptest::prelude::*;
 
 use super::*;
 
-const HTML_PIECES: &[&str] = &[
+pub const HTML_PIECES: &[&str] = &[
     "<p>",
     "</p>",
     "<div>",
@@ -84,9 +84,21 @@ const HTML_PIECES: &[&str] = &[
     "  ",
     "<dl><dt>",
     "<dd>",
+    "\r",
+    "\r\n",
+    "&#13;",
+    "&#0;",
+    "://",
+    "http://a.b",
+    "ftp://",
+    "www.",
+    "xmpp:",
+    "a@b.c",
+    ":--",
+    "|",
 ];
 
-const MD_PIECES: &[&str] = &[
+pub const MD_PIECES: &[&str] = &[
     "# ",
     "## ",
     "> ",
@@ -123,9 +135,21 @@ const MD_PIECES: &[&str] = &[
     "[r]: /y\n",
     "text",
     " ",
+    "\r",
+    "\r\n",
+    "\0",
+    "&#13;",
+    "://",
+    "http://a.b",
+    "ftp://",
+    "www.",
+    "xmpp:",
+    "a@b.c",
+    ":--",
+    "| a |",
 ];
 
-fn input(pieces: &'static [&'static str]) -> impl Strategy<Value = String> {
+pub fn input(pieces: &'static [&'static str]) -> impl Strategy<Value = String> {
     let piece = prop_oneof![
         4 => prop::sample::select(pieces).prop_map(str::to_string),
         1 => "[a-zA-Z0-9 <>&;#/=\"'\\\\`*_\\[\\]!|.\n-]{0,12}",
