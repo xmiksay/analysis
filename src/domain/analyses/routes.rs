@@ -1,0 +1,92 @@
+//! `/api/analyses…`.
+
+use axum::Json;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+
+use super::read::{self, AnalysesQuery};
+use super::{AnalysisInput, AnalysisSummary, AnalysisView, write};
+use crate::app::AppState;
+use crate::domain::sql::Paged;
+use crate::error::{AppError, ErrorBody};
+use crate::extract::{Body, Params};
+use crate::space::scope::{Editor, Viewer};
+
+#[utoipa::path(
+    operation_id = "upsert_analysis",
+    put, path = "/api/analyses/{slug}", tag = "analyses", params(("slug" = String, Path)),
+    request_body = AnalysisInput,
+    responses(
+        (status = 200, description = "Replaced, links included; `created_at` kept (editor+)",
+            body = AnalysisView),
+        (status = 201, description = "Created", body = AnalysisView),
+        (status = 409, description = "`supersede_cycle`", body = ErrorBody),
+        (status = 422, description = "`validation` (`slug`, `title`, `summary`, `body`, \
+            `status`, `supersedes` = `self` / `unknown`, `tags`, `topics` = `required` / \
+            `unknown`, `sources`, `sources[i].url`, `news` = `unknown`)", body = ErrorBody),
+    )
+)]
+pub async fn put(
+    State(state): State<AppState>,
+    scope: Editor,
+    Path(slug): Path<String>,
+    Body(body): Body<AnalysisInput>,
+) -> Result<(StatusCode, Json<AnalysisView>), AppError> {
+    let (a, created) = write::upsert(&state.db, scope.space_id, &slug, body).await?;
+    let status = if created {
+        StatusCode::CREATED
+    } else {
+        StatusCode::OK
+    };
+    Ok((status, Json(read::view(&state.db, a).await?)))
+}
+
+#[utoipa::path(
+    operation_id = "get_analysis",
+    get, path = "/api/analyses/{slug}", tag = "analyses", params(("slug" = String, Path)),
+    responses((status = 200, description = "With topics, sources (+ their effective relevance \
+        per topic), news and supersede links (viewer+)", body = AnalysisView))
+)]
+pub async fn get(
+    State(state): State<AppState>,
+    scope: Viewer,
+    Path(slug): Path<String>,
+) -> Result<Json<AnalysisView>, AppError> {
+    let a = super::find(&state.db, scope.space_id, &slug)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    Ok(Json(read::view(&state.db, a).await?))
+}
+
+#[utoipa::path(
+    operation_id = "list_analyses",
+    get, path = "/api/analyses", tag = "analyses", params(AnalysesQuery),
+    responses(
+        (status = 200, description = "Newest update first (viewer+)",
+            body = Paged<AnalysisSummary>),
+        (status = 422, description = "`validation` (`limit`, `status`, `topic` = `unknown`)",
+            body = ErrorBody),
+    )
+)]
+pub async fn list(
+    State(state): State<AppState>,
+    scope: Viewer,
+    Params(q): Params<AnalysesQuery>,
+) -> Result<Json<Paged<AnalysisSummary>>, AppError> {
+    Ok(Json(read::list(&state.db, scope.space_id, &q).await?))
+}
+
+#[utoipa::path(
+    operation_id = "remove_analysis",
+    delete, path = "/api/analyses/{slug}", tag = "analyses", params(("slug" = String, Path)),
+    responses((status = 204, description = "Deleted; the analysis it superseded becomes active \
+        again unless something else supersedes it (editor+)"))
+)]
+pub async fn delete(
+    State(state): State<AppState>,
+    scope: Editor,
+    Path(slug): Path<String>,
+) -> Result<StatusCode, AppError> {
+    write::delete(&state.db, scope.space_id, &slug).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
