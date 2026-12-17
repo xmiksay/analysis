@@ -4,7 +4,8 @@
 //! character entities: no DTD, no external entities (XXE), no entity expansion.
 //! At most [`MAX_ENTRIES`] entries are read; an entry without a usable http(s)
 //! link is skipped. A title or summary is processed from at most
-//! [`TEXT_INPUT_MAX`] bytes: sanitizing / converting stays cheap per entry.
+//! [`TEXT_INPUT_MAX`] bytes, an entry's content from at most
+//! [`CONTENT_INPUT_MAX`]: sanitizing / converting stays cheap per entry.
 //!
 //! An entry's full content (RSS 2.0 `content:encoded`, Atom `<content>`) may
 //! become its article, per the feed's `articles` setting ([`FeedArticles`]):
@@ -24,6 +25,8 @@ use crate::domain::validate::{self, GUID_MAX_BYTES, SUMMARY_MAX};
 pub const MAX_ENTRIES: usize = 500;
 /// The input of one title / summary conversion.
 pub const TEXT_INPUT_MAX: usize = 64 * 1024;
+/// The input of one entry's content conversion (500 entries per feed).
+pub const CONTENT_INPUT_MAX: usize = 256 * 1024;
 /// `auto`: the text length (sanitized, whitespace runs counted once) from
 /// which an entry's content is the article rather than a teaser.
 pub const FEED_ARTICLE_MIN_CHARS: usize = 1500;
@@ -102,7 +105,7 @@ fn text_markdown(content: &str, html: bool, page: &Url) -> String {
 /// An entry's full content as an article: sanitized markdown (≤ the article
 /// cap) and its text length.
 fn content_article(content: &str, html: bool, page: &Url) -> (String, usize) {
-    let content = html::head(content, ARTICLE_MAX_BYTES);
+    let content = html::head(content, CONTENT_INPUT_MAX);
     let (md, chars) = if html {
         html::to_markdown_measured(content, Some(page))
     } else {

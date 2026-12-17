@@ -203,3 +203,45 @@ fn whole_articles() {
     let md = article_markdown("# A\n\n**b**", Format::Markdown, &base(), 1024).expect("md");
     assert_eq!(md, "# A\n\n**b**");
 }
+
+#[test]
+fn article_input_is_capped_before_conversion() {
+    let page = format!(
+        "<p>{}</p><p>beyond the cap</p>",
+        "word ".repeat(ARTICLE_INPUT_MAX / 5)
+    );
+    assert!(page.len() > ARTICLE_INPUT_MAX);
+    for format in [Format::Html, Format::Markdown] {
+        let md = article_markdown(&page, format, &base(), usize::MAX).expect("article");
+        assert!(md.contains("word") && !md.contains("beyond"), "{format:?}");
+    }
+    assert_eq!(
+        head(&"ž".repeat(ARTICLE_INPUT_MAX), ARTICLE_INPUT_MAX + 1).len(),
+        ARTICLE_INPUT_MAX
+    );
+}
+
+#[test]
+fn deep_blockquotes_at_the_input_cap_are_fast() {
+    let forms = [
+        // One quote 1 M levels deep (its text beyond the cap), 2 MiB of
+        // 100-level quotes (renders to ~27 MB of HTML before its cap).
+        "> ".repeat(ARTICLE_INPUT_MAX / 2 - 2) + "deep",
+        format!("{}x\n\n", "> ".repeat(100)).repeat(ARTICLE_INPUT_MAX / 203 + 1),
+    ];
+    for md in forms {
+        assert!(md.len() >= ARTICLE_INPUT_MAX);
+        let start = Instant::now();
+        let out = article_markdown(&md, Format::Markdown, &base(), 1024 * 1024);
+        // The first has no text within the cap: nothing readable.
+        let size_ok = out.as_ref().map_or(true, |s| s.len() <= 1024 * 1024);
+        assert!(size_ok, "{out:?}");
+        // The processing timeout is 10 s (release); an unoptimized build under
+        // a parallel test run is several times slower.
+        assert!(
+            start.elapsed() < Duration::from_secs(30),
+            "{:?}",
+            start.elapsed()
+        );
+    }
+}

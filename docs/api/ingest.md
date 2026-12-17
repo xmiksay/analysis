@@ -42,7 +42,7 @@ error then: `URL not allowed` / `redirect refused …`).
    the feed URL — no usable http(s) link → skipped; `guid` = the entry id (Atom `id`, RSS `guid`; none in
    RSS 1.0), trimmed, longer than 1024 bytes → `sha256:<hex>`; `title` (HTML reduced to text, one line,
    ≤ 500 chars, else the URL); `summary` = the summary (`description`) or else the content: HTML sanitized →
-   markdown, plain text escaped (never raw HTML or link syntax), each from at most 64 KiB of input, ≤ 2000
+   markdown, plain text escaped (never raw HTML or link syntax), each from at most 64 KiB of input (the content: 256 KiB), ≤ 2000
    chars (cut with `…`, never inside a link or an escape); `published_at` = published, else updated, else
    now — a future date becomes now.
 4. Dedup, in one transaction under the `news` lock: an entry whose `(feed, guid)` or canonical URL is
@@ -78,7 +78,7 @@ RSS 2.0 `content:encoded` or Atom `<content>` (html / xhtml / text):
 
 The ignore rule wins (an `ignored` item has no article). An article from the content is stored at once:
 `ok`, `article_source: feed`, through the same pipeline as a page (depth limit → sanitize → markdown; plain
-text escaped), at most 1 MiB. The summary stays the short description; an entry with only the content takes
+text escaped), converted from at most 256 KiB of the content, at most 1 MiB. The summary stays the short description; an entry with only the content takes
 its summary from it (cut as above).
 
 A fetched article (`article_status: pending`) is fetched by the article worker with `Accept: text/markdown,
@@ -88,7 +88,8 @@ after decompression, redirects, ports and egress as above). The answer must be H
 content type`. The `Content-Type` charset is decoded (default UTF-8). HTML: the **whole page** (`<body>`; no
 readability, no content filtering — per-site selectors are a later phase) is depth-limited, sanitized and
 converted to markdown. Markdown is never stored verbatim: it is rendered to HTML and goes the same way.
-At most 10 s of processing (`processing timed out`: `failed`, not retried by itself; the conversion still
+Only the first 2 MiB of the decoded page are converted (a longer page is cut at a character boundary first —
+the stored markdown is capped at 1 MiB anyway; HTML rendered from markdown is cut to 2 MiB too). At most 10 s of processing (`processing timed out`: `failed`, not retried by itself; the conversion still
 running keeps its article slot until it ends), the markdown capped at 1 MiB (cut with `*[Article truncated]*`). Result: `ok` + `article_markdown` + `article_source` (`html` /
 `markdown`), or `failed` + `article_error` (e.g. `HTTP 404`, `timed out`, `no readable content`); a failure
 keeps a previously fetched article and its source. `article_source` is `null` without an article or for

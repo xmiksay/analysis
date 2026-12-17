@@ -79,13 +79,15 @@ pub fn text_to_markdown(text: &str) -> String {
 }
 
 /// Untrusted markdown re-rendered through the HTML path (raw HTML in it is
-/// sanitized like any other).
+/// sanitized like any other). The rendered HTML is cut to
+/// [`ARTICLE_INPUT_MAX`] too: nested containers (`> > …`) render to ~13×
+/// their size, which would cost the HTML stages seconds.
 pub fn markdown_to_markdown(md: &str, base: Option<&Url>) -> String {
     let opts =
         pulldown_cmark::Options::ENABLE_TABLES | pulldown_cmark::Options::ENABLE_STRIKETHROUGH;
     let mut html = String::new();
     pulldown_cmark::html::push_html(&mut html, pulldown_cmark::Parser::new_ext(md, opts));
-    to_markdown(&html, base)
+    to_markdown(head(&html, ARTICLE_INPUT_MAX), base)
 }
 
 fn escape(text: &str) -> String {
@@ -191,14 +193,21 @@ pub enum Format {
     Markdown,
 }
 
-/// A whole article page (its `<body>`, no content filtering) as markdown, at
-/// most `max` bytes; `Err` with a short reason when nothing readable is left.
+/// The input of an article conversion: a longer page is cut to it first
+/// (the stored markdown is capped at 1 MiB anyway), so conversion time and
+/// memory stay bounded.
+pub const ARTICLE_INPUT_MAX: usize = 2 * 1024 * 1024;
+
+/// A whole article page (its `<body>`, no content filtering; at most
+/// [`ARTICLE_INPUT_MAX`] bytes of it) as markdown, at most `max` bytes; `Err`
+/// with a short reason when nothing readable is left.
 pub fn article_markdown(
     text: &str,
     format: Format,
     url: &Url,
     max: usize,
 ) -> Result<String, &'static str> {
+    let text = head(text, ARTICLE_INPUT_MAX);
     let md = match format {
         Format::Html => to_markdown(text, Some(url)),
         Format::Markdown => markdown_to_markdown(text, Some(url)),

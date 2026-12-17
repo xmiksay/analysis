@@ -255,8 +255,10 @@ stack (workers and blocking threads) as a backstop for the converters.
   (`Accept: text/markdown, text/html;q=0.9, …`). The timeout covers the body; the cap counts decompressed
   bytes (gzip bombs stop at it). `ANALYSIS__ALLOW_PRIVATE_ENDPOINTS` lifts the address and port rule (tests,
   local feeds).
-- **Untrusted content**: feed XML through feed-rs / quick-xml (no DTD, no external entities). Every HTML
-  input (summaries and titles from at most 64 KiB, feed content and pages) goes `depth::limit` (html5ever's
+- **Untrusted content**: feed XML through feed-rs / quick-xml (no DTD, no external entities). Input caps
+  before any conversion: titles and summaries 64 KiB, an entry's content 256 KiB, an article page 2 MiB
+  (cut at a char boundary; also the HTML rendered from fetched markdown). Every HTML input (summaries,
+  titles, feed content and pages) goes `depth::limit` (html5ever's
   tokenizer, one linear pass: balanced re-emission, ≤ 64 levels — the tree builder is quadratic and htmd
   recursive in the depth) → ammonia (allow-list; `script`, `style`, `iframe`, `object`, `svg`, `title`, …
   dropped with their content; URLs `http` / `https` / `mailto`, relative ones resolved against the page) →
