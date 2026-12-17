@@ -58,6 +58,9 @@ struct Converter<'a> {
     tokens: usize,
     /// Open [`Opened::Drop`] elements.
     dropping: usize,
+    /// A dropped element open beyond the stack's capacity and how many of
+    /// its name are open: content is dropped until its end tag.
+    overflow_drop: Option<(LocalName, usize)>,
     /// Inside the raw text of a dropped element (`<script>` …): its text is
     /// left out until the next tag (its end tag), on the stack or not.
     raw_drop: bool,
@@ -76,6 +79,7 @@ pub fn convert(input: &str, base: Option<&Url>, limits: &Limits, emit: &mut Emit
         max_tokens: limits.max_tokens,
         tokens: 0,
         dropping: 0,
+        overflow_drop: None,
         raw_drop: false,
         head_open: false,
     });
@@ -103,7 +107,7 @@ impl Handler for Converter<'_> {
                     TagKind::EndTag => self.end(&tag.name),
                 }
             }
-            Token::CharacterTokens(t) if !self.raw_drop && self.dropping == 0 => {
+            Token::CharacterTokens(t) if !self.raw_drop && !self.is_dropping() => {
                 self.emit.text(&t);
             }
             _ => {}
@@ -134,7 +138,7 @@ impl Converter<'_> {
         if self.head_open && !tags::in_head(name) {
             self.close_up_to(|o| o.name == local_name!("head"), |_| false);
         }
-        if self.dropping > 0 {
+        if self.is_dropping() {
             // Foreign content (`<svg>`) honors `/>`.
             if !tags::is_void(name) && !tag.self_closing {
                 self.push(&tag.name, Opened::Drop);
@@ -157,12 +161,14 @@ impl Converter<'_> {
 
     /// The emitter side of a start tag (before it is pushed).
     fn open(&mut self, name: &LocalName, tag: &Tag) -> Opened {
+        if tags::is_dropped(name) {
+            return Opened::Drop;
+        }
         if self.stack.len() >= self.max_depth {
             return Opened::Nothing;
         }
         let started = |yes: bool, opened: Opened| if yes { opened } else { Opened::Nothing };
         match *name {
-            _ if tags::is_dropped(name) => Opened::Drop,
             // Markup inside a code block is ignored (only `br` is a newline).
             _ if self.emit.in_pre() => Opened::Nothing,
             _ if tags::is_block(name) => {
@@ -271,6 +277,15 @@ impl Converter<'_> {
     }
 
     fn end(&mut self, name: &LocalName) {
+        if let Some((root, open)) = &mut self.overflow_drop {
+            if root == name {
+                *open -= 1;
+                if *open == 0 {
+                    self.overflow_drop = None;
+                }
+            }
+            return;
+        }
         match *name {
             // `</br>` is a `<br>` in browsers.
             local_name!("br") if self.dropping == 0 => self.emit.hard_break(),
@@ -282,9 +297,22 @@ impl Converter<'_> {
         }
     }
 
+    fn is_dropping(&self) -> bool {
+        self.dropping > 0 || self.overflow_drop.is_some()
+    }
+
     fn push(&mut self, name: &LocalName, opened: Opened) {
-        // Beyond the capacity the structure is ignored (its text is kept).
+        // Beyond the capacity the structure is ignored (its text is kept),
+        // except that a dropped element's content stays dropped.
         if self.stack.len() >= self.max_depth {
+            match &mut self.overflow_drop {
+                Some((root, open)) if root == name => *open += 1,
+                Some(_) => {}
+                None if opened == Opened::Drop && self.dropping == 0 => {
+                    self.overflow_drop = Some((name.clone(), 1));
+                }
+                None => {}
+            }
             return;
         }
         if opened == Opened::Drop {

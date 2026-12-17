@@ -247,6 +247,20 @@ fn deep_structure_beyond_the_stack_is_ignored() {
 }
 
 #[test]
+fn dropped_elements_beyond_the_stack_stay_dropped() {
+    let divs = "<div>".repeat(64);
+    assert_eq!(
+        md(&format!(
+            "{divs}a<select><option>o<b>p</b></select>b<template><p>t</p></template>c\
+             <button>u</button>d<script>s</script>e"
+        )),
+        "abcde"
+    );
+    // Only its own end tag closes it; nested ones counted.
+    assert_eq!(md(&format!("{divs}<svg><svg></svg>x</div></svg>y")), "y");
+}
+
+#[test]
 fn the_output_limit_closes_open_constructs() {
     let cut = |html: &str, n: usize| {
         let limits = Limits {
