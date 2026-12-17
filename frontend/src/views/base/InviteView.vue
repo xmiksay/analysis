@@ -36,6 +36,9 @@ async function accept() {
 
     <div v-else class="space-y-3">
       <p>{{ t("invite.prompt") }}</p>
+      <p data-test="signed-in-as" class="text-slate-500">
+        {{ t("invite.signedInAs", { email: context.user.email ?? context.user.name ?? context.user.id }) }}
+      </p>
       <button type="button" data-test="accept" class="btn-primary" :disabled="busy" @click="accept">
         {{ t("invite.accept") }}
       </button>

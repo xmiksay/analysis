@@ -10,6 +10,7 @@ const member = (user_id: string, role: Role): MemberInfo => ({
   user_id,
   role,
   email: `${user_id}@example.com`,
+  email_verified: user_id !== "u-ed",
   name: null,
   joined_at: "2026-12-01T10:00:00Z",
 });
@@ -35,6 +36,12 @@ describe("members", () => {
     expect(wrapper.findAll("[data-test=remove]")).toHaveLength(0);
     expect(row(ME.id).find("[data-test=leave]").exists()).toBe(true);
     expect(row("u-ed").find("[data-test=role]").text()).toBe("editor");
+  });
+
+  it("marks e-mails the identity provider has not verified", async () => {
+    const { row } = await mountAs("viewer");
+    expect(row("u-ed").find("[data-test=unverified]").text()).toBe("unverified");
+    expect(row("u-owner").find("[data-test=unverified]").exists()).toBe(false);
   });
 
   it("lets an admin manage non-owners up to admin, but not owners", async () => {

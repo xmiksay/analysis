@@ -40,10 +40,11 @@
     "title": "Pozvánka",
     "loginFirst": "Pro přijetí pozvánky se přihlaste.",
     "prompt": "Byli jste pozváni do prostoru.",
+    "signedInAs": "Přihlášeni jako {email}",
     "accept": "Přijmout pozvánku",
     "joined": "Připojili jste se k prostoru {space} s rolí {role}.",
     "open": "Otevřít {space}",
-    "invalid": "Tato pozvánka neexistuje, už byla použita nebo vypršela."
+    "invalid": "Tato pozvánka neexistuje, už byla použita, vypršela nebo již neplatí."
   },
   "members": {
     "member": "Člen",
@@ -52,7 +53,9 @@
     "remove": "Odebrat",
     "leave": "Opustit prostor",
     "confirmRemove": "Odebrat {who} z prostoru?",
-    "confirmLeave": "Opravdu chcete tento prostor opustit?"
+    "confirmLeave": "Opravdu chcete tento prostor opustit?",
+    "unverified": "neověřeno",
+    "unverifiedHint": "Poskytovatel identity tuto e-mailovou adresu neověřil."
   },
   "invitations": {
     "email": "E-mail",

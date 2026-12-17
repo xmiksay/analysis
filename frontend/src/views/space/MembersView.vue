@@ -59,6 +59,14 @@ onMounted(() => void run(store.loadMembers));
           <td class="py-2">
             <div>{{ m.name ?? m.email }}</div>
             <div v-if="m.name && m.email" class="text-slate-500">{{ m.email }}</div>
+            <span
+              v-if="m.email && !m.email_verified"
+              data-test="unverified"
+              class="rounded bg-amber-100 px-1.5 text-xs text-amber-800 dark:bg-amber-900 dark:text-amber-200"
+              :title="t('members.unverifiedHint')"
+            >
+              {{ t("members.unverified") }}
+            </span>
           </td>
           <td>
             <RoleSelect

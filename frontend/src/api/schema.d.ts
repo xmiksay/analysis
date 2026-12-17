@@ -336,6 +336,8 @@ export interface components {
         };
         MemberInfo: {
             email?: string | null;
+            /** @description The provider vouched for `email` (else it is only what the user typed there). */
+            email_verified: boolean;
             /** Format: date-time */
             joined_at: string;
             name?: string | null;
@@ -408,7 +410,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Logged in → `return_to` with the session cookie; any failure → the base host with `?login=failed` */
+            /** @description Logged in → `return_to` with the session cookie; any failure (also a missing or different `analysis_login` cookie) → the base host with `?login=failed` */
             303: {
                 headers: {
                     [name: string]: unknown;
@@ -429,7 +431,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Redirect to the OpenID provider */
+            /** @description Redirect to the OpenID provider; sets the host-only `analysis_login` cookie binding the login to this browser */
             303: {
                 headers: {
                     [name: string]: unknown;
@@ -532,7 +534,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Pending invitations (admin+) */
+            /** @description Pending invitations (admin+, not API tokens) */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -556,7 +558,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Created (admin+; role ≤ your own) */
+            /** @description Created (admin+, not API tokens; role ≤ your own) */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -565,7 +567,7 @@ export interface operations {
                     "application/json": components["schemas"]["CreatedInvitation"];
                 };
             };
-            /** @description `forbidden`: role above your own */
+            /** @description `forbidden`: role above your own, or an API token */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -596,7 +598,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Revoked (admin+) */
+            /** @description Revoked (admin+, not API tokens) */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -634,7 +636,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Unknown, used or expired invitation */
+            /** @description Unknown, used or expired invitation, or its creator no longer holds its role in the space */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -729,7 +731,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Role changed (admin+; never above your own role, only owners touch owners) */
+            /** @description Role changed (admin+, not API tokens; never above your own role, only owners touch owners). A demotion deletes the member's pending invitations and revokes their API tokens above the new role */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -769,7 +771,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Removed (admin+; only owners remove owners) or left (anyone, own id) */
+            /** @description Removed (admin+; only owners remove owners) or left (anyone, own id); not API tokens. Their pending invitations and API tokens go too */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -809,13 +811,22 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Renamed (admin+) */
+            /** @description Renamed (admin+, not API tokens) */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["SpaceInfo"];
+                };
+            };
+            /** @description `forbidden` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
             /** @description `validation` (`name`) */
@@ -842,12 +853,21 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Deleted with everything in it (owner) */
+            /** @description Deleted with everything in it (owner, not API tokens) */
             204: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description `forbidden` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
             };
             /** @description `validation` (`slug` does not match) */
             422: {
@@ -898,7 +918,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description API tokens of the space (admin+) */
+            /** @description API tokens of the space (admin+, not API tokens) */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -922,7 +942,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Created (admin+) */
+            /** @description Created (admin+, not API tokens) */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -931,7 +951,7 @@ export interface operations {
                     "application/json": components["schemas"]["CreatedToken"];
                 };
             };
-            /** @description `forbidden`: role above your own */
+            /** @description `forbidden`: role above your own, or an API token */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -962,7 +982,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Revoked (admin+) */
+            /** @description Revoked (admin+, not API tokens) */
             204: {
                 headers: {
                     [name: string]: unknown;

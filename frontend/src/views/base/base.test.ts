@@ -61,6 +61,7 @@ describe("invite accept", () => {
       },
     });
     const { wrapper } = await mountApp("/invite/tok123", baseCtx());
+    expect(wrapper.find("[data-test=signed-in-as]").text()).toBe("Signed in as me@example.com");
     await wrapper.find("[data-test=accept]").trigger("click");
     await flushPromises();
     expect(calls(fn)).toEqual(["POST /api/invitations/tok123/accept"]);
@@ -74,6 +75,8 @@ describe("invite accept", () => {
     const { wrapper } = await mountApp("/invite/gone", baseCtx());
     await wrapper.find("[data-test=accept]").trigger("click");
     await flushPromises();
-    expect(wrapper.find("[data-test=error]").text()).toBe("This invitation is unknown, already used or expired.");
+    expect(wrapper.find("[data-test=error]").text()).toBe(
+      "This invitation is unknown, already used, expired or no longer valid.",
+    );
   });
 });
