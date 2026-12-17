@@ -15,6 +15,7 @@ mod domain_tables;
 mod m20261217_000001_unaccent;
 mod m20261218_000001_auth_spaces;
 mod m20261219_000001_domain;
+mod m20261220_000001_ingest;
 
 pub struct Migrator;
 
@@ -25,6 +26,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261217_000001_unaccent::Migration),
             Box::new(m20261218_000001_auth_spaces::Migration),
             Box::new(m20261219_000001_domain::Migration),
+            Box::new(m20261220_000001_ingest::Migration),
         ]
     }
 }

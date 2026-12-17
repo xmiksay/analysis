@@ -34,6 +34,19 @@ text_enum! {
 }
 
 text_enum! {
+    /// Where a stored article came from: a fetched page (`html`), a fetched
+    /// markdown answer (`markdown`) or the feed entry's own content (`feed`).
+    ArticleSource { Html, Markdown, Feed }
+}
+
+text_enum! {
+    /// A feed's articles: `auto` — the entry's content when it has at least
+    /// 1500 characters of text, else fetched; `feed` — the entry's content
+    /// only, never fetched; `fetch` — always fetched.
+    FeedArticles { Auto, Feed, Fetch }
+}
+
+text_enum! {
     /// `superseded` is set by the system only (another analysis supersedes it).
     AnalysisStatus { Active, Superseded, Retracted }
 }

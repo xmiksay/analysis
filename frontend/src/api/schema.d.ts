@@ -100,6 +100,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/feeds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_feeds"];
+        put: operations["upsert_feed"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/feeds/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["remove_feed"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/feeds/{id}/poll": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["poll_feed"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/health": {
         parameters: {
             query?: never;
@@ -255,6 +303,22 @@ export interface paths {
         put?: never;
         post?: never;
         delete: operations["remove_news"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/news/{id}/refetch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["refetch_article"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -793,6 +857,12 @@ export interface components {
             updated_at: string;
         };
         /**
+         * @description Where a stored article came from: a fetched page (`html`), a fetched
+         *     markdown answer (`markdown`) or the feed entry's own content (`feed`).
+         * @enum {string}
+         */
+        ArticleSource: "html" | "markdown" | "feed";
+        /**
          * @description State of a news item's full article (`none`: never fetched, e.g. manual news).
          * @enum {string}
          */
@@ -867,15 +937,71 @@ export interface components {
              *     (422), `unavailable` / `busy` (503: the database is down / a transient conflict
              *     such as a deadlock, retry), `internal` (500); the rule of a 409 (`last_owner`,
              *     `managed_by_idp`, `topic_cycle`, `topic_has_children`, `supersede_cycle`,
-             *     `news_analyzed`, `news_not_ignored`, or `conflict`: a concurrent change won)
-             *     or the reason of a 422 (`oidc_discovery_failed`, `smtp_failed`,
-             *     `smtp_not_configured`).
+             *     `news_analyzed`, `news_not_ignored`, `news_ignored`, `poll_in_progress`, or
+             *     `conflict`: a concurrent change won) or the reason of a 422
+             *     (`oidc_discovery_failed`, `smtp_failed`, `smtp_not_configured`, `too_many_feeds`).
              */
             code: string;
             /** @description `validation` only: field name → reason code. */
             fields?: {
                 [key: string]: string;
             } | null;
+        };
+        /**
+         * @description A feed's articles: `auto` — the entry's content when it has at least
+         *     1500 characters of text, else fetched; `feed` — the entry's content
+         *     only, never fetched; `fetch` — always fetched.
+         * @enum {string}
+         */
+        FeedArticles: "auto" | "feed" | "fetch";
+        FeedInput: {
+            articles?: null | components["schemas"]["FeedArticles"];
+            /** @description Omitted: kept (`true` for a new feed). */
+            enabled?: boolean | null;
+            /**
+             * Format: int32
+             * @description 5–1440; omitted: kept (60 for a new feed).
+             */
+            poll_interval_minutes?: number | null;
+            /**
+             * @description Omitted: kept (empty for a new feed); empty: filled from the feed at
+             *     the next successful poll.
+             */
+            title?: string | null;
+            /** @description http(s) feed URL, the key of the upsert (≤ 2048 bytes). */
+            url: string;
+        };
+        FeedView: {
+            /**
+             * @description `auto`: the entry's content as the article when it has ≥ 1500
+             *     characters of text, else fetched; `feed`: the content only (none
+             *     without it), never fetched; `fetch`: always fetched.
+             */
+            articles: components["schemas"]["FeedArticles"];
+            /** Format: int32 */
+            consecutive_failures: number;
+            /** Format: date-time */
+            created_at: string;
+            enabled: boolean;
+            /** Format: uuid */
+            id: string;
+            /** @description Why the last poll failed (`null` after a success). */
+            last_error?: string | null;
+            /** Format: date-time */
+            last_error_at?: string | null;
+            /** Format: date-time */
+            last_polled_at?: string | null;
+            /**
+             * Format: date-time
+             * @description When the worker polls it next (a failing feed backs off).
+             */
+            next_poll_at: string;
+            /** Format: int32 */
+            poll_interval_minutes: number;
+            title: string;
+            /** Format: date-time */
+            updated_at: string;
+            url: string;
         };
         HealthResponse: {
             /** @description Always `ok` (any failure is a 503 error body). */
@@ -958,6 +1084,7 @@ export interface components {
             analyses: string[];
             article_error?: string | null;
             article_markdown?: string | null;
+            article_source?: null | components["schemas"]["ArticleSource"];
             article_status: components["schemas"]["ArticleStatus"];
             canonical_url: string;
             /** Format: date-time */
@@ -1086,6 +1213,43 @@ export interface components {
             total: number;
         };
         /** @description One page of a list and the number of all matching items. */
+        Paged_FeedView: {
+            items: {
+                /**
+                 * @description `auto`: the entry's content as the article when it has ≥ 1500
+                 *     characters of text, else fetched; `feed`: the content only (none
+                 *     without it), never fetched; `fetch`: always fetched.
+                 */
+                articles: components["schemas"]["FeedArticles"];
+                /** Format: int32 */
+                consecutive_failures: number;
+                /** Format: date-time */
+                created_at: string;
+                enabled: boolean;
+                /** Format: uuid */
+                id: string;
+                /** @description Why the last poll failed (`null` after a success). */
+                last_error?: string | null;
+                /** Format: date-time */
+                last_error_at?: string | null;
+                /** Format: date-time */
+                last_polled_at?: string | null;
+                /**
+                 * Format: date-time
+                 * @description When the worker polls it next (a failing feed backs off).
+                 */
+                next_poll_at: string;
+                /** Format: int32 */
+                poll_interval_minutes: number;
+                title: string;
+                /** Format: date-time */
+                updated_at: string;
+                url: string;
+            }[];
+            /** Format: int64 */
+            total: number;
+        };
+        /** @description One page of a list and the number of all matching items. */
         Paged_NewsSummary: {
             items: {
                 article_status: components["schemas"]["ArticleStatus"];
@@ -1181,6 +1345,30 @@ export interface components {
             /** Format: int64 */
             total: number;
         };
+        PollResult: {
+            /**
+             * Format: int32
+             * @description Items already known (same feed GUID or canonical URL): skipped.
+             */
+            duplicates: number;
+            /** @description Why the poll failed (also stored as the feed's `last_error`). */
+            error?: string | null;
+            /**
+             * Format: int32
+             * @description Items inserted as `ignored` (the space ignores their domain).
+             */
+            ignored: number;
+            /**
+             * Format: int32
+             * @description Items inserted as `new` (their articles are fetched next).
+             */
+            new: number;
+            /**
+             * Format: int32
+             * @description Entries without a usable http(s) link, or that do not fit the columns.
+             */
+            skipped: number;
+        };
         RenameSpace: {
             name: string;
         };
@@ -1242,6 +1430,7 @@ export interface components {
             analyses: string[];
             article_error?: string | null;
             article_markdown?: string | null;
+            article_source?: null | components["schemas"]["ArticleSource"];
             article_status: components["schemas"]["ArticleStatus"];
             canonical_url: string;
             /** Format: date-time */
@@ -1835,6 +2024,119 @@ export interface operations {
             };
         };
     };
+    list_feeds: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every feed of the space by URL, never paginated (viewer+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Paged_FeedView"];
+                };
+            };
+        };
+    };
+    upsert_feed: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FeedInput"];
+            };
+        };
+        responses: {
+            /** @description Updated the feed of the URL: the fields sent (editor+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedView"];
+                };
+            };
+            /** @description Created (due at once) */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedView"];
+                };
+            };
+            /** @description `validation` (`url` = `invalid` / `too_long` / `not_allowed` (credentials, a private address, a port other than 80 / 443 / 8080 / 8443), `title` = `too_long`, `poll_interval_minutes` = `out_of_range` (5–1440)); `too_many_feeds` (a new feed beyond 200 per space) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    remove_feed: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted; its news stay, without a feed (editor+) */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    poll_feed: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Polled now (also a disabled feed), synchronously; a failed fetch is `error` (also stored on the feed, with backoff) (editor+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PollResult"];
+                };
+            };
+            /** @description `poll_in_progress`: the worker or another poll-now is polling it */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     health: {
         parameters: {
             query?: never;
@@ -2169,6 +2471,11 @@ export interface operations {
                 until?: string;
                 /** @description Full-text query (web search syntax, diacritics-insensitive). */
                 q?: string;
+                /**
+                 * @description `published_desc` (default, newest first) or `published_asc` (oldest
+                 *     first: triage in arrival order).
+                 */
+                sort?: "published_asc" | "published_desc";
                 /** @description 1–200, default 50. */
                 limit?: number;
                 offset?: number;
@@ -2280,6 +2587,37 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    refetch_article: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The article is `pending` again; the article worker fetches it shortly (editor+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NewsView"];
+                };
+            };
+            /** @description `news_ignored` (restore the item first) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
             };
         };
     };

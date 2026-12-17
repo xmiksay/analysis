@@ -1,11 +1,12 @@
-//! The content of a space: tags, topics, source relevance, news, analyses, overview
-//! pages and reviews, staleness and search. Each module has a `repo` (the only
+//! The content of a space: tags, topics, source relevance, feeds, news, analyses,
+//! overview pages and reviews, staleness and search. Each module has a `repo` (the only
 //! data access), a `service` (rules, transactions, locks: functions over a
 //! connection and a space id, so the MCP tools of phase 5 call the same code)
 //! and thin `routes`. Reads need `viewer`, writes `editor`; API tokens act with
 //! their role.
 
 pub mod analyses;
+pub mod feeds;
 pub mod kinds;
 pub mod news;
 pub mod pages;
@@ -20,7 +21,7 @@ pub mod urls;
 pub mod validate;
 
 use axum::Router;
-use axum::routing::{get, put};
+use axum::routing::{get, post, put};
 
 use crate::app::AppState;
 
@@ -75,6 +76,10 @@ pub fn router() -> Router<AppState> {
         )
         .route("/news/{id}/topics", put(news::routes::set_topics))
         .route("/news/{id}/status", put(news::routes::set_status))
+        .route("/news/{id}/refetch", post(news::routes::refetch))
+        .route("/feeds", get(feeds::routes::list).put(feeds::routes::put))
+        .route("/feeds/{id}", axum::routing::delete(feeds::routes::delete))
+        .route("/feeds/{id}/poll", post(feeds::routes::poll_now))
         .route("/analyses", get(analyses::routes::list))
         .route(
             "/analyses/{slug}",

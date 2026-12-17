@@ -1,9 +1,9 @@
-//! News items: deduplicated per space by canonical URL, linked to topics by
-//! triage. Phase 3 has only manual upserts (no feed, `article_status` `none`
-//! unless an article is given); the feed poller of phase 4 reuses
-//! [`service::upsert`].
-//! A new item whose domain is `ignore` by the space default is stored as
-//! `ignored`.
+//! News items: deduplicated per space by canonical URL (and feed items by
+//! `(feed, guid)`), linked to topics by triage. Manual upserts
+//! ([`service::upsert`]: `article_status` `none` unless an article is given)
+//! and feed items ([`service::ingest`]: `pending`, fetched by the article
+//! worker, or `ok` with the entry's own content, per the feed's `articles`). A new item whose domain is `ignore` by the space default is stored
+//! as `ignored` (a feed item then never fetches its article).
 
 pub mod repo;
 pub mod routes;
@@ -15,8 +15,9 @@ use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use crate::domain::kinds::{ArticleStatus, NewsStatus};
+use crate::domain::kinds::{ArticleSource, ArticleStatus, NewsStatus};
 use crate::domain::tags::TagRef;
+use crate::domain::validate;
 use crate::error::AppError;
 
 pub const TITLE_MAX: usize = 500;
@@ -43,6 +44,94 @@ pub struct NewsInput {
     pub tags: Option<Vec<String>>,
 }
 
+/// A feed entry ready for insert (validated by the feed parser).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FeedItem {
+    pub url: String,
+    pub canonical_url: String,
+    pub domain: String,
+    /// The entry id (≤ 1024 bytes, longer ones hashed).
+    pub guid: Option<String>,
+    /// 1–500 characters.
+    pub title: String,
+    /// Markdown, ≤ 2000 characters.
+    pub summary: String,
+    pub published_at: DateTime<Utc>,
+    pub article: FeedArticle,
+}
+
+impl FeedItem {
+    /// Every text as stored ([`validate::stored_text`] / [`validate::stored_line`]).
+    pub fn stored(self) -> Self {
+        use validate::{stored_line, stored_text};
+        Self {
+            url: stored_line(self.url),
+            canonical_url: stored_line(self.canonical_url),
+            domain: stored_line(self.domain),
+            guid: self.guid.map(stored_line),
+            title: stored_line(self.title),
+            summary: stored_text(self.summary),
+            published_at: self.published_at,
+            article: match self.article {
+                FeedArticle::Content(md) => FeedArticle::Content(stored_text(md)),
+                other => other,
+            },
+        }
+    }
+
+    /// Whether the item fits the `news` columns: a feed batch is inserted at
+    /// once, so one unfit item would fail every other one.
+    pub fn storable(&self) -> bool {
+        let no_nul = |s: &str| !s.contains('\0');
+        let title = self.title.chars().count();
+        let article = match &self.article {
+            FeedArticle::Content(md) => md.len() <= ARTICLE_MAX_BYTES && no_nul(md),
+            FeedArticle::Fetch | FeedArticle::None => true,
+        };
+        (1..=TITLE_MAX).contains(&title)
+            && self.url.len() <= validate::URL_MAX_BYTES
+            && self.canonical_url.len() <= validate::URL_MAX_BYTES
+            && self
+                .guid
+                .as_ref()
+                .is_none_or(|g| g.len() <= validate::GUID_MAX_BYTES && no_nul(g))
+            && article
+            && [
+                &self.url,
+                &self.canonical_url,
+                &self.domain,
+                &self.title,
+                &self.summary,
+            ]
+            .into_iter()
+            .all(|s| no_nul(s))
+    }
+}
+
+/// The article of a feed entry, decided by the feed's `articles` setting.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FeedArticle {
+    /// The entry's own content (sanitized markdown): stored `ok`, never fetched.
+    Content(String),
+    /// Fetched by the article worker (`pending`).
+    Fetch,
+    /// No article (`none`).
+    None,
+}
+
+/// What [`service::ingest`] did with a batch of feed items.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Ingested {
+    /// Inserted as `new` (article `pending`, `ok` from the feed or `none`).
+    pub new: u32,
+    /// Already known by `(feed, guid)` or canonical URL: skipped.
+    pub duplicates: u32,
+    /// Inserted as `ignored` (the space ignores the domain).
+    pub ignored: u32,
+    /// Not inserted: the item does not fit the columns ([`FeedItem::storable`]).
+    pub skipped: u32,
+}
+
 #[derive(Debug, Serialize, ToSchema)]
 pub struct NewsView {
     pub id: Uuid,
@@ -58,6 +147,9 @@ pub struct NewsView {
     pub article_markdown: Option<String>,
     pub article_status: ArticleStatus,
     pub article_error: Option<String>,
+    /// Where the article came from: `html` / `markdown` (fetched), `feed` (the
+    /// entry's content); `null`: none, or written via the API.
+    pub article_source: Option<ArticleSource>,
     /// The existing tags, in stored order.
     pub tags: Vec<TagRef>,
     /// Slugs of the linked topics.
@@ -87,6 +179,15 @@ pub fn next_status(
     }
 }
 
+/// List order by `published_at` (else `created_at`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum NewsSort {
+    PublishedAsc,
+    #[default]
+    PublishedDesc,
+}
+
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct NewsQuery {
@@ -101,6 +202,10 @@ pub struct NewsQuery {
     pub until: Option<DateTime<Utc>>,
     /// Full-text query (web search syntax, diacritics-insensitive).
     pub q: Option<String>,
+    /// `published_desc` (default, newest first) or `published_asc` (oldest
+    /// first: triage in arrival order).
+    #[param(inline)]
+    pub sort: Option<NewsSort>,
     /// 1–200, default 50.
     pub limit: Option<u64>,
     pub offset: Option<u64>,
@@ -128,6 +233,42 @@ pub struct NewsSummary {
 mod tests {
     use super::*;
     use NewsStatus as S;
+
+    fn item(title: &str) -> FeedItem {
+        FeedItem {
+            url: "https://x.cz/a".into(),
+            canonical_url: "https://x.cz/a".into(),
+            domain: "x.cz".into(),
+            guid: Some("g".into()),
+            title: title.into(),
+            summary: String::new(),
+            published_at: chrono::Utc::now(),
+            article: FeedArticle::None,
+        }
+    }
+
+    #[test]
+    fn feed_items_are_stored_clean_or_skipped() {
+        let mut raw = item("T\0\x01i\r\ntle");
+        raw.summary = "a\0\r\nb".into();
+        raw.article = FeedArticle::Content("x\0y".into());
+        let stored = raw.clone().stored();
+        assert_eq!(stored.title, "Ti tle");
+        assert_eq!(stored.summary, "a\nb");
+        assert_eq!(stored.article, FeedArticle::Content("xy".into()));
+        assert!(!raw.storable() && stored.storable());
+
+        assert!(item(&"ž".repeat(TITLE_MAX)).storable());
+        assert!(!item(&"ž".repeat(TITLE_MAX + 1)).storable());
+        assert!(!item("").storable());
+        let mut long = item("T");
+        long.guid = Some("g".repeat(validate::GUID_MAX_BYTES + 1));
+        assert!(!long.storable());
+        long.guid = None;
+        assert!(long.storable());
+        long.article = FeedArticle::Content("x".repeat(ARTICLE_MAX_BYTES + 1));
+        assert!(!long.storable());
+    }
 
     #[test]
     fn ignore_and_restore() {

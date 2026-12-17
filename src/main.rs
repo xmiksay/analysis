@@ -9,7 +9,7 @@ use analysis::openapi::ApiDoc;
 use analysis::space::access::AccessMode;
 use analysis::space::cli;
 use analysis::space::role::Role;
-use analysis::{cleanup, db, migration, shutdown};
+use analysis::{cleanup, db, ingest, migration, shutdown};
 use anyhow::{Context, Result};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use tokio::sync::oneshot;
@@ -192,8 +192,22 @@ enum ModeCommand {
     },
 }
 
-#[tokio::main]
-async fn main() -> Result<()> {
+/// Thread stack of the runtime (workers and blocking threads): a backstop for
+/// the parsers of untrusted input (feed XML, markdown), whose nesting the
+/// ingest converter does not bound itself (the default 2 MiB would abort the
+/// process on a stack overflow).
+const THREAD_STACK: usize = 16 * 1024 * 1024;
+
+fn main() -> Result<()> {
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .thread_stack_size(THREAD_STACK)
+        .build()
+        .context("build the Tokio runtime")?
+        .block_on(run())
+}
+
+async fn run() -> Result<()> {
     match Cli::parse().command {
         Command::Serve => {
             init_tracing();
@@ -312,8 +326,9 @@ async fn serve() -> Result<()> {
         &cfg.public_url,
         cfg.secret_key.clone(),
         cfg.allow_private_endpoints,
-    );
+    )?;
     cleanup::spawn(db.clone());
+    ingest::spawn(db.clone(), state.fetcher.clone());
 
     let listener = tokio::net::TcpListener::bind(cfg.listen)
         .await

@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 8b40f47e86ddc73c5a47da53fd1b8440d62b11976be7a0ecd1359004fe4e008b # shrinks to html = "<pre><h1><plaintext><p>", output_bytes = 12, depth = 2
+cc 78fa0667cfde2abdf19d960252b199c2be1685c50dbb14a4e3e986971f0936f1 # shrinks to md = "**`# `*`<javascript:x>```A`A*A*", output_bytes = 1048576, depth = 0

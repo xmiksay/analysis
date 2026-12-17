@@ -17,6 +17,7 @@ use crate::auth::clients::Clients;
 use crate::crypto::SecretKey;
 use crate::error::AppError;
 use crate::host::Hosts;
+use crate::ingest::Fetcher;
 use crate::mail::Mailer;
 use crate::space::routes::{self as space_routes, invitations, members, settings, tokens};
 use crate::{auth, domain, health, openapi, spa};
@@ -33,9 +34,11 @@ pub struct AppState {
     pub key: Arc<SecretKey>,
     /// The spaces' OIDC clients.
     pub oidc: Arc<Clients>,
-    /// `ANALYSIS__ALLOW_PRIVATE_ENDPOINTS`: a space's OIDC / SMTP may be on
-    /// loopback or private addresses (`egress.rs`).
+    /// `ANALYSIS__ALLOW_PRIVATE_ENDPOINTS`: a space's OIDC / SMTP / feeds may
+    /// be on loopback or private addresses (`egress.rs`).
     pub allow_private_endpoints: bool,
+    /// The egress-guarded HTTP client of feeds and articles (poll now).
+    pub fetcher: Fetcher,
     /// Tests: delivers the mail of every space that has SMTP configured instead of SMTP.
     pub mail_override: Option<Arc<dyn Mailer>>,
 }
@@ -46,15 +49,16 @@ impl AppState {
         public_url: &url::Url,
         key: SecretKey,
         allow_private_endpoints: bool,
-    ) -> Self {
-        Self {
+    ) -> anyhow::Result<Self> {
+        Ok(Self {
             db,
             hosts: Arc::new(Hosts::new(public_url)),
             key: Arc::new(key),
             oidc: Arc::new(Clients::default()),
             allow_private_endpoints,
+            fetcher: Fetcher::new(allow_private_endpoints)?,
             mail_override: None,
-        }
+        })
     }
 }
 

@@ -66,9 +66,9 @@ pub struct ErrorBody {
     /// (422), `unavailable` / `busy` (503: the database is down / a transient conflict
     /// such as a deadlock, retry), `internal` (500); the rule of a 409 (`last_owner`,
     /// `managed_by_idp`, `topic_cycle`, `topic_has_children`, `supersede_cycle`,
-    /// `news_analyzed`, `news_not_ignored`, or `conflict`: a concurrent change won)
-    /// or the reason of a 422 (`oidc_discovery_failed`, `smtp_failed`,
-    /// `smtp_not_configured`).
+    /// `news_analyzed`, `news_not_ignored`, `news_ignored`, `poll_in_progress`, or
+    /// `conflict`: a concurrent change won) or the reason of a 422
+    /// (`oidc_discovery_failed`, `smtp_failed`, `smtp_not_configured`, `too_many_feeds`).
     pub code: &'static str,
     /// `validation` only: field name → reason code.
     #[serde(skip_serializing_if = "Option::is_none")]

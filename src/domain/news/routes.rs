@@ -157,3 +157,21 @@ pub async fn set_status(
     let n = service::set_status(&state.db, scope.space_id, extract::id(&id)?, body.status).await?;
     Ok(Json(service::view(&state.db, n).await?))
 }
+
+#[utoipa::path(
+    operation_id = "refetch_article",
+    post, path = "/api/news/{id}/refetch", tag = "news", params(("id" = Uuid, Path)),
+    responses(
+        (status = 200, description = "The article is `pending` again; the article worker \
+            fetches it shortly (editor+)", body = NewsView),
+        (status = 409, description = "`news_ignored` (restore the item first)", body = ErrorBody),
+    )
+)]
+pub async fn refetch(
+    State(state): State<AppState>,
+    scope: Editor,
+    Path(id): Path<String>,
+) -> Result<Json<NewsView>, AppError> {
+    let n = service::refetch(&state.db, scope.space_id, extract::id(&id)?).await?;
+    Ok(Json(service::view(&state.db, n).await?))
+}

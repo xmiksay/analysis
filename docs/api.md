@@ -8,6 +8,7 @@ configuration: [`architecture.md`](architecture.md).
 |---|---|
 | this page | hosts, authentication, errors, the space / member / invitation / token routes, role rules |
 | [`api/domain.md`](api/domain.md) | the content of a space: tags, topics, source relevance, news, analyses, overview pages, reviews, staleness and the work queue, search |
+| [`api/ingest.md`](api/ingest.md) | feeds, poll now, the full-article fetcher and refetch, the agent's triage workflow |
 
 ## Hosts
 
@@ -92,6 +93,8 @@ Rate limiting of `/api/auth/*` is a deployment concern (Traefik middleware, phas
 
 ### Owner-controlled endpoints (SSRF)
 
+(Feeds and the articles they link follow the same rule, with plain http allowed: [`api/ingest.md`](api/ingest.md).)
+
 A space owner chooses the OIDC issuer and the SMTP server, which the server then connects to. Unless the
 instance sets `ANALYSIS__ALLOW_PRIVATE_ENDPOINTS=true` (local development, tests): the issuer must be https,
 and so must the discovery's `authorization_endpoint`, `token_endpoint` and `jwks_uri` (checked right after
@@ -115,13 +118,16 @@ With the flag, plain-http issuers are allowed on loopback only.
 | 404 | `not_found` | unknown host or route; also **a space the caller is not a member of** — identical to a space that does not exist |
 | 409 | `last_owner` | the change would leave the space without an owner |
 | 409 | `managed_by_idp` | member / invitation change in a space whose roles come from the IdP (`idp` mode) |
-| 409 | `topic_cycle`, `topic_has_children`, `supersede_cycle`, `news_analyzed`, `news_not_ignored` | content rules, see [`api/domain.md`](api/domain.md) |
+| 409 | `topic_cycle`, `topic_has_children`, `supersede_cycle`, `news_analyzed`, `news_not_ignored`, `news_ignored` | content rules, see [`api/domain.md`](api/domain.md) |
 | 409 | `conflict` | a concurrent write changed a row the request depends on (a constraint it would now break); retry after re-reading |
 | 422 | `validation` | `fields: {field: reason}` (`required`, `too_long`, `invalid`, `mismatch`, `owner_not_allowed`; content routes add more, see [`api/domain.md`](api/domain.md)) |
 | 422 | `oidc_discovery_failed` | the new issuer did not answer OIDC discovery as itself (cause logged) |
 | 422 | `smtp_not_configured`, `smtp_failed`, `no_email` | test mail: no SMTP; delivery or settings failed, or the SMTP host was refused (cause logged); the caller has no e-mail verified by the provider |
 | 503 | `unavailable` | the database is down; a provider's discovery failed at login; a space's stored secret cannot be decrypted (`ANALYSIS__SECRET_KEY` lost or changed: ERROR log naming the space and field, never the value — re-enter the secret, see Recovery in `architecture.md`) |
 | 503 | `busy` | a transient database conflict (deadlock, serialization failure) between concurrent writes; retry |
+
+C0 control characters other than `\t` / `\n` (Postgres cannot store `\0`) are dropped from every JSON body
+string and key (`\r` → `\n`) and every query parameter before validation: such a write succeeds without them.
 
 ## Routes
 
@@ -158,8 +164,9 @@ on the others they get 403 (after the 401 / 404 checks).
 An id of another space (member, invitation, token) is `404`, exactly like a nonexistent one.
 
 The content routes (`/api/tags…`, `/api/topics…`, `/api/source-relevance…`, `/api/news…`,
-`/api/analyses…`, `/api/work-queue`, `/api/search`) need `viewer` to read and `editor` to write, API tokens allowed: see
-[`api/domain.md`](api/domain.md).
+`/api/analyses…`, `/api/feeds…`, `/api/work-queue`, `/api/search`) need `viewer` to read and `editor` to
+write (`POST /api/feeds/{id}/poll` and `POST /api/news/{id}/refetch` included), API tokens allowed: see
+[`api/domain.md`](api/domain.md) and [`api/ingest.md`](api/ingest.md).
 
 ## Role rules
 

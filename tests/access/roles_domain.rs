@@ -1,7 +1,7 @@
 //! The phase 3 rows of the role table: content routes, `viewer` to read and
 //! `editor` to write, API tokens allowed. Every cell gets a tag `x`, a topic
 //! `t` (with a page `p`, a review, an override and a space default for
-//! `hn.cz`), an analysis `a` and an untriaged news item.
+//! `hn.cz`), an analysis `a`, an untriaged news item and a feed.
 
 use axum::http::{Method, StatusCode};
 use sea_orm::DatabaseConnection;
@@ -11,12 +11,13 @@ use super::Route;
 use crate::common::seed::Fixture;
 use analysis::domain::kinds::{AnalysisRelevance, Confidence, Impact, SourceRelevance};
 use analysis::domain::pages::{self, Target, Write};
-use analysis::domain::{analyses, news, relevance, tags, topics};
+use analysis::domain::{analyses, feeds, news, relevance, tags, topics};
 use analysis::space::role::Role;
 use analysis::space::scope::{ActorId, SpaceScope};
 
 pub struct Targets {
     pub news: String,
+    pub feed: String,
     pub version: String,
     pub review_version: String,
 }
@@ -80,6 +81,17 @@ pub async fn targets(db: &DatabaseConnection, f: &Fixture) -> Targets {
     )
     .await
     .expect("news");
+    // Nothing listens on port 1: a poll fails at once (and answers 200 with `error`).
+    let feed = feeds::FeedInput {
+        url: "http://127.0.0.1:1/rss".into(),
+        title: None,
+        poll_interval_minutes: None,
+        enabled: None,
+        articles: None,
+    };
+    let (feed, _) = feeds::service::upsert(db, space, feed, true)
+        .await
+        .expect("feed");
     analyses::service::upsert(
         db,
         space,
@@ -104,6 +116,7 @@ pub async fn targets(db: &DatabaseConnection, f: &Fixture) -> Targets {
     .expect("analysis");
     Targets {
         news: n.id.to_string(),
+        feed: feed.id.to_string(),
         version: page.version_id.to_string(),
         review_version: review.version_id.to_string(),
     }
@@ -250,6 +263,35 @@ pub fn routes() -> Vec<Route> {
             "/api/news/{id}/status",
             |t| format!("/api/news/{}/status", t.domain.news),
             Some(json!({"status": "ignored"})),
+            S::OK,
+        ),
+        write(
+            M::POST,
+            "/api/news/{id}/refetch",
+            |t| format!("/api/news/{}/refetch", t.domain.news),
+            None,
+            S::OK,
+        ),
+        read("/api/feeds", |_| "/api/feeds".into()),
+        write(
+            M::PUT,
+            "/api/feeds",
+            |_| "/api/feeds".into(),
+            Some(json!({"url": "https://x.cz/rss"})),
+            S::CREATED,
+        ),
+        write(
+            M::DELETE,
+            "/api/feeds/{id}",
+            |t| format!("/api/feeds/{}", t.domain.feed),
+            None,
+            S::NO_CONTENT,
+        ),
+        write(
+            M::POST,
+            "/api/feeds/{id}/poll",
+            |t| format!("/api/feeds/{}/poll", t.domain.feed),
+            None,
             S::OK,
         ),
         read("/api/analyses", |_| "/api/analyses".into()),

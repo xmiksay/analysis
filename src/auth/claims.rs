@@ -4,16 +4,19 @@
 use anyhow::{Result, ensure};
 use serde::Deserialize;
 
+use crate::domain::validate::stored_line;
+
 /// The ID token claims the app uses.
 #[derive(Clone, Debug, Deserialize)]
 pub struct Claims {
+    #[serde(deserialize_with = "clean")]
     pub sub: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "clean_opt")]
     pub email: Option<String>,
     /// Some providers send it as the string `"true"`.
     #[serde(default, deserialize_with = "lenient_bool")]
     pub email_verified: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "clean_opt")]
     pub name: Option<String>,
     /// The IdP's app roles (`idp` access mode): an array of strings or one string.
     #[serde(default, deserialize_with = "string_or_list")]
@@ -25,6 +28,16 @@ pub struct Claims {
     aud: serde_json::Value,
     #[serde(default)]
     azp: Option<String>,
+}
+
+// The claims are stored as text: Postgres refuses `\0`, so a provider sending control
+// characters would otherwise fail the login with a 500.
+fn clean<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    Ok(stored_line(String::deserialize(d)?))
+}
+
+fn clean_opt<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Ok(Option::<String>::deserialize(d)?.map(stored_line))
 }
 
 fn lenient_bool<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
@@ -73,6 +86,16 @@ mod tests {
             m.extend(e.clone());
         }
         serde_json::from_value(v).expect("claims")
+    }
+
+    #[test]
+    fn text_claims_drop_control_characters() {
+        let c = claims(
+            serde_json::json!({"sub": "a\u{0}b", "email": "x\u{0}@y.cz", "name": "Jo\u{7}n\nDoe"}),
+        );
+        assert_eq!(c.sub, "ab");
+        assert_eq!(c.email.as_deref(), Some("x@y.cz"));
+        assert_eq!(c.name.as_deref(), Some("Jon Doe"));
     }
 
     #[test]

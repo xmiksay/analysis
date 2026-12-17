@@ -7,6 +7,13 @@
 //! Outside a repository a `sea_orm::` path must be on [`ALLOWED`] (connections,
 //! transactions, errors, the derives of the text enums); [`FORBIDDEN`] names
 //! are refused wherever they appear. `#[cfg(test)]` items are not checked.
+//!
+//! Second rule: the converter (`src/ingest/convert/`, a crate candidate) is
+//! self-contained: its `use` paths start only from [`CONVERTER_ROOTS`] and it
+//! never names [`CONVERTER_FORBIDDEN`] (the app, html5ever's tree builder) —
+//! its tests included.
+
+mod converter;
 
 use std::path::{Path, PathBuf};
 
@@ -53,7 +60,7 @@ fn is_exempt(rel: &Path) -> bool {
     s.starts_with("entity/")
         || s.starts_with("migration/")
         || s == "repo_util.rs"
-        || s == "layering.rs"
+        || s.starts_with("layering/")
         || s.ends_with("/repo.rs")
         || s.contains("/repo/")
 }

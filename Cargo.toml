@@ -18,11 +18,19 @@ base64 = "0.22"
 bytes = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
 clap = { version = "4", features = ["derive", "env"] }
+# Charset of fetched articles (Content-Type `charset`).
+encoding_rs = "0.8"
+# RSS 0.9x / 1.0 / 2.0 and Atom parsing (quick-xml: no DTD / external entity resolution).
+feed-rs = "3"
 getrandom = { version = "0.3", features = ["std"] }
+# Its tokenizer (never the tree builder) drives the streaming HTML → markdown converter (`ingest::convert`).
+html5ever = "0.40"
 jsonwebtoken = { version = "10", default-features = false, features = ["aws_lc_rs"] }
 lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls", "aws-lc-rs", "webpki-roots", "hostname"] }
 mime_guess = "2"
-reqwest = { version = "0.13", default-features = false, features = ["json", "form", "rustls"] }
+# Markdown articles (`Accept: text/markdown`): its events drive the same converter (no HTML rendering).
+pulldown-cmark = { version = "0.13", default-features = false }
+reqwest = { version = "0.13", default-features = false, features = ["json", "form", "rustls", "gzip"] }
 rpassword = "7"
 rust-embed = "8"
 sea-orm = { version = "1", default-features = false, features = ["sqlx-postgres", "runtime-tokio-rustls", "macros", "with-chrono", "with-uuid", "postgres-array"] }
@@ -40,7 +48,24 @@ utoipa = { version = "5", features = ["uuid", "chrono"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 
 [dev-dependencies]
+# A second, GFM renderer of the converter's output (differential property test).
+comrak = { version = "1", default-features = false }
+# The gzip bomb served by the ingest tests.
+flate2 = "1"
 # Concurrent test cells (`buffer_unordered`).
 futures = "0.3"
 http-body-util = "0.1"
+# Property tests of the converter (random HTML-ish / markdown-ish input).
+proptest = "1"
 tower = { version = "0.5", features = ["util"] }
+
+# The converter's tokenizer / parser run optimized in dev and test builds too
+# (an unoptimized html5ever is ~20× slower: the amplification tests time it).
+[profile.dev.package]
+html5ever.opt-level = 3
+markup5ever.opt-level = 3
+string_cache.opt-level = 3
+tendril.opt-level = 3
+pulldown-cmark.opt-level = 3
+# The differential property test renders every output with it.
+comrak.opt-level = 3
