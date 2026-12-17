@@ -1,8 +1,9 @@
 # Analysis — architecture
 
 State after phase 4 (auth + spaces, every space with its own OIDC provider, SMTP and access policy; the
-domain core: tags, topics, source relevance, news, analyses, overview pages, reviews, staleness, search;
-ingest: feeds, the feed poller and the article fetcher — REST only). Scope, decisions and the later phases: [`plan.md`](plan.md); the HTTP
+domain core: tags, topics, news, analyses, overview pages, reviews, staleness, search;
+ingest: feeds, the feed poller and the article fetcher; phase 4b: sources — one space-global record per exact
+domain with its relevance and the per-site fetch settings — REST only). Scope, decisions and the later phases: [`plan.md`](plan.md); the HTTP
 routes, access model and role rules: [`api.md`](api.md).
 
 ## Overview
@@ -65,11 +66,11 @@ in both commands. `--client-secret-stdin` prompts without echo when stdin is a t
 | `token.rs` | random tokens, SHA-256 digests, constant-time comparison, PKCE challenge, API token format `an_{prefix}_{secret}` |
 | `auth/` | `layer` (host → `Site`; on a space host Bearer / cookie of that space → `Auth`, CSRF, session refresh cookie; the base host has no credentials), `CurrentUser` / `SpaceHost` extractors; `session` (the cookies, pure: host-only session cookie — `__Host-analysis_session` on https, `analysis_session` on http —, 30-day sliding expiry or 24 h absolute in `idp` mode; the `analysis_login` cookie binding a login to its browser), `service` (session create / lookup — valid only for a user of the space's current issuer — / end, the database side of a login: pending login, user upsert, access policy, session in one transaction), `repo` (sessions, pending logins), `oidc` (`OidcConfig`, issuer rule, discovery with its endpoints checked by `egress`, discovery / JWKS cached 1 h, a failed discovery cached 60 s, code + PKCE exchange, ID token verification against JWKS: issuer, audience / `azp`, `exp`, `nbf`, nonce), `claims` (the ID token claims incl. `roles`, the `azp` rule), `clients` (one `Oidc` per space, cached and rebuilt when the space row's settings differ — also after a change on another replica; an entry is evicted when its slug is looked up and missing, or taken by another space), `routes` (login, callback, logout, me, context) |
 | `space/` | pure rules: `slug`, `role`, `access` (access modes, the role a login gets, `idp` role mapping, domain list); `scope` (`SpaceScope` + `Viewer` / `Editor` / `Admin` / `Owner` extractors — the only way a handler gets a space id — and `UserViewer` / `UserAdmin` / `UserOwner`, which also refuse API tokens: management is for people); `repo/` (spaces, `users`, `invitations`, `tokens`, `grants` = owner grants); `service/` (scope lookup, rename / delete, `members`, `invitations`, `tokens` incl. Bearer authentication, `settings`, `login` = owner grant + policy applied at login, `admin` = the CLI's operations); `routes/` (rename / delete, `members`, `invitations`, `tokens`, `settings`); `cli` (flag validation and output of `analysis space …`, over `service::admin`) |
-| `domain/` | the content of a space ([`api/domain.md`](api/domain.md)); per module `repo` (data access), `service` (functions over a connection + space id, shared with the MCP tools of phase 5) and thin `routes`, the module root holds its types and pure rules: `feeds` (CRUD: upsert by URL, the URL / interval rules; the workers are `ingest`), `tags` (CRUD; `soft`: soft references — `service::keep` drops unknown slugs at write with a `Warning`, `Lookup` / `repo::live_slugs` resolve stored arrays at read, `service::filter` checks a `tag=` filter; `Saved<T>` = a record + `warnings`), `topics` (+ `tree`: depth / cycle rules in memory), `relevance` (`Resolver`: effective relevance, pure once loaded), `news` (+ `service::ingest`: a feed's items under the `news` lock — dedup by `(feed, guid)` and canonical URL, the ignore rule —, `refetch`), `analyses` (`service/write`: upsert / delete + supersede bookkeeping, `service/read`: view and list), `pages` (overview pages and reviews + versions), `staleness` (one set-based SQL query: join + `GROUP BY`; work queue), `search`; shared: `kinds` (the text enums), `urls` (domain normalization, canonical URLs), `validate` (slugs, keywords, texts, URL / list size caps), `paging` (`Page`, `Paged`), `repo` (the per-space write locks `Lock`: `pg_advisory_xact_lock[_shared]('analysis:{what}:{space}')`, order `topics` → `news` → `analyses` → `pages`; writers referencing topics hold `topics` shared, analysis upserts `news` shared too; news status / triage lock the news row `FOR UPDATE`; tag upserts and deletes take a `tags` lock alone) |
+| `domain/` | the content of a space ([`api/domain.md`](api/domain.md)); per module `repo` (data access), `service` (functions over a connection + space id, shared with the MCP tools of phase 5) and thin `routes`, the module root holds its types and pure rules: `feeds` (CRUD: upsert by URL, the URL / interval rules; the workers are `ingest`), `tags` (CRUD; `soft`: soft references — `service::keep` drops unknown slugs at write with a `Warning`, `Lookup` / `repo::live_slugs` resolve stored arrays at read, `service::filter` checks a `tag=` filter; `Saved<T>` = a record + `warnings`), `topics` (+ `tree`: depth / cycle rules in memory), `sources` (one record per exact domain: relevance + fetcher settings; whole-replace upsert, `validate`: selector / header validation, `rules`: `SiteRules` (`fetches()`: not disabled, not `ignore`) + `Sites` (the exact-domain map a poll uses); a domain without a record gets the defaults; `repo::queue_refetch`: the domain-wide refetch in one `UPDATE` over rows locked in id order), `news` (+ `service::ingest`: a feed's items under the `news` lock — dedup by `(feed, guid)` and canonical URL, the ignore rule —, `refetch`), `analyses` (`service/write`: upsert / delete + supersede bookkeeping, `service/read`: view and list), `pages` (overview pages and reviews + versions), `staleness` (one set-based SQL query: join + `GROUP BY`; work queue), `search`; shared: `kinds` (the text enums), `urls` (domain normalization, canonical URLs), `validate` (slugs, keywords, texts, URL / list size caps), `paging` (`Page`, `Paged`), `repo` (the per-space write locks `Lock`: `pg_advisory_xact_lock[_shared]('analysis:{what}:{space}')`, order `topics` → `news` → `analyses` → `pages`; writers referencing topics hold `topics` shared, analysis upserts `news` shared too; news status / triage lock the news row `FOR UPDATE`; tag upserts and deletes take a `tags` lock alone, feed upserts `feeds`, source upserts `sources` (the per-space caps); the multi-row news updates outside the `news` lock — an analysis marking its news `analyzed`, the domain-wide refetch — lock their rows `ORDER BY id FOR NO KEY UPDATE` first, so they never deadlock) |
 | `entity/` | SeaORM entities, one per table (generated `tsv` columns are not mapped); named only by repositories, which re-export the row types (`SpaceModel`, `UserModel`, `TopicModel`, …) |
 | `repo_util.rs` | for repositories only: the raw SQL statement builder (`Sql`: numbered binds, pagination), the recursive topic subtree, `xact_lock` (transaction-scoped advisory locks) |
 | `mail.rs` | `Mailer` trait, SMTP (lettre) built per send from the space's decrypted settings after the egress check of its host, bilingual invitation and test texts, send in a spawned task |
-| `ingest/` | the feed and article workers ([Ingest](#ingest)): `mod` (the tasks, `drain`: claim one item per free slot, `off_runtime`: blocking work under a timeout, holding the item's slot), `fetch` (the egress-guarded HTTP client: limits, timeouts, feed slots, redirects, conditional GET, charset, article formats), `parse` (feed-rs → `news::FeedItem`, the `articles` setting), `convert` (the self-contained streaming HTML / markdown / text → safe markdown converter, a crate candidate: `emit` the markdown writer, `html` + `tokens` + `tags` the tokenizer side, `markdown` the pulldown-cmark side, `plain` plain text for titles, `escape`; see [Converter](#converter)), `markdown` (ingest's limits for articles, summaries and titles; the cut marks), `poll` (poll a feed, poll-now, the worker drain), `articles` (claim, fetch, store), `repo` (the fair `SKIP LOCKED` claims, leases and result writes, database time) |
+| `ingest/` | the feed and article workers ([Ingest](#ingest)): `mod` (the tasks, `drain`: claim one item per free slot, `off_runtime`: blocking work under a timeout, holding the item's slot), `fetch` (the egress-guarded HTTP client: limits, timeouts, feed slots, redirects, conditional GET, charset, article formats), `parse` (feed-rs → `news::FeedItem`, the `articles` setting), `convert` (the self-contained streaming HTML / markdown / text → safe markdown converter, a crate candidate: `emit` the markdown writer, `html` + `tokens` + `tags` the tokenizer side, `select` the CSS selector subset and its streaming matcher, `markdown` the pulldown-cmark side, `plain` plain text for titles, `escape`; see [Converter](#converter)), `markdown` (ingest's limits for articles, summaries and titles; the cut marks), `poll` (poll a feed, poll-now, the worker drain), `articles` (claim, the site's settings, the `.md` variant, fetch, store), `repo` (the fair `SKIP LOCKED` claims, leases and result writes, database time) |
 | `cleanup/` | hourly purge of expired sessions, pending logins, invitations and owner grants (7 days); `repo`: the deletes |
 | `health/` | probes: `GET /api/live` (process only) and `GET /api/health` (DB ping in `repo`, 503 `unavailable` when the DB is down) |
 | `openapi.rs` | utoipa `ApiDoc`, served at `GET /api/openapi.json` |
@@ -98,7 +99,7 @@ are fine, and services return `AppError` / `anyhow`, never `DbErr`.
 |---|---|---|---|
 | `auth` | `auth/repo.rs` | `auth/service.rs` | `auth/routes.rs`, `auth::layer` |
 | `space` | `space/repo/` | `space/service/` | `space/routes/`, `space/cli.rs` (CLI) |
-| `domain::{tags, topics, relevance, feeds, news, pages, staleness, search}` | `…/repo.rs` | `…/service.rs` | `…/routes.rs` |
+| `domain::{tags, topics, sources, feeds, news, pages, staleness, search}` | `…/repo.rs` | `…/service.rs` | `…/routes.rs` |
 | `domain::analyses` | `analyses/repo.rs` | `analyses/service/` (`read`, `write`) | `analyses/routes.rs` |
 | `domain` (shared) | `domain/repo.rs` (content locks) | — | `domain::router` |
 | `cleanup` | `cleanup/repo.rs` | `cleanup/mod.rs` (purge, hourly task) | — |
@@ -173,6 +174,9 @@ tests serve it.
   guid) WHERE feed_id IS NOT NULL AND guid IS NOT NULL`; `news.article_lease_until` (the article fetcher's
   lease), `news.article_source` (`html | markdown | feed`) and the partial index `news_article_pending (created_at) WHERE article_status = 'pending'`;
   `feeds_due (next_poll_at) WHERE enabled` for the poller's claim.
+- `m20261221_000001_sources`: renames `source_relevance` to `sources` (rows and their relevance kept,
+  constraints renamed to the `sources_*` defaults), adds the fetch settings columns with their defaults
+  (`created_at` of a kept row = its `updated_at`) and drops `topic_source_relevance`.
 - `m20261218_000001_auth_spaces` (uuid keys, `timestamptz`):
 
 | Table | Holds |
@@ -201,8 +205,7 @@ tests serve it.
 |---|---|
 | `tags` | space-global: `(space_id, slug)` key (slug immutable, DB check of its shape, 1–40), `name`, `description` (≤ 4 KiB), `color` (`#rrggbb`) |
 | `topics` | tree: `parent_id` → `(space_id, id)` (`NO ACTION`: no delete with children), `slug` unique per space, `title`, `description`, `position`, `tags text[]` (GIN) |
-| `source_relevance` | space defaults: `(space_id, domain)` → `relevance` |
-| `topic_source_relevance` | topic overrides: `(topic_id, domain)` → `relevance`; cascade with the topic |
+| `sources` | per exact source domain: `(space_id, domain)` key (normalized, ≤ 500 per space), `relevance`, `include` / `exclude` (`text[]`, ≤ 20 each; selectors parsed by the API), `try_md_variant`, `user_agent` (≤ 200) / `accept_language` (≤ 100; printable ASCII checks), `fetch_articles`, `created_at` / `updated_at` (phase 3 created it as `source_relevance`, with `topic_source_relevance` for topic overrides; phase 4b merged and dropped them) |
 | `news` | `url`, `canonical_url` (unique per space; both ≤ 2048 bytes, a `CHECK` that keeps the btree key small), `domain`, `title`, `summary`, `published_at`, `status`, article markdown / status / error / source, `article_lease_until` (phase 4), `feed_id` (FK to `feeds`, set null on delete) + `guid` (≤ 1024 bytes; unique per feed), `tags text[]` (GIN), `tsv` |
 | `feeds` | `url` unique per space (≤ 2048 bytes, ≤ 200 feeds per space), `title` (≤ 500, empty = from the feed), `poll_interval_minutes` (5–1440), `enabled`, `articles` (`auto` / `feed` / `fetch`), `etag` / `last_modified` (≤ 1024 bytes), `last_polled_at`, `next_poll_at` (due time), `poll_lease_until` (a poll in progress), `last_error` (≤ 1024 bytes) / `last_error_at`, `consecutive_failures` |
 | `news_topics` | triage links (cascade from both sides) |
@@ -240,18 +243,25 @@ stack (workers and blocking threads) as a backstop for the parsers (feed XML, ma
   `min(interval × 2^failures, 24 h)`) and clears the lease. New items go through `news::service::ingest`
   (one transaction under the per-space `news` lock — batch lookups `guid = ANY`, `canonical_url = ANY`, one
   relevance lookup per domain, one multi-row insert —, so the lock order topics → news → analyses → pages
-  holds). `POST /api/feeds/{id}/poll` (`poll::poll_now`) takes the same lease (`409 poll_in_progress` while
-  one is live) and a feed slot.
+  holds). A poll loads the space's source records once (`sources::service::sites`, ≤ 500 rows) and
+  passes them into the parse: each entry's exact domain gets its record, whose selectors filter its
+  HTML content and whose `fetch_articles = false` or `ignore` turns a would-be fetch into `none`. `POST
+  /api/feeds/{id}/poll` (`poll::poll_now`) takes the same lease (`409 poll_in_progress` while one is live)
+  and a feed slot.
 - **Article worker**: the same drain over `pending` articles (lease `article_lease_until`, fair across
   spaces, oldest first within one), 4 at a time, and writes the result only `WHERE article_status =
   'pending' AND article_lease_until = <its lease>`: a refetch, a manual article or a newer claim meanwhile
   wins over a late result. A crashed worker's rows are claimed again after 10 minutes. No advisory lock:
-  it updates one row. A feed whose `articles` setting takes the entry's own content (`auto` from 1500
+  it updates one row. Per claim one query looks up the source record of now (exactly `news.domain`; none →
+  the defaults): `fetch_articles = false` or `ignore` stores `none` without fetching; otherwise
+  the `.md` variant is tried first when set (any failure falls back to the page), the site's
+  `User-Agent` / `Accept-Language` go with both requests and its selectors filter the HTML. A feed whose `articles` setting takes the entry's own content (`auto` from 1500
   characters of text, `feed`) stores it at ingest (`article_source: feed`) and never queues a fetch.
 - **Egress** (`ingest::fetch::Fetcher`, one reqwest client in `AppState`, with its `Timeouts` and the feed
   slots): the URL and every redirect target (≤ 5) pass `egress::fetch_url_allowed` (http / https, ports 80 /
   443 / 8080 / 8443, no credentials, IP literals public), names resolve through `PublicResolver`; no proxy;
-  `User-Agent: analysis-feed/<version>`. Feeds: 20 s, 5 MiB; articles: 15 s, 5 MiB, HTML or markdown
+  `User-Agent: analysis-feed/<version>` (an article fetch may replace it and add `Accept-Language` from the
+  site's settings; nothing else). Feeds: 20 s, 5 MiB; articles: 15 s, 5 MiB, HTML or markdown
   (`Accept: text/markdown, text/html;q=0.9, …`). The timeout covers the body; the cap counts decompressed
   bytes (gzip bombs stop at it). `ANALYSIS__ALLOW_PRIVATE_ENDPOINTS` lifts the address and port rule (tests,
   local feeds).
@@ -262,7 +272,7 @@ stack (workers and blocking threads) as a backstop for the parsers (feed XML, ma
   and plain text (escaped; paragraphs and line breaks kept) become escaped, allow-listed markdown; titles
   are plain text (`convert::plain_text`). Output caps (`ingest::markdown`): an article 1 MiB (a cut ends
   with `*[Article truncated]*`), a summary 2000 bytes (`SUMMARY_MAX`, so never over the API's 2000
-  characters; a cut ends with `…`, in a paragraph of its own after a code block), a title 500 characters. No readability: the whole `<body>` is kept.
+  characters; a cut ends with `…`, in a paragraph of its own after a code block), a title 500 characters. No readability: the whole `<body>` is kept unless the site's selectors filter it.
   The UI must render stored markdown with raw HTML disabled and the same URL allow-list — both layers are
   required. Parsing and conversion run through `off_runtime`
   (`spawn_blocking` under a 10 s timeout: a feed poll fails, an article is `failed`, `processing timed
@@ -303,6 +313,20 @@ it can become a crate; a fuzz target is planned for then.
   (tag, doctype, `<!…`, `<?…`) after the next `>`. Searches start where feeding stopped: nothing is fed
   twice. A long data-URI image or attribute-heavy tag is dropped; markup inside a long comment or a
   script never surfaces.
+- **Selectors** (`select`, `Filter { include, exclude }` passed to `convert`): a CSS subset — compounds of a
+  tag (or `*`), `#id`, `.class`, `[attr]`, `[attr=value]` joined by descendant / child combinators;
+  ≤ 200 characters, 16 compounds, 32 parts. Matching streams over the element stack: each entry keeps two
+  bit sets over all compounds (`M`: the selector's prefix matches with this compound at the element, `A`: at
+  it or an ancestor), computed from the parent's alone, so a start tag costs O(compounds + parts) at any
+  depth and nothing backtracks. Every id, class and attribute (with its value) the selectors name is
+  interned once into a fact number; a start tag becomes a bit set of the facts it has (one hash lookup per
+  attribute and class token) and a part check is a bit test. An excluded element is dropped like a `script`
+  (exclude wins) but still ends implicitly like any element (`Opened::Excluded`: an excluded `li` ends at the
+  next `li`, an excluded `p` at a block); with include selectors the content outside the outermost
+  matching element is not emitted (structure only) and `Stats::include_matched` reports whether a match
+  emitted any text (an empty match — a script-rendered shell — is a miss; the ingest then converts again
+  with `exclude` only and notes it). Nothing
+  matches inside dropped elements or beyond the stack's capacity. Markdown and text are never filtered.
 - **Markdown** (`markdown`): pulldown-cmark (tables, strikethrough) events drive the same emitter; raw HTML
   events (inline and block) are dropped.
 - **Emitter** (`emit`): allow-list → markdown — ATX headings, paragraphs, hard breaks (`\`), `---`,
@@ -325,12 +349,13 @@ it can become a crate; a fuzz target is planned for then.
   the output never exceeds `output_bytes` — each write is all or nothing, the closers of open spans are
   reserved, a link cut short is dropped, code is written whole or cut inside its fence. Limits
   (`convert::Limits`, ingest defaults): input 2 MiB, output 1 MiB, depth 64, list depth 8, 2 000 000
-  tokens / events; any cut sets `truncated`. Tests: per-construct unit tests, property tests (`proptest`:
-  random HTML-ish / markdown-ish input → bounded, safe, no panic, checked by an independent parse with
+  tokens / events; any cut sets `truncated`. Tests: per-construct unit tests, selector parsing and
+  matching (`tests/select.rs`), property tests (`proptest`:
+  random HTML-ish / markdown-ish input and random filters → bounded, safe, no panic, checked by an independent parse with
   pulldown-cmark), a differential property test (`tests/gfm.rs`: every output rendered by comrak with GFM
   autolinks / tables / strikethrough and raw HTML **on** holds only allow-listed tags and URL schemes; 1000
   cases in the gate, `PROPTEST_CASES=100000 make test-unit` for a long run), amplification regressions
-  (2 MiB patterns, output ≤ 4 × input, timed), fixtures. html5ever, its atoms, pulldown-cmark and comrak
+  (2 MiB patterns, output ≤ 4 × input, timed; also under 40 selectors of the largest shape and of the most parts), fixtures. html5ever, its atoms, pulldown-cmark and comrak
   build optimized in dev / test profiles (`Cargo.toml`).
 
 ## Configuration (env)
@@ -406,14 +431,14 @@ tokens, settings) are in `roles_space.rs`, its phase 3 rows (every content route
 review, analysis and news item seeded per space) in `roles_domain.rs`.
 
 Phase 3 tests are the binary `tests/domain/` (`Ctx`: a schema, the router and a `Fixture` space; requests as
-its editor): `topics.rs` (tree CRUD, cycles, depth, delete rules), `relevance.rs` (inheritance, longest
-suffix), `news.rs` (canonical dedup, ignore rule, triage, status changes, filters), `analyses.rs` (whole
+its editor): `topics.rs` (tree CRUD, cycles, depth, delete rules), `sources.rs` (relevance per exact
+domain, the defaults without a record, list filter), `news.rs` (canonical dedup, ignore rule, triage, status changes, filters), `analyses.rs` (whole
 replace, links, supersede / restore, filters), `pages.rs` (versions, no-op writes, staleness, review, work
 queue), `search.rs` (diacritics, snippets, filters, ranking), `tags.rs` (tag CRUD, unknown tags dropped with
 warnings on every kind, a deleted tag gone from reads with the arrays untouched), `tag_filters.rs` (`tag=` on
 news / analyses / search, keywords in full-text search, tags across spaces), `access.rs` (space isolation, viewer / token
 roles), `races.rs` (concurrent writers: news status vs analysis linking, topic / news deletes vs the
-writers referencing them, tag upsert vs delete).
+writers referencing them, tag upsert vs delete, a domain-wide refetch vs analyses marking the same news).
 Phase 4 tests are the binary `tests/ingest/` (`Ctx`: a schema, the router, a `Fixture` space, a `Fetcher`
 and `server::Server`, an in-process axum server on 127.0.0.1 serving RSS / Atom / RSS 1.0, ETag + 304, a
 redirect chain, a failing, a slow, an oversized and a gzip-bomb feed, articles, a PDF, a markdown answer,
@@ -422,8 +447,12 @@ news / the egress rule and ports with the flag off / isolation / 200 per space),
 conditional GET, redirects, backoff, limits, timeouts, dedup by GUID and canonical URL, ignore rule, triage
 order), `articles.rs` (ok / failed, refetch, lease recovery, markdown answers and `Accept`, processing
 timeout), `content.rs` (the `articles` setting), `claims.rs` (`SKIP LOCKED`: two claimers get disjoint
-feeds; leases vs interval change and poll-now; fairness across spaces; the worker drain). The role table has the feed and refetch routes.
-`tests/migration.rs` also rolls the domain and ingest migrations back and forth. `src/layering/` (unit tests) checks
+feeds; leases vs interval change and poll-now; fairness across spaces; the worker drain), `sites.rs` (source
+records at fetch time against `site_pages.rs`: selectors, include miss, `.md` variant, its skips and
+fallbacks, headers seen by the server, fetching disabled or `ignore`), `sites_api.rs` (records, validation,
+the 500 cap, the domain-wide refetch of the exact domain, space isolation). The role table has the feed,
+refetch and sources routes. `tests/migration.rs` also rolls the domain and ingest migrations back and
+forth and checks that the sources migration keeps the phase 3 relevance rows. `src/layering/` (unit tests) checks
 the layering rule over the sources, and that `ingest::convert` stays self-contained (`layering/converter.rs`).
 
 ## Delivery
