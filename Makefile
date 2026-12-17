@@ -11,7 +11,9 @@ export CARGO_BUILD_JOBS ?= 4
 # Postgres setup) apply when neither sets a variable.
 DOTENV = set -a; if [ -f .env ]; then . ./.env; fi; set +a;
 export ANALYSIS__DATABASE_URL ?= postgres://analysis:analysis@localhost:5432/analysis
-export ANALYSIS__PUBLIC_URL ?= http://localhost:3000
+# Browsers reject a cookie `Domain=localhost`: dev runs on analysis.localhost (Vite's port), spaces on
+# {slug}.analysis.localhost:5173. The OIDC client (ANALYSIS__OIDC_*) has no default: set it in .env.
+export ANALYSIS__PUBLIC_URL ?= http://analysis.localhost:5173
 export TEST_DATABASE_URL ?= postgres://analysis:analysis@localhost:5432/analysis_test
 
 IMAGE ?= analysis:dev
@@ -29,11 +31,14 @@ build: frontend-build ## Build the SPA, then the release binary with the SPA emb
 dev-server: ## Run the backend (debug build: serves frontend/dist from disk, migrates on start)
 	$(DOTENV) cargo run -- serve
 
-dev-frontend: ## Run the Vite dev server (proxies /api to the backend on :3000)
+dev-frontend: ## Run the Vite dev server on analysis.localhost:5173 (proxies /api to :3000)
 	npm --prefix frontend run dev
 
 migrate: ## Apply pending migrations to ANALYSIS__DATABASE_URL and exit
 	$(DOTENV) cargo run -- migrate
+
+space: ## Space CLI, e.g. make space ARGS='create acme --name "Acme" --owner-email me@example.com'
+	$(DOTENV) cargo run -- space $(ARGS)
 
 # ===== Frontend ==============================================================
 frontend-install: ## Install frontend dependencies (npm ci)
@@ -103,6 +108,6 @@ clean: ## Remove build artifacts
 	cargo clean
 	rm -rf frontend/dist frontend/.tsbuild-node frontend/tsconfig.tsbuildinfo
 
-.PHONY: help build dev-server dev-frontend migrate frontend-install frontend-build \
+.PHONY: help build dev-server dev-frontend migrate space frontend-install frontend-build \
 	frontend-api-types api-types-check fmt fmt-check clippy lint-backend lint-frontend pins-check lint \
 	test-unit test-integration test-frontend test docker-build clean
