@@ -58,13 +58,13 @@ in both commands. `--client-secret-stdin` prompts without echo when stdin is a t
 | `egress.rs` | SSRF rule for owner-controlled endpoints (OIDC provider, SMTP): https only, no loopback / private / link-local / CGNAT / ULA / unspecified / multicast (IPv4-mapped too) — IP literals checked before connecting, names through `PublicResolver` (the OIDC HTTP client's DNS resolver), the SMTP host resolved and checked before its transport is built; all of it off with `ANALYSIS__ALLOW_PRIVATE_ENDPOINTS` |
 | `db.rs` | connection pool options (size 10, 5 s connect / acquire timeout) |
 | `app.rs` | `AppState` (db, hosts, secret key, per-space OIDC client cache, the private-endpoints flag, test mail override), top-level router: probes on any host, every other `/api` route behind `auth::layer`; fallbacks (JSON 404 / 405 under `/api`, else SPA for `GET`/`HEAD`), hardening headers on every response (`X-Frame-Options: DENY`, CSP `frame-ancestors 'none'`, `nosniff`, `Referrer-Policy: same-origin`), request tracing, default log filter |
-| `error.rs` | `AppError` → `{"code": "...", "fields"?}` (`bad_request` 400, `unauthenticated` 401, `forbidden` 403, `not_found` 404, `method_not_allowed` 405, rule codes 409, `validation` 422, `unavailable` 503, `internal` 500); causes only logged |
+| `error.rs` | `AppError` → `{"code": "...", "fields"?}` (`bad_request` 400, `unauthenticated` 401, `forbidden` 403, `not_found` 404, `method_not_allowed` 405, rule codes 409, `validation` 422, `unavailable` / `busy` 503, `internal` 500); causes only logged. Safety net for database errors: SQLSTATE 23503 / 23505 → 409 `conflict`, 40P01 / 40001 → 503 `busy` (also through `anyhow` context) |
 | `extract.rs` | `Body<T>` (JSON body, bad → 400 JSON), `Params<T>` (query string, bad → 400 JSON), path ids, text / e-mail validation |
 | `host.rs` | host classification (`Site::Base` / `Site::Space(slug)` / unknown), origins, CSRF `Origin` check (own space origin only), `return_to` validation (a path on the space host) |
 | `token.rs` | random tokens, SHA-256 digests, constant-time comparison, PKCE challenge, API token format `an_{prefix}_{secret}` |
 | `auth/` | `layer` (host → `Site`; on a space host Bearer / cookie of that space → `Auth`, CSRF, session refresh cookie; the base host has no credentials), `CurrentUser` / `SpaceHost` extractors; `session` (host-only session cookie — `__Host-analysis_session` on https, `analysis_session` on http —, 30-day sliding expiry or 24 h absolute in `idp` mode, valid only for a user of the space's current issuer; the `analysis_login` cookie binding a login to its browser), `oidc` (`OidcConfig`, issuer rule, discovery with its endpoints checked by `egress`, discovery / JWKS cached 1 h, a failed discovery cached 60 s, code + PKCE exchange, ID token verification against JWKS: issuer, audience / `azp`, `exp`, `nbf`, nonce), `claims` (the ID token claims incl. `roles`, the `azp` rule), `clients` (one `Oidc` per space, cached and rebuilt when the space row's settings differ — also after a change on another replica; an entry is evicted when its slug is looked up and missing, or taken by another space), `routes` (login, callback, logout, me, context) |
 | `space/` | `slug` and `role` rules (pure), `access` (access modes, owner grant + policy applied at login, `idp` role mapping, domain list), `scope` (`SpaceScope` + `Viewer` / `Editor` / `Admin` / `Owner` extractors — the only way a handler gets a space id — and `UserViewer` / `UserAdmin` / `UserOwner`, which also refuse API tokens: management is for people), rename / delete, `settings` (OIDC, SMTP, access policy; owner only), `members`, `invitations`, `tokens`, `cli` |
-| `domain/` | the content of a space ([`api/domain.md`](api/domain.md)); per module a service (`mod.rs`: functions over a connection + space id, shared with the MCP tools of phase 5) and thin handlers (`routes.rs`): `topics` (+ `tree`: depth / cycle rules in memory), `relevance` (`Resolver`: effective relevance, pure once loaded), `news`, `analyses` (`write`: upsert / delete + supersede bookkeeping, `read`: view and list), `pages` (overview pages and reviews + versions), `staleness` (one SQL query; work queue), `search`; shared: `kinds` (the text enums), `urls` (domain normalization, canonical URLs), `validate` (slugs, tags, texts), `sql` (statement builder, topic subtree, pagination, the per-space write lock `pg_advisory_xact_lock('analysis:{what}:{space}')`) |
+| `domain/` | the content of a space ([`api/domain.md`](api/domain.md)); per module a service (`mod.rs`: functions over a connection + space id, shared with the MCP tools of phase 5) and thin handlers (`routes.rs`): `topics` (+ `tree`: depth / cycle rules in memory), `relevance` (`Resolver`: effective relevance, pure once loaded), `news`, `analyses` (`write`: upsert / delete + supersede bookkeeping, `read`: view and list), `pages` (overview pages and reviews + versions), `staleness` (one set-based SQL query: join + `GROUP BY`; work queue), `search`; shared: `kinds` (the text enums), `urls` (domain normalization, canonical URLs), `validate` (slugs, tags, texts, URL / list size caps), `sql` (statement builder, topic subtree, pagination, the per-space write locks `pg_advisory_xact_lock[_shared]('analysis:{what}:{space}')`: order `topics` → `news` → `analyses` → `pages`; writers referencing topics hold `topics` shared, analysis upserts `news` shared too; news status / triage lock the news row `FOR UPDATE`) |
 | `entity/` | SeaORM entities, one per table (generated `tsv` columns are not mapped) |
 | `mail.rs` | `Mailer` trait, SMTP (lettre) built per send from the space's decrypted settings after the egress check of its host, bilingual invitation and test texts, send in a spawned task |
 | `cleanup.rs` | hourly purge of expired sessions, pending logins, invitations and owner grants (7 days) |
@@ -155,7 +155,7 @@ tests serve it.
 | `topics` | tree: `parent_id` → `(space_id, id)` (`NO ACTION`: no delete with children), `slug` unique per space, `title`, `description`, `position` |
 | `source_relevance` | space defaults: `(space_id, domain)` → `relevance` |
 | `topic_source_relevance` | topic overrides: `(topic_id, domain)` → `relevance`; cascade with the topic |
-| `news` | `url`, `canonical_url` (unique per space), `domain`, `title`, `summary`, `published_at`, `status`, article markdown / status / error, `feed_id` + `guid` (phase 4's poller; no FK until the feeds table exists), `tsv` |
+| `news` | `url`, `canonical_url` (unique per space; both ≤ 2048 bytes, a `CHECK` that keeps the btree key small), `domain`, `title`, `summary`, `published_at`, `status`, article markdown / status / error, `feed_id` + `guid` (≤ 1024 bytes; phase 4's poller; no FK until the feeds table exists), `tsv` |
 | `news_topics` | triage links (cascade from both sides) |
 | `analyses` | `slug` unique per space, texts, `status`, `supersedes_id` (`ON DELETE SET NULL`), `relevance`, `impact`, `confidence`, `tags text[]` (GIN), `tsv` |
 | `analysis_topics`, `analysis_sources` (ordered by `position`), `analysis_news` | an analysis' links, cascade with it |
@@ -168,7 +168,9 @@ tests serve it.
   200 000 chars: a tsvector is capped at 1 MB); pages title A, summary B, body C. Queries use
   `websearch_to_tsquery('simple', fts_unaccent(q))`. The text search configuration `fts_headline` (simple +
   the unaccent dictionary) is used only by `ts_headline`, so snippets keep the original diacritics and
-  still highlight unaccented matches. Nothing here blocks a later pgvector column.
+  still highlight unaccented matches. Nothing here blocks a later pgvector column. Later, if search over
+  large spaces gets slow: `btree_gin` indexes on `(space_id, tsv)` (now the space filter runs after the
+  GIN match).
 
 ## Configuration (env)
 
@@ -227,20 +229,25 @@ key rotation, raw tokens, JWKS and discovery fetch counts, a discovery outage, a
 for one issuer in two spaces); `TestDb::app_strict` runs with private endpoints refused, `TestDb::app_on`
 on another public URL (https); `common::mail::Captured` records the mails of spaces with SMTP
 instead of sending (`TestDb::app_with_mail`); `common::logs::capture` records log output. `roles.rs` asserts
-the access decision of every space route for every kind of caller in one table, and that every OpenAPI
+the access decision of every space route for every kind of caller in one table (cells run concurrently
+through `futures`' `buffer_unordered`; each allowed write gets a fresh space, the other cells of a route
+share one), and that every OpenAPI
 operation is in it or in its list of non-space routes; `oidc.rs` covers rejected ID tokens, `isolation.rs`
 two spaces with two providers (no cookie, pending login or ID token of one works on the other) and one
 issuer shared by two spaces, `policy.rs` the access modes, `idp.rs` the IdP role mapping, `idp_tokens.rs`
 API tokens in `idp` mode, `settings.rs` the write-only settings, `grants.rs` what a demotion / removal
 revokes, `cli.rs` creation and recovery (owner grants too), `hardening.rs` the egress rule, the `__Host-`
-cookie, undecryptable secrets and the OIDC client cache. The role table's phase 3 rows (every content route,
-with a topic, page, review, analysis and news item seeded per cell) are in `roles_domain.rs`.
+cookie, undecryptable secrets and the OIDC client cache. The role table's phase 2 rows (members, invitations,
+tokens, settings) are in `roles_space.rs`, its phase 3 rows (every content route, with a topic, page,
+review, analysis and news item seeded per space) in `roles_domain.rs`.
 
 Phase 3 tests are the binary `tests/domain/` (`Ctx`: a schema, the router and a `Fixture` space; requests as
 its editor): `topics.rs` (tree CRUD, cycles, depth, delete rules), `relevance.rs` (inheritance, longest
 suffix), `news.rs` (canonical dedup, ignore rule, triage, status changes, filters), `analyses.rs` (whole
 replace, links, supersede / restore, filters), `pages.rs` (versions, no-op writes, staleness, review, work
-queue), `search.rs` (diacritics, snippets, filters), `access.rs` (space isolation, viewer / token roles).
+queue), `search.rs` (diacritics, snippets, filters, ranking), `access.rs` (space isolation, viewer / token
+roles), `races.rs` (concurrent writers: news status vs analysis linking, topic / news deletes vs the
+writers referencing them).
 `tests/migration.rs` also rolls the domain migration back and forth.
 
 ## Delivery

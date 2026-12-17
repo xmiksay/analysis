@@ -17,17 +17,29 @@ OpenAPI document has every request / response shape.
   from a body (`topics`, `parent`, `supersedes`, `news`), exactly as if it did not exist.
 - **Upserts** (`PUT`) answer `201` when they created the row, `200` when they replaced it.
 - **Lists**: `limit` (1–200, default 50; else `422 limit out_of_range`) and `offset`; the answer is
-  `{items, total}` (`total` = all matches). Exception: `GET /api/topics` returns the whole tree.
-- **Query strings** are typed: a value that does not parse (an unknown enum value, a bad timestamp) is
-  `400 bad_request`. Timestamps are RFC 3339 (`2026-12-01T00:00:00Z`); all stored times are UTC.
-- **Texts** are markdown, stored raw. Limits: titles 200 chars (news 500), summaries 2000 chars, topic
-  descriptions 20 000 chars, analysis / page / review bodies 200 KiB (not blank), manual articles 1 MiB.
+  `{items, total}` (`total` = all matches). Exceptions: `GET /api/topics` returns the whole tree;
+  `GET /api/search` takes `limit` 1–50 (default 20).
+- **Query strings** are typed: a value that does not parse (an unknown enum value — `status` filters
+  included —, a bad timestamp) is `400 bad_request`. Timestamps are RFC 3339 (`2026-12-01T00:00:00Z`); all stored times are UTC.
+- **Texts** are markdown, stored raw. Limits: titles 200 chars (news and source titles 500), summaries
+  2000 chars, topic descriptions 20 000 chars, analysis / page / review bodies 200 KiB (not blank), manual
+  articles 1 MiB, URLs (news `url`, analysis `sources[].url`, raw and canonical) 2048 bytes, news `guid`
+  1024 bytes (`422 too_long` on the field).
+- **List sizes** in a body (`422 too_many`): `tags` ≤ 100 entries as sent (≤ 20 after deduplication),
+  `topics` ≤ 100 (analyses, news triage), analysis `sources` ≤ 200 and `news` ≤ 200.
+- **Concurrency**: writes run in one transaction under per-space advisory locks, taken in the order
+  `topics` → `news` → `analyses` → `pages`. Writers that only *reference* topics (analysis upserts, page /
+  review writes, news triage, topic relevance overrides) hold `topics` shared, topic writes / deletes hold
+  it exclusive; analysis upserts hold `news` shared against a news delete (exclusive); news status changes
+  and triage lock the news row (`SELECT … FOR UPDATE`). A race the locks still lose (a row of a constraint
+  changed under the writer) answers `409 conflict`; a deadlock or serialization failure `503 busy` (retry)
+  — never `500`.
 - **Full-text `q`** (news, analyses, search): web search syntax (`"a phrase"`, `or`, `-word`) via
   `websearch_to_tsquery('simple', unaccent(q))`, case- and diacritics-insensitive (`zadluzenost` finds
   `zadluženost`).
 
-New error codes (409): `topic_cycle`, `topic_has_children`, `supersede_cycle`, `news_analyzed`,
-`news_not_ignored`. New `validation` reasons: `invalid_chars`, `too_short`, `edge_hyphen` (slugs),
+New error codes: `409 topic_cycle`, `topic_has_children`, `supersede_cycle`, `news_analyzed`,
+`news_not_ignored`, `conflict` (a concurrent write won); `503 busy`. New `validation` reasons: `invalid_chars`, `too_short`, `edge_hyphen` (slugs),
 `unknown` (a referenced row), `too_deep`, `too_many`, `self`, `out_of_range`, `invalid`.
 
 ## Topics
@@ -64,8 +76,9 @@ ancestors), else the space default, else `normal`.
 
 ## News
 
-A news item: `url` (as given), `canonical_url` (scheme / host lowercase, no fragment, no `utm_*` /
-`fbclid` / `gclid` parameters, the other parameters untouched), `domain` (normalized, of the canonical
+A news item: `url` (as given, trimmed), `canonical_url` (scheme / host lowercase, host without a leading
+`www.` — `www.x.cz/a` and `x.cz/a` are one item —, no fragment, no `utm_*` / `fbclid` / `gclid`
+parameters, the other parameters untouched), `domain` (normalized, of the canonical
 host), `title`, `summary`, `published_at`, `status` (`new → triaged | ignored → analyzed`), `article_markdown`
 + `article_status` (`pending | ok | failed | none`) + `article_error`, `feed_id` / `guid` (filled by the feed
 poller of phase 4; `null` for manual items). Unique per space by canonical URL.
@@ -73,10 +86,10 @@ poller of phase 4; `null` for manual items). Unique per space by canonical URL.
 | Route | Min | Notes |
 |---|---|---|
 | `PUT /api/news` | editor | `{url, title, summary?, published_at?, guid?, article_markdown?}` — upsert by canonical URL. A **new** item whose domain is `ignore` by the **space default** is stored as `ignored` (topic overrides do not apply here). An update keeps the status, and `published_at` / `guid` / the article when omitted; an article sets `article_status` `ok` (else `none` for a new item) |
-| `GET /api/news` | viewer | `status`, `topic` (incl. descendants; unknown → `422 topic unknown`), `since` / `until` (on `published_at`, else `created_at`, inclusive), `q`; newest first; items without the article, with `topics` (slugs) |
+| `GET /api/news` | viewer | `status`, `topic` (incl. descendants; unknown — also a topic of another space — → `422 topic unknown`), `since` / `until` (on `published_at`, else `created_at`, inclusive), `q`; newest first; items without the article, with `topics` (slugs) |
 | `GET /api/news/{id}` | viewer | everything, + `topics` and `analyses` (slugs) |
 | `DELETE /api/news/{id}` | editor | `204`, with its links |
-| `PUT /api/news/{id}/topics` | editor | `{topics: [slug]}` replaces the links; non-empty makes a `new` item `triaged` (other statuses stay) |
+| `PUT /api/news/{id}/topics` | editor | `{topics: [slug]}` (≤ 100) replaces the links; non-empty makes a `new` item `triaged` (other statuses stay, also one an analysis linked meanwhile) |
 | `PUT /api/news/{id}/status` | editor | `{status: ignored}` from `new` / `triaged` (`analyzed` → `409 news_analyzed`); `{status: new}` restores an `ignored` item — to `triaged` when it has topics — (else `409 news_not_ignored`); other values `422 status invalid` |
 
 ## Analyses
@@ -89,23 +102,24 @@ poller of phase 4; `null` for manual items). Unique per space by canonical URL.
 | `supersedes` | slug of another analysis of the space; itself → `422 self`, unknown → `422 unknown`, a loop → `409 supersede_cycle` |
 | `relevance` | `low < normal < high < critical` |
 | `impact`, `confidence` | `positive \| negative \| neutral \| mixed`, `low \| medium \| high` |
-| `tags` | trimmed, lowercased, deduplicated; ≤ 20, each 1–40 chars |
-| `topics` | ≥ 1 topic slug |
-| `sources` | ordered `[{url, title?, published_at?}]`, ≤ 100; `domain` derived from the URL |
-| `news` | news ids, ≤ 100; linking makes each `analyzed` (unlinking later does not change it back) |
+| `tags` | trimmed, lowercased, deduplicated; ≤ 20, each 1–40 chars (≤ 100 entries as sent) |
+| `topics` | 1–100 topic slugs |
+| `sources` | ordered `[{url, title?, published_at?}]`, ≤ 200, `url` ≤ 2048 bytes; `domain` derived from the URL |
+| `news` | news ids, ≤ 200; linking makes each `analyzed` (unlinking later does not change it back) |
 
 | Route | Min | Notes |
 |---|---|---|
 | `PUT /api/analyses/{slug}` | editor | the whole record: every field and link is replaced, `created_at` kept, `updated_at` = now |
 | `GET /api/analyses/{slug}` | viewer | + `supersedes`, `superseded_by` (slugs), `topics` (slugs, alphabetical), `news` (`{id, title, url}`), and per source `relevance: [{topic, relevance}]` — its effective relevance in **each** linked topic, in `topics` order |
-| `GET /api/analyses` | viewer | `topic` (incl. descendants), `status` (`active` default, `superseded`, `retracted`, `any`), `tag`, `relevance` (minimum), `impact`, `since` / `until` (`updated_at`), `q`; by `updated_at` desc; items without body / sources / news |
+| `GET /api/analyses` | viewer | `topic` (incl. descendants; unknown or of another space → `422 topic unknown`), `status` (`active` default, `superseded`, `retracted`, `any`; else `400`), `tag`, `relevance` (minimum), `impact`, `since` / `until` (`updated_at`), `q`; by `updated_at` desc; items without body / sources / news |
 | `DELETE /api/analyses/{slug}` | editor | `204`; see supersede |
 
-**Supersede** (in one transaction under a per-space lock): writing A with `supersedes = X` makes X
-`superseded` if it is `active` (a `retracted` X stays retracted). When A is deleted, or rewritten with
-another (or no) `supersedes`, X becomes `active` again if it is still `superseded` and no other analysis
-supersedes it. An analysis that something supersedes stays `superseded` when it is rewritten as `active`;
-`retracted` always wins. Each such status change also moves the analysis' `updated_at` (it counts for
+**Supersede** (in one transaction under a per-space lock): writing a non-retracted A with `supersedes =
+X` makes X `superseded` if it is `active` (a `retracted` X stays retracted). A **retracted** analysis
+never holds its target: when A is deleted, rewritten with another (or no) `supersedes`, or retracted
+(also when written as retracted from the start), X becomes `active` again if it is still `superseded` and
+no other non-retracted analysis supersedes it. An analysis that a non-retracted one supersedes stays
+`superseded` when it is rewritten as `active`; `retracted` always wins. Each such status change also moves the analysis' `updated_at` (it counts for
 staleness while active).
 
 ## Overview pages and reviews
@@ -119,7 +133,7 @@ version_id, version_at, author, stale, newer_analyses, created_at}`.
 
 | Route | Min | Notes |
 |---|---|---|
-| `PUT /api/topics/{slug}/overview/{page}` | editor | `{title, summary?, body, position?}`; `position` omitted keeps it (a new page goes last) |
+| `PUT /api/topics/{slug}/overview/{page}` | editor | `{title, summary?, body, position?}`; `position` omitted keeps it (a new page goes last: the topic's highest page position + 1, 0 for the first) |
 | `GET /api/topics/{slug}/overview/{page}` | viewer | current version + staleness |
 | `DELETE /api/topics/{slug}/overview/{page}` | editor | `204`, with its versions |
 | `GET /api/topics/{slug}/overview/{page}/versions` | viewer | newest first, without bodies: `{id, summary, created_at, author, current}` |
@@ -135,6 +149,9 @@ A page or review is **stale** when an `active` analysis linked to its topic **or
 without a review is stale as soon as one such analysis exists. Superseded and retracted analyses never
 count.
 
+One query computes it for a whole space (a join + `GROUP BY` over the pages and the active analyses of
+each topic subtree, not a count per page).
+
 `GET /api/work-queue` (viewer): `{stale: [{topic, kind, page, exists, newer_analyses}], new_news}` — every
 stale page and review of the space (by topic slug; `exists: false` for a review never written) and the
 number of news items in status `new`.
@@ -149,10 +166,12 @@ Weights: titles A, summaries and tags B, bodies / articles C; ordered by `ts_ran
 is a `ts_headline` of the summary + body (matches in `<b>…</b>`, original diacritics kept; the text is
 markdown, not HTML-escaped: escape it before rendering).
 
-- `q` required (`422 q required`); `kind`: `analysis | news | overview`.
-- `topic`: incl. descendants (analyses and news by link, pages by their topic).
+- `q` required (`422 q required`); `kind`: `analysis | news | overview`; `limit` 1–50 (default 20; else
+  `422 limit out_of_range`).
+- `topic`: incl. descendants (analyses and news by link, pages by their topic); unknown — also a topic of
+  another space — → `422 topic unknown`.
 - `status`: an analysis status matches analyses only, a news status news only (other kinds drop out);
-  without it every status is searched.
+  `any` or no `status` searches every status; any other value is `400 bad_request`.
 - `tag`, `relevance` (minimum): analyses only — other kinds drop out.
 - `since` / `until`: analyses `updated_at`, news `published_at` (else `created_at`), pages `version_at`.
 - `total` counts every hit; with an `offset` past the end it is `0`.
