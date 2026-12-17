@@ -117,7 +117,8 @@ pub async fn upsert(
 /// — stored, or earlier in this batch — is a duplicate and skipped; a domain
 /// the space ignores by default is stored `ignored` without an article, every
 /// other item `new` with its [`FeedArticle`] (`ok` from the feed, `pending`
-/// or `none`).
+/// or `none`). An item that does not fit the columns is skipped, so it cannot
+/// fail the batch.
 pub async fn ingest(
     db: &DatabaseConnection,
     space_id: Uuid,
@@ -125,6 +126,9 @@ pub async fn ingest(
     items: Vec<FeedItem>,
 ) -> Result<Ingested, AppError> {
     let mut done = Ingested::default();
+    // Before the lookups too: they bind every guid / URL.
+    let (items, unfit): (Vec<_>, Vec<_>) = items.into_iter().partition(FeedItem::storable);
+    done.skipped = u32::try_from(unfit.len()).unwrap_or(u32::MAX);
     if items.is_empty() {
         return Ok(done);
     }

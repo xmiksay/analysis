@@ -9,6 +9,7 @@ use super::fetch::{self, Conditional, Fetched, Fetcher, Target};
 use super::repo::{self, ArticleClaim};
 use super::{ARTICLE_LEASE, Slot, drain, markdown, off_runtime};
 use crate::domain::kinds::ArticleSource;
+use crate::domain::validate;
 use crate::error::AppError;
 
 pub const UNSUPPORTED: &str = "unsupported content type";
@@ -39,7 +40,9 @@ pub async fn fetch_markdown(
     let (page, content_type, bytes) = (body.url, body.content_type, body.bytes);
     let md = off_runtime(fetcher.timeouts.processing, slot, move || {
         let text = fetch::decode(&bytes, content_type.as_deref());
-        markdown::article_markdown(&text, format, &page).map_err(str::to_string)
+        markdown::article_markdown(&text, format, &page)
+            .map(validate::stored_text)
+            .map_err(str::to_string)
     })
     .await
     .map_err(str::to_string)??;

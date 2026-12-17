@@ -7,7 +7,8 @@
 //! [`TEXT_INPUT_MAX`] bytes, an entry's content from at most
 //! [`CONTENT_INPUT_MAX`]: converting stays cheap per entry. Titles are plain
 //! text (HTML reduced to its text), summaries and contents safe markdown
-//! ([`super::convert`]).
+//! ([`super::convert`]). Every text is stored without C0 controls
+//! ([`FeedItem::stored`]: Postgres refuses `\0`).
 //!
 //! An entry's full content (RSS 2.0 `content:encoded`, Atom `<content>`) may
 //! become its article, per the feed's `articles` setting ([`FeedArticles`]):
@@ -101,9 +102,10 @@ fn content_article(content: &str, html: bool, page: &Url) -> (String, usize) {
     markdown::article(content, format(html), page, CONTENT_INPUT_MAX)
 }
 
-/// The entry's id as stored: trimmed, `None` when empty, hashed (`sha256:…`)
+/// The entry's id as stored: controls dropped, trimmed, `None` when empty, hashed (`sha256:…`)
 /// when longer than the column allows.
 pub fn guid(id: &str) -> Option<String> {
+    let id = validate::stored_line(id.to_string());
     let id = id.trim();
     if id.is_empty() {
         return None;
@@ -179,16 +181,19 @@ pub fn item(
         })
         // A date in the future would sort above everything else.
         .map_or(now, |t| t.min(now));
-    Some(FeedItem {
-        url,
-        canonical_url,
-        domain,
-        guid: guid(&entry.id),
-        title: markdown::cut_chars(&title, TITLE_MAX),
-        summary,
-        published_at,
-        article,
-    })
+    Some(
+        FeedItem {
+            url,
+            canonical_url,
+            domain,
+            guid: guid(&entry.id),
+            title: markdown::cut_chars(&title, TITLE_MAX),
+            summary,
+            published_at,
+            article,
+        }
+        .stored(),
+    )
 }
 
 #[cfg(test)]

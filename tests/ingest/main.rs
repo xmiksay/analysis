@@ -9,6 +9,7 @@ mod common;
 mod articles;
 mod claims;
 mod content;
+mod controls;
 mod feeds;
 mod pages;
 mod poll;

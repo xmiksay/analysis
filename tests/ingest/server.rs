@@ -74,6 +74,7 @@ impl Server {
             .route("/shared/{feed}", get(shared))
             .route("/moving", get(moving))
             .route("/ignore", get(ignore))
+            .route("/controls", get(controls))
             .route("/articles", get(articles))
             .route("/article/{n}", get(article))
             .route("/pdf", get(pdf))
@@ -299,6 +300,31 @@ async fn ignore(State(s): State<St>) -> Response {
             ),
         ],
     ))
+}
+
+/// NULs and other C0 controls (raw bytes) in the feed title and an entry's
+/// title, guid, link and summary, next to an oversized and a clean entry.
+async fn controls(State(s): State<St>) -> Response {
+    let poisoned = format!(
+        "<item><title>Bad\0 \x01title\r\nhere</title><link>{}/article/8\0x</link>\
+         <guid>g\0\x02 8</guid><description>Sum\0mary\x0b\r\nline</description></item>",
+        s.local
+    );
+    let clean = item(
+        "Clean",
+        &format!("{}/article/9", s.local),
+        Some("g9"),
+        "Tue, 01 Dec 2026 10:00:00 GMT",
+    );
+    // A link over the 2048-byte URL cap.
+    let long = format!("{}/article/{}", s.local, "a".repeat(3000));
+    let oversized = item(
+        "Oversized",
+        &long,
+        Some("g10"),
+        "Tue, 01 Dec 2026 10:00:00 GMT",
+    );
+    xml(channel("Ctl\0\x1f Feed", &[poisoned, oversized, clean]))
 }
 
 /// An HTML article, a PDF and a missing page.

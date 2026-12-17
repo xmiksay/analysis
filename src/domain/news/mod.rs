@@ -17,6 +17,7 @@ use uuid::Uuid;
 
 use crate::domain::kinds::{ArticleSource, ArticleStatus, NewsStatus};
 use crate::domain::tags::TagRef;
+use crate::domain::validate;
 use crate::error::AppError;
 
 pub const TITLE_MAX: usize = 500;
@@ -59,6 +60,54 @@ pub struct FeedItem {
     pub article: FeedArticle,
 }
 
+impl FeedItem {
+    /// Every text as stored ([`validate::stored_text`] / [`validate::stored_line`]).
+    pub fn stored(self) -> Self {
+        use validate::{stored_line, stored_text};
+        Self {
+            url: stored_line(self.url),
+            canonical_url: stored_line(self.canonical_url),
+            domain: stored_line(self.domain),
+            guid: self.guid.map(stored_line),
+            title: stored_line(self.title),
+            summary: stored_text(self.summary),
+            published_at: self.published_at,
+            article: match self.article {
+                FeedArticle::Content(md) => FeedArticle::Content(stored_text(md)),
+                other => other,
+            },
+        }
+    }
+
+    /// Whether the item fits the `news` columns: a feed batch is inserted at
+    /// once, so one unfit item would fail every other one.
+    pub fn storable(&self) -> bool {
+        let no_nul = |s: &str| !s.contains('\0');
+        let title = self.title.chars().count();
+        let article = match &self.article {
+            FeedArticle::Content(md) => md.len() <= ARTICLE_MAX_BYTES && no_nul(md),
+            FeedArticle::Fetch | FeedArticle::None => true,
+        };
+        (1..=TITLE_MAX).contains(&title)
+            && self.url.len() <= validate::URL_MAX_BYTES
+            && self.canonical_url.len() <= validate::URL_MAX_BYTES
+            && self
+                .guid
+                .as_ref()
+                .is_none_or(|g| g.len() <= validate::GUID_MAX_BYTES && no_nul(g))
+            && article
+            && [
+                &self.url,
+                &self.canonical_url,
+                &self.domain,
+                &self.title,
+                &self.summary,
+            ]
+            .into_iter()
+            .all(|s| no_nul(s))
+    }
+}
+
 /// The article of a feed entry, decided by the feed's `articles` setting.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FeedArticle {
@@ -79,6 +128,8 @@ pub struct Ingested {
     pub duplicates: u32,
     /// Inserted as `ignored` (the space ignores the domain).
     pub ignored: u32,
+    /// Not inserted: the item does not fit the columns ([`FeedItem::storable`]).
+    pub skipped: u32,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -182,6 +233,42 @@ pub struct NewsSummary {
 mod tests {
     use super::*;
     use NewsStatus as S;
+
+    fn item(title: &str) -> FeedItem {
+        FeedItem {
+            url: "https://x.cz/a".into(),
+            canonical_url: "https://x.cz/a".into(),
+            domain: "x.cz".into(),
+            guid: Some("g".into()),
+            title: title.into(),
+            summary: String::new(),
+            published_at: chrono::Utc::now(),
+            article: FeedArticle::None,
+        }
+    }
+
+    #[test]
+    fn feed_items_are_stored_clean_or_skipped() {
+        let mut raw = item("T\0\x01i\r\ntle");
+        raw.summary = "a\0\r\nb".into();
+        raw.article = FeedArticle::Content("x\0y".into());
+        let stored = raw.clone().stored();
+        assert_eq!(stored.title, "Ti tle");
+        assert_eq!(stored.summary, "a\nb");
+        assert_eq!(stored.article, FeedArticle::Content("xy".into()));
+        assert!(!raw.storable() && stored.storable());
+
+        assert!(item(&"ž".repeat(TITLE_MAX)).storable());
+        assert!(!item(&"ž".repeat(TITLE_MAX + 1)).storable());
+        assert!(!item("").storable());
+        let mut long = item("T");
+        long.guid = Some("g".repeat(validate::GUID_MAX_BYTES + 1));
+        assert!(!long.storable());
+        long.guid = None;
+        assert!(long.storable());
+        long.article = FeedArticle::Content("x".repeat(ARTICLE_MAX_BYTES + 1));
+        assert!(!long.storable());
+    }
 
     #[test]
     fn ignore_and_restore() {

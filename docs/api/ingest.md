@@ -23,7 +23,7 @@ A space's RSS / Atom feeds (RSS 0.9x / 2.0, RSS 1.0, Atom), shared by all topics
 | `GET /api/feeds` | viewer | `{items: [Feed], total}`, every feed by URL, never paginated |
 | `PUT /api/feeds` | editor | `{url, title?, poll_interval_minutes?, enabled?, articles?}` — upsert by `url`: `201` creates (due at once), `200` changes **only the fields sent** (PATCH-like). A changed interval or re-enabling makes the feed due at once (a poll in progress keeps its lease). `422` on `url` (`invalid`: not http(s) / no host; `too_long`; `not_allowed`: credentials in the URL, a port other than 80 / 443 / 8080 / 8443, or an IP literal that is private / loopback / link-local … — both while `ANALYSIS__ALLOW_PRIVATE_ENDPOINTS` is off), `title` (`too_long`), `poll_interval_minutes` (`out_of_range`); `422 too_many_feeds`: a new feed beyond **200 per space** |
 | `DELETE /api/feeds/{id}` | editor | `204`; its news stay, with `feed_id: null` |
-| `POST /api/feeds/{id}/poll` | editor | polls now, synchronously (also a disabled feed): `{new, duplicates, ignored, skipped, error}` — `new` inserted as `new`, `ignored` inserted as `ignored`, `duplicates` already known, `skipped` entries without a usable http(s) link, `error` the failure (`null` on success; also stored on the feed, with backoff). `200` once the feed exists and is not being polled; `409 poll_in_progress` while the worker or another poll-now polls it (the same lease) |
+| `POST /api/feeds/{id}/poll` | editor | polls now, synchronously (also a disabled feed): `{new, duplicates, ignored, skipped, error}` — `new` inserted as `new`, `ignored` inserted as `ignored`, `duplicates` already known, `skipped` entries without a usable http(s) link or that do not fit the `news` columns, `error` the failure (`null` on success; also stored on the feed, with backoff). `200` once the feed exists and is not being polled; `409 poll_in_progress` while the worker or another poll-now polls it (the same lease) |
 
 The egress rule at save checks only the URL's shape, its port and an IP-literal host; a **name** is checked
 when it resolves, at every fetch (a name resolving to a private address fails the poll with `address not
@@ -46,8 +46,12 @@ error then: `URL not allowed` / `redirect refused …`).
    ([What the markdown looks like](#what-the-markdown-looks-like)), plain text escaped (never raw HTML or
    link syntax; blank lines separate paragraphs, a single newline is a line break), from at most 64 KiB of
    input, ≤ 2000 bytes (so ≤ 2000 chars; a cut ends with `…` — after a code block in a paragraph of its own — and never leaves a link or code span open); `published_at` = published, else updated, else
-   now — a future date becomes now.
-4. Dedup, in one transaction under the `news` lock: an entry whose `(feed, guid)` or canonical URL is
+   now — a future date becomes now. Every stored text (also the feed title and fetched articles) drops C0
+   control characters but `\t` / `\n` (Postgres refuses `\0`; a `\r` becomes `\n`, or a space in one-line
+   fields).
+4. Entries that still do not fit the `news` columns (title 1–500 chars, guid ≤ 1024 bytes, URLs ≤ 2048 bytes,
+   no `\0`) are counted `skipped` before the single batch insert: one bad entry never fails the feed.
+   Dedup, in one transaction under the `news` lock: an entry whose `(feed, guid)` or canonical URL is
    already stored (by any feed or manually) is a duplicate and skipped (the stored item is not changed).
 5. Ignore rule: a domain whose **space default** relevance is `ignore` → stored `ignored`, article `none`
    (never fetched); else `new`, the article per the feed's `articles` ([Full articles](#full-articles)).

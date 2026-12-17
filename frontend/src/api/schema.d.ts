@@ -1365,7 +1365,7 @@ export interface components {
             new: number;
             /**
              * Format: int32
-             * @description Entries without a usable http(s) link.
+             * @description Entries without a usable http(s) link, or that do not fit the columns.
              */
             skipped: number;
         };

@@ -5,7 +5,7 @@ use url::Url;
 
 use super::convert::{self, Format, Limits};
 use crate::domain::news::{ARTICLE_MAX_BYTES, TITLE_MAX};
-use crate::domain::validate::SUMMARY_MAX;
+use crate::domain::validate::{self, SUMMARY_MAX};
 
 /// The input of an article page conversion (a longer page is cut first).
 pub const ARTICLE_INPUT_MAX: usize = 2 * 1024 * 1024;
@@ -71,9 +71,9 @@ fn ends_with_fence(md: &str) -> bool {
 }
 
 /// A title from at most `input_max` bytes: plain text in one line (HTML
-/// reduced to its text), at most [`TITLE_MAX`] characters.
+/// reduced to its text, no controls), at most [`TITLE_MAX`] characters.
 pub fn title(text: &str, html: bool, input_max: usize) -> String {
-    let line = if html {
+    let text = if html {
         let limits = Limits {
             input_bytes: input_max,
             // Enough for TITLE_MAX characters and the sign of a cut.
@@ -82,9 +82,9 @@ pub fn title(text: &str, html: bool, input_max: usize) -> String {
         };
         convert::plain_text(text, &limits)
     } else {
-        one_line(convert::head(text, input_max))
+        convert::head(text, input_max).to_string()
     };
-    cut_chars(&line, TITLE_MAX)
+    cut_chars(&one_line(&validate::stored_line(text)), TITLE_MAX)
 }
 
 /// Plain text in one line: whitespace runs collapsed.

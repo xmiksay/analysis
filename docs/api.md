@@ -126,6 +126,9 @@ With the flag, plain-http issuers are allowed on loopback only.
 | 503 | `unavailable` | the database is down; a provider's discovery failed at login; a space's stored secret cannot be decrypted (`ANALYSIS__SECRET_KEY` lost or changed: ERROR log naming the space and field, never the value — re-enter the secret, see Recovery in `architecture.md`) |
 | 503 | `busy` | a transient database conflict (deadlock, serialization failure) between concurrent writes; retry |
 
+C0 control characters other than `\t` / `\n` (Postgres cannot store `\0`) are dropped from every JSON body
+string and key (`\r` → `\n`) and every query parameter before validation: such a write succeeds without them.
+
 ## Routes
 
 Minimum role: `—` none, `user` a logged-in session of this space (member or not). Space routes resolve the

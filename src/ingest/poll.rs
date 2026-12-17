@@ -23,7 +23,7 @@ pub struct PollResult {
     pub duplicates: u32,
     /// Items inserted as `ignored` (the space ignores their domain).
     pub ignored: u32,
-    /// Entries without a usable http(s) link.
+    /// Entries without a usable http(s) link, or that do not fit the columns.
     pub skipped: u32,
     /// Why the poll failed (also stored as the feed's `last_error`).
     pub error: Option<String>,
@@ -78,7 +78,7 @@ pub async fn poll(
                 new: n.new,
                 duplicates: n.duplicates,
                 ignored: n.ignored,
-                skipped: parsed.skipped,
+                skipped: parsed.skipped + n.skipped,
                 error: None,
             };
             let record = repo::PollRecord {

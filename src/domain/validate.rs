@@ -107,6 +107,40 @@ pub fn keywords(values: &[String]) -> Result<Vec<String>, AppError> {
     Ok(out)
 }
 
+/// `text` as stored in a `text` column (feed / article data): C0 controls
+/// dropped except `\t` and `\n` (Postgres refuses `\0`, the rest is
+/// invisible noise); a line break (`\r\n`, lone `\r`) becomes `\n`.
+pub fn stored_text(text: String) -> String {
+    as_stored(text, false)
+}
+
+/// [`stored_text`] for a one-line field: every line break becomes a space.
+pub fn stored_line(text: String) -> String {
+    as_stored(text, true)
+}
+
+fn as_stored(text: String, one_line: bool) -> String {
+    let keep = |b: u8| b >= b' ' || b == b'\t' || (b == b'\n' && !one_line);
+    if text.bytes().all(keep) {
+        return text;
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\r' | '\n' => {
+                if c == '\r' && chars.peek() == Some(&'\n') {
+                    chars.next();
+                }
+                out.push(if one_line { ' ' } else { '\n' });
+            }
+            c if c >= ' ' || c == '\t' => out.push(c),
+            _ => {}
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -194,5 +228,17 @@ mod tests {
         assert_eq!(optional("s", None, 5).expect("none"), "");
         assert_eq!(optional("s", Some(" ab "), 5).expect("trim"), "ab");
         assert!(optional("s", Some("abcdef"), 5).is_err());
+    }
+
+    #[test]
+    fn stored_texts_drop_controls() {
+        let raw = "a\0b\x01c\td\r\ne\rf\ng\x1f\x7fž".to_string();
+        assert_eq!(stored_text(raw.clone()), "abc\td\ne\nf\ng\x7fž");
+        assert_eq!(stored_line(raw), "abc\td e f g\x7fž");
+        assert_eq!(stored_text("\r\n\r\n".into()), "\n\n");
+        for clean in ["", "plain ž text", "tab\tand\nline"] {
+            assert_eq!(stored_text(clean.into()), clean);
+        }
+        assert_eq!(stored_line("one\nline".into()), "one line");
     }
 }
