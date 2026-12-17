@@ -1,6 +1,8 @@
 mod common;
 
-use analysis::migration::{Migrator, MigratorTrait};
+use std::time::Duration;
+
+use analysis::migration::{self, Migrator, MigratorTrait};
 use common::TestDb;
 use sea_orm::{ConnectionTrait, Statement};
 
@@ -28,4 +30,47 @@ async fn migrations_are_idempotent() {
         .await
         .expect("pending");
     assert!(pending.is_empty());
+}
+
+/// Holds the migration lock of `db`'s schema on a session of its own.
+async fn hold_migration_lock(db: &TestDb) -> sea_orm::DatabaseConnection {
+    let mut opts = db.connect_options();
+    opts.max_connections(1);
+    let conn = sea_orm::Database::connect(opts).await.expect("connect");
+    conn.execute_unprepared(
+        "SELECT pg_advisory_lock(hashtext('analysis:migrate:' || current_schema()))",
+    )
+    .await
+    .expect("take the lock");
+    conn
+}
+
+#[tokio::test]
+async fn migrations_wait_for_the_schema_lock() {
+    let db = TestDb::new().await;
+    let holder = hold_migration_lock(&db).await;
+
+    let run = tokio::spawn(migration::up_locked(db.connect_options()));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!run.is_finished(), "migrations ran while the lock was held");
+
+    holder.close().await.expect("release the lock");
+    tokio::time::timeout(Duration::from_secs(10), run)
+        .await
+        .expect("migrations finish once the lock is free")
+        .expect("task")
+        .expect("migrations");
+}
+
+#[tokio::test]
+async fn other_schemas_do_not_wait() {
+    let (a, b) = (TestDb::new().await, TestDb::new().await);
+    let _holder = hold_migration_lock(&a).await;
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        migration::up_locked(b.connect_options()),
+    )
+    .await
+    .expect("another schema's lock must not block")
+    .expect("migrations");
 }

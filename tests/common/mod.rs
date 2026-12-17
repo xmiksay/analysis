@@ -8,13 +8,13 @@
 #![allow(dead_code)]
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use analysis::app::{self, AppState};
-use analysis::migration::{Migrator, MigratorTrait};
+use analysis::migration;
 use axum::Router;
 use axum::body::Body;
-use axum::http::{HeaderMap, Request, StatusCode};
+use axum::http::{HeaderMap, Method, Request, StatusCode};
 use http_body_util::BodyExt;
 use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection};
 use tower::ServiceExt;
@@ -60,20 +60,32 @@ impl TestDb {
             .expect("create test schema");
         admin.close().await.expect("close admin connection");
 
-        let mut opts = ConnectOptions::new(base_url.clone());
-        opts.set_schema_search_path(schema.clone())
-            .max_connections(5)
-            .sqlx_logging(false);
+        let opts = Self::options(&base_url, &schema);
+        migration::up_locked(opts.clone())
+            .await
+            .expect("apply migrations");
         let conn = Database::connect(opts)
             .await
             .expect("connect to the test schema");
-        Migrator::up(&conn, None).await.expect("apply migrations");
 
         Self {
             conn,
             schema,
             base_url,
         }
+    }
+
+    /// Connect options of this test's schema (as the server's pool would use).
+    pub fn connect_options(&self) -> ConnectOptions {
+        Self::options(&self.base_url, &self.schema)
+    }
+
+    fn options(base_url: &str, schema: &str) -> ConnectOptions {
+        let mut opts = ConnectOptions::new(base_url.to_string());
+        opts.set_schema_search_path(schema.to_string())
+            .max_connections(5)
+            .sqlx_logging(false);
+        opts
     }
 
     pub fn app(&self) -> Router {
@@ -97,12 +109,18 @@ impl Drop for TestDb {
                 return;
             };
             rt.block_on(async move {
-                if let Ok(conn) = Database::connect(&url).await {
-                    let _ = conn
+                let dropped = match Database::connect(&url).await {
+                    Ok(conn) => conn
                         .execute_unprepared(&format!(
                             "SET lock_timeout = '10s'; DROP SCHEMA IF EXISTS \"{schema}\" CASCADE"
                         ))
-                        .await;
+                        .await
+                        .map(drop),
+                    Err(e) => Err(e),
+                };
+                // Drop cannot fail the test; a leftover schema must at least be visible.
+                if let Err(e) = dropped {
+                    eprintln!("test schema {schema} not dropped: {e}");
                 }
             });
         })
@@ -138,8 +156,27 @@ impl TestResponse {
     }
 }
 
+/// The full router on a lazy pool to a closed port: for tests that never touch
+/// the database (no schema, no Postgres needed). A query fails within 1 s.
+pub async fn app_without_db() -> Router {
+    let mut opts = ConnectOptions::new("postgres://analysis:analysis@127.0.0.1:1/analysis");
+    opts.connect_lazy(true)
+        .acquire_timeout(Duration::from_secs(1))
+        .connect_timeout(Duration::from_secs(1));
+    let db = Database::connect(opts).await.expect("lazy pool");
+    app::router(AppState { db })
+}
+
 pub async fn get(app: Router, uri: &str) -> TestResponse {
-    let req = Request::get(uri).body(Body::empty()).expect("request");
+    send(app, Method::GET, uri).await
+}
+
+pub async fn send(app: Router, method: Method, uri: &str) -> TestResponse {
+    let req = Request::builder()
+        .method(method)
+        .uri(uri)
+        .body(Body::empty())
+        .expect("request");
     let res = app.oneshot(req).await.expect("infallible router");
     let status = res.status();
     let headers = res.headers().clone();

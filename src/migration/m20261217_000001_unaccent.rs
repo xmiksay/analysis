@@ -32,11 +32,10 @@ impl MigrationTrait for Migration {
             .map(drop)
     }
 
-    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
-        manager
-            .get_connection()
-            .execute_unprepared("DROP EXTENSION IF EXISTS unaccent")
-            .await
-            .map(drop)
+    // Deliberately a no-op: the extension lives in `public` and is shared by
+    // every schema of the database (other test schemas, later other apps).
+    // Rolling back one schema must not drop it from under the others.
+    async fn down(&self, _manager: &SchemaManager) -> Result<(), DbErr> {
+        Ok(())
     }
 }
