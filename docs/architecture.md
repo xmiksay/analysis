@@ -7,7 +7,7 @@ routes, access model and role rules: [`api.md`](api.md).
 ## Overview
 
 One Rust binary (`analysis`) serves a JSON API under `/api` and the Vue SPA, which is embedded in the
-binary, on every other path. State lives in PostgreSQL 18 (SeaORM). The system never calls an LLM.
+binary, on every other path. State lives in PostgreSQL 17 (SeaORM). The system never calls an LLM.
 
 ```
 analysis serve    migrate, then HTTP on ANALYSIS__LISTEN until SIGTERM / SIGINT (drains ≤ 25 s)
@@ -289,7 +289,7 @@ the layering rule over the sources.
 - `rust-toolchain.toml` (1.100.1) = CI (`dtolnay/rust-toolchain`) = `Dockerfile` (`rust:1.100.1-trixie`);
   Node `frontend/.nvmrc` (22) = `Dockerfile` (`node:22-…`). `make pins-check` (part of `make lint`) fails
   when they disagree.
-- CI (`.github/workflows/ci.yml`): Postgres 18 service, `make frontend-install`, `make lint`, `make test`.
+- CI (`.github/workflows/ci.yml`): Postgres 17 service (matches production; Debian 13 ships 17, 18 would need an external repo), `make frontend-install`, `make lint`, `make test`.
 - Release (`.github/workflows/docker.yml`): tag `v*` → runs the CI gate (reusable `ci.yml`), then
   `ghcr.io/<repo>:<semver>`; `latest` moves only for a release tag, never for a prerelease (`v1.2.0-rc.1`).
 - Image: node build → rust build → `debian:trixie-slim`, non-root uid 10001, `ENTRYPOINT analysis`,

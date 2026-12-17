@@ -5,7 +5,7 @@ an external agent (Claude over MCP) writes small, sourced, ADR-like **analyses**
 topic's **overview** pages and **review** current. Analysis itself is storage + RSS ingest + REST/MCP + a web
 UI; it never calls an LLM.
 
-Rust (Axum, SeaORM, PostgreSQL 18) with the Vue 3 SPA embedded in the binary. Scope and phases:
+Rust (Axum, SeaORM, PostgreSQL 17) with the Vue 3 SPA embedded in the binary. Scope and phases:
 [`docs/plan.md`](docs/plan.md); module layout, env vars and tests: [`docs/architecture.md`](docs/architecture.md);
 HTTP routes and the access model: [`docs/api.md`](docs/api.md).
 
@@ -18,7 +18,7 @@ staleness, the agent's work queue and full-text search ([`docs/api/domain.md`](d
 ## Development setup
 
 Requirements: Rust (the toolchain in `rust-toolchain.toml` is picked up automatically), Node 22
-(`frontend/.nvmrc`), PostgreSQL 18 on `localhost:5432`.
+(`frontend/.nvmrc`), PostgreSQL ≥ 17 on `localhost:5432` (production and CI run 17).
 
 ```sh
 # one-time, as a Postgres superuser

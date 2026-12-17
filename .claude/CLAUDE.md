@@ -26,7 +26,7 @@ Everything goes through `make` (`make help` lists targets). `CARGO_BUILD_JOBS=4`
 | After changing an API route / schema | `make frontend-api-types` (generated `frontend/src/api/schema.d.ts`) |
 | Migrations | `make migrate`; new file in `src/migration/`, append-only |
 | Image | `make docker-build` |
-| Database | local Postgres 18 on `localhost:5432`: `analysis` (dev), `analysis_test` (tests); see `.env.example` |
+| Database | local Postgres ≥ 17 (production + CI: 17) on `localhost:5432`: `analysis` (dev), `analysis_test` (tests); see `.env.example` |
 
 ## Rules
 

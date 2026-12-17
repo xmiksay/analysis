@@ -168,7 +168,7 @@ calls an LLM. Automatic jobs beyond feed polling (and possibly an in-system agen
 
 ### Stack, delivery
 
-- Rust (Axum, Tokio, SeaORM + Postgres 18, `anyhow`, `tracing`, `clap`), Vue 3 + TS + Vite + Tailwind + Pinia,
+- Rust (Axum, Tokio, SeaORM + Postgres 17 (the production version; 18 waits for Debian 14), `anyhow`, `tracing`, `clap`), Vue 3 + TS + Vite + Tailwind + Pinia,
   SPA embedded in the binary. One binary (`analysis serve | migrate | space …`), one image.
 - Feed polling is a Tokio task inside the binary (single replica in the MVP; the poller claims due feeds with
   `FOR UPDATE SKIP LOCKED` so a second replica would not double-poll).
