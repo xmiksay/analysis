@@ -138,3 +138,22 @@ Agreed direction only, to be detailed (grilled) before the phase starts:
 - Simple **queries** over a series for a function and a period (e.g. `avg / min / max / last / change` over
   the last 30 days), exposed over REST and MCP so the agent can ground its analyses in numbers.
 - Not part of phases 1–7.
+
+### Later: share & export
+
+Agreed direction, to be detailed before the phase starts:
+
+- **Anything can be shared**: an overview page, a review, an analysis, a news item. A "study guide" (e.g.
+  everything about k8s) is just an analysis composed by the agent — no special document type.
+- A share is a **frozen markdown snapshot** (text + metadata: kind, title, origin, time) taken when sharing;
+  later changes of the original do not alter it.
+- It is identified by a **token with an expiry**, revocable, last use shown; the token opens a public read-only
+  page without login.
+- **Export** of a snapshot to a document (PDF / DOCX) through **mdcast**, with an instance-wide default design;
+  per-space design overrides come later.
+- **Storage is S3** (Garage, per-app bucket, `object_store`). A document is generated **lazily** on its first
+  download, stored in S3 next to its snapshot (one object per snapshot + format) and served from S3 on every
+  further download while the share is valid.
+- When a share expires or is revoked, a cleanup job deletes the share, its snapshot and its generated
+  documents in S3; documents no longer referenced by any valid share can be purged.
+- Not part of phases 1–7.

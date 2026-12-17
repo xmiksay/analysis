@@ -1,0 +1,21 @@
+{
+  "app": {
+    "name": "Analysis",
+    "tagline": "Sourced analyses of the topics you follow."
+  },
+  "health": {
+    "label": "API status",
+    "loading": "Checking…",
+    "ok": "Operational",
+    "unavailable": "Database unavailable",
+    "error": "API unreachable",
+    "retry": "Check again"
+  },
+  "locale": {
+    "label": "Language"
+  },
+  "notFound": {
+    "title": "Page not found",
+    "home": "Back to the home page"
+  }
+}

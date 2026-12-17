@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+  # The release workflow (docker.yml) runs this gate before building an image.
+  workflow_call:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_BUILD_JOBS: 4
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: analysis
+          POSTGRES_PASSWORD: analysis
+          POSTGRES_DB: analysis_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U analysis -d analysis_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgres://analysis:analysis@localhost:5432/analysis_test
+    steps:
+      - uses: actions/checkout@v5
+      # Must equal rust-toolchain.toml's channel and the Dockerfile's rust image: bump together.
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+          components: rustfmt, clippy
+      # Rust: rust-toolchain.toml = this toolchain = Dockerfile; Node: frontend/.nvmrc = Dockerfile.
+      - name: Toolchain pins agree
+        run: make pins-check
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: frontend/.nvmrc
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: make frontend-install
+      - run: make lint
+      - run: make test
