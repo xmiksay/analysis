@@ -9,11 +9,13 @@ Rust (Axum, SeaORM, PostgreSQL 17) with the Vue 3 SPA embedded in the binary. Sc
 [`docs/plan.md`](docs/plan.md); module layout, env vars and tests: [`docs/architecture.md`](docs/architecture.md);
 HTTP routes and the access model: [`docs/api.md`](docs/api.md).
 
-Status: phase 3 (domain core) — spaces on subdomains (created by the CLI), each autonomous: its own OIDC
+Status: phase 4 (ingest) — spaces on subdomains (created by the CLI), each autonomous: its own OIDC
 provider, SMTP, users and access policy (invite only / open / roles from the IdP); sessions, members and
 roles, invitations, API tokens; minimal UI for all of it. The content REST API (no UI yet): topic tree,
-source relevance, news (manual), analyses with supersede, versioned overview pages and reviews with
-staleness, the agent's work queue and full-text search ([`docs/api/domain.md`](docs/api/domain.md)).
+source relevance, news, analyses with supersede, versioned overview pages and reviews with
+staleness, the agent's work queue and full-text search ([`docs/api/domain.md`](docs/api/domain.md)); RSS /
+Atom feeds polled by a background worker, full articles fetched as markdown
+([`docs/api/ingest.md`](docs/api/ingest.md)).
 
 ## Development setup
 
@@ -93,8 +95,9 @@ OIDC_CLIENT_SECRET=… analysis space create acme --name "Acme" --owner-email bo
 DNS / ingress must route both `analysis.example.com` and `*.analysis.example.com` to the service. OIDC, SMTP
 and the access policy are per space (CLI, settings UI); `ANALYSIS__SECRET_KEY` encrypts their secrets at rest
 — keep it in the deployment's secrets, it cannot be rotated without re-entering them. Leave
-`ANALYSIS__ALLOW_PRIVATE_ENDPOINTS` unset in production: it lets space owners point OIDC / SMTP at internal
-addresses (it exists for a local IdP on `localhost`).
+`ANALYSIS__ALLOW_PRIVATE_ENDPOINTS` unset in production: it lets space members point OIDC / SMTP / feeds at
+internal addresses (it exists for a local IdP on `localhost`). `serve` also runs the feed poller and the
+article fetcher (outbound http(s) to the feeds' and articles' hosts).
 
 The image (`ghcr.io/xmiksay/analysis`, built on tags `v*` after the CI gate passes) runs `analysis serve` on
 port 3000 as a non-root user. `analysis migrate` applies migrations and exits; concurrent runs wait on an

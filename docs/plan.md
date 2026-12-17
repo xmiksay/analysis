@@ -111,8 +111,9 @@ calls an LLM. Automatic jobs beyond feed polling (and possibly an in-system agen
 - **Topic** — a tree (`parent_id`), unique `slug` per space, title, short description (markdown). A parent
   "sees" its descendants: listings, search filters and staleness of a topic include its subtopics. A topic with
   subtopics cannot be deleted (409); deleting a topic removes its links, never the linked news/analyses.
-- **Feed** — space-wide RSS/Atom URL (unique per space), title, `poll_interval_minutes` (default 60, min 5),
-  enabled flag, conditional GET state (ETag / Last-Modified), last error. Feeds are shared by all topics.
+- **Feed** — space-wide RSS/Atom URL (http or https, unique per space), title, `poll_interval_minutes`
+  (default 60, 5–1440), enabled flag, conditional GET state (ETag / Last-Modified), last error; a failing feed
+  backs off (`interval × 2^failures`, ≤ 24 h). Feeds are shared by all topics; deleting one keeps its news.
 - **News** — one feed item: title, summary (RSS text → markdown), URL, source domain, published time, the
   full article converted to markdown, and a status: `new → triaged | ignored → analyzed`. Deduplicated per
   space by feed GUID and by canonical URL. Linked M:N to topics (by triage). News is **never deleted** by the
