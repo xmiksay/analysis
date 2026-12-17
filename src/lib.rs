@@ -5,4 +5,5 @@ pub mod error;
 pub mod health;
 pub mod migration;
 pub mod openapi;
+pub mod shutdown;
 pub mod spa;
