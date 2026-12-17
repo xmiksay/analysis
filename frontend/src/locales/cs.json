@@ -69,6 +69,9 @@
     "create": "Vytvořit token",
     "prefix": "Prefix",
     "lastUsed": "Naposledy použit",
+    "createdBy": "Vytvořil",
+    "creatorGone": "smazaný uživatel",
+    "lastLogin": "naposledy přihlášen {at}",
     "never": "nikdy",
     "none": "Žádné API tokeny.",
     "confirmRevoke": "Zneplatnit token {name}?",
@@ -96,7 +99,7 @@
       "clientSecret": "Tajný klíč klienta",
       "redirectUri": "Přesměrovací URI",
       "redirectHint": "Tuto přesměrovací URI zaregistrujte u svého poskytovatele identity.",
-      "issuerWarning": "Měníte vydavatele: uživatelé přihlášení přes současného poskytovatele se už nebudou moci přihlásit (jejich členství zůstane)."
+      "issuerWarning": "Měníte vydavatele: uživatelé přihlášení přes současného poskytovatele se už nebudou moci přihlásit (jejich členství zůstane) a jejich přihlášení hned skončí, i to vaše."
     },
     "smtp": {
       "set": "SMTP server je nastaven.",
@@ -187,7 +190,7 @@
     "oidc_discovery_failed": "Poskytovatel identity na této adrese vydavatele neodpověděl na discovery.",
     "smtp_failed": "E-mail se přes SMTP server nepodařilo odeslat.",
     "smtp_not_configured": "SMTP server není nastaven.",
-    "no_email": "Váš účet nemá e-mailovou adresu."
+    "no_email": "Váš účet nemá e-mailovou adresu ověřenou poskytovatelem identity."
   },
   "idp": {
     "managed": "Role spravuje poskytovatel identity."

@@ -10,6 +10,7 @@ const token: TokenInfo = {
   prefix: "ab12",
   created_at: "2026-12-01T10:00:00Z",
   last_used_at: null,
+  created_by: { id: "u-1", name: "Ada", email: "ada@acme.example", last_login_at: "2026-12-10T08:00:00Z" },
 };
 
 describe("API tokens", () => {
@@ -28,6 +29,16 @@ describe("API tokens", () => {
     const row = wrapper.find("[data-test=token]");
     expect(row.text()).toContain("an_ab12_…");
     expect(row.text()).toContain("never");
+  });
+
+  it("names the creator and their last login, or a deleted user", async () => {
+    mockApi({ "GET /api/tokens": { body: [token, { ...token, id: "t-2", created_by: null }] } });
+    const { wrapper } = await mountApp("/tokens", spaceCtx("admin"));
+    const creators = wrapper.findAll("[data-test=token-creator]").map((c) => c.text());
+    expect(creators).toHaveLength(2);
+    expect(creators[0]).toContain("Ada");
+    expect(creators[0]).toContain("last login");
+    expect(creators[1]).toBe("deleted user");
   });
 
   it("shows the secret once with the MCP hint", async () => {

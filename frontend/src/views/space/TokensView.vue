@@ -65,6 +65,7 @@ onMounted(() => void list.run(store.loadTokens));
           <th class="py-2">{{ t("tokens.name") }}</th>
           <th>{{ t("tokens.prefix") }}</th>
           <th>{{ t("members.role") }}</th>
+          <th>{{ t("tokens.createdBy") }}</th>
           <th>{{ t("tokens.lastUsed") }}</th>
           <th></th>
         </tr>
@@ -74,6 +75,15 @@ onMounted(() => void list.run(store.loadTokens));
           <td class="py-2">{{ tok.name }}</td>
           <td><code>an_{{ tok.prefix }}_…</code></td>
           <td>{{ t(`roles.${tok.role}`) }}</td>
+          <td data-test="token-creator">
+            <template v-if="tok.created_by">
+              {{ tok.created_by.name ?? tok.created_by.email }}
+              <span v-if="tok.created_by.last_login_at" class="block text-xs text-slate-500">
+                {{ t("tokens.lastLogin", { at: formatDate(tok.created_by.last_login_at, locale) }) }}
+              </span>
+            </template>
+            <span v-else class="text-slate-500">{{ t("tokens.creatorGone") }}</span>
+          </td>
           <td>{{ tok.last_used_at ? formatDate(tok.last_used_at, locale) : t("tokens.never") }}</td>
           <td class="text-right">
             <button type="button" class="btn-danger" :disabled="list.busy.value" @click="revoke(tok.id, tok.name)">

@@ -4,11 +4,13 @@ import { useI18n } from "vue-i18n";
 import type { SpaceSettings } from "@/api/types";
 import CopyButton from "@/components/CopyButton.vue";
 import { useAction } from "@/composables/useAction";
+import { useContextStore } from "@/stores/context";
 import { useSettingsStore } from "@/stores/settings";
 
 const props = defineProps<{ saved: SpaceSettings["oidc"] }>();
 const { t } = useI18n();
 const store = useSettingsStore();
+const context = useContextStore();
 const { busy, message, run } = useAction();
 
 const issuer = ref(props.saved.issuer);
@@ -20,8 +22,11 @@ const done = ref(false);
 const issuerChanged = computed(() => props.saved.issuer !== "" && issuer.value.trim() !== props.saved.issuer);
 
 async function submit() {
+  const changed = issuerChanged.value;
   done.value = await run(() => store.saveOidc(issuer.value.trim(), clientId.value.trim(), clientSecret.value || undefined));
   if (done.value) clientSecret.value = "";
+  // A new issuer ended our own session too: reload the context to show the logged-out state.
+  if (done.value && changed) await context.load();
 }
 </script>
 

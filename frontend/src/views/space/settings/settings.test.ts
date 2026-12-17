@@ -53,6 +53,19 @@ describe("settings: authentication", () => {
     expect(wrapper.find("[data-test=issuer-warning]").text()).toContain("Changing the issuer");
   });
 
+  it("reloads the context after changing the issuer: the own session ended", async () => {
+    const { wrapper, fn } = await openTab("auth", {
+      "PUT /api/space/settings/oidc": { body: SETTINGS },
+      "GET /api/context": { body: { kind: "space" } },
+    });
+    const contextCalls = () => calls(fn).filter((c) => c === "GET /api/context").length;
+    const before = contextCalls();
+    await wrapper.find("[data-test=issuer]").setValue("https://other.example.com");
+    await wrapper.find("[data-test=oidc-form]").trigger("submit");
+    await flushPromises();
+    expect(contextCalls()).toBe(before + 1);
+  });
+
   it("explains a failed discovery", async () => {
     const { wrapper } = await openTab("auth", {
       "PUT /api/space/settings/oidc": { status: 422, body: { code: "oidc_discovery_failed" } },
