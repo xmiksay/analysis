@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError, get } from "./client";
+import { ApiError, get, send } from "./client";
 
 function mockFetch(impl: () => Promise<Response>) {
   const fn = vi.fn(impl);
@@ -63,5 +63,47 @@ describe("api client", () => {
     const fn = mockFetch(() => json(200, { status: "ok" }));
     await get("/api/health", { headers: new Headers({ Accept: "application/problem+json" }) });
     expect(sentHeaders(fn).get("Accept")).toBe("application/problem+json");
+  });
+});
+
+describe("api client mutations", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("sends a JSON body and returns the 201 body", async () => {
+    const created = { token: { id: "t1" }, secret: "an_x_y" };
+    const fn = mockFetch(() => json(201, created));
+    await expect(send("post", "/api/tokens", { body: { name: "ci", role: "editor" } })).resolves.toEqual(created);
+    const [url, init] = fn.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("/api/tokens");
+    expect(init.method).toBe("POST");
+    expect(init.body).toBe(JSON.stringify({ name: "ci", role: "editor" }));
+    expect(sentHeaders(fn).get("Content-Type")).toBe("application/json");
+  });
+
+  it("fills and encodes path placeholders", async () => {
+    const fn = mockFetch(() => json(200, { user_id: "a/b", role: "admin" }));
+    await send("put", "/api/members/{user_id}", { params: { user_id: "a/b" }, body: { role: "admin" } });
+    expect((fn.mock.calls[0] as unknown as [string])[0]).toBe("/api/members/a%2Fb");
+  });
+
+  it("returns undefined for 204 and sends no Content-Type without a body", async () => {
+    const fn = mockFetch(() => Promise.resolve(new Response(null, { status: 204 })));
+    await expect(send("post", "/api/auth/logout")).resolves.toBeUndefined();
+    expect(sentHeaders(fn).has("Content-Type")).toBe(false);
+  });
+
+  it("exposes the validation fields of a 422", async () => {
+    mockFetch(() => json(422, { code: "validation", fields: { slug: "mismatch" } }));
+    const err = await send("delete", "/api/space", { body: { slug: "nope" } }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err).toMatchObject({ status: 422, code: "validation", fields: { slug: "mismatch" } });
+  });
+
+  it("has no fields for other errors", async () => {
+    mockFetch(() => json(409, { code: "last_owner" }));
+    await expect(send("delete", "/api/members/{user_id}", { params: { user_id: "u" } })).rejects.toMatchObject({
+      code: "last_owner",
+      fields: {},
+    });
   });
 });

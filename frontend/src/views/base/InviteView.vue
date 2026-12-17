@@ -1,0 +1,47 @@
+<script setup lang="ts">
+import { ref } from "vue";
+import { useI18n } from "vue-i18n";
+import type { Accepted } from "@/api/types";
+import { useAction } from "@/composables/useAction";
+import { useContextStore } from "@/stores/context";
+import { useSpacesStore } from "@/stores/spaces";
+
+const props = defineProps<{ token: string }>();
+const { t } = useI18n();
+const context = useContextStore();
+const spaces = useSpacesStore();
+const { busy, error, message, run } = useAction();
+const accepted = ref<Accepted | null>(null);
+
+async function accept() {
+  await run(async () => {
+    accepted.value = await spaces.accept(props.token);
+  });
+}
+</script>
+
+<template>
+  <section class="space-y-4">
+    <h1 class="text-2xl font-bold">{{ t("invite.title") }}</h1>
+
+    <div v-if="accepted" data-test="accepted" class="space-y-2">
+      <p>{{ t("invite.joined", { space: accepted.space.name, role: t(`roles.${accepted.role}`) }) }}</p>
+      <a :href="accepted.url" class="link">{{ t("invite.open", { space: accepted.space.name }) }}</a>
+    </div>
+
+    <div v-else-if="!context.user" class="space-y-3">
+      <p>{{ t("invite.loginFirst") }}</p>
+      <a data-test="login" :href="context.loginUrl()" class="btn-primary inline-block">{{ t("auth.login") }}</a>
+    </div>
+
+    <div v-else class="space-y-3">
+      <p>{{ t("invite.prompt") }}</p>
+      <button type="button" data-test="accept" class="btn-primary" :disabled="busy" @click="accept">
+        {{ t("invite.accept") }}
+      </button>
+      <p v-if="error" data-test="error" class="error">
+        {{ error.status === 404 ? t("invite.invalid") : message }}
+      </p>
+    </div>
+  </section>
+</template>

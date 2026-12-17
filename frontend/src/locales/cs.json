@@ -3,19 +3,117 @@
     "name": "Analysis",
     "tagline": "Zdrojované analýzy témat, která sledujete."
   },
-  "health": {
-    "label": "Stav API",
-    "loading": "Ověřuji…",
-    "ok": "V provozu",
-    "unavailable": "Databáze je nedostupná",
-    "error": "API je nedostupné",
-    "retry": "Ověřit znovu"
-  },
   "locale": {
     "label": "Jazyk"
   },
   "notFound": {
     "title": "Stránka nenalezena",
     "home": "Zpět na úvodní stránku"
+  },
+  "noAccess": {
+    "title": "Prostor nenalezen",
+    "body": "Tento prostor neexistuje nebo nejste jeho členem."
+  },
+  "roles": {
+    "viewer": "čtenář",
+    "editor": "editor",
+    "admin": "správce",
+    "owner": "vlastník"
+  },
+  "nav": {
+    "members": "Členové",
+    "invitations": "Pozvánky",
+    "tokens": "API tokeny",
+    "settings": "Nastavení",
+    "mySpaces": "Moje prostory"
+  },
+  "auth": {
+    "login": "Přihlásit se",
+    "logout": "Odhlásit se",
+    "loginFailed": "Přihlášení se nezdařilo. Zkuste to prosím znovu."
+  },
+  "home": {
+    "mySpaces": "Moje prostory",
+    "noSpaces": "Zatím nejste členem žádného prostoru. Požádejte o pozvánku."
+  },
+  "invite": {
+    "title": "Pozvánka",
+    "loginFirst": "Pro přijetí pozvánky se přihlaste.",
+    "prompt": "Byli jste pozváni do prostoru.",
+    "accept": "Přijmout pozvánku",
+    "joined": "Připojili jste se k prostoru {space} s rolí {role}.",
+    "open": "Otevřít {space}",
+    "invalid": "Tato pozvánka neexistuje, už byla použita nebo vypršela."
+  },
+  "members": {
+    "member": "Člen",
+    "role": "Role",
+    "joined": "Členem od",
+    "remove": "Odebrat",
+    "leave": "Opustit prostor",
+    "confirmRemove": "Odebrat {who} z prostoru?",
+    "confirmLeave": "Opravdu chcete tento prostor opustit?"
+  },
+  "invitations": {
+    "email": "E-mail",
+    "create": "Pozvat",
+    "linkOnce": "Odkaz pozvánky (zobrazí se jen teď, pošlete ho pozvanému):",
+    "pending": "Čekající pozvánky",
+    "none": "Žádné čekající pozvánky.",
+    "expires": "vyprší {at}"
+  },
+  "tokens": {
+    "name": "Název",
+    "create": "Vytvořit token",
+    "prefix": "Prefix",
+    "lastUsed": "Naposledy použit",
+    "never": "nikdy",
+    "none": "Žádné API tokeny.",
+    "confirmRevoke": "Zneplatnit token {name}?",
+    "createdTitle": "Token vytvořen",
+    "secretOnce": "Zkopírujte si token hned: znovu se už nezobrazí.",
+    "mcpTitle": "Připojení MCP",
+    "mcpHint": "Nasměrujte MCP klienta na tento prostor a token pošlete v hlavičce požadavku:",
+    "header": "Hlavička"
+  },
+  "settings": {
+    "name": "Název prostoru",
+    "deleteTitle": "Smazat prostor",
+    "deleteWarning": "Trvale smaže prostor se vším, co obsahuje. Pro potvrzení napište jeho slug {slug}.",
+    "delete": "Smazat prostor"
+  },
+  "common": {
+    "copy": "Kopírovat",
+    "copied": "Zkopírováno",
+    "revoke": "Zneplatnit",
+    "done": "Hotovo",
+    "save": "Uložit",
+    "saved": "Uloženo."
+  },
+  "errors": {
+    "boot": "Aplikaci se nepodařilo načíst. Zkontrolujte připojení a obnovte stránku.",
+    "generic": "Něco se pokazilo. Zkuste to prosím znovu.",
+    "network": "Server je nedostupný.",
+    "unauthenticated": "Nejste přihlášeni.",
+    "forbidden": "K této akci nemáte oprávnění.",
+    "not_found": "Nenalezeno.",
+    "last_owner": "Prostor musí mít alespoň jednoho vlastníka.",
+    "validation": "Zkontrolujte zadané hodnoty.",
+    "bad_request": "Neplatný požadavek.",
+    "fields": {
+      "slug": {
+        "mismatch": "Slug nesouhlasí."
+      },
+      "email": {
+        "invalid": "Zadejte platnou e-mailovou adresu."
+      },
+      "role": {
+        "owner_not_allowed": "Token nemůže mít roli vlastníka."
+      }
+    },
+    "reasons": {
+      "required": "Vyplňte povinné pole.",
+      "too_long": "Hodnota je příliš dlouhá."
+    }
   }
 }
