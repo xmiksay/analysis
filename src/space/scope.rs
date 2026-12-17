@@ -6,6 +6,10 @@
 //! - no session / token → 401
 //! - no such space, or the caller is not a member → the same 404
 //! - role below the minimum → 403
+//!
+//! The `User*` variants additionally refuse API tokens (403): tokens are for
+//! content access (MCP / agents); members, invitations, tokens and the space
+//! itself are managed only by people.
 
 use std::ops::Deref;
 
@@ -127,3 +131,31 @@ pub type Viewer = Need<{ Role::Viewer.rank() }>;
 pub type Editor = Need<{ Role::Editor.rank() }>;
 pub type Admin = Need<{ Role::Admin.rank() }>;
 pub type Owner = Need<{ Role::Owner.rank() }>;
+
+/// A [`Need`] whose caller is a person (session), never an API token.
+pub struct UserNeed<const MIN: u8> {
+    pub scope: SpaceScope,
+    pub user_id: Uuid,
+}
+
+impl<const MIN: u8> FromRequestParts<AppState> for UserNeed<MIN> {
+    type Rejection = AppError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, AppError> {
+        let scope = resolve(parts, state, Role::from_rank(MIN)).await?;
+        let user_id = scope.user_id().ok_or(AppError::Forbidden)?;
+        Ok(Self { scope, user_id })
+    }
+}
+
+impl<const MIN: u8> Deref for UserNeed<MIN> {
+    type Target = SpaceScope;
+
+    fn deref(&self) -> &SpaceScope {
+        &self.scope
+    }
+}
+
+pub type UserViewer = UserNeed<{ Role::Viewer.rank() }>;
+pub type UserAdmin = UserNeed<{ Role::Admin.rank() }>;
+pub type UserOwner = UserNeed<{ Role::Owner.rank() }>;

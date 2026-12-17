@@ -22,7 +22,7 @@ use crate::entity::{member, space};
 use crate::error::{AppError, ErrorBody};
 use crate::extract::{self, Body};
 use role::Role;
-use scope::{Admin, Owner};
+use scope::{UserAdmin, UserOwner};
 
 pub const NAME_MAX: usize = 100;
 
@@ -91,13 +91,14 @@ pub struct RenameSpace {
     operation_id = "rename_space",
     put, path = "/api/space", tag = "spaces", request_body = RenameSpace,
     responses(
-        (status = 200, description = "Renamed (admin+)", body = SpaceInfo),
+        (status = 200, description = "Renamed (admin+, not API tokens)", body = SpaceInfo),
+        (status = 403, description = "`forbidden`", body = ErrorBody),
         (status = 422, description = "`validation` (`name`)", body = ErrorBody),
     )
 )]
 pub async fn rename(
     State(state): State<AppState>,
-    scope: Admin,
+    scope: UserAdmin,
     Body(body): Body<RenameSpace>,
 ) -> Result<Json<SpaceInfo>, AppError> {
     let name = extract::text("name", &body.name, NAME_MAX)?;
@@ -121,13 +122,14 @@ pub struct DeleteSpace {
     operation_id = "delete_space",
     delete, path = "/api/space", tag = "spaces", request_body = DeleteSpace,
     responses(
-        (status = 204, description = "Deleted with everything in it (owner)"),
+        (status = 204, description = "Deleted with everything in it (owner, not API tokens)"),
+        (status = 403, description = "`forbidden`", body = ErrorBody),
         (status = 422, description = "`validation` (`slug` does not match)", body = ErrorBody),
     )
 )]
 pub async fn delete(
     State(state): State<AppState>,
-    scope: Owner,
+    scope: UserOwner,
     Body(body): Body<DeleteSpace>,
 ) -> Result<StatusCode, AppError> {
     let s = space::Entity::find_by_id(scope.space_id)

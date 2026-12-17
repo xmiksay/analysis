@@ -1,6 +1,7 @@
 //! API tokens (`an_{prefix}_{secret}`): per space, with a role (never owner),
 //! valid only as Bearer on their own space's host. Only the digest is stored;
-//! the secret is shown once, at creation.
+//! the secret is shown once, at creation. Tokens are for content access: they
+//! cannot manage tokens, invitations, members or the space (`User*` extractors).
 
 use anyhow::Context as _;
 use axum::Json;
@@ -21,7 +22,7 @@ use crate::entity::{api_token, space};
 use crate::error::{AppError, ErrorBody};
 use crate::extract::{self, Body};
 use crate::space::role::{self, Role};
-use crate::space::scope::Admin;
+use crate::space::scope::UserAdmin;
 use crate::token;
 
 pub const NAME_MAX: usize = 100;
@@ -102,14 +103,14 @@ pub struct CreatedToken {
     operation_id = "create_token",
     post, path = "/api/tokens", tag = "tokens", request_body = CreateToken,
     responses(
-        (status = 201, description = "Created (admin+)", body = CreatedToken),
-        (status = 403, description = "`forbidden`: role above your own", body = ErrorBody),
+        (status = 201, description = "Created (admin+, not API tokens)", body = CreatedToken),
+        (status = 403, description = "`forbidden`: role above your own, or an API token", body = ErrorBody),
         (status = 422, description = "`validation` (`name`, `role` = `owner_not_allowed`)", body = ErrorBody),
     )
 )]
 pub async fn create(
     State(state): State<AppState>,
-    scope: Admin,
+    scope: UserAdmin,
     Body(body): Body<CreateToken>,
 ) -> Result<(StatusCode, Json<CreatedToken>), AppError> {
     let name = extract::text("name", &body.name, NAME_MAX)?;
@@ -122,7 +123,7 @@ pub async fn create(
         role: Set(body.role),
         prefix: Set(prefix),
         token_digest: Set(token::digest(&secret)),
-        created_by: Set(scope.user_id()),
+        created_by: Set(Some(scope.user_id)),
         created_at: Set(Utc::now()),
         last_used_at: Set(None),
     }
@@ -140,11 +141,11 @@ pub async fn create(
 #[utoipa::path(
     operation_id = "list_tokens",
     get, path = "/api/tokens", tag = "tokens",
-    responses((status = 200, description = "API tokens of the space (admin+)", body = [TokenInfo]))
+    responses((status = 200, description = "API tokens of the space (admin+, not API tokens)", body = [TokenInfo]))
 )]
 pub async fn list(
     State(state): State<AppState>,
-    scope: Admin,
+    scope: UserAdmin,
 ) -> Result<Json<Vec<TokenInfo>>, AppError> {
     let rows = api_token::Entity::find()
         .filter(api_token::Column::SpaceId.eq(scope.space_id))
@@ -158,11 +159,11 @@ pub async fn list(
     operation_id = "revoke_token",
     delete, path = "/api/tokens/{id}", tag = "tokens",
     params(("id" = Uuid, Path)),
-    responses((status = 204, description = "Revoked (admin+)"))
+    responses((status = 204, description = "Revoked (admin+, not API tokens)"))
 )]
 pub async fn revoke(
     State(state): State<AppState>,
-    scope: Admin,
+    scope: UserAdmin,
     Path(id): Path<String>,
 ) -> Result<StatusCode, AppError> {
     let res = api_token::Entity::delete_many()

@@ -1,6 +1,7 @@
 //! The access decision of every route, for every kind of caller, in one table.
 //! Each cell runs against a fresh space, so allowed mutations do not leak
-//! into the next cell.
+//! into the next cell. Every `/api` operation of the OpenAPI document must be in
+//! the table or in [`NOT_SPACE_ROUTES`], so a new route cannot skip it.
 
 use axum::http::{Method, StatusCode};
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
@@ -13,6 +14,7 @@ use analysis::entity::api_token;
 use analysis::space::invitations;
 use analysis::space::role::Role;
 use analysis::token;
+use utoipa::OpenApi as _;
 
 #[derive(Clone, Copy, Debug)]
 enum Caller {
@@ -43,27 +45,58 @@ struct Targets {
 
 struct Route {
     method: Method,
+    /// As in the OpenAPI document.
+    template: &'static str,
     path: fn(&Targets) -> String,
     body: Option<Value>,
     min: Role,
+    /// API tokens may call it (with their role); else they get 403 whatever their role.
+    tokens: bool,
     /// The answer when the caller's role suffices.
     allowed: StatusCode,
 }
 
+/// Base-host and host-independent routes: covered by `base_host_routes_need_a_logged_in_user`,
+/// `login.rs`, `hosts.rs` and the probe tests.
+const NOT_SPACE_ROUTES: &[(&str, &str)] = &[
+    ("GET", "/api/live"),
+    ("GET", "/api/health"),
+    ("GET", "/api/context"),
+    ("GET", "/api/me"),
+    ("GET", "/api/auth/login"),
+    ("GET", "/api/auth/callback"),
+    ("POST", "/api/auth/logout"),
+    ("GET", "/api/spaces"),
+    ("POST", "/api/invitations/{token}/accept"),
+];
+
 fn routes() -> Vec<Route> {
-    let r = |method, path: fn(&Targets) -> String, body, min, allowed| Route {
+    use Method as M;
+    use StatusCode as S;
+    let r = |method, template, path: fn(&Targets) -> String, body, min, allowed| Route {
         method,
+        template,
         path,
         body,
         min,
+        tokens: false,
         allowed,
     };
-    use Method as M;
-    use StatusCode as S;
     vec![
-        r(M::GET, |_| "/api/members".into(), None, Role::Viewer, S::OK),
+        Route {
+            tokens: true,
+            ..r(
+                M::GET,
+                "/api/members",
+                |_| "/api/members".into(),
+                None,
+                Role::Viewer,
+                S::OK,
+            )
+        },
         r(
             M::PUT,
+            "/api/members/{user_id}",
             |t| format!("/api/members/{}", t.member),
             Some(json!({"role": "editor"})),
             Role::Admin,
@@ -71,6 +104,7 @@ fn routes() -> Vec<Route> {
         ),
         r(
             M::DELETE,
+            "/api/members/{user_id}",
             |t| format!("/api/members/{}", t.member),
             None,
             Role::Admin,
@@ -78,6 +112,7 @@ fn routes() -> Vec<Route> {
         ),
         r(
             M::PUT,
+            "/api/space",
             |_| "/api/space".into(),
             Some(json!({"name": "New"})),
             Role::Admin,
@@ -86,6 +121,7 @@ fn routes() -> Vec<Route> {
         // A wrong confirmation slug: allowed callers get past the role check to the 422.
         r(
             M::DELETE,
+            "/api/space",
             |_| "/api/space".into(),
             Some(json!({"slug": "wrong"})),
             Role::Owner,
@@ -93,6 +129,7 @@ fn routes() -> Vec<Route> {
         ),
         r(
             M::GET,
+            "/api/invitations",
             |_| "/api/invitations".into(),
             None,
             Role::Admin,
@@ -100,6 +137,7 @@ fn routes() -> Vec<Route> {
         ),
         r(
             M::POST,
+            "/api/invitations",
             |_| "/api/invitations".into(),
             Some(json!({"email": "n@x.cz", "role": "viewer"})),
             Role::Admin,
@@ -107,14 +145,23 @@ fn routes() -> Vec<Route> {
         ),
         r(
             M::DELETE,
+            "/api/invitations/{id}",
             |t| format!("/api/invitations/{}", t.invitation),
             None,
             Role::Admin,
             S::NO_CONTENT,
         ),
-        r(M::GET, |_| "/api/tokens".into(), None, Role::Admin, S::OK),
+        r(
+            M::GET,
+            "/api/tokens",
+            |_| "/api/tokens".into(),
+            None,
+            Role::Admin,
+            S::OK,
+        ),
         r(
             M::POST,
+            "/api/tokens",
             |_| "/api/tokens".into(),
             Some(json!({"name": "t", "role": "viewer"})),
             Role::Admin,
@@ -122,6 +169,7 @@ fn routes() -> Vec<Route> {
         ),
         r(
             M::DELETE,
+            "/api/tokens/{id}",
             |t| format!("/api/tokens/{}", t.token),
             None,
             Role::Admin,
@@ -165,6 +213,7 @@ fn expected(route: &Route, caller: Caller) -> StatusCode {
     match caller {
         Caller::Anonymous => StatusCode::UNAUTHORIZED,
         Caller::Outsider => StatusCode::NOT_FOUND,
+        Caller::Token(_) if !route.tokens => StatusCode::FORBIDDEN,
         Caller::Member(role) | Caller::Token(role) if role >= route.min => route.allowed,
         _ => StatusCode::FORBIDDEN,
     }
@@ -241,4 +290,36 @@ async fn base_host_routes_need_a_logged_in_user() {
             "{method} {uri} on a space host"
         );
     }
+}
+
+#[test]
+fn every_api_operation_is_classified() {
+    let doc = analysis::openapi::ApiDoc::openapi();
+    let table: Vec<(String, &str)> = routes()
+        .iter()
+        .map(|r| (r.method.to_string(), r.template))
+        .collect();
+    let mut missing = Vec::new();
+    for (path, item) in &doc.paths.paths {
+        let ops = [
+            ("GET", &item.get),
+            ("PUT", &item.put),
+            ("POST", &item.post),
+            ("DELETE", &item.delete),
+            ("PATCH", &item.patch),
+            ("HEAD", &item.head),
+            ("OPTIONS", &item.options),
+            ("TRACE", &item.trace),
+        ];
+        for (method, _) in ops.into_iter().filter(|(_, op)| op.is_some()) {
+            let in_table = table.iter().any(|(m, t)| m == method && t == path);
+            if !in_table && !NOT_SPACE_ROUTES.contains(&(method, path.as_str())) {
+                missing.push(format!("{method} {path}"));
+            }
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "add to the role table or NOT_SPACE_ROUTES: {missing:?}"
+    );
 }

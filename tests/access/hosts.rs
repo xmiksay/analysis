@@ -176,12 +176,13 @@ async fn cookie_mutations_need_our_origin_bearer_does_not() {
             "{good}"
         );
     }
-    let bearer = req(Method::PUT, &f.host(), "/api/space")
+    // No token-callable mutation manages the space; logout is one any caller may send.
+    let bearer = req(Method::POST, &f.host(), "/api/auth/logout")
         .bearer(&f.admin_token)
-        .json(serde_json::json!({"name": "By token"}))
+        .origin("https://evil.com")
         .send(&app)
         .await;
-    assert_eq!(bearer.status, StatusCode::OK);
+    assert_eq!(bearer.status, StatusCode::NO_CONTENT);
     // Reads need no Origin.
     let read = req(Method::GET, &f.host(), "/api/members")
         .session(&f.viewer.session)

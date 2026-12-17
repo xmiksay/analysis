@@ -4,6 +4,7 @@
 mod common;
 
 mod cli;
+mod grants;
 mod hosts;
 mod invitations;
 mod login;

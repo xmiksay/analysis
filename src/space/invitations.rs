@@ -24,7 +24,7 @@ use crate::host::Hosts;
 use crate::mail;
 use crate::space::SpaceInfo;
 use crate::space::role::{self, Role};
-use crate::space::scope::Admin;
+use crate::space::scope::UserAdmin;
 use crate::token;
 
 pub const TTL: TimeDelta = TimeDelta::days(7);
@@ -98,14 +98,14 @@ pub struct CreatedInvitation {
     operation_id = "create_invitation",
     post, path = "/api/invitations", tag = "invitations", request_body = CreateInvitation,
     responses(
-        (status = 201, description = "Created (admin+; role ≤ your own)", body = CreatedInvitation),
-        (status = 403, description = "`forbidden`: role above your own", body = ErrorBody),
+        (status = 201, description = "Created (admin+, not API tokens; role ≤ your own)", body = CreatedInvitation),
+        (status = 403, description = "`forbidden`: role above your own, or an API token", body = ErrorBody),
         (status = 422, description = "`validation` (`email`)", body = ErrorBody),
     )
 )]
 pub async fn create(
     State(state): State<AppState>,
-    scope: Admin,
+    scope: UserAdmin,
     Body(body): Body<CreateInvitation>,
 ) -> Result<(StatusCode, Json<CreatedInvitation>), AppError> {
     let email = extract::email(&body.email)?;
@@ -114,7 +114,7 @@ pub async fn create(
         .one(&state.db)
         .await?
         .ok_or(AppError::NotFound)?;
-    let (inv, token) = insert(&state.db, space.id, email, body.role, scope.user_id()).await?;
+    let (inv, token) = insert(&state.db, space.id, email, body.role, Some(scope.user_id)).await?;
     let url = accept_url(&state.hosts, &token);
     mail::send_in_background(
         state.mailer.clone(),
@@ -132,11 +132,11 @@ pub async fn create(
 #[utoipa::path(
     operation_id = "list_invitations",
     get, path = "/api/invitations", tag = "invitations",
-    responses((status = 200, description = "Pending invitations (admin+)", body = [InvitationInfo]))
+    responses((status = 200, description = "Pending invitations (admin+, not API tokens)", body = [InvitationInfo]))
 )]
 pub async fn list(
     State(state): State<AppState>,
-    scope: Admin,
+    scope: UserAdmin,
 ) -> Result<Json<Vec<InvitationInfo>>, AppError> {
     let rows = invitation::Entity::find()
         .filter(invitation::Column::SpaceId.eq(scope.space_id))
@@ -151,11 +151,11 @@ pub async fn list(
     operation_id = "revoke_invitation",
     delete, path = "/api/invitations/{id}", tag = "invitations",
     params(("id" = Uuid, Path)),
-    responses((status = 204, description = "Revoked (admin+)"))
+    responses((status = 204, description = "Revoked (admin+, not API tokens)"))
 )]
 pub async fn revoke(
     State(state): State<AppState>,
-    scope: Admin,
+    scope: UserAdmin,
     Path(id): Path<String>,
 ) -> Result<StatusCode, AppError> {
     let res = invitation::Entity::delete_many()
@@ -167,6 +167,22 @@ pub async fn revoke(
         return Err(AppError::NotFound);
     }
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// The inviter must still be a member with at least the invitation's role, so a
+/// demoted or removed member's invitation cannot restore their old role. The
+/// CLI's invitations (`created_by` NULL) are the instance admin's and stay valid.
+async fn creator_still_entitled(
+    db: &impl ConnectionTrait,
+    inv: &invitation::Model,
+) -> Result<bool, AppError> {
+    let Some(creator) = inv.created_by else {
+        return Ok(true);
+    };
+    let m = member::Entity::find_by_id((inv.space_id, creator))
+        .one(db)
+        .await?;
+    Ok(m.is_some_and(|m| m.role >= inv.role))
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -184,7 +200,8 @@ pub struct Accepted {
     responses(
         (status = 200, description = "Joined the space (base host, logged in)", body = Accepted),
         (status = 401, description = "`unauthenticated`", body = ErrorBody),
-        (status = 404, description = "Unknown, used or expired invitation", body = ErrorBody),
+        (status = 404, description = "Unknown, used or expired invitation, or its creator no \
+            longer holds its role in the space", body = ErrorBody),
     )
 )]
 pub async fn accept(
@@ -203,6 +220,11 @@ pub async fn accept(
         .into_iter()
         .next()
         .ok_or(AppError::NotFound)?;
+    if !creator_still_entitled(&txn, &inv).await? {
+        // Stays consumed: it could only come back to life if its creator regained the role.
+        txn.commit().await?;
+        return Err(AppError::NotFound);
+    }
     let space = space::Entity::find_by_id(inv.space_id)
         .one(&txn)
         .await?

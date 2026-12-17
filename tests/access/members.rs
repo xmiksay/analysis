@@ -49,6 +49,7 @@ async fn lists_members_with_roles() {
         .expect("owner");
     assert_eq!(owner["role"], "owner");
     assert_eq!(owner["email"], "owner@acme.example");
+    assert_eq!(owner["email_verified"], true);
 }
 
 #[tokio::test]

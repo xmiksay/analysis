@@ -116,13 +116,13 @@ async fn token_role_is_capped() {
         .send(&app)
         .await;
     assert_eq!(empty.json()["fields"]["name"], "required");
-    // An admin token may create tokens up to admin, never owner.
+    // Tokens are for content access: even an admin token cannot mint tokens.
     let by_token = req(Method::POST, &f.host(), "/api/tokens")
         .bearer(&f.admin_token)
-        .json(json!({"name": "t", "role": "admin"}))
+        .json(json!({"name": "t", "role": "viewer"}))
         .send(&app)
         .await;
-    assert_eq!(by_token.status, StatusCode::CREATED);
+    assert_eq!(by_token.status, StatusCode::FORBIDDEN);
 }
 
 #[tokio::test]
