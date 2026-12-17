@@ -14,6 +14,15 @@ Everything goes through `make` (`make help` lists targets). `CARGO_BUILD_JOBS=4`
 | Task | Command |
 |---|---|
 | Full gate (must be green before push) | `make lint` and `make test` |
+| First setup | `make frontend-install` |
+| Run locally | `make dev-server` (backend :3000, migrates on start) + `make dev-frontend` (Vite :5173) |
+| Release build (SPA embedded) | `make build` |
+| Format | `make fmt` |
+| Lint parts | `make lint-backend`, `make lint-frontend`, `make api-types-check` |
+| Test parts | `make test-unit`, `make test-integration` (Postgres; builds the SPA), `make test-frontend` |
+| After changing an API route / schema | `make frontend-api-types` (generated `frontend/src/api/schema.d.ts`) |
+| Migrations | `make migrate`; new file in `src/migration/`, append-only |
+| Image | `make docker-build` |
 | Database | local Postgres 18 on `localhost:5432`: `analysis` (dev), `analysis_test` (tests); see `.env.example` |
 
 ## Rules
