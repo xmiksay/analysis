@@ -7,8 +7,10 @@
 //! feeds and articles: http too, ports 80 / 443 / 8080 / 8443 only) and may
 //! not reach loopback, private, link-local, CGNAT, ULA, site-local,
 //! reserved, benchmarking, unspecified or multicast addresses, nor a local
-//! NAT64 prefix; IPv6 forms embedding an IPv4 address (mapped, compatible,
-//! NAT64 `64:ff9b::/96`, 6to4) are judged by that address. IP-literal hosts
+//! NAT64 prefix nor Teredo `2001::/32` (blocked outright: its client address
+//! is obfuscated and the relay path is not ours to judge); IPv6 forms
+//! embedding an IPv4 address (mapped, compatible, NAT64 `64:ff9b::/96`,
+//! 6to4) are judged by that address. IP-literal hosts
 //! are checked before connecting; DNS names through [`PublicResolver`], which
 //! the OIDC HTTP client and the feed / article fetcher use for every
 //! connection, so a name cannot resolve to an internal address at fetch time. SMTP resolves and checks the host before
@@ -73,13 +75,15 @@ fn v6_is_public(ip: Ipv6Addr) -> bool {
     let link_local = first & 0xffc0 == 0xfe80;
     let site_local = first & 0xffc0 == 0xfec0;
     let local_nat64 = ip.segments()[..3] == [0x64, 0xff9b, 1];
+    let teredo = ip.segments()[..2] == [0x2001, 0];
     !(ip.is_loopback()
         || ip.is_unspecified()
         || ip.is_multicast()
         || ula
         || link_local
         || site_local
-        || local_nat64)
+        || local_nat64
+        || teredo)
 }
 
 fn host_is_loopback(host: Option<Host<&str>>) -> bool {
@@ -211,6 +215,8 @@ mod tests {
             "::127.0.0.1",
             "::10.0.0.1",
             "::5",
+            "2001::1",
+            "2001:0:4136:e378:8000:63bf:3fff:fdd2",
         ] {
             assert!(!ip_is_public(ip(bad)), "{bad}");
         }
@@ -225,6 +231,7 @@ mod tests {
             "64:ff9b::808:808",
             "2002:808:808::1",
             "::8.8.8.8",
+            "2001:4860:4860::8888",
         ] {
             assert!(ip_is_public(ip(ok)), "{ok}");
         }
