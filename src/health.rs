@@ -1,4 +1,6 @@
-//! Liveness + database readiness probe.
+//! Probes: liveness (`/api/live`, process only) and readiness (`/api/health`,
+//! database ping). Liveness must not touch the database: a DB outage would
+//! otherwise make k8s restart every healthy pod.
 
 use anyhow::Context;
 use axum::Json;
@@ -19,6 +21,18 @@ pub struct HealthResponse {
 #[serde(rename_all = "lowercase")]
 pub enum HealthStatus {
     Ok,
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/live",
+    tag = "health",
+    responses((status = 200, description = "The process serves requests", body = HealthResponse))
+)]
+pub async fn live() -> Json<HealthResponse> {
+    Json(HealthResponse {
+        status: HealthStatus::Ok,
+    })
 }
 
 #[utoipa::path(

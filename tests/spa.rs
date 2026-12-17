@@ -4,8 +4,8 @@ mod common;
 
 use std::path::Path;
 
-use axum::http::StatusCode;
-use common::{TestDb, get};
+use axum::http::{Method, StatusCode};
+use common::{app_without_db, get, send};
 
 const DIST: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/frontend/dist");
 
@@ -29,9 +29,15 @@ fn some_asset() -> String {
 #[tokio::test]
 async fn client_routes_fall_back_to_index_html() {
     require_built_spa();
-    let db = TestDb::new().await;
-    for uri in ["/", "/topics/nvidia", "/spaces?x=1"] {
-        let res = get(db.app(), uri).await;
+    // Dotted last segments are routes too: slugs and source domains.
+    for uri in [
+        "/",
+        "/topics/nvidia",
+        "/spaces?x=1",
+        "/topics/node.js",
+        "/sources/reuters.com",
+    ] {
+        let res = get(app_without_db().await, uri).await;
         assert_eq!(res.status, StatusCode::OK, "{uri}");
         assert!(res.header("content-type").starts_with("text/html"), "{uri}");
         assert_eq!(res.header("cache-control"), "no-cache", "{uri}");
@@ -42,8 +48,7 @@ async fn client_routes_fall_back_to_index_html() {
 #[tokio::test]
 async fn hashed_assets_are_cached_forever() {
     require_built_spa();
-    let db = TestDb::new().await;
-    let res = get(db.app(), &format!("/{}", some_asset())).await;
+    let res = get(app_without_db().await, &format!("/{}", some_asset())).await;
     assert_eq!(res.status, StatusCode::OK);
     assert_eq!(
         res.header("cache-control"),
@@ -54,7 +59,27 @@ async fn hashed_assets_are_cached_forever() {
 #[tokio::test]
 async fn missing_files_are_404_not_index_html() {
     require_built_spa();
-    let db = TestDb::new().await;
-    let res = get(db.app(), "/assets/missing-0000.js").await;
+    let res = get(app_without_db().await, "/assets/missing-0000.js").await;
     assert_eq!(res.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn head_is_served_like_get() {
+    require_built_spa();
+    let res = send(app_without_db().await, Method::HEAD, "/topics/nvidia").await;
+    assert_eq!(res.status, StatusCode::OK);
+    assert!(res.header("content-type").starts_with("text/html"));
+}
+
+#[tokio::test]
+async fn other_methods_outside_api_are_405() {
+    for method in [Method::POST, Method::PUT, Method::DELETE] {
+        let res = send(app_without_db().await, method.clone(), "/topics/nvidia").await;
+        assert_eq!(res.status, StatusCode::METHOD_NOT_ALLOWED, "{method}");
+        assert_eq!(res.header("allow"), "GET,HEAD", "{method}");
+        assert_eq!(
+            res.json(),
+            serde_json::json!({"code": "method_not_allowed"})
+        );
+    }
 }

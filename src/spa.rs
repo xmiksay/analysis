@@ -21,9 +21,11 @@ pub async fn serve(uri: Uri) -> Response {
     if let Some(file) = Assets::get(path) {
         return file_response(path, file.data);
     }
-    // A missing file must stay a 404: answering index.html would make the
-    // browser parse HTML as a script or stylesheet.
-    if looks_like_file(path) {
+    // A missing bundle file must stay a 404: answering index.html would make
+    // the browser parse HTML as a script or stylesheet. Only `assets/` is
+    // checked: client routes may end in a dot segment (`/topics/node.js`,
+    // `/sources/reuters.com`) and must reach the Vue router.
+    if is_asset(path) {
         return (StatusCode::NOT_FOUND, "not found").into_response();
     }
     // A client-side route: the Vue router resolves it from index.html.
@@ -33,18 +35,16 @@ pub async fn serve(uri: Uri) -> Response {
     }
 }
 
-/// The last path segment has an extension (`assets/app.js`, `favicon.svg`).
-fn looks_like_file(path: &str) -> bool {
-    path.rsplit('/')
-        .next()
-        .is_some_and(|segment| segment.contains('.'))
+/// Vite's build output (JS, CSS, fonts), content-hashed.
+fn is_asset(path: &str) -> bool {
+    path.starts_with("assets/")
 }
 
 /// Vite content-hashes every file under `assets/`, so its URL never changes
 /// content. Anything else — index.html above all — must revalidate, or a
 /// cached index.html keeps pointing at a previous build's bundles.
 fn cache_control(path: &str) -> &'static str {
-    if path.starts_with("assets/") {
+    if is_asset(path) {
         "public, max-age=31536000, immutable"
     } else {
         "no-cache"
@@ -86,12 +86,11 @@ mod tests {
     }
 
     #[test]
-    fn detects_file_paths() {
-        assert!(looks_like_file("assets/app.js"));
-        assert!(looks_like_file("favicon.svg"));
-        assert!(!looks_like_file("topics/nvidia"));
-        assert!(!looks_like_file("v1.2/topics"));
-        assert!(!looks_like_file(""));
+    fn only_assets_dir_is_a_hard_404() {
+        assert!(is_asset("assets/app.js"));
+        for route in ["topics/node.js", "sources/reuters.com", "favicon.ico", ""] {
+            assert!(!is_asset(route), "{route}");
+        }
     }
 
     #[tokio::test]

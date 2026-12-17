@@ -7,7 +7,7 @@ use utoipa::OpenApi;
 #[derive(OpenApi)]
 #[openapi(
     info(title = "Analysis API"),
-    paths(crate::health::health),
+    paths(crate::health::live, crate::health::health),
     components(schemas(crate::error::ErrorBody))
 )]
 pub struct ApiDoc;
@@ -21,9 +21,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn documents_health_and_error_body() {
+    fn documents_probes_and_error_body() {
         let doc = ApiDoc::openapi();
         assert!(doc.paths.paths.contains_key("/api/health"));
+        assert!(doc.paths.paths.contains_key("/api/live"));
         let schemas = doc.components.expect("components").schemas;
         assert!(schemas.contains_key("ErrorBody"));
         assert!(schemas.contains_key("HealthResponse"));

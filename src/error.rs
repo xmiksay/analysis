@@ -15,6 +15,9 @@ pub enum AppError {
     #[error("not found")]
     NotFound,
 
+    #[error("method not allowed")]
+    MethodNotAllowed,
+
     /// A dependency (the database) is down; the cause is logged.
     #[error("service unavailable: {0:#}")]
     Unavailable(anyhow::Error),
@@ -26,7 +29,8 @@ pub enum AppError {
 /// Body of every error response.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ErrorBody {
-    /// Stable machine-readable code: `not_found`, `unavailable`, `internal`.
+    /// Stable machine-readable code: `not_found`, `method_not_allowed`, `unavailable`,
+    /// `internal`.
     pub code: &'static str,
 }
 
@@ -34,6 +38,7 @@ impl AppError {
     pub fn status(&self) -> StatusCode {
         match self {
             Self::NotFound => StatusCode::NOT_FOUND,
+            Self::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
             Self::Unavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
             Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
         }
@@ -42,6 +47,7 @@ impl AppError {
     pub fn code(&self) -> &'static str {
         match self {
             Self::NotFound => "not_found",
+            Self::MethodNotAllowed => "method_not_allowed",
             Self::Unavailable(_) => "unavailable",
             Self::Internal(_) => "internal",
         }
@@ -59,7 +65,7 @@ impl IntoResponse for AppError {
         match &self {
             Self::Internal(e) => tracing::error!(error = ?e, "internal error"),
             Self::Unavailable(e) => tracing::warn!(error = %format!("{e:#}"), "unavailable"),
-            Self::NotFound => {}
+            Self::NotFound | Self::MethodNotAllowed => {}
         }
         (self.status(), Json(ErrorBody { code: self.code() })).into_response()
     }
@@ -82,6 +88,13 @@ mod tests {
         let (status, json) = body(AppError::NotFound).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
         assert_eq!(json, serde_json::json!({"code": "not_found"}));
+    }
+
+    #[tokio::test]
+    async fn method_not_allowed_maps_to_405() {
+        let (status, json) = body(AppError::MethodNotAllowed).await;
+        assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+        assert_eq!(json, serde_json::json!({"code": "method_not_allowed"}));
     }
 
     #[tokio::test]
