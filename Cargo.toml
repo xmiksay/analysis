@@ -20,8 +20,6 @@ base64 = "0.22"
 bytes = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
 clap = { version = "4", features = ["derive", "env"] }
-# Readability extraction of fetched articles (a port of Mozilla's readability.js).
-dom_smoothie = "0.20"
 # Charset of fetched articles (Content-Type `charset`).
 encoding_rs = "0.8"
 # RSS 0.9x / 1.0 / 2.0 and Atom parsing (quick-xml: no DTD / external entity resolution).
@@ -29,9 +27,13 @@ feed-rs = "3"
 getrandom = { version = "0.3", features = ["std"] }
 # Sanitized HTML → markdown (feed summaries, articles).
 htmd = "0.8"
+# Its tokenizer caps the nesting of untrusted HTML in one linear pass (already in the tree via ammonia / htmd).
+html5ever = "0.40"
 jsonwebtoken = { version = "10", default-features = false, features = ["aws_lc_rs"] }
 lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls", "aws-lc-rs", "webpki-roots", "hostname"] }
 mime_guess = "2"
+# Markdown articles (`Accept: text/markdown`) → HTML, re-sanitized like any page.
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 reqwest = { version = "0.13", default-features = false, features = ["json", "form", "rustls", "gzip"] }
 rpassword = "7"
 rust-embed = "8"

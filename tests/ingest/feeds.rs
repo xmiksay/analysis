@@ -1,7 +1,7 @@
 //! Feed CRUD, validation, the egress rule at save and at fetch, delete keeping
 //! the news, space isolation.
 
-use analysis::domain::feeds::{FeedInput, service as feeds};
+use analysis::domain::feeds::{FeedInput, MAX_FEEDS, service as feeds};
 use axum::http::{Method, StatusCode};
 use serde_json::json;
 
@@ -129,14 +129,25 @@ async fn private_feeds_are_refused_without_the_flag() {
         .await;
     assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(res.json()["fields"]["url"], "not_allowed");
+    // Ports other than 80 / 443 / 8080 / 8443, also on a public name.
+    for url in ["https://news.example:6379/rss", "http://news.example:22/"] {
+        let res = req(Method::PUT, &c.f.host(), "/api/feeds")
+            .session(&c.f.editor.session)
+            .json(json!({"url": url}))
+            .send(&strict)
+            .await;
+        assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{url}");
+        assert_eq!(res.json()["fields"]["url"], "not_allowed");
+    }
 
     // A name that resolves to loopback passes the save check (names are
     // checked when they resolve), but the fetch refuses it.
     let input = FeedInput {
-        url: format!("{}/rss", c.srv.local),
+        url: "http://localhost/rss".into(),
         title: None,
         poll_interval_minutes: None,
         enabled: None,
+        articles: None,
     };
     let (feed, _) = feeds::upsert(&c.db.conn, c.f.space.id, input, false)
         .await
@@ -181,4 +192,39 @@ async fn feeds_of_another_space_are_not_found() {
         .call(Method::POST, "/api/feeds/not-a-uuid/poll", None)
         .await;
     assert_eq!(res.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_space_has_at_most_200_feeds() {
+    let c = Ctx::new("feeds").await;
+    for i in 0..MAX_FEEDS {
+        let input = FeedInput {
+            url: format!("https://news.example/{i}"),
+            title: None,
+            poll_interval_minutes: None,
+            enabled: None,
+            articles: None,
+        };
+        feeds::upsert(&c.db.conn, c.f.space.id, input, false)
+            .await
+            .expect("feed");
+    }
+    let res = c
+        .call(
+            Method::PUT,
+            "/api/feeds",
+            Some(json!({"url": "https://news.example/one-more"})),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(res.json()["code"], "too_many_feeds");
+    // Changing an existing one still works.
+    let res = c
+        .call(
+            Method::PUT,
+            "/api/feeds",
+            Some(json!({"url": "https://news.example/0", "enabled": false})),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK);
 }

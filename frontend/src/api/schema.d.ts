@@ -857,6 +857,12 @@ export interface components {
             updated_at: string;
         };
         /**
+         * @description Where a stored article came from: a fetched page (`html`), a fetched
+         *     markdown answer (`markdown`) or the feed entry's own content (`feed`).
+         * @enum {string}
+         */
+        ArticleSource: "html" | "markdown" | "feed";
+        /**
          * @description State of a news item's full article (`none`: never fetched, e.g. manual news).
          * @enum {string}
          */
@@ -931,9 +937,9 @@ export interface components {
              *     (422), `unavailable` / `busy` (503: the database is down / a transient conflict
              *     such as a deadlock, retry), `internal` (500); the rule of a 409 (`last_owner`,
              *     `managed_by_idp`, `topic_cycle`, `topic_has_children`, `supersede_cycle`,
-             *     `news_analyzed`, `news_not_ignored`, or `conflict`: a concurrent change won)
-             *     or the reason of a 422 (`oidc_discovery_failed`, `smtp_failed`,
-             *     `smtp_not_configured`).
+             *     `news_analyzed`, `news_not_ignored`, `news_ignored`, `poll_in_progress`, or
+             *     `conflict`: a concurrent change won) or the reason of a 422
+             *     (`oidc_discovery_failed`, `smtp_failed`, `smtp_not_configured`, `too_many_feeds`).
              */
             code: string;
             /** @description `validation` only: field name → reason code. */
@@ -941,7 +947,15 @@ export interface components {
                 [key: string]: string;
             } | null;
         };
+        /**
+         * @description A feed's articles: `auto` — the entry's content when it has at least
+         *     1500 characters of text, else fetched; `feed` — the entry's content
+         *     only, never fetched; `fetch` — always fetched.
+         * @enum {string}
+         */
+        FeedArticles: "auto" | "feed" | "fetch";
         FeedInput: {
+            articles?: null | components["schemas"]["FeedArticles"];
             /** @description Omitted: kept (`true` for a new feed). */
             enabled?: boolean | null;
             /**
@@ -958,6 +972,12 @@ export interface components {
             url: string;
         };
         FeedView: {
+            /**
+             * @description `auto`: the entry's content as the article when it has ≥ 1500
+             *     characters of text, else fetched; `feed`: the content only (none
+             *     without it), never fetched; `fetch`: always fetched.
+             */
+            articles: components["schemas"]["FeedArticles"];
             /** Format: int32 */
             consecutive_failures: number;
             /** Format: date-time */
@@ -1064,6 +1084,7 @@ export interface components {
             analyses: string[];
             article_error?: string | null;
             article_markdown?: string | null;
+            article_source?: null | components["schemas"]["ArticleSource"];
             article_status: components["schemas"]["ArticleStatus"];
             canonical_url: string;
             /** Format: date-time */
@@ -1194,6 +1215,12 @@ export interface components {
         /** @description One page of a list and the number of all matching items. */
         Paged_FeedView: {
             items: {
+                /**
+                 * @description `auto`: the entry's content as the article when it has ≥ 1500
+                 *     characters of text, else fetched; `feed`: the content only (none
+                 *     without it), never fetched; `fetch`: always fetched.
+                 */
+                articles: components["schemas"]["FeedArticles"];
                 /** Format: int32 */
                 consecutive_failures: number;
                 /** Format: date-time */
@@ -1403,6 +1430,7 @@ export interface components {
             analyses: string[];
             article_error?: string | null;
             article_markdown?: string | null;
+            article_source?: null | components["schemas"]["ArticleSource"];
             article_status: components["schemas"]["ArticleStatus"];
             canonical_url: string;
             /** Format: date-time */
@@ -2047,7 +2075,7 @@ export interface operations {
                     "application/json": components["schemas"]["FeedView"];
                 };
             };
-            /** @description `validation` (`url` = `invalid` / `too_long` / `not_allowed` (credentials, a private address), `title` = `too_long`, `poll_interval_minutes` = `out_of_range` (5–1440)) */
+            /** @description `validation` (`url` = `invalid` / `too_long` / `not_allowed` (credentials, a private address, a port other than 80 / 443 / 8080 / 8443), `title` = `too_long`, `poll_interval_minutes` = `out_of_range` (5–1440)); `too_many_feeds` (a new feed beyond 200 per space) */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -2096,6 +2124,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PollResult"];
+                };
+            };
+            /** @description `poll_in_progress`: the worker or another poll-now is polling it */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
         };

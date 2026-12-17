@@ -3,18 +3,20 @@
 //! fetcher's lease column.
 //!
 //! - `feeds`: URL unique per space, poll interval 5–1440 minutes, conditional
-//!   GET state (`etag`, `last_modified`), the schedule (`next_poll_at`, which a
-//!   claiming worker moves ahead as its lease) and the error state.
+//!   GET state (`etag`, `last_modified`), the schedule (`next_poll_at`), the
+//!   lease of a poll in progress (`poll_lease_until`) and the error state.
 //! - `news (space_id, feed_id) → feeds` with `ON DELETE SET NULL (feed_id)`:
 //!   deleting a feed keeps its news.
 //! - `news_feed_guid`: one item per `(space, feed, guid)` (partial: feed items
 //!   with an id only); the canonical URL stays unique per space as before.
 //! - `news.article_lease_until`: a worker that claimed a `pending` article holds
 //!   it until then; a crashed worker's rows become claimable again after it.
+//! - `feeds.articles` (`auto` / `feed` / `fetch`) and `news.article_source`
+//!   (`html` / `markdown` / `feed`): the feed content used as the article.
 
 use sea_orm_migration::prelude::*;
 
-use super::ddl::{bytes_at_most, chars_between, index, space_fk, stamp, text, uuid};
+use super::ddl::{bytes_at_most, chars_between, index, one_of, space_fk, stamp, text, uuid};
 
 pub struct Migration;
 
@@ -33,10 +35,12 @@ enum Feeds {
     Title,
     PollIntervalMinutes,
     Enabled,
+    Articles,
     Etag,
     LastModified,
     LastPolledAt,
     NextPollAt,
+    PollLeaseUntil,
     LastError,
     LastErrorAt,
     ConsecutiveFailures,
@@ -52,6 +56,7 @@ enum News {
     Guid,
     ArticleStatus,
     ArticleLeaseUntil,
+    ArticleSource,
     CreatedAt,
 }
 
@@ -89,6 +94,11 @@ fn feeds() -> TableCreateStatement {
                 .default(true),
         )
         .col(
+            text(T::Articles)
+                .default("auto")
+                .check(one_of(T::Articles, &["auto", "feed", "fetch"])),
+        )
+        .col(
             ColumnDef::new(T::Etag)
                 .text()
                 .check(bytes_at_most(T::Etag, 1024)),
@@ -100,6 +110,7 @@ fn feeds() -> TableCreateStatement {
         )
         .col(ColumnDef::new(T::LastPolledAt).timestamp_with_time_zone())
         .col(stamp(T::NextPollAt))
+        .col(ColumnDef::new(T::PollLeaseUntil).timestamp_with_time_zone())
         .col(
             ColumnDef::new(T::LastError)
                 .text()
@@ -157,6 +168,11 @@ impl MigrationTrait for Migration {
                 Table::alter()
                     .table(News::Table)
                     .add_column(ColumnDef::new(News::ArticleLeaseUntil).timestamp_with_time_zone())
+                    .add_column(
+                        ColumnDef::new(News::ArticleSource)
+                            .text()
+                            .check(one_of(News::ArticleSource, &["html", "markdown", "feed"])),
+                    )
                     .take(),
             )
             .await?;
@@ -182,6 +198,7 @@ impl MigrationTrait for Migration {
                 Table::alter()
                     .table(News::Table)
                     .drop_column(News::ArticleLeaseUntil)
+                    .drop_column(News::ArticleSource)
                     .take(),
             )
             .await?;

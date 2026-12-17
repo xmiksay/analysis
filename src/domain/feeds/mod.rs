@@ -13,6 +13,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use self::repo::FeedModel;
+use crate::domain::kinds::FeedArticles;
 use crate::domain::validate::URL_MAX_BYTES;
 use crate::egress;
 use crate::error::AppError;
@@ -21,6 +22,8 @@ pub const TITLE_MAX: usize = 500;
 pub const INTERVAL_MIN: i32 = 5;
 pub const INTERVAL_MAX: i32 = 1440;
 pub const INTERVAL_DEFAULT: i32 = 60;
+/// Feeds per space: the workers' share of a space stays bounded.
+pub const MAX_FEEDS: u64 = 200;
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct FeedInput {
@@ -36,6 +39,9 @@ pub struct FeedInput {
     /// Omitted: kept (`true` for a new feed).
     #[serde(default)]
     pub enabled: Option<bool>,
+    /// Where the articles come from; omitted: kept (`auto` for a new feed).
+    #[serde(default)]
+    pub articles: Option<FeedArticles>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -45,6 +51,10 @@ pub struct FeedView {
     pub title: String,
     pub poll_interval_minutes: i32,
     pub enabled: bool,
+    /// `auto`: the entry's content as the article when it has ≥ 1500
+    /// characters of text, else fetched; `feed`: the content only (none
+    /// without it), never fetched; `fetch`: always fetched.
+    pub articles: FeedArticles,
     pub last_polled_at: Option<DateTime<Utc>>,
     /// When the worker polls it next (a failing feed backs off).
     pub next_poll_at: DateTime<Utc>,
@@ -64,6 +74,7 @@ impl From<FeedModel> for FeedView {
             title: f.title,
             poll_interval_minutes: f.poll_interval_minutes,
             enabled: f.enabled,
+            articles: f.articles,
             last_polled_at: f.last_polled_at,
             next_poll_at: f.next_poll_at,
             last_error: f.last_error,

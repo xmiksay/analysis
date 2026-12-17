@@ -41,8 +41,10 @@ pub async fn list(
             body = FeedView),
         (status = 201, description = "Created (due at once)", body = FeedView),
         (status = 422, description = "`validation` (`url` = `invalid` / `too_long` / \
-            `not_allowed` (credentials, a private address), `title` = `too_long`, \
-            `poll_interval_minutes` = `out_of_range` (5–1440))", body = ErrorBody),
+            `not_allowed` (credentials, a private address, a port other than 80 / 443 / \
+            8080 / 8443), `title` = `too_long`, \
+            `poll_interval_minutes` = `out_of_range` (5–1440)); `too_many_feeds` (a new feed \
+            beyond 200 per space)", body = ErrorBody),
     )
 )]
 pub async fn put(
@@ -82,15 +84,21 @@ pub async fn delete(
 #[utoipa::path(
     operation_id = "poll_feed",
     post, path = "/api/feeds/{id}/poll", tag = "feeds", params(("id" = Uuid, Path)),
-    responses((status = 200, description = "Polled now (also a disabled feed), synchronously; \
-        a failed fetch is `error` (also stored on the feed, with backoff) (editor+)",
-        body = PollResult))
+    responses(
+        (status = 200, description = "Polled now (also a disabled feed), synchronously; \
+            a failed fetch is `error` (also stored on the feed, with backoff) (editor+)",
+            body = PollResult),
+        (status = 409, description = "`poll_in_progress`: the worker or another poll-now is \
+            polling it", body = ErrorBody),
+    )
 )]
 pub async fn poll_now(
     State(state): State<AppState>,
     scope: Editor,
     Path(id): Path<String>,
 ) -> Result<Json<PollResult>, AppError> {
-    let feed = service::find(&state.db, scope.space_id, extract::id(&id)?).await?;
-    Ok(Json(poll::poll(&state.db, &state.fetcher, &feed).await?))
+    let id = extract::id(&id)?;
+    Ok(Json(
+        poll::poll_now(&state.db, &state.fetcher, scope.space_id, id).await?,
+    ))
 }

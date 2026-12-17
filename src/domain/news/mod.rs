@@ -2,7 +2,7 @@
 //! `(feed, guid)`), linked to topics by triage. Manual upserts
 //! ([`service::upsert`]: `article_status` `none` unless an article is given)
 //! and feed items ([`service::ingest`]: `pending`, fetched by the article
-//! worker). A new item whose domain is `ignore` by the space default is stored
+//! worker, or `ok` with the entry's own content, per the feed's `articles`). A new item whose domain is `ignore` by the space default is stored
 //! as `ignored` (a feed item then never fetches its article).
 
 pub mod repo;
@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use crate::domain::kinds::{ArticleStatus, NewsStatus};
+use crate::domain::kinds::{ArticleSource, ArticleStatus, NewsStatus};
 use crate::domain::tags::TagRef;
 use crate::error::AppError;
 
@@ -56,12 +56,24 @@ pub struct FeedItem {
     /// Markdown, ≤ 2000 characters.
     pub summary: String,
     pub published_at: DateTime<Utc>,
+    pub article: FeedArticle,
+}
+
+/// The article of a feed entry, decided by the feed's `articles` setting.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FeedArticle {
+    /// The entry's own content (sanitized markdown): stored `ok`, never fetched.
+    Content(String),
+    /// Fetched by the article worker (`pending`).
+    Fetch,
+    /// No article (`none`).
+    None,
 }
 
 /// What [`service::ingest`] did with a batch of feed items.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Ingested {
-    /// Inserted as `new` (article `pending`).
+    /// Inserted as `new` (article `pending`, `ok` from the feed or `none`).
     pub new: u32,
     /// Already known by `(feed, guid)` or canonical URL: skipped.
     pub duplicates: u32,
@@ -84,6 +96,9 @@ pub struct NewsView {
     pub article_markdown: Option<String>,
     pub article_status: ArticleStatus,
     pub article_error: Option<String>,
+    /// Where the article came from: `html` / `markdown` (fetched), `feed` (the
+    /// entry's content); `null`: none, or written via the API.
+    pub article_source: Option<ArticleSource>,
     /// The existing tags, in stored order.
     pub tags: Vec<TagRef>,
     /// Slugs of the linked topics.

@@ -1,33 +1,35 @@
 //! Fetching the full article of `pending` news: claim (lease), fetch through
-//! the egress-guarded client, readability extraction, sanitized markdown.
+//! the egress-guarded client (HTML or markdown), the whole page sanitized to
+//! markdown (no content filtering).
 
-use chrono::{DateTime, Utc};
+use std::sync::Arc;
+
 use sea_orm::{ConnectionTrait, DatabaseConnection};
-use tokio::task::JoinSet;
-use url::Url;
+use tokio::sync::Semaphore;
 
-use super::fetch::{self, Conditional, Fetched, Fetcher};
+use super::fetch::{self, Conditional, Fetched, Fetcher, Target};
+use super::html::Format;
 use super::repo::{self, ArticleClaim};
-use super::{ARTICLE_LEASE, CONCURRENCY, html};
+use super::{ARTICLE_LEASE, CONCURRENCY, drain, html, off_runtime};
+use crate::domain::kinds::ArticleSource;
 use crate::domain::news::ARTICLE_MAX_BYTES;
 use crate::error::AppError;
 
 pub const UNSUPPORTED: &str = "unsupported content type";
 
-/// Claims up to `limit` pending articles at `now`, leased for [`ARTICLE_LEASE`]
-/// (a crashed worker's claims become claimable again after it).
-pub async fn claim(
-    db: &impl ConnectionTrait,
-    now: DateTime<Utc>,
-    limit: u64,
-) -> Result<Vec<ArticleClaim>, AppError> {
-    Ok(repo::claim_articles(db, now, now + ARTICLE_LEASE, limit).await?)
+/// Claims up to `limit` pending articles, leased for [`ARTICLE_LEASE`] (a
+/// crashed worker's claims become claimable again after it).
+pub async fn claim(db: &impl ConnectionTrait, limit: u64) -> Result<Vec<ArticleClaim>, AppError> {
+    Ok(repo::claim_articles(db, ARTICLE_LEASE, limit).await?)
 }
 
-/// The article at `url` as markdown, or the stored error text.
-pub async fn fetch_markdown(fetcher: &Fetcher, url: &str) -> Result<String, String> {
+/// The article at `url` as markdown with its source, or the stored error text.
+pub async fn fetch_markdown(
+    fetcher: &Fetcher,
+    url: &str,
+) -> Result<(String, ArticleSource), String> {
     let body = match fetcher
-        .get(url, fetch::ARTICLE, Conditional::default())
+        .get(url, Target::Article, Conditional::default())
         .await
         .map_err(|e| e.to_string())?
     {
@@ -35,19 +37,19 @@ pub async fn fetch_markdown(fetcher: &Fetcher, url: &str) -> Result<String, Stri
         // Never without validators; treated as an empty answer.
         Fetched::NotModified => return Err("HTTP 304".into()),
     };
-    if !fetch::is_html(body.content_type.as_deref()) {
-        return Err(UNSUPPORTED.into());
-    }
-    let page: Url = body.url;
-    let content_type = body.content_type;
-    let bytes = body.bytes;
-    // Readability over up to 5 MiB of HTML is CPU work: off the runtime.
-    tokio::task::spawn_blocking(move || {
+    let format = fetch::article_format(body.content_type.as_deref()).ok_or(UNSUPPORTED)?;
+    let (page, content_type, bytes) = (body.url, body.content_type, body.bytes);
+    let md = off_runtime(fetcher.timeouts.processing, move || {
         let text = fetch::decode(&bytes, content_type.as_deref());
-        html::article_markdown(&text, &page, ARTICLE_MAX_BYTES).map_err(str::to_string)
+        html::article_markdown(&text, format, &page, ARTICLE_MAX_BYTES).map_err(str::to_string)
     })
     .await
-    .map_err(|_| "extraction failed".to_string())?
+    .map_err(str::to_string)??;
+    let source = match format {
+        Format::Html => ArticleSource::Html,
+        Format::Markdown => ArticleSource::Markdown,
+    };
+    Ok((md, source))
 }
 
 /// Fetches one claimed article and stores the result; `false` when the claim
@@ -61,26 +63,25 @@ pub async fn process(
     if let Err(error) = &result {
         tracing::debug!(news = %claim.id, %error, "article fetch failed");
     }
-    Ok(repo::store_article(db, claim, result, Utc::now()).await?)
+    Ok(repo::store_article(db, claim, result).await?)
 }
 
-/// Claims pending articles and fetches them concurrently; the number claimed
-/// (0: nothing pending).
+/// Fetches pending articles, [`CONCURRENCY`] at once, claiming the next one
+/// as soon as a fetch ends, until none is left; the number claimed.
 pub async fn fetch_due(db: &DatabaseConnection, fetcher: &Fetcher) -> Result<usize, AppError> {
-    let claims = claim(db, Utc::now(), CONCURRENCY).await?;
-    let claimed = claims.len();
-    let mut tasks = JoinSet::new();
-    for c in claims {
-        let (db, fetcher) = (db.clone(), fetcher.clone());
-        tasks.spawn(async move { (c.id, process(&db, &fetcher, &c).await) });
-    }
-    while let Some(done) = tasks.join_next().await {
-        match done {
-            Ok((_, Ok(_))) => {}
-            // The lease runs out and the article is claimed again.
-            Ok((news, Err(e))) => tracing::warn!(%news, error = %e, "article not recorded"),
-            Err(e) => tracing::warn!(error = %e, "article task failed"),
-        }
-    }
-    Ok(claimed)
+    let slots = Arc::new(Semaphore::new(CONCURRENCY));
+    drain(
+        &slots,
+        || async { Ok(claim(db, 1).await?.pop()) },
+        |c: ArticleClaim| {
+            let (db, fetcher) = (db.clone(), fetcher.clone());
+            async move {
+                // The lease runs out and the article is claimed again.
+                if let Err(e) = process(&db, &fetcher, &c).await {
+                    tracing::warn!(news = %c.id, error = %e, "article not recorded");
+                }
+            }
+        },
+    )
+    .await
 }

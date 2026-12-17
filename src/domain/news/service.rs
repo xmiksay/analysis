@@ -10,10 +10,10 @@ use uuid::Uuid;
 
 use super::repo::{self, Filter, NewsModel, NewsUpdate};
 use super::{
-    ARTICLE_MAX_BYTES, FeedItem, Ingested, NewsInput, NewsQuery, NewsSort, NewsSummary, NewsView,
-    TITLE_MAX, next_status,
+    ARTICLE_MAX_BYTES, FeedArticle, FeedItem, Ingested, NewsInput, NewsQuery, NewsSort,
+    NewsSummary, NewsView, TITLE_MAX, next_status,
 };
-use crate::domain::kinds::{ArticleStatus, NewsStatus, SourceRelevance};
+use crate::domain::kinds::{ArticleSource, ArticleStatus, NewsStatus, SourceRelevance};
 use crate::domain::paging::{Page, Paged};
 use crate::domain::repo::{Lock, lock, lock_shared};
 use crate::domain::tags::{self, Warning};
@@ -100,6 +100,7 @@ pub async fn upsert(
                 article_status,
                 article_error: None,
                 article_lease_until: None,
+                article_source: None,
                 tags: tags.unwrap_or_default(),
                 created_at: now,
                 updated_at: now,
@@ -111,10 +112,12 @@ pub async fn upsert(
     Ok((saved, created, warnings))
 }
 
-/// Inserts the feed's new items (one transaction under the `news` lock):
-/// an item known by `(feed, guid)` or by canonical URL is a duplicate and
-/// skipped; a domain the space ignores by default is stored `ignored` without
-/// an article fetch, every other item `new` with the article `pending`.
+/// Inserts the feed's new items (one transaction under the `news` lock, a few
+/// set-based statements): an item known by `(feed, guid)` or by canonical URL
+/// — stored, or earlier in this batch — is a duplicate and skipped; a domain
+/// the space ignores by default is stored `ignored` without an article, every
+/// other item `new` with its [`FeedArticle`] (`ok` from the feed, `pending`
+/// or `none`).
 pub async fn ingest(
     db: &DatabaseConnection,
     space_id: Uuid,
@@ -127,23 +130,22 @@ pub async fn ingest(
     }
     let txn = db.begin().await?;
     lock(&txn, space_id, Lock::News).await?;
+    let guids = items.iter().filter_map(|i| i.guid.clone()).collect();
+    let mut guids = repo::known_guids(&txn, space_id, feed_id, guids).await?;
+    let urls = items.iter().map(|i| i.canonical_url.clone()).collect();
+    let mut urls = repo::known_canonical_urls(&txn, space_id, urls).await?;
     let mut ignored: HashMap<String, bool> = HashMap::new();
+    let mut rows = Vec::new();
     let now = Utc::now();
     for item in items {
-        let known = match &item.guid {
-            Some(g) => repo::by_feed_guid(&txn, space_id, feed_id, g)
-                .await?
-                .is_some(),
-            None => false,
-        };
-        if known
-            || repo::by_canonical_url(&txn, space_id, &item.canonical_url)
-                .await?
-                .is_some()
+        if item.guid.as_ref().is_some_and(|g| guids.contains(g))
+            || urls.contains(&item.canonical_url)
         {
             done.duplicates += 1;
             continue;
         }
+        guids.extend(item.guid.clone());
+        urls.insert(item.canonical_url.clone());
         let ignore = match ignored.get(&item.domain) {
             Some(&i) => i,
             None => {
@@ -153,12 +155,17 @@ pub async fn ingest(
                 i
             }
         };
-        let (status, article_status) = if ignore {
+        let (status, article) = if ignore {
             done.ignored += 1;
-            (NewsStatus::Ignored, ArticleStatus::None)
+            (NewsStatus::Ignored, FeedArticle::None)
         } else {
             done.new += 1;
-            (NewsStatus::New, ArticleStatus::Pending)
+            (NewsStatus::New, item.article)
+        };
+        let (article_status, article_markdown, article_source) = match article {
+            FeedArticle::Content(md) => (ArticleStatus::Ok, Some(md), Some(ArticleSource::Feed)),
+            FeedArticle::Fetch => (ArticleStatus::Pending, None, None),
+            FeedArticle::None => (ArticleStatus::None, None, None),
         };
         let n = NewsModel {
             id: Uuid::new_v4(),
@@ -172,16 +179,18 @@ pub async fn ingest(
             summary: item.summary,
             published_at: Some(item.published_at),
             status,
-            article_markdown: None,
+            article_markdown,
             article_status,
             article_error: None,
             article_lease_until: None,
+            article_source,
             tags: Vec::new(),
             created_at: now,
             updated_at: now,
         };
-        repo::insert(&txn, n).await?;
+        rows.push(n);
     }
+    repo::insert_many(&txn, rows).await?;
     txn.commit().await?;
     Ok(done)
 }
@@ -281,6 +290,7 @@ pub async fn view(db: &impl ConnectionTrait, n: NewsModel) -> Result<NewsView, A
         article_markdown: n.article_markdown,
         article_status: n.article_status,
         article_error: n.article_error,
+        article_source: n.article_source,
         tags: tags::service::refs(db, n.space_id, &n.tags).await?,
         topics,
         analyses,

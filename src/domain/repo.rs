@@ -11,10 +11,12 @@ use crate::repo_util::xact_lock;
 /// `Pages`. A write that only *references* rows of a kind takes that kind's
 /// lock shared ([`lock_shared`]) — e.g. every writer linking topics takes
 /// `Topics` shared first, so a topic delete (exclusive) cannot remove a topic it
-/// has just read. Tag upserts take `Tags` alone: content writers never wait for it.
+/// has just read. Tag upserts take `Tags` alone: content writers never wait for it;
+/// feed upserts take `Feeds` alone (the per-space feed cap).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Lock {
     Tags,
+    Feeds,
     Topics,
     News,
     Analyses,
@@ -25,6 +27,7 @@ impl Lock {
     fn key(self) -> &'static str {
         match self {
             Self::Tags => "tags",
+            Self::Feeds => "feeds",
             Self::Topics => "topics",
             Self::News => "news",
             Self::Analyses => "analyses",

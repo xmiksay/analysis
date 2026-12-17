@@ -1,5 +1,7 @@
 //! Data access of `news` and `news_topics`.
 
+use std::collections::HashSet;
+
 use chrono::{DateTime, Utc};
 use sea_orm::sea_query::Expr;
 use sea_orm::{
@@ -53,19 +55,40 @@ pub async fn by_canonical_url(
         .await
 }
 
-/// The item of feed `feed_id` with entry id `guid`.
-pub async fn by_feed_guid(
+/// Which of `guids` feed `feed_id` already has (`guid = ANY(…)`).
+pub async fn known_guids(
     db: &impl ConnectionTrait,
     space_id: Uuid,
     feed_id: Uuid,
-    guid: &str,
-) -> Result<Option<NewsModel>, DbErr> {
-    news::Entity::find()
+    guids: Vec<String>,
+) -> Result<HashSet<String>, DbErr> {
+    let rows: Vec<Option<String>> = news::Entity::find()
+        .select_only()
+        .column(news::Column::Guid)
         .filter(news::Column::SpaceId.eq(space_id))
         .filter(news::Column::FeedId.eq(feed_id))
-        .filter(news::Column::Guid.eq(guid))
-        .one(db)
-        .await
+        .filter(news::Column::Guid.is_in(guids))
+        .into_tuple()
+        .all(db)
+        .await?;
+    Ok(rows.into_iter().flatten().collect())
+}
+
+/// Which of `urls` the space already has as a canonical URL.
+pub async fn known_canonical_urls(
+    db: &impl ConnectionTrait,
+    space_id: Uuid,
+    urls: Vec<String>,
+) -> Result<HashSet<String>, DbErr> {
+    let rows: Vec<String> = news::Entity::find()
+        .select_only()
+        .column(news::Column::CanonicalUrl)
+        .filter(news::Column::SpaceId.eq(space_id))
+        .filter(news::Column::CanonicalUrl.is_in(urls))
+        .into_tuple()
+        .all(db)
+        .await?;
+    Ok(rows.into_iter().collect())
 }
 
 /// The items `ids` of the space.
@@ -82,6 +105,21 @@ pub async fn by_ids(
 }
 
 pub async fn insert(db: &impl ConnectionTrait, n: NewsModel) -> Result<NewsModel, DbErr> {
+    active(n).insert(db).await
+}
+
+/// Inserts `items` in one statement (≤ 500 feed items: far below the bind limit).
+pub async fn insert_many(db: &impl ConnectionTrait, items: Vec<NewsModel>) -> Result<(), DbErr> {
+    if items.is_empty() {
+        return Ok(());
+    }
+    news::Entity::insert_many(items.into_iter().map(active))
+        .exec_without_returning(db)
+        .await
+        .map(drop)
+}
+
+fn active(n: NewsModel) -> news::ActiveModel {
     news::ActiveModel {
         id: Set(n.id),
         space_id: Set(n.space_id),
@@ -98,12 +136,11 @@ pub async fn insert(db: &impl ConnectionTrait, n: NewsModel) -> Result<NewsModel
         article_status: Set(n.article_status),
         article_error: Set(n.article_error),
         article_lease_until: Set(n.article_lease_until),
+        article_source: Set(n.article_source),
         tags: Set(n.tags),
         created_at: Set(n.created_at),
         updated_at: Set(n.updated_at),
     }
-    .insert(db)
-    .await
 }
 
 /// What a repeated upsert changes (`None`: kept). Never the status.
@@ -139,6 +176,7 @@ pub async fn update(
         am.article_status = Set(ArticleStatus::Ok);
         am.article_error = Set(None);
         am.article_lease_until = Set(None);
+        am.article_source = Set(None);
     }
     if let Some(t) = u.tags {
         am.tags = Set(t);

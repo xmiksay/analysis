@@ -2,7 +2,8 @@
 //! URLs, so every connection goes through the egress rule (`egress.rs`).
 //!
 //! - The URL and every redirect target must pass [`egress::fetch_url_allowed`]
-//!   (http / https, no credentials, IP literals public); names resolve through
+//!   (http / https, ports 80 / 443 / 8080 / 8443, no credentials, IP literals
+//!   public); names resolve through
 //!   [`egress::PublicResolver`] (no private addresses), both lifted by
 //!   `ANALYSIS__ALLOW_PRIVATE_ENDPOINTS`. No proxy, at most 5 redirects.
 //! - A per-request timeout covers connect, headers and the whole body.
@@ -11,13 +12,16 @@
 //! - Errors are short fixed texts (stored as a feed's `last_error` / an
 //!   article's `article_error`): never the URL or the response.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context as _;
 use reqwest::header::{self, HeaderMap};
 use reqwest::{StatusCode, redirect};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use url::Url;
 
+use super::html::Format;
 use crate::egress;
 
 /// `User-Agent` of every fetch (generic: names no instance or space).
@@ -27,27 +31,52 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Stored validators longer than this are dropped (also a DB check).
 const VALIDATOR_MAX: usize = 1024;
 const MIB: usize = 1024 * 1024;
+/// Feed fetches + parses at once in this process (the worker and poll-now
+/// share them): a parsed feed costs a multiple of its body in memory.
+pub const FEED_SLOTS: usize = 2;
 
-/// What is fetched: its timeout, body cap and `Accept`.
-#[derive(Clone, Copy, Debug)]
-pub struct Target {
-    pub timeout: Duration,
-    pub max_bytes: usize,
-    pub accept: &'static str,
+/// What is fetched: its body cap and `Accept` (its timeout: [`Timeouts`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Target {
+    Feed,
+    Article,
 }
 
-pub const FEED: Target = Target {
-    timeout: Duration::from_secs(20),
-    max_bytes: 10 * MIB,
-    accept: "application/rss+xml, application/atom+xml, application/rdf+xml, \
-             application/xml;q=0.9, text/xml;q=0.9, */*;q=0.5",
-};
+impl Target {
+    pub const fn max_bytes(self) -> usize {
+        5 * MIB
+    }
 
-pub const ARTICLE: Target = Target {
-    timeout: Duration::from_secs(15),
-    max_bytes: 5 * MIB,
-    accept: "text/html, application/xhtml+xml;q=0.9, */*;q=0.5",
-};
+    const fn accept(self) -> &'static str {
+        match self {
+            Self::Feed => {
+                "application/rss+xml, application/atom+xml, application/rdf+xml, \
+                 application/xml;q=0.9, text/xml;q=0.9, */*;q=0.5"
+            }
+            // Content negotiation: a site may answer with markdown for agents.
+            Self::Article => "text/markdown, text/html;q=0.9, application/xhtml+xml;q=0.9",
+        }
+    }
+}
+
+/// The time limits of a fetch (connect, headers and the whole body) and of
+/// the CPU work on its result (parse / sanitize / convert, off the runtime).
+#[derive(Clone, Copy, Debug)]
+pub struct Timeouts {
+    pub feed: Duration,
+    pub article: Duration,
+    pub processing: Duration,
+}
+
+impl Default for Timeouts {
+    fn default() -> Self {
+        Self {
+            feed: Duration::from_secs(20),
+            article: Duration::from_secs(15),
+            processing: Duration::from_secs(10),
+        }
+    }
+}
 
 /// A fetch that failed; the `Display` text is what gets stored.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -122,24 +151,39 @@ pub enum Fetched {
     Body(Body),
 }
 
-/// The egress-guarded client (cheap to clone).
+/// Whether a redirect to `url` may be followed after `previous` URLs (the
+/// original one included).
+fn redirect_allowed(url: &Url, previous: usize, allow_private: bool) -> Result<(), &'static str> {
+    if previous > MAX_REDIRECTS {
+        Err("too many redirects")
+    } else if !egress::fetch_url_allowed(url, allow_private) {
+        Err("redirect target not allowed")
+    } else {
+        Ok(())
+    }
+}
+
+/// The egress-guarded client and its limits (cheap to clone; clones share
+/// the feed slots).
 #[derive(Clone, Debug)]
 pub struct Fetcher {
     client: reqwest::Client,
     allow_private: bool,
+    pub timeouts: Timeouts,
+    feed_slots: Arc<Semaphore>,
 }
 
 impl Fetcher {
     /// `allow_private`: `ANALYSIS__ALLOW_PRIVATE_ENDPOINTS`.
     pub fn new(allow_private: bool) -> anyhow::Result<Self> {
+        Self::with_timeouts(allow_private, Timeouts::default())
+    }
+
+    pub fn with_timeouts(allow_private: bool, timeouts: Timeouts) -> anyhow::Result<Self> {
         let policy = redirect::Policy::custom(move |attempt| {
-            // `previous` holds the original URL too.
-            if attempt.previous().len() > MAX_REDIRECTS {
-                attempt.error("too many redirects")
-            } else if !egress::fetch_url_allowed(attempt.url(), allow_private) {
-                attempt.error("redirect target not allowed")
-            } else {
-                attempt.follow()
+            match redirect_allowed(attempt.url(), attempt.previous().len(), allow_private) {
+                Ok(()) => attempt.follow(),
+                Err(why) => attempt.error(why),
             }
         });
         let mut builder = reqwest::Client::builder()
@@ -153,7 +197,23 @@ impl Fetcher {
         Ok(Self {
             client: builder.build().context("build the fetch client")?,
             allow_private,
+            timeouts,
+            feed_slots: Arc::new(Semaphore::new(FEED_SLOTS)),
         })
+    }
+
+    /// The [`FEED_SLOTS`] of this process.
+    pub(super) fn feed_slots(&self) -> &Arc<Semaphore> {
+        &self.feed_slots
+    }
+
+    /// Waits for one of the [`FEED_SLOTS`]; held for a feed's fetch + parse.
+    pub async fn feed_slot(&self) -> OwnedSemaphorePermit {
+        self.feed_slots
+            .clone()
+            .acquire_owned()
+            .await
+            .expect("the feed semaphore is never closed")
     }
 
     /// `GET url` within `target`'s limits; `304` (only with validators) →
@@ -168,11 +228,15 @@ impl Fetcher {
         if !egress::fetch_url_allowed(&url, self.allow_private) {
             return Err(FetchError::Refused);
         }
+        let timeout = match target {
+            Target::Feed => self.timeouts.feed,
+            Target::Article => self.timeouts.article,
+        };
         let mut req = self
             .client
             .get(url)
-            .timeout(target.timeout)
-            .header(header::ACCEPT, target.accept);
+            .timeout(timeout)
+            .header(header::ACCEPT, target.accept());
         if let Some(etag) = cond.etag {
             req = req.header(header::IF_NONE_MATCH, etag);
         }
@@ -189,18 +253,16 @@ impl Fetcher {
         if !status.is_success() {
             return Err(FetchError::Status(status.as_u16()));
         }
-        if res
-            .content_length()
-            .is_some_and(|n| n > target.max_bytes as u64)
-        {
-            return Err(FetchError::TooLarge(target.max_bytes));
+        let max_bytes = target.max_bytes();
+        if res.content_length().is_some_and(|n| n > max_bytes as u64) {
+            return Err(FetchError::TooLarge(max_bytes));
         }
         let headers = res.headers().clone();
         let url = res.url().clone();
         let mut bytes = Vec::new();
         while let Some(chunk) = res.chunk().await.map_err(|e| FetchError::classify(&e))? {
-            if bytes.len() + chunk.len() > target.max_bytes {
-                return Err(FetchError::TooLarge(target.max_bytes));
+            if bytes.len() + chunk.len() > max_bytes {
+                return Err(FetchError::TooLarge(max_bytes));
             }
             bytes.extend_from_slice(&chunk);
         }
@@ -230,11 +292,14 @@ fn essence(content_type: &str) -> String {
         .to_ascii_lowercase()
 }
 
-/// An article must be HTML: `text/html` or `application/xhtml+xml`.
-pub fn is_html(content_type: Option<&str>) -> bool {
-    content_type
-        .map(essence)
-        .is_some_and(|e| e == "text/html" || e == "application/xhtml+xml")
+/// What an article response is: HTML (`text/html`, `application/xhtml+xml`)
+/// or markdown (`text/markdown`, `text/x-markdown`); `None`: unsupported.
+pub fn article_format(content_type: Option<&str>) -> Option<Format> {
+    match essence(content_type?).as_str() {
+        "text/html" | "application/xhtml+xml" => Some(Format::Html),
+        "text/markdown" | "text/x-markdown" => Some(Format::Markdown),
+        _ => None,
+    }
 }
 
 /// The body as text: the `Content-Type` charset (a BOM wins), else UTF-8;
@@ -255,77 +320,4 @@ pub fn decode(bytes: &[u8], content_type: Option<&str>) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn html_content_types() {
-        for ok in [
-            "text/html",
-            "text/html; charset=utf-8",
-            "TEXT/HTML",
-            "application/xhtml+xml",
-        ] {
-            assert!(is_html(Some(ok)), "{ok}");
-        }
-        for bad in [
-            "application/pdf",
-            "text/plain",
-            "image/png",
-            "application/json",
-            "",
-        ] {
-            assert!(!is_html(Some(bad)), "{bad}");
-        }
-        assert!(!is_html(None));
-    }
-
-    #[test]
-    fn decodes_the_declared_charset() {
-        // "Žluťoučký" in windows-1250.
-        let cp1250 = [0x8E, 0x6C, 0x75, 0x9D, 0x6F, 0x75, 0xE8, 0x6B, 0xFD];
-        assert_eq!(
-            decode(&cp1250, Some("text/html; charset=\"windows-1250\"")),
-            "Žluťoučký"
-        );
-        assert_eq!(decode("čau".as_bytes(), Some("text/html")), "čau");
-        assert_eq!(decode("čau".as_bytes(), None), "čau");
-        assert_eq!(
-            decode(&[0xFF], Some("text/html; charset=bogus")),
-            "\u{FFFD}"
-        );
-    }
-
-    #[test]
-    fn errors_are_short_fixed_texts() {
-        assert_eq!(FetchError::Status(500).to_string(), "HTTP 500");
-        assert_eq!(
-            FetchError::TooLarge(10 * MIB).to_string(),
-            "response larger than 10 MiB"
-        );
-        assert_eq!(FetchError::Timeout.to_string(), "timed out");
-    }
-
-    #[tokio::test]
-    async fn refuses_disallowed_urls_before_connecting() {
-        let f = Fetcher::new(false).expect("client");
-        for url in [
-            "http://127.0.0.1:1/feed",
-            "file:///etc/passwd",
-            "https://u:p@example.com/",
-            "not a url",
-        ] {
-            assert_eq!(
-                f.get(url, FEED, Conditional::default()).await.err(),
-                Some(FetchError::Refused),
-                "{url}"
-            );
-        }
-        assert_eq!(
-            f.get("http://localhost:1/feed", FEED, Conditional::default())
-                .await
-                .err(),
-            Some(FetchError::PrivateAddress)
-        );
-    }
-}
+mod tests;

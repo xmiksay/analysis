@@ -2,11 +2,12 @@
 
 use chrono::{DateTime, Utc};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder,
-    Set,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, PaginatorTrait,
+    QueryFilter, QueryOrder, Set,
 };
 use uuid::Uuid;
 
+use crate::domain::kinds::FeedArticles;
 use crate::entity::feed;
 
 /// A `feeds` row.
@@ -43,6 +44,14 @@ pub async fn by_url(
         .await
 }
 
+/// How many feeds the space has.
+pub async fn count(db: &impl ConnectionTrait, space_id: Uuid) -> Result<u64, DbErr> {
+    feed::Entity::find()
+        .filter(feed::Column::SpaceId.eq(space_id))
+        .count(db)
+        .await
+}
+
 pub async fn insert(db: &impl ConnectionTrait, f: FeedModel) -> Result<FeedModel, DbErr> {
     feed::ActiveModel {
         id: Set(f.id),
@@ -51,10 +60,12 @@ pub async fn insert(db: &impl ConnectionTrait, f: FeedModel) -> Result<FeedModel
         title: Set(f.title),
         poll_interval_minutes: Set(f.poll_interval_minutes),
         enabled: Set(f.enabled),
+        articles: Set(f.articles),
         etag: Set(f.etag),
         last_modified: Set(f.last_modified),
         last_polled_at: Set(f.last_polled_at),
         next_poll_at: Set(f.next_poll_at),
+        poll_lease_until: Set(f.poll_lease_until),
         last_error: Set(f.last_error),
         last_error_at: Set(f.last_error_at),
         consecutive_failures: Set(f.consecutive_failures),
@@ -70,6 +81,7 @@ pub struct FeedUpdate {
     pub title: Option<String>,
     pub poll_interval_minutes: Option<i32>,
     pub enabled: Option<bool>,
+    pub articles: Option<FeedArticles>,
     /// Set when the schedule changed (interval, re-enabled).
     pub next_poll_at: Option<DateTime<Utc>>,
     pub now: DateTime<Utc>,
@@ -89,6 +101,9 @@ pub async fn update(
     }
     if let Some(e) = u.enabled {
         am.enabled = Set(e);
+    }
+    if let Some(a) = u.articles {
+        am.articles = Set(a);
     }
     if let Some(n) = u.next_poll_at {
         am.next_poll_at = Set(n);

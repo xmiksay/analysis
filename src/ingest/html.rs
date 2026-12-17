@@ -1,21 +1,30 @@
-//! Attacker-controlled HTML (feed summaries, article pages) → markdown.
+//! Attacker-controlled HTML and markdown (feed summaries, article pages) →
+//! stored markdown.
 //!
-//! Always sanitized first (ammonia's allow-list): no scripts, styles, frames,
-//! objects or event handlers survive, link and image URLs keep only
-//! `http` / `https` / `mailto` (relative ones are resolved against the page,
-//! or dropped without one). The sanitized HTML is then converted by `htmd`.
-//! The markdown is stored raw; the UI renders and sanitizes it again.
+//! Every input goes the same way: its nesting capped ([`depth::limit`], a
+//! linear pass), sanitized (ammonia's allow-list: no scripts, styles, frames,
+//! objects or event handlers survive, link and image URLs keep only `http` /
+//! `https` / `mailto`, relative ones resolved against the page or dropped
+//! without one), then converted by `htmd`, which escapes markup-like text and
+//! emits no raw HTML (a bare `<pre>` becomes a fenced block). Plain text is
+//! HTML-escaped first; markdown is rendered to HTML first (`pulldown-cmark`)
+//! and so never stored verbatim. The UI must still render the stored markdown
+//! with raw HTML disabled and the same URL allow-list: both layers are required.
 
 use std::collections::HashSet;
 
 use ammonia::UrlRelative;
+use htmd::HtmlToMarkdown;
+use htmd::options::{NestingDepthLimit, Options};
 use url::Url;
+
+use super::depth::{self, MAX_DEPTH};
 
 /// Elements removed together with their content (ammonia keeps the text of
 /// other disallowed elements).
 const DROP_WITH_CONTENT: &[&str] = &[
     "script", "style", "iframe", "noscript", "object", "embed", "template", "svg", "math",
-    "canvas", "frameset", "frame",
+    "canvas", "frameset", "frame", "title",
 ];
 
 /// `html` reduced to the allow-listed tags and safe URLs.
@@ -31,11 +40,74 @@ pub fn sanitize(html: &str, base: Option<&Url>) -> String {
     b.clean(html).to_string()
 }
 
-/// Sanitized `html` as markdown (empty when nothing readable is left).
+fn converter() -> HtmlToMarkdown {
+    let options = Options {
+        bare_pre_as_code_block: true,
+        // A second guard behind `depth::limit` (the tree builder may add a few
+        // levels): deeper subtrees are skipped, never walked recursively.
+        nesting_depth_limit: NestingDepthLimit::Omit(MAX_DEPTH * 2),
+        ..Options::default()
+    };
+    HtmlToMarkdown::builder().options(options).build()
+}
+
+/// `html` (depth-capped, sanitized) as markdown; empty when nothing readable is left.
 pub fn to_markdown(html: &str, base: Option<&Url>) -> String {
-    let clean = sanitize(html, base);
+    convert(&sanitize(&depth::limit(html).html, base))
+}
+
+/// [`to_markdown`] and the length of the sanitized text (markup not counted,
+/// a whitespace run counted once).
+pub fn to_markdown_measured(html: &str, base: Option<&Url>) -> (String, usize) {
+    let clean = sanitize(&depth::limit(html).html, base);
+    let text_chars = depth::limit(&clean).text_chars;
+    (convert(&clean), text_chars)
+}
+
+fn convert(clean: &str) -> String {
     // The converter only fails on I/O of its writer, which is a String here.
-    htmd::convert(&clean).unwrap_or_default().trim().to_string()
+    converter()
+        .convert(clean)
+        .unwrap_or_default()
+        .trim()
+        .to_string()
+}
+
+/// Plain text as markdown: markup-like text stays text.
+pub fn text_to_markdown(text: &str) -> String {
+    to_markdown(&escape(text), None)
+}
+
+/// Untrusted markdown re-rendered through the HTML path (raw HTML in it is
+/// sanitized like any other).
+pub fn markdown_to_markdown(md: &str, base: Option<&Url>) -> String {
+    let opts =
+        pulldown_cmark::Options::ENABLE_TABLES | pulldown_cmark::Options::ENABLE_STRIKETHROUGH;
+    let mut html = String::new();
+    pulldown_cmark::html::push_html(&mut html, pulldown_cmark::Parser::new_ext(md, opts));
+    to_markdown(&html, base)
+}
+
+fn escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// At most `max` bytes of `text`, cut at a char boundary (input caps).
+pub fn head(text: &str, max: usize) -> &str {
+    let mut end = max.min(text.len());
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
 }
 
 /// Plain text in one line: whitespace runs collapsed (titles).
@@ -52,6 +124,52 @@ pub fn cut_chars(text: &str, max: usize) -> String {
     format!("{keep}…")
 }
 
+/// [`cut_chars`] for markdown: a cut never leaves a partial link / image or
+/// a dangling escape (which would escape the `…`).
+pub fn cut_markdown(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    let mut keep: String = text.chars().take(max.saturating_sub(1)).collect();
+    if let Some(i) = open_link_start(&keep) {
+        keep.truncate(i);
+        if keep.ends_with('!') {
+            keep.pop();
+        }
+    }
+    let backslashes = keep.len() - keep.trim_end_matches('\\').len();
+    if backslashes % 2 == 1 {
+        keep.pop();
+    }
+    format!("{}…", keep.trim_end())
+}
+
+/// Where the first link / image left unfinished at the end of `md` starts.
+fn open_link_start(md: &str) -> Option<usize> {
+    let b = md.as_bytes();
+    let mut opens: Vec<usize> = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'\\' => i += 1,
+            b'[' => opens.push(i),
+            b']' if b.get(i + 1) == Some(&b'(') => match md[i + 2..].find(')') {
+                Some(j) => {
+                    opens.pop();
+                    i += 2 + j;
+                }
+                None => return Some(opens.first().copied().unwrap_or(i)),
+            },
+            b']' => {
+                opens.pop();
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    opens.first().copied()
+}
+
 /// Appended to an article cut at the size cap.
 pub const TRUNCATED: &str = "\n\n*[Article truncated]*";
 
@@ -60,20 +178,31 @@ pub fn cut_bytes(text: String, max: usize) -> String {
     if text.len() <= max {
         return text;
     }
-    let mut end = max.saturating_sub(TRUNCATED.len());
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("{}{TRUNCATED}", &text[..end])
+    format!(
+        "{}{TRUNCATED}",
+        head(&text, max.saturating_sub(TRUNCATED.len()))
+    )
 }
 
-/// The main content of an article page (readability) as markdown, at most
-/// `max` bytes; `Err` with a short reason when nothing readable is found.
-pub fn article_markdown(html: &str, url: &Url, max: usize) -> Result<String, &'static str> {
-    let mut reader = dom_smoothie::Readability::new(html, Some(url.as_str()), None)
-        .map_err(|_| "unreadable page")?;
-    let article = reader.parse().map_err(|_| "no readable content")?;
-    let md = to_markdown(&article.content, Some(url));
+/// What an article response is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Format {
+    Html,
+    Markdown,
+}
+
+/// A whole article page (its `<body>`, no content filtering) as markdown, at
+/// most `max` bytes; `Err` with a short reason when nothing readable is left.
+pub fn article_markdown(
+    text: &str,
+    format: Format,
+    url: &Url,
+    max: usize,
+) -> Result<String, &'static str> {
+    let md = match format {
+        Format::Html => to_markdown(text, Some(url)),
+        Format::Markdown => markdown_to_markdown(text, Some(url)),
+    };
     if md.is_empty() {
         return Err("no readable content");
     }
@@ -81,100 +210,4 @@ pub fn article_markdown(html: &str, url: &Url, max: usize) -> Result<String, &'s
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn base() -> Url {
-        Url::parse("https://news.example/a/page.html").expect("url")
-    }
-
-    #[test]
-    fn strips_active_content() {
-        let html = r#"<p onclick="steal()">Hi <b>there</b></p>
-            <script>alert(1)</script><style>p{}</style>
-            <iframe src="https://evil.example">inner</iframe>
-            <img src="x" onerror="alert(2)"><a href="javascript:alert(3)">js</a>
-            <object data="x.swf">obj</object><form action="/x"><input name="q"></form>"#;
-        let md = to_markdown(html, Some(&base()));
-        for bad in [
-            "alert",
-            "steal",
-            "onclick",
-            "onerror",
-            "iframe",
-            "inner",
-            "javascript",
-            "<script",
-            "obj",
-            "<input",
-        ] {
-            assert!(!md.contains(bad), "{bad} in {md}");
-        }
-        assert!(md.contains("Hi **there**"), "{md}");
-        assert!(md.contains("js"), "{md}");
-    }
-
-    #[test]
-    fn filters_link_schemes_and_resolves_relative_links() {
-        let html = r#"<a href="/b">rel</a> <a href="https://x.example/">abs</a>
-            <a href="mailto:a@x.example">mail</a> <a href="data:text/html,x">data</a>
-            <a href="file:///etc/passwd">file</a> <img src="data:image/png;base64,AA" alt="pix">"#;
-        let md = to_markdown(html, Some(&base()));
-        assert!(md.contains("[rel](https://news.example/b)"), "{md}");
-        assert!(md.contains("[abs](https://x.example/)"), "{md}");
-        assert!(md.contains("[mail](mailto:a@x.example)"), "{md}");
-        for bad in ["data:", "file:", "passwd"] {
-            assert!(!md.contains(bad), "{bad} in {md}");
-        }
-        // Without a base, a relative link has no target.
-        assert!(!to_markdown(r#"<a href="/b">rel</a>"#, None).contains("/b"));
-    }
-
-    #[test]
-    fn markdown_conversion() {
-        let md = to_markdown(
-            "<h2>Title</h2><p>One <em>two</em></p><ul><li>a</li><li>b</li></ul>",
-            None,
-        );
-        assert!(md.contains("## Title"), "{md}");
-        assert!(md.contains("One *two*") || md.contains("One _two_"), "{md}");
-        assert!(md.contains("a") && md.contains("b"), "{md}");
-        assert_eq!(to_markdown("<script>x</script>", None), "");
-        // Escaped markup in the text stays text: no raw HTML, no link syntax.
-        let md = to_markdown(
-            "<p>&lt;script&gt;x&lt;/script&gt; [y](javascript:z)</p>",
-            None,
-        );
-        assert_eq!(md, r"\<script>x\</script> \[y\](javascript:z)");
-    }
-
-    #[test]
-    fn cuts() {
-        assert_eq!(cut_chars("abcdef", 3), "ab…");
-        assert_eq!(cut_chars("abc", 3), "abc");
-        assert_eq!(cut_chars("žluť", 2), "ž…");
-        assert_eq!(one_line("  a \n\t b  "), "a b");
-        let long = "ž".repeat(100);
-        let cut = cut_bytes(long.clone(), 60);
-        assert!(cut.len() <= 60 && cut.ends_with(TRUNCATED), "{cut}");
-        assert_eq!(cut_bytes("short".into(), 60), "short");
-    }
-
-    #[test]
-    fn extracts_the_article() {
-        let para =
-            "This is a long paragraph of the article body with enough words to count. ".repeat(12);
-        let html = format!(
-            "<html><head><title>T</title></head><body><nav><a href='/'>Home</a></nav>\
-             <article><h1>Headline</h1><p>{para}</p><p>{para} <a href='/more'>more</a></p>\
-             <script>evil()</script></article><footer>Footer junk</footer></body></html>"
-        );
-        let md = article_markdown(&html, &base(), 1024 * 1024).expect("article");
-        assert!(md.contains("long paragraph"), "{md}");
-        assert!(md.contains("https://news.example/more"), "{md}");
-        assert!(!md.contains("evil"), "{md}");
-        let cut = article_markdown(&html, &base(), 200).expect("article");
-        assert!(cut.len() <= 200 && cut.ends_with(TRUNCATED));
-        assert!(article_markdown("<html><body></body></html>", &base(), 1024).is_err());
-    }
-}
+mod tests;

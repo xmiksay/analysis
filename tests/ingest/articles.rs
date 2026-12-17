@@ -1,8 +1,8 @@
 //! The article fetcher: ok / failed results, refetch, lease recovery.
 
-use analysis::ingest::articles;
+use analysis::ingest::fetch::Timeouts;
+use analysis::ingest::{Fetcher, articles};
 use axum::http::{Method, StatusCode};
-use chrono::{Duration, Utc};
 
 use crate::Ctx;
 
@@ -112,27 +112,20 @@ async fn a_crashed_workers_claim_expires() {
     assert_eq!(res.status, StatusCode::OK);
     let id = c.feed("/ignore").await;
     c.poll(&id).await;
-    let now = Utc::now();
-    let stuck = articles::claim(&c.db.conn, now, 4).await.expect("claim");
+    let stuck = articles::claim(&c.db.conn, 4).await.expect("claim");
     assert_eq!(stuck.len(), 1);
     // Leased: nobody claims it again, the item stays `pending`.
     assert!(
-        articles::claim(&c.db.conn, now, 4)
-            .await
-            .expect("claim")
-            .is_empty()
-    );
-    let later = now + Duration::minutes(9);
-    assert!(
-        articles::claim(&c.db.conn, later, 4)
+        articles::claim(&c.db.conn, 4)
             .await
             .expect("claim")
             .is_empty()
     );
     assert_eq!(c.news_titled("Kept").await["article_status"], "pending");
 
-    let after = now + Duration::minutes(11);
-    let retry = articles::claim(&c.db.conn, after, 4).await.expect("claim");
+    // The lease runs out (simulated).
+    c.expire_leases().await;
+    let retry = articles::claim(&c.db.conn, 4).await.expect("claim");
     assert_eq!(retry.len(), 1);
     assert_eq!(retry[0].id, stuck[0].id);
 
@@ -147,4 +140,76 @@ async fn a_crashed_workers_claim_expires() {
         .expect("process");
     assert!(stored);
     assert_eq!(c.news_titled("Kept").await["article_status"], "ok");
+}
+
+/// A manual item of this server's `path`, queued for its article.
+async fn manual(c: &Ctx, path: &str, title: &str) {
+    let res = c
+        .call(
+            Method::PUT,
+            "/api/news",
+            Some(serde_json::json!({"url": format!("{}{path}", c.srv.local), "title": title})),
+        )
+        .await;
+    let id = res.json()["id"].as_str().expect("id").to_string();
+    let res = c
+        .call(Method::POST, &format!("/api/news/{id}/refetch"), None)
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.text());
+}
+
+#[tokio::test]
+async fn markdown_answers_are_sanitized() {
+    let c = Ctx::new("articles").await;
+    manual(&c, "/md", "Md").await;
+    assert_eq!(c.fetch_articles().await, 1);
+    let accept = c.srv.knobs.article_accept.lock().expect("lock").clone();
+    assert_eq!(
+        accept.as_deref(),
+        Some("text/markdown, text/html;q=0.9, application/xhtml+xml;q=0.9")
+    );
+    let md = c.news_titled("Md").await;
+    assert_eq!(md["article_status"], "ok");
+    assert_eq!(md["article_source"], "markdown");
+    let text = md["article_markdown"].as_str().expect("markdown");
+    assert!(
+        text.contains("# Markdown article") && text.contains("**text**"),
+        "{text}"
+    );
+    assert!(
+        text.contains(&format!("[rel]({}/related)", c.srv.local)),
+        "{text}"
+    );
+    for bad in [
+        "<script",
+        "tracker",
+        "onerror",
+        "steal",
+        "javascript",
+        "<img",
+    ] {
+        assert!(!text.contains(bad), "{bad} in {text}");
+    }
+
+    // HTML still works, under the same Accept.
+    manual(&c, "/article/5", "Html").await;
+    assert_eq!(c.fetch_articles().await, 1);
+    assert_eq!(c.news_titled("Html").await["article_source"], "html");
+}
+
+#[tokio::test]
+async fn processing_that_runs_out_of_time_fails_the_article() {
+    let mut c = Ctx::new("articles").await;
+    let timeouts = Timeouts {
+        processing: std::time::Duration::from_millis(1),
+        ..Timeouts::default()
+    };
+    c.fetcher = Fetcher::with_timeouts(true, timeouts).expect("fetcher");
+    manual(&c, "/heavy", "Heavy").await;
+    assert_eq!(c.fetch_articles().await, 1);
+    let heavy = c.news_titled("Heavy").await;
+    assert_eq!(heavy["article_status"], "failed");
+    assert_eq!(heavy["article_error"], "processing timed out");
+    // Not claimed again.
+    assert_eq!(c.fetch_articles().await, 0);
 }

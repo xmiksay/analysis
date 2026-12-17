@@ -87,6 +87,7 @@ pub async fn targets(db: &DatabaseConnection, f: &Fixture) -> Targets {
         title: None,
         poll_interval_minutes: None,
         enabled: None,
+        articles: None,
     };
     let (feed, _) = feeds::service::upsert(db, space, feed, true)
         .await

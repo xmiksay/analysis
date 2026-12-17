@@ -3,8 +3,8 @@
 //! news URLs need) or to `*.example` hosts that are never fetched.
 
 use std::io::Write as _;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::Router;
@@ -15,6 +15,8 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::get;
 use flate2::Compression;
 use flate2::write::GzEncoder;
+
+use crate::pages;
 
 const MIB: usize = 1024 * 1024;
 
@@ -28,13 +30,15 @@ pub struct Knobs {
     pub not_modified: AtomicU32,
     /// Requests of `/article/…`.
     pub article_hits: AtomicU32,
+    /// The `Accept` header of the last article request.
+    pub article_accept: Mutex<Option<String>>,
 }
 
 #[derive(Clone)]
-struct St {
+pub struct St {
     /// `http://localhost:{port}`.
-    local: String,
-    knobs: Arc<Knobs>,
+    pub local: String,
+    pub knobs: Arc<Knobs>,
 }
 
 pub struct Server {
@@ -73,6 +77,9 @@ impl Server {
             .route("/articles", get(articles))
             .route("/article/{n}", get(article))
             .route("/pdf", get(pdf))
+            .route("/md", get(pages::markdown))
+            .route("/heavy", get(pages::heavy))
+            .route("/content", get(pages::content))
             .with_state(st);
         tokio::spawn(async move { axum::serve(listener, app).await });
         Self {
@@ -88,11 +95,11 @@ impl Server {
     }
 }
 
-fn xml(body: String) -> Response {
+pub fn xml(body: String) -> Response {
     ([(header::CONTENT_TYPE, "application/rss+xml")], body).into_response()
 }
 
-fn item(title: &str, link: &str, guid: Option<&str>, date: &str) -> String {
+pub fn item(title: &str, link: &str, guid: Option<&str>, date: &str) -> String {
     let guid = guid
         .map(|g| format!("<guid>{g}</guid>"))
         .unwrap_or_default();
@@ -102,7 +109,7 @@ fn item(title: &str, link: &str, guid: Option<&str>, date: &str) -> String {
     )
 }
 
-fn channel(title: &str, items: &[String]) -> String {
+pub fn channel(title: &str, items: &[String]) -> String {
     format!(
         r#"<?xml version="1.0" encoding="utf-8"?><rss version="2.0"><channel><title>{title}</title>{}</channel></rss>"#,
         items.concat()
@@ -322,8 +329,9 @@ async fn articles(State(s): State<St>) -> Response {
     ))
 }
 
-async fn article(State(s): State<St>, Path(n): Path<u32>) -> Response {
+async fn article(State(s): State<St>, Path(n): Path<u32>, headers: HeaderMap) -> Response {
     s.knobs.article_hits.fetch_add(1, Ordering::Relaxed);
+    pages::record_accept(&s, &headers);
     let para = format!(
         "Article {n} explains the matter in detail, with enough words for readability to keep it. "
     )

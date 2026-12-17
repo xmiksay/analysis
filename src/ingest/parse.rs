@@ -3,7 +3,12 @@
 //! `feed-rs` reads XML with quick-xml, which resolves only the predefined and
 //! character entities: no DTD, no external entities (XXE), no entity expansion.
 //! At most [`MAX_ENTRIES`] entries are read; an entry without a usable http(s)
-//! link is skipped.
+//! link is skipped. A title or summary is processed from at most
+//! [`TEXT_INPUT_MAX`] bytes: sanitizing / converting stays cheap per entry.
+//!
+//! An entry's full content (RSS 2.0 `content:encoded`, Atom `<content>`) may
+//! become its article, per the feed's `articles` setting ([`FeedArticles`]):
+//! `auto` takes it from [`FEED_ARTICLE_MIN_CHARS`] characters of text on.
 
 use chrono::{DateTime, Utc};
 use feed_rs::model::{Entry, Text};
@@ -11,11 +16,17 @@ use sha2::{Digest, Sha256};
 use url::Url;
 
 use super::html;
-use crate::domain::news::{FeedItem, TITLE_MAX};
+use crate::domain::kinds::FeedArticles;
+use crate::domain::news::{ARTICLE_MAX_BYTES, FeedArticle, FeedItem, TITLE_MAX};
 use crate::domain::validate::{self, GUID_MAX_BYTES, SUMMARY_MAX};
 
 /// Entries read per fetch (feeds list the newest first).
 pub const MAX_ENTRIES: usize = 500;
+/// The input of one title / summary conversion.
+pub const TEXT_INPUT_MAX: usize = 64 * 1024;
+/// `auto`: the text length (sanitized, whitespace runs counted once) from
+/// which an entry's content is the article rather than a teaser.
+pub const FEED_ARTICLE_MIN_CHARS: usize = 1500;
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Parsed {
@@ -31,7 +42,12 @@ pub struct Parsed {
 pub const INVALID_FEED: &str = "not a valid RSS / Atom feed";
 
 /// Parses `bytes` fetched from `base` (relative links resolve against it).
-pub fn parse(bytes: &[u8], base: &Url, now: DateTime<Utc>) -> Result<Parsed, &'static str> {
+pub fn parse(
+    bytes: &[u8],
+    base: &Url,
+    now: DateTime<Utc>,
+    articles: FeedArticles,
+) -> Result<Parsed, &'static str> {
     let feed = feed_rs::parser::Builder::new()
         .base_uri(Some(base.as_str()))
         // No invented ids: an entry without one dedups by canonical URL only.
@@ -47,7 +63,7 @@ pub fn parse(bytes: &[u8], base: &Url, now: DateTime<Utc>) -> Result<Parsed, &'s
     let mut items = Vec::new();
     let mut skipped = 0;
     for entry in feed.entries.into_iter().take(MAX_ENTRIES) {
-        match item(entry, base, now) {
+        match item(entry, base, now, articles) {
             Some(i) => items.push(i),
             None => skipped += 1,
         }
@@ -65,11 +81,35 @@ fn is_html(t: &Text) -> bool {
 
 /// A text construct as one plain line (HTML reduced to its text).
 fn text_line(t: &Text) -> String {
+    let content = html::head(&t.content, TEXT_INPUT_MAX);
     if is_html(t) {
-        html::one_line(&html::to_markdown(&t.content, None))
+        html::one_line(&html::to_markdown(content, None))
     } else {
-        html::one_line(&t.content)
+        html::one_line(content)
     }
+}
+
+/// A summary / content as markdown: HTML sanitized, plain text escaped.
+fn text_markdown(content: &str, html: bool, page: &Url) -> String {
+    let content = html::head(content, TEXT_INPUT_MAX);
+    if html {
+        html::to_markdown(content, Some(page))
+    } else {
+        html::text_to_markdown(content)
+    }
+}
+
+/// An entry's full content as an article: sanitized markdown (≤ the article
+/// cap) and its text length.
+fn content_article(content: &str, html: bool, page: &Url) -> (String, usize) {
+    let content = html::head(content, ARTICLE_MAX_BYTES);
+    let (md, chars) = if html {
+        html::to_markdown_measured(content, Some(page))
+    } else {
+        let chars = html::one_line(content).chars().count();
+        (html::text_to_markdown(content), chars)
+    };
+    (html::cut_bytes(md, ARTICLE_MAX_BYTES), chars)
 }
 
 /// The entry's id as stored: trimmed, `None` when empty, hashed (`sha256:…`)
@@ -99,7 +139,12 @@ fn link(entry: &Entry, base: &Url) -> Option<Url> {
 }
 
 /// One entry as a news item; `None` without a usable http(s) link.
-pub fn item(entry: Entry, base: &Url, now: DateTime<Utc>) -> Option<FeedItem> {
+pub fn item(
+    entry: Entry,
+    base: &Url,
+    now: DateTime<Utc>,
+    articles: FeedArticles,
+) -> Option<FeedItem> {
     let page = link(&entry, base)?;
     let (url, canonical_url, domain) = validate::url("url", page.as_str()).ok()?;
     let title = entry
@@ -108,15 +153,33 @@ pub fn item(entry: Entry, base: &Url, now: DateTime<Utc>) -> Option<FeedItem> {
         .map(text_line)
         .filter(|t| !t.is_empty())
         .unwrap_or_else(|| url.clone());
-    let summary = match (&entry.summary, &entry.content) {
-        (Some(s), _) if is_html(s) => html::to_markdown(&s.content, Some(&page)),
-        (Some(s), _) => s.content.trim().to_string(),
-        (None, Some(c)) => c
-            .body
-            .as_deref()
-            .map(|b| html::to_markdown(b, Some(&page)))
-            .unwrap_or_default(),
-        (None, None) => String::new(),
+    let content = entry.content.as_ref().and_then(|c| {
+        let html = c.content_type.to_string().contains("html");
+        Some((c.body.as_deref()?, html))
+    });
+    // Converted only when it may become the article.
+    let full = match articles {
+        FeedArticles::Fetch => None,
+        FeedArticles::Auto | FeedArticles::Feed => {
+            content.map(|(body, html)| content_article(body, html, &page))
+        }
+    };
+    let summary = match (&entry.summary, &full, content) {
+        (Some(s), _, _) => text_markdown(&s.content, is_html(s), &page),
+        (None, Some((md, _)), _) => md.clone(),
+        (None, None, Some((body, html))) => text_markdown(body, html, &page),
+        (None, None, None) => String::new(),
+    };
+    let article = match (articles, full) {
+        (FeedArticles::Fetch, _) => FeedArticle::Fetch,
+        (FeedArticles::Feed, Some((md, _))) if !md.is_empty() => FeedArticle::Content(md),
+        (FeedArticles::Feed, _) => FeedArticle::None,
+        (FeedArticles::Auto, Some((md, chars)))
+            if chars >= FEED_ARTICLE_MIN_CHARS && !md.is_empty() =>
+        {
+            FeedArticle::Content(md)
+        }
+        (FeedArticles::Auto, _) => FeedArticle::Fetch,
     };
     let published_at = entry
         .published
@@ -126,129 +189,19 @@ pub fn item(entry: Entry, base: &Url, now: DateTime<Utc>) -> Option<FeedItem> {
             let ts = z.timestamp();
             DateTime::from_timestamp(ts.as_second(), u32::try_from(ts.subsec_nanosecond()).ok()?)
         })
-        .unwrap_or(now);
+        // A date in the future would sort above everything else.
+        .map_or(now, |t| t.min(now));
     Some(FeedItem {
         url,
         canonical_url,
         domain,
         guid: guid(&entry.id),
         title: html::cut_chars(&title, TITLE_MAX),
-        summary: html::cut_chars(&summary, SUMMARY_MAX),
+        summary: html::cut_markdown(&summary, SUMMARY_MAX),
         published_at,
+        article,
     })
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn base() -> Url {
-        Url::parse("https://feeds.example/rss").expect("url")
-    }
-
-    fn now() -> DateTime<Utc> {
-        DateTime::from_timestamp(1_800_000_000, 0).expect("time")
-    }
-
-    const RSS: &str = r#"<?xml version="1.0"?><rss version="2.0"><channel>
-        <title>Example  News</title>
-        <item><title>First &amp; best</title><link>https://www.news.example/a?utm_source=x</link>
-          <guid>id-1</guid><pubDate>Tue, 15 Dec 2026 10:00:00 GMT</pubDate>
-          <description>&lt;p&gt;Hello &lt;b&gt;world&lt;/b&gt;&lt;script&gt;x()&lt;/script&gt;&lt;/p&gt;</description></item>
-        <item><title>Relative</title><link>/b</link></item>
-        <item><title>No link</title><description>x</description></item>
-        <item><title>Bad scheme</title><link>javascript:alert(1)</link></item>
-        </channel></rss>"#;
-
-    #[test]
-    fn maps_rss_items() {
-        let p = parse(RSS.as_bytes(), &base(), now()).expect("feed");
-        assert_eq!(p.title, "Example News");
-        assert_eq!(p.skipped, 2);
-        assert_eq!(p.items.len(), 2);
-        let a = &p.items[0];
-        assert_eq!(a.url, "https://www.news.example/a?utm_source=x");
-        assert_eq!(a.canonical_url, "https://news.example/a");
-        assert_eq!(a.domain, "news.example");
-        assert_eq!(a.guid.as_deref(), Some("id-1"));
-        assert_eq!(a.title, "First & best");
-        assert!(a.summary.contains("Hello **world**"), "{}", a.summary);
-        assert!(!a.summary.contains("x()"));
-        assert_eq!(a.published_at.to_rfc3339(), "2026-12-15T10:00:00+00:00");
-        let b = &p.items[1];
-        assert_eq!(b.url, "https://feeds.example/b");
-        assert_eq!(b.guid, None);
-        assert_eq!(b.published_at, now());
-    }
-
-    #[test]
-    fn maps_atom_and_rss1() {
-        let atom = r#"<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom">
-            <title type="html">&lt;b&gt;Atom&lt;/b&gt; feed</title><id>urn:f</id><updated>2026-12-01T00:00:00Z</updated>
-            <entry><id>urn:e1</id><title>E1</title><updated>2026-12-02T00:00:00Z</updated>
-              <link rel="enclosure" href="https://cdn.example/x.mp3"/>
-              <link rel="alternate" href="https://atom.example/e1"/>
-              <content type="html">&lt;p&gt;Body&lt;/p&gt;</content></entry></feed>"#;
-        let p = parse(atom.as_bytes(), &base(), now()).expect("atom");
-        assert_eq!(p.title, "**Atom** feed");
-        let e = &p.items[0];
-        assert_eq!(e.url, "https://atom.example/e1");
-        assert_eq!(e.guid.as_deref(), Some("urn:e1"));
-        assert_eq!(e.summary, "Body");
-        assert_eq!(e.published_at.to_rfc3339(), "2026-12-02T00:00:00+00:00");
-
-        let rdf = r#"<?xml version="1.0"?><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns="http://purl.org/rss/1.0/">
-            <channel rdf:about="https://rdf.example/"><title>RDF</title><link>https://rdf.example/</link></channel>
-            <item rdf:about="https://rdf.example/1"><title>One</title><link>https://rdf.example/1</link></item>
-            </rdf:RDF>"#;
-        let p = parse(rdf.as_bytes(), &base(), now()).expect("rss 1.0");
-        assert_eq!(p.title, "RDF");
-        assert_eq!(p.items[0].url, "https://rdf.example/1");
-        assert_eq!(p.items[0].title, "One");
-    }
-
-    #[test]
-    fn no_external_entities() {
-        let xxe = r#"<?xml version="1.0"?><!DOCTYPE rss [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>
-            <rss version="2.0"><channel><title>&xxe;</title>
-            <item><title>T &xxe;</title><link>https://x.example/1</link></item></channel></rss>"#;
-        if let Ok(p) = parse(xxe.as_bytes(), &base(), now()) {
-            assert!(!p.title.contains("root:"));
-            assert!(p.items.iter().all(|i| !i.title.contains("root:")));
-        }
-        assert_eq!(
-            parse(b"<html>nope</html>", &base(), now()).err(),
-            Some(INVALID_FEED)
-        );
-    }
-
-    #[test]
-    fn caps_entries_and_texts() {
-        let long_title = "t".repeat(800);
-        let mut xml = String::from(r#"<rss version="2.0"><channel><title>x</title>"#);
-        for i in 0..(MAX_ENTRIES + 20) {
-            xml += &format!(
-                "<item><title>{long_title}</title><link>https://x.example/{i}</link></item>"
-            );
-        }
-        xml += "</channel></rss>";
-        let p = parse(xml.as_bytes(), &base(), now()).expect("feed");
-        assert_eq!(p.items.len(), MAX_ENTRIES);
-        assert_eq!(p.items[0].title.chars().count(), TITLE_MAX);
-        assert!(p.items[0].title.ends_with('…'));
-    }
-
-    #[test]
-    fn long_guids_are_hashed() {
-        assert_eq!(guid("  "), None);
-        assert_eq!(guid(" a "), Some("a".into()));
-        let long = "x".repeat(GUID_MAX_BYTES + 1);
-        let h = guid(&long).expect("hash");
-        assert!(h.starts_with("sha256:") && h.len() == 71, "{h}");
-        assert_eq!(guid(&long), Some(h));
-        assert_eq!(
-            guid(&"x".repeat(GUID_MAX_BYTES)).map(|g| g.len()),
-            Some(1024)
-        );
-    }
-}
+mod tests;

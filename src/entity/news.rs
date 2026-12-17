@@ -1,6 +1,6 @@
 use sea_orm::entity::prelude::*;
 
-use crate::domain::kinds::{ArticleStatus, NewsStatus};
+use crate::domain::kinds::{ArticleSource, ArticleStatus, NewsStatus};
 
 /// A news item (the generated `tsv` column is not mapped).
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
@@ -22,6 +22,8 @@ pub struct Model {
     pub article_markdown: Option<String>,
     pub article_status: ArticleStatus,
     pub article_error: Option<String>,
+    /// Where the stored article came from (`null`: none, or written via the API).
+    pub article_source: Option<ArticleSource>,
     /// A worker fetching the article holds it until then (`pending` only).
     pub article_lease_until: Option<DateTimeUtc>,
     /// Tag slugs (soft references: may name a deleted tag).

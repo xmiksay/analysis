@@ -1,11 +1,13 @@
 //! Feed reads and writes: list, upsert by URL, delete.
 
 use chrono::Utc;
-use sea_orm::ConnectionTrait;
+use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
 use uuid::Uuid;
 
 use super::repo::{self, FeedModel, FeedUpdate};
-use super::{FeedInput, INTERVAL_DEFAULT, TITLE_MAX, feed_url, interval};
+use super::{FeedInput, INTERVAL_DEFAULT, MAX_FEEDS, TITLE_MAX, feed_url, interval};
+use crate::domain::kinds::FeedArticles;
+use crate::domain::repo::{Lock, lock};
 use crate::domain::validate;
 use crate::error::AppError;
 
@@ -24,10 +26,12 @@ pub async fn find(
 }
 
 /// Creates the feed of `input.url` or changes the fields sent; `true` when
-/// created. A new feed, a changed interval or re-enabling makes it due now.
+/// created. A new feed, a changed interval or re-enabling makes it due now
+/// (a poll in progress keeps its lease). At most [`MAX_FEEDS`] per space
+/// (`422 too_many_feeds`), counted under the space's `feeds` lock.
 /// `allow_private`: `ANALYSIS__ALLOW_PRIVATE_ENDPOINTS` (the egress rule).
 pub async fn upsert(
-    db: &impl ConnectionTrait,
+    db: &DatabaseConnection,
     space_id: Uuid,
     input: FeedInput,
     allow_private: bool,
@@ -40,8 +44,9 @@ pub async fn upsert(
         .transpose()?;
     let poll_interval_minutes = interval(input.poll_interval_minutes)?;
     let now = Utc::now();
-    // A concurrent insert of the same URL loses on the unique key: 409 conflict.
-    match repo::by_url(db, space_id, &url).await? {
+    let txn = db.begin().await?;
+    lock(&txn, space_id, Lock::Feeds).await?;
+    let saved = match repo::by_url(&txn, space_id, &url).await? {
         Some(f) => {
             let rescheduled = poll_interval_minutes.is_some_and(|i| i != f.poll_interval_minutes)
                 || (input.enabled == Some(true) && !f.enabled);
@@ -49,12 +54,16 @@ pub async fn upsert(
                 title,
                 poll_interval_minutes,
                 enabled: input.enabled,
+                articles: input.articles,
                 next_poll_at: rescheduled.then_some(now),
                 now,
             };
-            Ok((repo::update(db, f, update).await?, false))
+            (repo::update(&txn, f, update).await?, false)
         }
         None => {
+            if repo::count(&txn, space_id).await? >= MAX_FEEDS {
+                return Err(AppError::Unprocessable("too_many_feeds"));
+            }
             let f = FeedModel {
                 id: Uuid::new_v4(),
                 space_id,
@@ -62,19 +71,23 @@ pub async fn upsert(
                 title: title.unwrap_or_default(),
                 poll_interval_minutes: poll_interval_minutes.unwrap_or(INTERVAL_DEFAULT),
                 enabled: input.enabled.unwrap_or(true),
+                articles: input.articles.unwrap_or(FeedArticles::Auto),
                 etag: None,
                 last_modified: None,
                 last_polled_at: None,
                 next_poll_at: now,
+                poll_lease_until: None,
                 last_error: None,
                 last_error_at: None,
                 consecutive_failures: 0,
                 created_at: now,
                 updated_at: now,
             };
-            Ok((repo::insert(db, f).await?, true))
+            (repo::insert(&txn, f).await?, true)
         }
-    }
+    };
+    txn.commit().await?;
+    Ok(saved)
 }
 
 /// Deletes the feed; its news stay (without a feed).

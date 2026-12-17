@@ -2,6 +2,10 @@
 //! the size and time limits, dedup and the ignore rule.
 
 use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
+
+use analysis::ingest::fetch::Timeouts;
+use analysis::ingest::{Fetcher, poll};
 
 use axum::http::{Method, StatusCode};
 use chrono::{DateTime, Utc};
@@ -126,7 +130,7 @@ async fn size_limits_apply_after_decompression() {
         let id = c.feed(path).await;
         assert_eq!(
             c.poll(&id).await["error"],
-            "response larger than 10 MiB",
+            "response larger than 5 MiB",
             "{path}"
         );
     }
@@ -152,7 +156,18 @@ async fn size_limits_apply_after_decompression() {
 async fn a_slow_feed_times_out() {
     let c = Ctx::new("poll").await;
     let id = c.feed("/slow").await;
-    assert_eq!(c.poll(&id).await["error"], "timed out");
+    let timeouts = Timeouts {
+        feed: Duration::from_secs(1),
+        ..Timeouts::default()
+    };
+    let fetcher = Fetcher::with_timeouts(true, timeouts).expect("fetcher");
+    let start = Instant::now();
+    let id = id.parse().expect("uuid");
+    let res = poll::poll_now(&c.db.conn, &fetcher, c.f.space.id, id)
+        .await
+        .expect("poll");
+    assert_eq!(res.error.as_deref(), Some("timed out"));
+    assert!(start.elapsed() < Duration::from_secs(5));
 }
 
 #[tokio::test]

@@ -8,7 +8,9 @@ mod common;
 
 mod articles;
 mod claims;
+mod content;
 mod feeds;
+mod pages;
 mod poll;
 mod server;
 
@@ -18,6 +20,7 @@ use axum::http::{Method, StatusCode};
 use common::request::req;
 use common::seed::Fixture;
 use common::{TestDb, TestResponse};
+use sea_orm::ConnectionTrait;
 use serde_json::{Value, json};
 use server::Server;
 
@@ -110,6 +113,22 @@ impl Ctx {
             .unwrap_or_else(|| panic!("no news {title}"));
         let id = item["id"].as_str().expect("id");
         self.json(&format!("/api/news/{id}")).await
+    }
+
+    /// Ends every lease of the schema (a crashed worker's, once it ran out).
+    pub async fn expire_leases(&self) {
+        for sql in [
+            "UPDATE feeds SET poll_lease_until = now() - interval '1 second' \
+             WHERE poll_lease_until IS NOT NULL",
+            "UPDATE news SET article_lease_until = now() - interval '1 second' \
+             WHERE article_lease_until IS NOT NULL",
+        ] {
+            self.db
+                .conn
+                .execute_unprepared(sql)
+                .await
+                .expect("expire leases");
+        }
     }
 
     /// Runs the article worker until nothing is pending; the number fetched.

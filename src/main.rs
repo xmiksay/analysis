@@ -192,8 +192,21 @@ enum ModeCommand {
     },
 }
 
-#[tokio::main]
-async fn main() -> Result<()> {
+/// Thread stack of the runtime (workers and blocking threads): a backstop for
+/// untrusted HTML that still nests deep after `ingest::depth` (the default
+/// 2 MiB would abort the process on a stack overflow).
+const THREAD_STACK: usize = 16 * 1024 * 1024;
+
+fn main() -> Result<()> {
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .thread_stack_size(THREAD_STACK)
+        .build()
+        .context("build the Tokio runtime")?
+        .block_on(run())
+}
+
+async fn run() -> Result<()> {
     match Cli::parse().command {
         Command::Serve => {
             init_tracing();
