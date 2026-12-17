@@ -9,7 +9,14 @@ permissions:
   packages: write
 
 jobs:
+  # The full CI gate: a red build is never released.
+  gate:
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
   image:
+    needs: gate
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -23,9 +30,10 @@ jobs:
         uses: docker/metadata-action@v5
         with:
           images: ghcr.io/${{ github.repository }}
+          # `latest` only for a release tag: a prerelease (v1.2.0-rc.1) gets its version tag only.
+          flavor: latest=auto
           tags: |
             type=semver,pattern={{version}}
-            type=raw,value=latest
       - uses: docker/build-push-action@v6
         with:
           context: .

@@ -4,6 +4,8 @@ on:
   pull_request:
   push:
     branches: [master]
+  # The release workflow (docker.yml) runs this gate before building an image.
+  workflow_call:
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -42,10 +44,9 @@ jobs:
         with:
           toolchain: 1.100.1
           components: rustfmt, clippy
+      # Rust: rust-toolchain.toml = this toolchain = Dockerfile; Node: frontend/.nvmrc = Dockerfile.
       - name: Toolchain pins agree
-        run: |
-          grep -q 'channel = "1.100.1"' rust-toolchain.toml
-          grep -q '^FROM rust:1.100.1-' Dockerfile
+        run: make pins-check
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-node@v4
         with:
