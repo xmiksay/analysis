@@ -1,11 +1,16 @@
-//! Phase 3 domain: topics (tree), source relevance (space defaults + topic
-//! overrides), news (manual for now; feeds come in phase 4), analyses (+ topics,
-//! sources, news links, supersede), overview pages and reviews (+ versions), and
-//! the full-text search over them.
+//! Phase 3 domain: tags, topics (tree), source relevance (space defaults +
+//! topic overrides), news (manual for now; feeds come in phase 4), analyses (+
+//! topics, sources, news links, supersede), overview pages and reviews (+
+//! versions), and the full-text search over them.
 //!
 //! Every table carries `space_id`; a cross-row reference is a composite
 //! `(space_id, id)` foreign key, so a row can never point into another space.
 //! Enumerations are `text` + `CHECK` (as `users.role`).
+//!
+//! Tags are soft references: `tags text[]` of slugs on topics, news, analyses
+//! and pages, no foreign key. Writers keep only slugs that exist in `tags` at
+//! save time; deleting a tag leaves the arrays alone and readers resolve them
+//! against `tags`.
 //!
 //! Search: `fts_doc` is an IMMUTABLE wrapper of `to_tsvector('simple',
 //! public.unaccent(…))` with a weight, usable in the stored generated `tsv`
@@ -43,6 +48,19 @@ CREATE TEXT SEARCH CONFIGURATION fts_headline (COPY = simple);
 ALTER TEXT SEARCH CONFIGURATION fts_headline
     ALTER MAPPING FOR hword, hword_part, word WITH public.unaccent, simple;
 
+-- Space-global tags. A slug is immutable (no rename); the description tells
+-- the agent when to use the tag.
+CREATE TABLE tags (
+    space_id uuid NOT NULL REFERENCES spaces (id) ON DELETE CASCADE,
+    slug text NOT NULL CHECK (slug ~ '^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$'),
+    name text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 80),
+    description text NOT NULL DEFAULT '' CHECK (octet_length(description) <= 4096),
+    color text NOT NULL CHECK (color ~ '^#[0-9a-f]{6}$'),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (space_id, slug)
+);
+
 CREATE TABLE topics (
     id uuid PRIMARY KEY,
     space_id uuid NOT NULL REFERENCES spaces (id) ON DELETE CASCADE,
@@ -51,6 +69,7 @@ CREATE TABLE topics (
     title text NOT NULL CHECK (char_length(title) BETWEEN 1 AND 200),
     description text NOT NULL DEFAULT '',
     position integer NOT NULL DEFAULT 0,
+    tags text[] NOT NULL DEFAULT '{}' CHECK (cardinality(tags) <= 20),
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
     UNIQUE (space_id, slug),
@@ -60,6 +79,7 @@ CREATE TABLE topics (
     FOREIGN KEY (space_id, parent_id) REFERENCES topics (space_id, id)
 );
 CREATE INDEX topics_parent ON topics (space_id, parent_id);
+CREATE INDEX topics_tags ON topics USING gin (tags);
 
 CREATE TABLE source_relevance (
     space_id uuid NOT NULL REFERENCES spaces (id) ON DELETE CASCADE,
@@ -97,6 +117,7 @@ CREATE TABLE news (
     article_markdown text,
     article_status text NOT NULL DEFAULT 'none' CHECK (article_status IN ('pending', 'ok', 'failed', 'none')),
     article_error text,
+    tags text[] NOT NULL DEFAULT '{}' CHECK (cardinality(tags) <= 20),
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
     -- The article is cut for the index: a tsvector is limited to 1 MB.
@@ -109,6 +130,7 @@ CREATE TABLE news (
 CREATE INDEX news_space_status ON news (space_id, status);
 CREATE INDEX news_space_time ON news (space_id, (coalesce(published_at, created_at)) DESC);
 CREATE INDEX news_tsv ON news USING gin (tsv);
+CREATE INDEX news_tags ON news USING gin (tags);
 
 CREATE TABLE news_topics (
     space_id uuid NOT NULL,
@@ -133,10 +155,12 @@ CREATE TABLE analyses (
     impact text NOT NULL CHECK (impact IN ('positive', 'negative', 'neutral', 'mixed')),
     confidence text NOT NULL CHECK (confidence IN ('low', 'medium', 'high')),
     tags text[] NOT NULL DEFAULT '{}' CHECK (cardinality(tags) <= 20),
+    -- Free-form descriptors for search (tags are filters, not indexed text).
+    keywords text[] NOT NULL DEFAULT '{}' CHECK (cardinality(keywords) <= 30),
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
     tsv tsvector GENERATED ALWAYS AS (
-        fts_doc(title, 'A') || fts_doc(summary, 'B') || fts_doc(tags, 'B') || fts_doc(body, 'C')
+        fts_doc(title, 'A') || fts_doc(summary, 'B') || fts_doc(keywords, 'B') || fts_doc(body, 'C')
     ) STORED,
     UNIQUE (space_id, slug),
     UNIQUE (space_id, id),
@@ -196,6 +220,8 @@ CREATE TABLE pages (
     body text NOT NULL CHECK (octet_length(body) <= 204800),
     version_id uuid NOT NULL,
     version_at timestamptz NOT NULL,
+    -- On the page, not per version: a retag is not a new version.
+    tags text[] NOT NULL DEFAULT '{}' CHECK (cardinality(tags) <= 20),
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
     tsv tsvector GENERATED ALWAYS AS (
@@ -209,6 +235,7 @@ CREATE TABLE pages (
 CREATE UNIQUE INDEX pages_one_review ON pages (topic_id) WHERE kind = 'review';
 CREATE INDEX pages_space_topic ON pages (space_id, topic_id);
 CREATE INDEX pages_tsv ON pages USING gin (tsv);
+CREATE INDEX pages_tags ON pages USING gin (tags);
 
 -- author: the user or API token that wrote it (no foreign key: the history
 -- outlives them) and its display label at that time.
@@ -244,6 +271,7 @@ DROP TABLE news;
 DROP TABLE topic_source_relevance;
 DROP TABLE source_relevance;
 DROP TABLE topics;
+DROP TABLE tags;
 DROP TEXT SEARCH CONFIGURATION fts_headline;
 DROP FUNCTION fts_doc(text[], "char");
 DROP FUNCTION fts_doc(text, "char");

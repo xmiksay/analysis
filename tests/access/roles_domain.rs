@@ -1,7 +1,7 @@
 //! The phase 3 rows of the role table: content routes, `viewer` to read and
-//! `editor` to write, API tokens allowed. Every cell gets a topic `t` (with a
-//! page `p`, a review, an override and a space default for `hn.cz`), an
-//! analysis `a` and an untriaged news item.
+//! `editor` to write, API tokens allowed. Every cell gets a tag `x`, a topic
+//! `t` (with a page `p`, a review, an override and a space default for
+//! `hn.cz`), an analysis `a` and an untriaged news item.
 
 use axum::http::{Method, StatusCode};
 use sea_orm::DatabaseConnection;
@@ -11,7 +11,7 @@ use super::Route;
 use crate::common::seed::Fixture;
 use analysis::domain::kinds::{AnalysisRelevance, Confidence, Impact, SourceRelevance};
 use analysis::domain::pages::{self, Target, Write};
-use analysis::domain::{analyses, news, relevance, topics};
+use analysis::domain::{analyses, news, relevance, tags, topics};
 use analysis::space::role::Role;
 use analysis::space::scope::{ActorId, SpaceScope};
 
@@ -28,7 +28,14 @@ pub async fn targets(db: &DatabaseConnection, f: &Fixture) -> Targets {
         description: None,
         parent: None,
         position: None,
+        tags: None,
     };
+    let tag = tags::TagInput {
+        name: "X".into(),
+        description: None,
+        color: None,
+    };
+    tags::upsert(db, space, "x", tag).await.expect("tag");
     topics::upsert(db, space, "t", input("T"))
         .await
         .expect("topic");
@@ -48,14 +55,15 @@ pub async fn targets(db: &DatabaseConnection, f: &Fixture) -> Targets {
         position: None,
         summary: String::new(),
         body: "Body".into(),
+        tags: None,
     };
-    let (_, page, _) = pages::write(db, &scope, "t", Target::Page("p".into()), write())
+    let (_, page, _, _) = pages::write(db, &scope, "t", Target::Page("p".into()), write())
         .await
         .expect("page");
-    let (_, review, _) = pages::write(db, &scope, "t", Target::Review, write())
+    let (_, review, _, _) = pages::write(db, &scope, "t", Target::Review, write())
         .await
         .expect("review");
-    let (n, _) = news::upsert(
+    let (n, _, _) = news::upsert(
         db,
         space,
         news::NewsInput {
@@ -65,6 +73,7 @@ pub async fn targets(db: &DatabaseConnection, f: &Fixture) -> Targets {
             published_at: None,
             guid: None,
             article_markdown: None,
+            tags: None,
         },
     )
     .await
@@ -83,6 +92,7 @@ pub async fn targets(db: &DatabaseConnection, f: &Fixture) -> Targets {
             impact: Impact::Neutral,
             confidence: Confidence::Low,
             tags: Vec::new(),
+            keywords: Vec::new(),
             topics: vec!["t".into()],
             sources: Vec::new(),
             news: Vec::new(),
@@ -253,6 +263,21 @@ pub fn routes() -> Vec<Route> {
             M::DELETE,
             "/api/analyses/{slug}",
             |_| "/api/analyses/a".into(),
+            None,
+            S::NO_CONTENT,
+        ),
+        read("/api/tags", |_| "/api/tags".into()),
+        write(
+            M::PUT,
+            "/api/tags/{slug}",
+            |_| "/api/tags/new".into(),
+            Some(json!({"name": "New"})),
+            S::CREATED,
+        ),
+        write(
+            M::DELETE,
+            "/api/tags/{slug}",
+            |_| "/api/tags/x".into(),
             None,
             S::NO_CONTENT,
         ),

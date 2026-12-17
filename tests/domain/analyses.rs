@@ -17,7 +17,7 @@ async fn upsert_replaces_the_whole_record() {
             &["nvidia", "markets"],
             json!({
                 "summary": "Short",
-                "tags": ["AI", " ai ", "Chips"],
+                "keywords": ["AI", " ai ", "Chips"],
                 "sources": [
                     {"url": "https://www.hn.cz/x?utm_source=y", "title": "HN"},
                     {"url": "https://reuters.com/y", "published_at": "2026-12-01T00:00:00Z"},
@@ -27,7 +27,8 @@ async fn upsert_replaces_the_whole_record() {
         )
         .await;
     assert_eq!(first["status"], "active");
-    assert_eq!(first["tags"], json!(["ai", "chips"]));
+    assert_eq!(first["keywords"], json!(["ai", "chips"]));
+    assert_eq!(first["warnings"], json!([]));
     assert_eq!(first["topics"], json!(["markets", "nvidia"]));
     assert_eq!(first["sources"][0]["domain"], "hn.cz");
     assert_eq!(first["sources"][1]["title"], "");
@@ -65,7 +66,7 @@ async fn upsert_replaces_the_whole_record() {
     assert_ne!(replaced["updated_at"], first["updated_at"]);
     assert_eq!(replaced["sources"], json!([]));
     assert_eq!(replaced["news"], json!([]));
-    assert_eq!(replaced["tags"], json!([]));
+    assert_eq!(replaced["keywords"], json!([]));
     assert_eq!(replaced["summary"], "");
     assert_eq!(
         c.json(&format!("/api/news/{n1}")).await["status"],
@@ -85,7 +86,12 @@ async fn upsert_replaces_the_whole_record() {
             "sources[0].url",
             "invalid",
         ),
-        (json!({"tags": ["x".repeat(41)]}), "tags", "too_long"),
+        (
+            json!({"keywords": ["x".repeat(61)]}),
+            "keywords",
+            "too_long",
+        ),
+        (json!({"keywords": [" "]}), "keywords", "invalid"),
         (json!({"body": ""}), "body", "required"),
     ] {
         let mut body = json!({"title": "T", "body": "B", "relevance": "low", "impact": "mixed",
@@ -190,6 +196,7 @@ async fn list_filters() {
     c.topic("markets", None).await;
     c.topic("nvidia", Some("markets")).await;
     c.topic("other", None).await;
+    c.tag("ai").await;
     c.analysis(
         "a",
         &["nvidia"],
@@ -327,6 +334,11 @@ async fn input_lists_and_urls_are_capped() {
     for (body, name, reason) in [
         (with("tags", json!(vec!["same"; 101])), "tags", "too_many"),
         (
+            with("keywords", json!(vec!["same"; 101])),
+            "keywords",
+            "too_many",
+        ),
+        (
             with("topics", json!(many(101, &|_| json!("t")))),
             "topics",
             "too_many",
@@ -363,5 +375,6 @@ async fn input_lists_and_urls_are_capped() {
     );
     let mut body = body;
     body["tags"] = json!(vec!["same"; 100]);
+    body["keywords"] = json!(vec!["same"; 100]);
     c.ok("/api/analyses/capped", body).await;
 }

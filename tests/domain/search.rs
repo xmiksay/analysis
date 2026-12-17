@@ -36,10 +36,12 @@ async fn search_ignores_diacritics_and_filters() {
     c.topic("econ", None).await;
     c.topic("cz", Some("econ")).await;
     c.topic("other", None).await;
+    c.tag("ekonomika").await;
     c.analysis(
         "dluh",
         &["cz"],
-        json!({"title": "Zadluženost firem roste", "tags": ["Ekonomika"], "relevance": "high",
+        json!({"title": "Zadluženost firem roste", "tags": ["ekonomika"],
+               "keywords": ["Ekonomika"], "relevance": "high",
                "body": "Podniky si půjčují víc."}),
     )
     .await;
@@ -102,7 +104,7 @@ async fn search_ignores_diacritics_and_filters() {
     assert_eq!(
         hits(&c, "q=ekonomika").await,
         [hit("analysis", "dluh")],
-        "tags"
+        "keywords"
     );
 
     assert_eq!(

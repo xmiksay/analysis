@@ -1,4 +1,4 @@
-//! Input rules of the domain (pure): slugs, tags, texts, URLs, list sizes.
+//! Input rules of the domain (pure): slugs, keywords, texts, URLs, list sizes.
 
 use crate::domain::urls;
 use crate::error::AppError;
@@ -12,10 +12,11 @@ pub const SUMMARY_MAX: usize = 2000;
 pub const DESCRIPTION_MAX: usize = 20_000;
 /// Analysis and page bodies (bytes, 200 KiB; also a DB check).
 pub const BODY_MAX_BYTES: usize = 200 * 1024;
-pub const TAGS_MAX: usize = 20;
-pub const TAG_MAX: usize = 40;
-/// Raw `tags` entries accepted before deduplication.
-pub const TAGS_INPUT_MAX: usize = 100;
+/// Analysis keywords: at most this many, each of at most [`KEYWORD_MAX`] characters.
+pub const KEYWORDS_MAX: usize = 30;
+pub const KEYWORD_MAX: usize = 60;
+/// Raw `keywords` entries accepted before deduplication.
+pub const KEYWORDS_INPUT_MAX: usize = 100;
 /// Topic slugs in one write (analysis `topics`, news triage).
 pub const TOPICS_MAX: usize = 100;
 /// URLs (bytes): news `url` and analysis sources, raw and canonical. Longer keys
@@ -79,25 +80,27 @@ pub fn url(field: &str, raw: &str) -> Result<(String, String, String), AppError>
     Ok((raw.to_string(), canonical, domain))
 }
 
-/// Tags: trimmed, lowercase, deduplicated (first occurrence kept), at most
-/// [`TAGS_MAX`] of at most [`TAG_MAX`] characters each, none empty. More than
-/// [`TAGS_INPUT_MAX`] raw entries are refused before any work.
-pub fn tags(values: &[String]) -> Result<Vec<String>, AppError> {
-    at_most("tags", values, TAGS_INPUT_MAX)?;
+/// Keywords (free-form descriptors, indexed for search): trimmed, lowercase,
+/// deduplicated (first occurrence kept), at most [`KEYWORDS_MAX`] of at most
+/// [`KEYWORD_MAX`] characters each, none empty. More than
+/// [`KEYWORDS_INPUT_MAX`] raw entries are refused before any work.
+pub fn keywords(values: &[String]) -> Result<Vec<String>, AppError> {
+    const F: &str = "keywords";
+    at_most(F, values, KEYWORDS_INPUT_MAX)?;
     let mut out: Vec<String> = Vec::new();
     for raw in values {
-        let tag = raw.trim().to_lowercase();
-        if tag.is_empty() {
-            return Err(AppError::field("tags", "invalid"));
+        let k = raw.trim().to_lowercase();
+        if k.is_empty() {
+            return Err(AppError::field(F, "invalid"));
         }
-        if tag.chars().count() > TAG_MAX {
-            return Err(AppError::field("tags", "too_long"));
+        if k.chars().count() > KEYWORD_MAX {
+            return Err(AppError::field(F, "too_long"));
         }
-        if !out.contains(&tag) {
-            out.push(tag);
-            // Stop at the first tag past the limit: `out` stays tiny.
-            if out.len() > TAGS_MAX {
-                return Err(AppError::field("tags", "too_many"));
+        if !out.contains(&k) {
+            out.push(k);
+            // Stop at the first keyword past the limit: `out` stays tiny.
+            if out.len() > KEYWORDS_MAX {
+                return Err(AppError::field(F, "too_many"));
             }
         }
     }
@@ -137,22 +140,28 @@ mod tests {
     }
 
     #[test]
-    fn tags_are_normalized() {
-        let got = tags(&[" AI ".into(), "ai".into(), "Česko".into()]).expect("ok");
+    fn keywords_are_normalized() {
+        let got = keywords(&[" AI ".into(), "ai".into(), "Česko".into()]).expect("ok");
         assert_eq!(got, ["ai", "česko"]);
-        assert_eq!(reason(tags(&[" ".into()]).expect_err("empty")), "invalid");
         assert_eq!(
-            reason(tags(&["x".repeat(41)]).expect_err("long")),
+            reason(keywords(&[" ".into()]).expect_err("empty")),
+            "invalid"
+        );
+        assert_eq!(
+            reason(keywords(&["x".repeat(KEYWORD_MAX + 1)]).expect_err("long")),
             "too_long"
         );
-        assert!(tags(&["ž".repeat(40)]).is_ok(), "characters, not bytes");
-        let many: Vec<String> = (0..21).map(|i| format!("t{i}")).collect();
-        assert_eq!(reason(tags(&many).expect_err("many")), "too_many");
-        let dupes: Vec<String> = (0..25).map(|i| format!("T{}", i % 3)).collect();
-        assert_eq!(tags(&dupes).expect("deduplicated first").len(), 3);
-        let raw: Vec<String> = vec!["same".into(); TAGS_INPUT_MAX + 1];
-        assert_eq!(reason(tags(&raw).expect_err("raw cap")), "too_many");
-        assert!(tags(&vec!["same".into(); TAGS_INPUT_MAX]).is_ok());
+        assert!(
+            keywords(&["ž".repeat(KEYWORD_MAX)]).is_ok(),
+            "characters, not bytes"
+        );
+        let many: Vec<String> = (0..=KEYWORDS_MAX).map(|i| format!("k{i}")).collect();
+        assert_eq!(reason(keywords(&many).expect_err("many")), "too_many");
+        let dupes: Vec<String> = (0..40).map(|i| format!("K{}", i % 3)).collect();
+        assert_eq!(keywords(&dupes).expect("deduplicated first").len(), 3);
+        let raw: Vec<String> = vec!["same".into(); KEYWORDS_INPUT_MAX + 1];
+        assert_eq!(reason(keywords(&raw).expect_err("raw cap")), "too_many");
+        assert!(keywords(&vec!["same".into(); KEYWORDS_INPUT_MAX]).is_ok());
     }
 
     #[test]

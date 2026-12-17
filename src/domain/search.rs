@@ -14,7 +14,7 @@ use crate::app::AppState;
 use crate::domain::analyses::read::RELEVANCE_RANK;
 use crate::domain::kinds::{AnalysisRelevance, AnalysisStatus, NewsStatus, SearchKind};
 use crate::domain::sql::{self, Page, Paged, Sql};
-use crate::domain::topics;
+use crate::domain::{tags, topics};
 use crate::error::{AppError, ErrorBody};
 use crate::extract::Params;
 use crate::space::scope::Viewer;
@@ -31,7 +31,7 @@ pub struct SearchQuery {
     /// or `any` (default: no filter).
     #[param(inline)]
     pub status: Option<SearchStatus>,
-    /// Analyses only.
+    /// Tag slug (it must exist in the space): every kind.
     pub tag: Option<String>,
     /// Minimum analysis relevance (analyses only).
     pub relevance: Option<AnalysisRelevance>,
@@ -122,7 +122,7 @@ fn status(s: SearchStatus) -> Option<Status> {
 }
 
 /// The kinds a query can match: a filter that exists for one kind only
-/// (tag, relevance, a status) rules out the others.
+/// (relevance, a status) rules out the others.
 fn kinds(kind: Option<SearchKind>, status: Option<Status>, analysis_only: bool) -> Vec<SearchKind> {
     let all = [SearchKind::Analysis, SearchKind::News, SearchKind::Overview];
     all.into_iter()
@@ -161,6 +161,14 @@ pub async fn search(
         }
         None => None,
     };
+    let tag = match &f.tag {
+        Some(raw) => Some(q.bind(tags::filter(db, space_id, raw).await?)),
+        None => None,
+    };
+    let tagged = |col: &str| {
+        tag.as_ref()
+            .map_or_else(String::new, |t| format!(" AND {col} @> ARRAY[{t}]::text[]"))
+    };
     let range = |q: &mut Sql, col: &str| {
         let mut c = String::new();
         if let Some(since) = f.since {
@@ -172,7 +180,7 @@ pub async fn search(
         c
     };
     let mut parts = Vec::new();
-    for kind in kinds(f.kind, st, f.tag.is_some() || f.relevance.is_some()) {
+    for kind in kinds(f.kind, st, f.relevance.is_some()) {
         let part = match kind {
             SearchKind::Analysis => {
                 let mut c = range(&mut q, "a.updated_at");
@@ -185,9 +193,7 @@ pub async fn search(
                          AND l.analysis_id = a.id AND l.topic_id IN {sub})"
                     );
                 }
-                if let Some(tag) = &f.tag {
-                    c += &format!(" AND {} = ANY(a.tags)", q.bind(tag.trim().to_lowercase()));
-                }
+                c += &tagged("a.tags");
                 if let Some(min) = f.relevance {
                     c += &format!(" AND {RELEVANCE_RANK} >= {}", q.bind(min as i32 + 1));
                 }
@@ -199,6 +205,7 @@ pub async fn search(
             }
             SearchKind::News => {
                 let mut c = range(&mut q, "coalesce(n.published_at, n.created_at)");
+                c += &tagged("n.tags");
                 if let Some(Status::News(v)) = st {
                     c += &format!(" AND n.status = {}", q.bind(v));
                 }
@@ -217,6 +224,7 @@ pub async fn search(
             }
             SearchKind::Overview => {
                 let mut c = range(&mut q, "p.version_at");
+                c += &tagged("p.tags");
                 if let Some(sub) = &sub {
                     c += &format!(" AND p.topic_id IN {sub}");
                 }
@@ -272,7 +280,7 @@ pub async fn search(
         (status = 200, description = "Ranked hits of every kind (viewer+); `total` counts all \
             hits (0 when `offset` is past the end)", body = Paged<SearchHit>),
         (status = 422, description = "`validation` (`q` = `required`, `limit` (1–50), \
-            `topic` = `unknown`)", body = ErrorBody),
+            `topic` / `tag` = `unknown`)", body = ErrorBody),
     )
 )]
 pub async fn get_search(

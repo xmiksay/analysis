@@ -13,6 +13,7 @@ use crate::app::AppState;
 use crate::domain::kinds::PageKind;
 use crate::domain::sql::Paged;
 use crate::domain::staleness;
+use crate::domain::tags::{Lookup, Saved, TagRef};
 use crate::entity::page;
 use crate::error::{AppError, ErrorBody};
 use crate::extract::Body;
@@ -24,6 +25,7 @@ pub struct PageSummary {
     pub title: String,
     pub summary: String,
     pub position: i32,
+    pub tags: Vec<TagRef>,
     /// When the current version was written.
     pub updated_at: DateTime<Utc>,
     pub stale: bool,
@@ -35,6 +37,8 @@ pub struct ReviewState {
     /// `false`: never written (then stale as soon as an active analysis exists).
     pub exists: bool,
     pub summary: Option<String>,
+    /// Empty when never written.
+    pub tags: Vec<TagRef>,
     pub updated_at: Option<DateTime<Utc>>,
     pub stale: bool,
     pub newer_analyses: i64,
@@ -61,7 +65,8 @@ pub async fn list(
     scope: Viewer,
 ) -> Result<Json<Paged<Topic>>, AppError> {
     let all = super::all(&state.db, scope.space_id).await?;
-    let items = super::views(&all, &all);
+    let tags = Lookup::all(&state.db, scope.space_id).await?;
+    let items = super::views(&all, &all, &tags);
     Ok(Json(Paged {
         total: items.len() as u64,
         items,
@@ -82,6 +87,7 @@ pub async fn get(
     let db = &state.db;
     let t = super::find(db, scope.space_id, &slug).await?;
     let all = super::all(db, scope.space_id).await?;
+    let tags = Lookup::all(db, scope.space_id).await?;
     let rows = staleness::rows(db, scope.space_id, Some(t.id)).await?;
     let newer = |id: Option<uuid::Uuid>, kind: PageKind| {
         rows.iter()
@@ -105,18 +111,24 @@ pub async fn get(
                 title,
                 summary: p.summary,
                 position: p.position,
+                tags: tags.refs(&p.tags),
                 updated_at: p.version_at,
                 stale: staleness::is_stale(n),
                 newer_analyses: n,
             }),
-            _ => review = Some((p.summary, p.version_at)),
+            _ => review = Some((p.summary, p.version_at, tags.refs(&p.tags))),
         }
     }
     let n = newer(None, PageKind::Review);
+    let (summary, updated_at, review_tags) = match review {
+        Some((s, at, t)) => (Some(s), Some(at), t),
+        None => (None, None, Vec::new()),
+    };
     let review = ReviewState {
-        exists: review.is_some(),
-        updated_at: review.as_ref().map(|r| r.1),
-        summary: review.map(|r| r.0),
+        exists: summary.is_some(),
+        summary,
+        tags: review_tags,
+        updated_at,
         stale: staleness::is_stale(n),
         newer_analyses: n,
     };
@@ -125,7 +137,7 @@ pub async fn get(
         .filter(|c| c.parent_id == Some(t.id))
         .map(|c| c.slug.clone())
         .collect();
-    let topic = super::views(std::slice::from_ref(&t), &all)
+    let topic = super::views(std::slice::from_ref(&t), &all, &tags)
         .pop()
         .ok_or_else(|| anyhow::anyhow!("topic view"))?;
     Ok(Json(TopicDetail {
@@ -141,12 +153,13 @@ pub async fn get(
     put, path = "/api/topics/{slug}", tag = "topics", params(("slug" = String, Path)),
     request_body = TopicInput,
     responses(
-        (status = 200, description = "Replaced (editor+)", body = Topic),
-        (status = 201, description = "Created", body = Topic),
+        (status = 200, description = "Replaced; `warnings` names each dropped unknown tag \
+            (editor+)", body = Saved<Topic>),
+        (status = 201, description = "Created", body = Saved<Topic>),
         (status = 409, description = "`topic_cycle`: the parent is the topic or below it",
             body = ErrorBody),
         (status = 422, description = "`validation` (`slug`, `title`, `description`, `parent` = \
-            `unknown` / `too_deep`)", body = ErrorBody),
+            `unknown` / `too_deep`, `tags` = `too_many`)", body = ErrorBody),
     )
 )]
 pub async fn put(
@@ -154,10 +167,11 @@ pub async fn put(
     scope: Editor,
     Path(slug): Path<String>,
     Body(body): Body<TopicInput>,
-) -> Result<(StatusCode, Json<Topic>), AppError> {
-    let (t, created) = super::upsert(&state.db, scope.space_id, &slug, body).await?;
+) -> Result<(StatusCode, Json<Saved<Topic>>), AppError> {
+    let (t, created, warnings) = super::upsert(&state.db, scope.space_id, &slug, body).await?;
     let all = super::all(&state.db, scope.space_id).await?;
-    let view = super::views(std::slice::from_ref(&t), &all)
+    let tags = Lookup::of(&state.db, scope.space_id, &t.tags).await?;
+    let item = super::views(std::slice::from_ref(&t), &all, &tags)
         .pop()
         .ok_or_else(|| anyhow::anyhow!("topic view"))?;
     let status = if created {
@@ -165,7 +179,7 @@ pub async fn put(
     } else {
         StatusCode::OK
     };
-    Ok((status, Json(view)))
+    Ok((status, Json(Saved { item, warnings })))
 }
 
 #[utoipa::path(

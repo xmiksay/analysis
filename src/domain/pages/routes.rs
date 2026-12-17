@@ -9,6 +9,7 @@ use utoipa::IntoParams;
 use super::{PageInput, PageView, ReviewInput, Target, VersionSummary, VersionView, Write};
 use crate::app::AppState;
 use crate::domain::sql::{Page, Paged};
+use crate::domain::tags::Saved;
 use crate::error::{AppError, ErrorBody};
 use crate::extract::{self, Body, Params};
 use crate::space::scope::{Editor, Viewer};
@@ -27,14 +28,15 @@ async fn upsert(
     topic: &str,
     target: Target,
     w: Write,
-) -> Result<(StatusCode, Json<PageView>), AppError> {
-    let (t, p, created) = super::write(&state.db, scope, topic, target, w).await?;
+) -> Result<(StatusCode, Json<Saved<PageView>>), AppError> {
+    let (t, p, created, warnings) = super::write(&state.db, scope, topic, target, w).await?;
     let status = if created {
         StatusCode::CREATED
     } else {
         StatusCode::OK
     };
-    Ok((status, Json(super::view(&state.db, &t, p).await?)))
+    let item = super::view(&state.db, &t, p).await?;
+    Ok((status, Json(Saved { item, warnings })))
 }
 
 async fn show(
@@ -76,11 +78,11 @@ async fn show_version(
     put, path = "/api/topics/{slug}/overview/{page}", tag = "overview",
     params(("slug" = String, Path), ("page" = String, Path)), request_body = PageInput,
     responses(
-        (status = 200, description = "Updated: a new version when summary or body changed \
-            (editor+)", body = PageView),
-        (status = 201, description = "Created with its first version", body = PageView),
-        (status = 422, description = "`validation` (`slug`, `title`, `summary`, `body`)",
-            body = ErrorBody),
+        (status = 200, description = "Updated: a new version when summary or body changed; \
+            `warnings` names each dropped unknown tag (editor+)", body = Saved<PageView>),
+        (status = 201, description = "Created with its first version", body = Saved<PageView>),
+        (status = 422, description = "`validation` (`slug`, `title`, `summary`, `body`, `tags` \
+            = `too_many`)", body = ErrorBody),
     )
 )]
 pub async fn put_page(
@@ -88,7 +90,7 @@ pub async fn put_page(
     scope: Editor,
     Path((topic, slug)): Path<(String, String)>,
     Body(body): Body<PageInput>,
-) -> Result<(StatusCode, Json<PageView>), AppError> {
+) -> Result<(StatusCode, Json<Saved<PageView>>), AppError> {
     upsert(
         &state,
         &scope,
@@ -163,10 +165,11 @@ pub async fn page_version(
     put, path = "/api/topics/{slug}/review", tag = "review",
     params(("slug" = String, Path)), request_body = ReviewInput,
     responses(
-        (status = 200, description = "Updated: a new version when summary or body changed \
-            (editor+)", body = PageView),
-        (status = 201, description = "Created with its first version", body = PageView),
-        (status = 422, description = "`validation` (`summary`, `body`)", body = ErrorBody),
+        (status = 200, description = "Updated: a new version when summary or body changed; \
+            `warnings` names each dropped unknown tag (editor+)", body = Saved<PageView>),
+        (status = 201, description = "Created with its first version", body = Saved<PageView>),
+        (status = 422, description = "`validation` (`summary`, `body`, `tags` = `too_many`)",
+            body = ErrorBody),
     )
 )]
 pub async fn put_review(
@@ -174,7 +177,7 @@ pub async fn put_review(
     scope: Editor,
     Path(topic): Path<String>,
     Body(body): Body<ReviewInput>,
-) -> Result<(StatusCode, Json<PageView>), AppError> {
+) -> Result<(StatusCode, Json<Saved<PageView>>), AppError> {
     upsert(&state, &scope, &topic, Target::Review, Write::review(body)?).await
 }
 

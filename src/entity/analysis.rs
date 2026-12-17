@@ -18,7 +18,9 @@ pub struct Model {
     pub relevance: AnalysisRelevance,
     pub impact: Impact,
     pub confidence: Confidence,
+    /// Tag slugs (soft references: may name a deleted tag).
     pub tags: Vec<String>,
+    pub keywords: Vec<String>,
     pub created_at: DateTimeUtc,
     pub updated_at: DateTimeUtc,
 }

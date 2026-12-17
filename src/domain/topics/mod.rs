@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::domain::tags::{self, Lookup, TagRef, Warning};
 use crate::domain::{sql, validate};
 use crate::entity::topic;
 use crate::error::AppError;
@@ -34,6 +35,10 @@ pub struct TopicInput {
     /// Order among its siblings; omitted: kept (0 for a new topic).
     #[serde(default)]
     pub position: Option<i32>,
+    /// Tag slugs (≤ 100 sent, ≤ 20 kept; unknown ones dropped with a warning);
+    /// omitted: kept (none for a new topic).
+    #[serde(default)]
+    pub tags: Option<Vec<String>>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -46,6 +51,8 @@ pub struct Topic {
     pub title: String,
     pub description: String,
     pub position: i32,
+    /// The existing tags, in stored order.
+    pub tags: Vec<TagRef>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -60,8 +67,8 @@ pub async fn all(db: &impl ConnectionTrait, space_id: Uuid) -> Result<Vec<topic:
         .await?)
 }
 
-/// The views of `models`, parent slugs resolved within `all`.
-pub fn views(models: &[topic::Model], all: &[topic::Model]) -> Vec<Topic> {
+/// The views of `models`, parent slugs resolved within `all`, tags within `tags`.
+pub fn views(models: &[topic::Model], all: &[topic::Model], tags: &Lookup) -> Vec<Topic> {
     let slugs: HashMap<Uuid, &str> = all.iter().map(|t| (t.id, t.slug.as_str())).collect();
     models
         .iter()
@@ -75,6 +82,7 @@ pub fn views(models: &[topic::Model], all: &[topic::Model]) -> Vec<Topic> {
             title: t.title.clone(),
             description: t.description.clone(),
             position: t.position,
+            tags: tags.refs(&t.tags),
             created_at: t.created_at,
             updated_at: t.updated_at,
         })
@@ -121,13 +129,14 @@ pub async fn by_slugs(
     Ok(out)
 }
 
-/// Creates or replaces the topic `slug`; `true` when it was created.
+/// Creates or replaces the topic `slug`; `true` when it was created, and the
+/// warnings for the dropped tags.
 pub async fn upsert(
     db: &DatabaseConnection,
     space_id: Uuid,
     slug: &str,
     input: TopicInput,
-) -> Result<(topic::Model, bool), AppError> {
+) -> Result<(topic::Model, bool, Vec<Warning>), AppError> {
     let slug = validate::slug("slug", slug)?;
     let title = crate::extract::text("title", &input.title, validate::TITLE_MAX)?;
     let description = validate::optional(
@@ -152,11 +161,15 @@ pub async fn upsert(
             Some(parent.id)
         }
     };
+    let (tags, warnings) = tags::keep_some(&txn, space_id, input.tags.as_deref()).await?;
     let now = Utc::now();
     let created = existing.is_none();
     let saved = match existing {
         Some(e) => {
             let mut am: topic::ActiveModel = e.into();
+            if let Some(t) = tags {
+                am.tags = Set(t);
+            }
             am.parent_id = Set(parent_id);
             am.title = Set(title);
             am.description = Set(description);
@@ -175,6 +188,7 @@ pub async fn upsert(
                 title: Set(title),
                 description: Set(description),
                 position: Set(input.position.unwrap_or(0)),
+                tags: Set(tags.unwrap_or_default()),
                 created_at: Set(now),
                 updated_at: Set(now),
             }
@@ -183,7 +197,7 @@ pub async fn upsert(
         }
     };
     txn.commit().await?;
-    Ok((saved, created))
+    Ok((saved, created, warnings))
 }
 
 /// Deletes a topic without subtopics (409 `topic_has_children` otherwise).

@@ -15,6 +15,7 @@ pub mod page_version;
 pub mod session;
 pub mod source_relevance;
 pub mod space;
+pub mod tag;
 pub mod topic;
 pub mod topic_source_relevance;
 pub mod user;

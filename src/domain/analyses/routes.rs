@@ -8,6 +8,7 @@ use super::read::{self, AnalysesQuery};
 use super::{AnalysisInput, AnalysisSummary, AnalysisView, write};
 use crate::app::AppState;
 use crate::domain::sql::Paged;
+use crate::domain::tags::Saved;
 use crate::error::{AppError, ErrorBody};
 use crate::extract::{Body, Params};
 use crate::space::scope::{Editor, Viewer};
@@ -17,13 +18,14 @@ use crate::space::scope::{Editor, Viewer};
     put, path = "/api/analyses/{slug}", tag = "analyses", params(("slug" = String, Path)),
     request_body = AnalysisInput,
     responses(
-        (status = 200, description = "Replaced, links included; `created_at` kept (editor+)",
-            body = AnalysisView),
-        (status = 201, description = "Created", body = AnalysisView),
+        (status = 200, description = "Replaced, links included; `created_at` kept; `warnings` \
+            names each dropped unknown tag (editor+)", body = Saved<AnalysisView>),
+        (status = 201, description = "Created", body = Saved<AnalysisView>),
         (status = 409, description = "`supersede_cycle`", body = ErrorBody),
         (status = 422, description = "`validation` (`slug`, `title`, `summary`, `body`, \
-            `status`, `supersedes` = `self` / `unknown`, `tags` (`too_many`: > 20 distinct or \
-            > 100 sent), `topics` = `required` / `unknown` / `too_many` (> 100), `sources` = \
+            `status`, `supersedes` = `self` / `unknown`, `tags` (`too_many`: > 20 kept or > 100 \
+            sent), `keywords` (`invalid` (blank), `too_long` (> 60), `too_many`: > 30 distinct \
+            or > 100 sent), `topics` = `required` / `unknown` / `too_many` (> 100), `sources` = \
             `too_many` (> 200), `sources[i].url` = `invalid` / `too_long` (> 2048 bytes), \
             `news` = `unknown` / `too_many` (> 200))", body = ErrorBody),
     )
@@ -33,14 +35,15 @@ pub async fn put(
     scope: Editor,
     Path(slug): Path<String>,
     Body(body): Body<AnalysisInput>,
-) -> Result<(StatusCode, Json<AnalysisView>), AppError> {
-    let (a, created) = write::upsert(&state.db, scope.space_id, &slug, body).await?;
+) -> Result<(StatusCode, Json<Saved<AnalysisView>>), AppError> {
+    let (a, created, warnings) = write::upsert(&state.db, scope.space_id, &slug, body).await?;
     let status = if created {
         StatusCode::CREATED
     } else {
         StatusCode::OK
     };
-    Ok((status, Json(read::view(&state.db, a).await?)))
+    let item = read::view(&state.db, a).await?;
+    Ok((status, Json(Saved { item, warnings })))
 }
 
 #[utoipa::path(
@@ -66,7 +69,7 @@ pub async fn get(
     responses(
         (status = 200, description = "Newest update first (viewer+)",
             body = Paged<AnalysisSummary>),
-        (status = 422, description = "`validation` (`limit`, `topic` = `unknown`)",
+        (status = 422, description = "`validation` (`limit`, `topic` / `tag` = `unknown`)",
             body = ErrorBody),
     )
 )]

@@ -452,6 +452,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_tags"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tags/{slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["upsert_tag"];
+        post?: never;
+        delete: operations["remove_tag"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tokens": {
         parameters: {
             query?: never;
@@ -685,6 +717,11 @@ export interface components {
             body: string;
             confidence: components["schemas"]["Confidence"];
             impact: components["schemas"]["Impact"];
+            /**
+             * @description Free-form descriptors, searchable: lowercased, deduplicated; ≤ 30 of
+             *     ≤ 60 characters (≤ 100 entries as sent).
+             */
+            keywords?: string[];
             /** @description Ids of the news that triggered it (they become `analyzed`); ≤ 200. */
             news?: string[];
             relevance: components["schemas"]["AnalysisRelevance"];
@@ -694,7 +731,10 @@ export interface components {
             summary?: string | null;
             /** @description Slug of the analysis this one supersedes (same space, not itself, no cycle). */
             supersedes?: string | null;
-            /** @description Lowercased, deduplicated; ≤ 20 of ≤ 40 characters (≤ 100 entries as sent). */
+            /**
+             * @description Tag slugs of the space (≤ 100 entries as sent, ≤ 20 kept): lowercased,
+             *     deduplicated; unknown ones are dropped with a warning.
+             */
             tags?: string[];
             title: string;
             /** @description Topic slugs, 1–100. */
@@ -716,10 +756,12 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             impact: components["schemas"]["Impact"];
+            keywords: string[];
             relevance: components["schemas"]["AnalysisRelevance"];
             slug: string;
             status: components["schemas"]["AnalysisStatus"];
             summary: string;
+            /** @description Slugs of the existing tags (details: `GET /api/tags`). */
             tags: string[];
             title: string;
             topics: string[];
@@ -732,6 +774,7 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             impact: components["schemas"]["Impact"];
+            keywords: string[];
             news: components["schemas"]["NewsRef"][];
             relevance: components["schemas"]["AnalysisRelevance"];
             slug: string;
@@ -741,7 +784,8 @@ export interface components {
             /** @description Slugs of the analyses that supersede this one. */
             superseded_by: string[];
             supersedes?: string | null;
-            tags: string[];
+            /** @description The existing tags, in stored order. */
+            tags: components["schemas"]["TagRef"][];
             title: string;
             /** @description Topic slugs, alphabetical. */
             topics: string[];
@@ -870,6 +914,11 @@ export interface components {
             published_at?: string | null;
             /** @description Markdown. */
             summary?: string | null;
+            /**
+             * @description Tag slugs (≤ 100 sent, ≤ 20 kept; unknown ones dropped with a warning);
+             *     omitted: kept (none for a new item).
+             */
+            tags?: string[] | null;
             title: string;
             url: string;
         };
@@ -896,6 +945,8 @@ export interface components {
             published_at?: string | null;
             status: components["schemas"]["NewsStatus"];
             summary: string;
+            /** @description Slugs of the existing tags (details: `GET /api/tags`). */
+            tags: string[];
             title: string;
             topics: string[];
             /** Format: date-time */
@@ -921,6 +972,8 @@ export interface components {
             published_at?: string | null;
             status: components["schemas"]["NewsStatus"];
             summary: string;
+            /** @description The existing tags, in stored order. */
+            tags: components["schemas"]["TagRef"][];
             title: string;
             /** @description Slugs of the linked topics. */
             topics: string[];
@@ -948,6 +1001,11 @@ export interface components {
              */
             position?: number | null;
             summary?: string | null;
+            /**
+             * @description Tag slugs (≤ 100 sent, ≤ 20 kept; unknown ones dropped with a warning);
+             *     omitted: kept (none for a new page).
+             */
+            tags?: string[] | null;
             title: string;
         };
         /**
@@ -963,6 +1021,7 @@ export interface components {
             slug: string;
             stale: boolean;
             summary: string;
+            tags: components["schemas"]["TagRef"][];
             title: string;
             /**
              * Format: date-time
@@ -984,6 +1043,8 @@ export interface components {
             slug?: string | null;
             stale: boolean;
             summary: string;
+            /** @description The existing tags, in stored order (of the page, not the version). */
+            tags: components["schemas"]["TagRef"][];
             title?: string | null;
             topic: string;
             /** Format: date-time */
@@ -998,10 +1059,12 @@ export interface components {
                 /** Format: date-time */
                 created_at: string;
                 impact: components["schemas"]["Impact"];
+                keywords: string[];
                 relevance: components["schemas"]["AnalysisRelevance"];
                 slug: string;
                 status: components["schemas"]["AnalysisStatus"];
                 summary: string;
+                /** @description Slugs of the existing tags (details: `GET /api/tags`). */
                 tags: string[];
                 title: string;
                 topics: string[];
@@ -1035,6 +1098,8 @@ export interface components {
                 published_at?: string | null;
                 status: components["schemas"]["NewsStatus"];
                 summary: string;
+                /** @description Slugs of the existing tags (details: `GET /api/tags`). */
+                tags: string[];
                 title: string;
                 topics: string[];
                 /** Format: date-time */
@@ -1064,6 +1129,21 @@ export interface components {
             total: number;
         };
         /** @description One page of a list and the number of all matching items. */
+        Paged_Tag: {
+            items: {
+                color: string;
+                /** Format: date-time */
+                created_at: string;
+                description: string;
+                name: string;
+                slug: string;
+                /** Format: date-time */
+                updated_at: string;
+            }[];
+            /** Format: int64 */
+            total: number;
+        };
+        /** @description One page of a list and the number of all matching items. */
         Paged_Topic: {
             items: {
                 /** Format: date-time */
@@ -1078,6 +1158,8 @@ export interface components {
                 /** Format: int32 */
                 position: number;
                 slug: string;
+                /** @description The existing tags, in stored order. */
+                tags: components["schemas"]["TagRef"][];
                 title: string;
                 /** Format: date-time */
                 updated_at: string;
@@ -1106,6 +1188,8 @@ export interface components {
             /** @description Markdown, ≤ 200 KiB. */
             body: string;
             summary?: string | null;
+            /** @description Tag slugs, as for a page; omitted: kept. */
+            tags?: string[] | null;
         };
         ReviewState: {
             /** @description `false`: never written (then stale as soon as an active analysis exists). */
@@ -1114,6 +1198,8 @@ export interface components {
             newer_analyses: number;
             stale: boolean;
             summary?: string | null;
+            /** @description Empty when never written. */
+            tags: components["schemas"]["TagRef"][];
             /** Format: date-time */
             updated_at?: string | null;
         };
@@ -1122,6 +1208,116 @@ export interface components {
          * @enum {string}
          */
         Role: "viewer" | "editor" | "admin" | "owner";
+        /** @description The response of a write carrying tags: the record and what was dropped. */
+        Saved_AnalysisView: {
+            body: string;
+            confidence: components["schemas"]["Confidence"];
+            /** Format: date-time */
+            created_at: string;
+            impact: components["schemas"]["Impact"];
+            keywords: string[];
+            news: components["schemas"]["NewsRef"][];
+            relevance: components["schemas"]["AnalysisRelevance"];
+            slug: string;
+            sources: components["schemas"]["SourceView"][];
+            status: components["schemas"]["AnalysisStatus"];
+            summary: string;
+            /** @description Slugs of the analyses that supersede this one. */
+            superseded_by: string[];
+            supersedes?: string | null;
+            /** @description The existing tags, in stored order. */
+            tags: components["schemas"]["TagRef"][];
+            title: string;
+            /** @description Topic slugs, alphabetical. */
+            topics: string[];
+            /** Format: date-time */
+            updated_at: string;
+        } & {
+            /** @description Empty when nothing was dropped. */
+            warnings: components["schemas"]["Warning"][];
+        };
+        /** @description The response of a write carrying tags: the record and what was dropped. */
+        Saved_NewsView: {
+            /** @description Slugs of the analyses that link it. */
+            analyses: string[];
+            article_error?: string | null;
+            article_markdown?: string | null;
+            article_status: components["schemas"]["ArticleStatus"];
+            canonical_url: string;
+            /** Format: date-time */
+            created_at: string;
+            domain: string;
+            /** Format: uuid */
+            feed_id?: string | null;
+            guid?: string | null;
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            published_at?: string | null;
+            status: components["schemas"]["NewsStatus"];
+            summary: string;
+            /** @description The existing tags, in stored order. */
+            tags: components["schemas"]["TagRef"][];
+            title: string;
+            /** @description Slugs of the linked topics. */
+            topics: string[];
+            /** Format: date-time */
+            updated_at: string;
+            url: string;
+        } & {
+            /** @description Empty when nothing was dropped. */
+            warnings: components["schemas"]["Warning"][];
+        };
+        /** @description The response of a write carrying tags: the record and what was dropped. */
+        Saved_PageView: {
+            author: components["schemas"]["Author"];
+            body: string;
+            /** Format: date-time */
+            created_at: string;
+            kind: components["schemas"]["PageKind"];
+            /** Format: int64 */
+            newer_analyses: number;
+            /** Format: int32 */
+            position: number;
+            /** @description `null` for the review. */
+            slug?: string | null;
+            stale: boolean;
+            summary: string;
+            /** @description The existing tags, in stored order (of the page, not the version). */
+            tags: components["schemas"]["TagRef"][];
+            title?: string | null;
+            topic: string;
+            /** Format: date-time */
+            version_at: string;
+            /** Format: uuid */
+            version_id: string;
+        } & {
+            /** @description Empty when nothing was dropped. */
+            warnings: components["schemas"]["Warning"][];
+        };
+        /** @description The response of a write carrying tags: the record and what was dropped. */
+        Saved_Topic: {
+            /** Format: date-time */
+            created_at: string;
+            description: string;
+            /** Format: uuid */
+            id: string;
+            /** @description Slug of the parent. */
+            parent?: string | null;
+            /** Format: uuid */
+            parent_id?: string | null;
+            /** Format: int32 */
+            position: number;
+            slug: string;
+            /** @description The existing tags, in stored order. */
+            tags: components["schemas"]["TagRef"][];
+            title: string;
+            /** Format: date-time */
+            updated_at: string;
+        } & {
+            /** @description Empty when nothing was dropped. */
+            warnings: components["schemas"]["Warning"][];
+        };
         SearchHit: {
             /** @description Analysis slug, news id, or `{topic}/{page}` of an overview page. */
             key: string;
@@ -1164,6 +1360,11 @@ export interface components {
             status: components["schemas"]["NewsStatus"];
         };
         SetTopics: {
+            /**
+             * @description Tag slugs, replacing the item's tags (unknown ones dropped with a
+             *     warning); omitted: kept.
+             */
+            tags?: string[] | null;
             /** @description Topic slugs; replaces the links (empty: none). */
             topics: string[];
         };
@@ -1219,6 +1420,30 @@ export interface components {
             page?: string | null;
             topic: string;
         };
+        Tag: {
+            color: string;
+            /** Format: date-time */
+            created_at: string;
+            description: string;
+            name: string;
+            slug: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        TagInput: {
+            /** @description `#rrggbb` (stored lowercase); omitted: kept (`#64748b` for a new tag). */
+            color?: string | null;
+            /** @description Markdown, ≤ 4 KiB: tells the agent when to use the tag. Omitted: empty. */
+            description?: string | null;
+            /** @description 1–80 characters. */
+            name: string;
+        };
+        /** @description A tag as a record shows it. */
+        TagRef: {
+            color: string;
+            name: string;
+            slug: string;
+        };
         /** @description Who created a token (in `idp` mode the token lives on their role and logins). */
         TokenCreator: {
             email?: string | null;
@@ -1254,6 +1479,8 @@ export interface components {
             /** Format: int32 */
             position: number;
             slug: string;
+            /** @description The existing tags, in stored order. */
+            tags: components["schemas"]["TagRef"][];
             title: string;
             /** Format: date-time */
             updated_at: string;
@@ -1276,6 +1503,11 @@ export interface components {
              * @description Order among its siblings; omitted: kept (0 for a new topic).
              */
             position?: number | null;
+            /**
+             * @description Tag slugs (≤ 100 sent, ≤ 20 kept; unknown ones dropped with a warning);
+             *     omitted: kept (none for a new topic).
+             */
+            tags?: string[] | null;
             title: string;
         };
         TopicRelevance: {
@@ -1307,6 +1539,14 @@ export interface components {
             id: string;
             summary: string;
         };
+        /** @description Something a successful write ignored. */
+        Warning: {
+            code: components["schemas"]["WarningCode"];
+            field: string;
+            value: string;
+        };
+        /** @enum {string} */
+        WarningCode: "unknown_tag";
         WorkQueue: {
             /**
              * Format: int64
@@ -1332,6 +1572,7 @@ export interface operations {
                 topic?: string;
                 /** @description Default `active`. */
                 status?: "active" | "superseded" | "retracted" | "any";
+                /** @description Tag slug (it must exist in the space). */
                 tag?: string;
                 /** @description Minimum relevance. */
                 relevance?: components["schemas"]["AnalysisRelevance"];
@@ -1361,7 +1602,7 @@ export interface operations {
                     "application/json": components["schemas"]["Paged_AnalysisSummary"];
                 };
             };
-            /** @description `validation` (`limit`, `topic` = `unknown`) */
+            /** @description `validation` (`limit`, `topic` / `tag` = `unknown`) */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -1409,13 +1650,13 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Replaced, links included; `created_at` kept (editor+) */
+            /** @description Replaced, links included; `created_at` kept; `warnings` names each dropped unknown tag (editor+) */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AnalysisView"];
+                    "application/json": components["schemas"]["Saved_AnalysisView"];
                 };
             };
             /** @description Created */
@@ -1424,7 +1665,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AnalysisView"];
+                    "application/json": components["schemas"]["Saved_AnalysisView"];
                 };
             };
             /** @description `supersede_cycle` */
@@ -1436,7 +1677,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description `validation` (`slug`, `title`, `summary`, `body`, `status`, `supersedes` = `self` / `unknown`, `tags` (`too_many`: > 20 distinct or > 100 sent), `topics` = `required` / `unknown` / `too_many` (> 100), `sources` = `too_many` (> 200), `sources[i].url` = `invalid` / `too_long` (> 2048 bytes), `news` = `unknown` / `too_many` (> 200)) */
+            /** @description `validation` (`slug`, `title`, `summary`, `body`, `status`, `supersedes` = `self` / `unknown`, `tags` (`too_many`: > 20 kept or > 100 sent), `keywords` (`invalid` (blank), `too_long` (> 60), `too_many`: > 30 distinct or > 100 sent), `topics` = `required` / `unknown` / `too_many` (> 100), `sources` = `too_many` (> 200), `sources[i].url` = `invalid` / `too_long` (> 2048 bytes), `news` = `unknown` / `too_many` (> 200)) */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -1920,6 +2161,8 @@ export interface operations {
                 status?: components["schemas"]["NewsStatus"];
                 /** @description Topic slug: items linked to it or any of its descendants. */
                 topic?: string;
+                /** @description Tag slug (it must exist in the space). */
+                tag?: string;
                 /** @description `published_at` (else `created_at`) ≥ since. */
                 since?: string;
                 /** @description `published_at` (else `created_at`) ≤ until. */
@@ -1945,7 +2188,7 @@ export interface operations {
                     "application/json": components["schemas"]["Paged_NewsSummary"];
                 };
             };
-            /** @description `validation` (`limit`, `topic` = `unknown`) */
+            /** @description `validation` (`limit`, `topic` / `tag` = `unknown`) */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -1969,13 +2212,13 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Updated the item of the same canonical URL (editor+) */
+            /** @description Updated the item of the same canonical URL; `warnings` names each dropped unknown tag (editor+) */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["NewsView"];
+                    "application/json": components["schemas"]["Saved_NewsView"];
                 };
             };
             /** @description Created (`ignored` when the space ignores its domain) */
@@ -1984,10 +2227,10 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["NewsView"];
+                    "application/json": components["schemas"]["Saved_NewsView"];
                 };
             };
-            /** @description `validation` (`url` = `invalid` / `too_long` (> 2048 bytes), `guid` = `too_long` (> 1024 bytes), `title`, `summary`, `article_markdown`) */
+            /** @description `validation` (`url` = `invalid` / `too_long` (> 2048 bytes), `guid` = `too_long` (> 1024 bytes), `title`, `summary`, `article_markdown`, `tags` = `too_many` (> 20 kept or > 100 sent)) */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -2099,16 +2342,16 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Links replaced; a `new` item with topics becomes `triaged` (editor+) */
+            /** @description Links (and tags, when sent) replaced; a `new` item with topics becomes `triaged`; `warnings` names each dropped unknown tag (editor+) */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["NewsView"];
+                    "application/json": components["schemas"]["Saved_NewsView"];
                 };
             };
-            /** @description `validation` (`topics` = `unknown` / `too_many` (> 100)) */
+            /** @description `validation` (`topics` = `unknown` / `too_many` (> 100), `tags` = `too_many`) */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -2132,7 +2375,7 @@ export interface operations {
                  *     or `any` (default: no filter).
                  */
                 status?: "any" | "active" | "superseded" | "retracted" | "new" | "triaged" | "ignored" | "analyzed";
-                /** @description Analyses only. */
+                /** @description Tag slug (it must exist in the space): every kind. */
                 tag?: string;
                 /** @description Minimum analysis relevance (analyses only). */
                 relevance?: components["schemas"]["AnalysisRelevance"];
@@ -2158,7 +2401,7 @@ export interface operations {
                     "application/json": components["schemas"]["Paged_SearchHit"];
                 };
             };
-            /** @description `validation` (`q` = `required`, `limit` (1–50), `topic` = `unknown`) */
+            /** @description `validation` (`q` = `required`, `limit` (1–50), `topic` / `tag` = `unknown`) */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -2591,6 +2834,90 @@ export interface operations {
             };
         };
     };
+    list_tags: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every tag of the space by slug, never paginated (viewer+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Paged_Tag"];
+                };
+            };
+        };
+    };
+    upsert_tag: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TagInput"];
+            };
+        };
+        responses: {
+            /** @description Replaced: name, description, color (the slug is immutable) (editor+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Tag"];
+                };
+            };
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Tag"];
+                };
+            };
+            /** @description `validation` (`slug` (1–40, `[a-z0-9-]`), `name` (1–80), `description` = `too_long` (> 4 KiB), `color` = `invalid`) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    remove_tag: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted; records keep the slug in their arrays, reads no longer show it (editor+) */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     list_tokens: {
         parameters: {
             query?: never;
@@ -2730,13 +3057,13 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Replaced (editor+) */
+            /** @description Replaced; `warnings` names each dropped unknown tag (editor+) */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Topic"];
+                    "application/json": components["schemas"]["Saved_Topic"];
                 };
             };
             /** @description Created */
@@ -2745,7 +3072,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Topic"];
+                    "application/json": components["schemas"]["Saved_Topic"];
                 };
             };
             /** @description `topic_cycle`: the parent is the topic or below it */
@@ -2757,7 +3084,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description `validation` (`slug`, `title`, `description`, `parent` = `unknown` / `too_deep`) */
+            /** @description `validation` (`slug`, `title`, `description`, `parent` = `unknown` / `too_deep`, `tags` = `too_many`) */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -2836,13 +3163,13 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Updated: a new version when summary or body changed (editor+) */
+            /** @description Updated: a new version when summary or body changed; `warnings` names each dropped unknown tag (editor+) */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PageView"];
+                    "application/json": components["schemas"]["Saved_PageView"];
                 };
             };
             /** @description Created with its first version */
@@ -2851,10 +3178,10 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PageView"];
+                    "application/json": components["schemas"]["Saved_PageView"];
                 };
             };
-            /** @description `validation` (`slug`, `title`, `summary`, `body`) */
+            /** @description `validation` (`slug`, `title`, `summary`, `body`, `tags` = `too_many`) */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -2974,13 +3301,13 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Updated: a new version when summary or body changed (editor+) */
+            /** @description Updated: a new version when summary or body changed; `warnings` names each dropped unknown tag (editor+) */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PageView"];
+                    "application/json": components["schemas"]["Saved_PageView"];
                 };
             };
             /** @description Created with its first version */
@@ -2989,10 +3316,10 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PageView"];
+                    "application/json": components["schemas"]["Saved_PageView"];
                 };
             };
-            /** @description `validation` (`summary`, `body`) */
+            /** @description `validation` (`summary`, `body`, `tags` = `too_many`) */
             422: {
                 headers: {
                     [name: string]: unknown;

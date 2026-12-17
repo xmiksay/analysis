@@ -1,5 +1,5 @@
-//! Phase 3 — the domain (topics, source relevance, news, analyses, overview
-//! pages, reviews, staleness, search), as one test binary.
+//! Phase 3 — the domain (tags, topics, source relevance, news, analyses,
+//! overview pages, reviews, staleness, search), as one test binary.
 
 #[path = "../common/mod.rs"]
 mod common;
@@ -11,6 +11,8 @@ mod pages;
 mod races;
 mod relevance;
 mod search;
+mod tag_filters;
+mod tags;
 mod topics;
 
 use axum::Router;
@@ -100,12 +102,31 @@ impl Ctx {
         self.ok(&format!("/api/analyses/{slug}"), body).await
     }
 
+    /// Creates or replaces tag `slug` (named after it).
+    pub async fn tag(&self, slug: &str) -> Value {
+        self.ok(
+            &format!("/api/tags/{slug}"),
+            json!({"name": slug.to_uppercase()}),
+        )
+        .await
+    }
+
     /// Another space `space` with a topic `slug` (for isolation checks).
     pub async fn foreign_topic(&self, space: &str, slug: &str) {
+        self.foreign_put(
+            space,
+            &format!("/api/topics/{slug}"),
+            json!({"title": "Foreign"}),
+        )
+        .await;
+    }
+
+    /// Another space `space` where `PUT path` creates something.
+    pub async fn foreign_put(&self, space: &str, path: &str, body: Value) {
         let other = Fixture::new(&self.db.conn, space).await;
-        let res = req(Method::PUT, &other.host(), &format!("/api/topics/{slug}"))
+        let res = req(Method::PUT, &other.host(), path)
             .session(&other.editor.session)
-            .json(json!({"title": "Foreign"}))
+            .json(body)
             .send(&self.app)
             .await;
         assert_eq!(res.status, StatusCode::CREATED, "{}", res.text());
@@ -138,6 +159,16 @@ pub fn field(res: &TestResponse, name: &str) -> String {
 pub fn code(res: &TestResponse, status: StatusCode) -> String {
     assert_eq!(res.status, status, "{}", res.text());
     res.json()["code"].as_str().unwrap_or_default().to_string()
+}
+
+/// The slugs of a record's tag objects (`v["tags"]`).
+pub fn tag_slugs(v: &Value) -> Vec<String> {
+    v["tags"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no tags: {v}"))
+        .iter()
+        .map(|t| t["slug"].as_str().unwrap_or_default().to_string())
+        .collect()
 }
 
 /// The values of `key` of `v["items"]`.

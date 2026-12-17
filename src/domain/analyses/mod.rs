@@ -19,6 +19,7 @@ use uuid::Uuid;
 use crate::domain::kinds::{
     AnalysisRelevance, AnalysisStatus, Confidence, Impact, SourceRelevance,
 };
+use crate::domain::tags::TagRef;
 use crate::domain::validate;
 use crate::entity::analysis;
 use crate::error::AppError;
@@ -53,9 +54,14 @@ pub struct AnalysisInput {
     pub relevance: AnalysisRelevance,
     pub impact: Impact,
     pub confidence: Confidence,
-    /// Lowercased, deduplicated; ≤ 20 of ≤ 40 characters (≤ 100 entries as sent).
+    /// Tag slugs of the space (≤ 100 entries as sent, ≤ 20 kept): lowercased,
+    /// deduplicated; unknown ones are dropped with a warning.
     #[serde(default)]
     pub tags: Vec<String>,
+    /// Free-form descriptors, searchable: lowercased, deduplicated; ≤ 30 of
+    /// ≤ 60 characters (≤ 100 entries as sent).
+    #[serde(default)]
+    pub keywords: Vec<String>,
     /// Topic slugs, 1–100.
     pub topics: Vec<String>,
     /// Ordered; ≤ 200, each `url` ≤ 2048 bytes.
@@ -102,7 +108,9 @@ pub struct AnalysisView {
     pub relevance: AnalysisRelevance,
     pub impact: Impact,
     pub confidence: Confidence,
-    pub tags: Vec<String>,
+    /// The existing tags, in stored order.
+    pub tags: Vec<TagRef>,
+    pub keywords: Vec<String>,
     /// Topic slugs, alphabetical.
     pub topics: Vec<String>,
     pub sources: Vec<SourceView>,
@@ -121,7 +129,9 @@ pub struct AnalysisSummary {
     pub relevance: AnalysisRelevance,
     pub impact: Impact,
     pub confidence: Confidence,
+    /// Slugs of the existing tags (details: `GET /api/tags`).
     pub tags: Vec<String>,
+    pub keywords: Vec<String>,
     pub topics: Vec<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,

@@ -10,7 +10,7 @@ use super::{AnalysisSummary, AnalysisView, NewsRef, SourceView, TopicRelevance};
 use crate::domain::kinds::{AnalysisRelevance, AnalysisStatus, Impact};
 use crate::domain::relevance::Resolver;
 use crate::domain::sql::{self, Page, Paged, Sql};
-use crate::domain::topics;
+use crate::domain::{tags, topics};
 use crate::entity::{analysis, analysis_source, analysis_topic, topic};
 use crate::error::AppError;
 
@@ -22,6 +22,7 @@ pub struct AnalysesQuery {
     /// Default `active`.
     #[param(inline)]
     pub status: Option<StatusFilter>,
+    /// Tag slug (it must exist in the space).
     pub tag: Option<String>,
     /// Minimum relevance.
     pub relevance: Option<AnalysisRelevance>,
@@ -86,7 +87,8 @@ pub async fn list(
         );
     }
     if let Some(tag) = &f.tag {
-        cond += &format!(" AND {} = ANY(a.tags)", q.bind(tag.trim().to_lowercase()));
+        let t = tags::filter(db, space_id, tag).await?;
+        cond += &format!(" AND a.tags @> ARRAY[{}]::text[]", q.bind(t));
     }
     if let Some(min) = f.relevance {
         let rank = min as i32 + 1;
@@ -111,10 +113,11 @@ pub async fn list(
     count.push(&format!("SELECT count(*) FROM analyses a WHERE {cond}"));
     q.push(&format!(
         "SELECT a.slug, a.title, a.summary, a.status, a.relevance, a.impact, a.confidence, \
-         a.tags, a.created_at, a.updated_at, \
+         {} AS tags, a.keywords, a.created_at, a.updated_at, \
          ARRAY(SELECT t.slug FROM analysis_topics l JOIN topics t ON t.id = l.topic_id \
          WHERE l.space_id = {s} AND l.analysis_id = a.id ORDER BY t.slug) AS topics \
-         FROM analyses a WHERE {cond} ORDER BY a.updated_at DESC, a.slug"
+         FROM analyses a WHERE {cond} ORDER BY a.updated_at DESC, a.slug",
+        tags::live_slugs("a.tags", &s)
     ));
     page.apply(&mut q);
     Ok(Paged {
@@ -197,7 +200,8 @@ pub async fn view(db: &impl ConnectionTrait, a: analysis::Model) -> Result<Analy
         relevance: a.relevance,
         impact: a.impact,
         confidence: a.confidence,
-        tags: a.tags,
+        tags: tags::refs(db, space_id, &a.tags).await?,
+        keywords: a.keywords,
         topics: linked.into_iter().map(|t| t.slug).collect(),
         sources,
         news,

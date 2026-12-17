@@ -17,6 +17,7 @@ use uuid::Uuid;
 
 use crate::domain::kinds::{ArticleStatus, NewsStatus, SourceRelevance};
 use crate::domain::sql::{self, Sql};
+use crate::domain::tags::{self, TagRef, Warning};
 use crate::domain::{relevance, topics, validate};
 use crate::entity::{news, news_topic};
 use crate::error::AppError;
@@ -39,6 +40,10 @@ pub struct NewsInput {
     /// The full article as markdown (`article_status` becomes `ok`); omitted: kept.
     #[serde(default)]
     pub article_markdown: Option<String>,
+    /// Tag slugs (≤ 100 sent, ≤ 20 kept; unknown ones dropped with a warning);
+    /// omitted: kept (none for a new item).
+    #[serde(default)]
+    pub tags: Option<Vec<String>>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -56,6 +61,8 @@ pub struct NewsView {
     pub article_markdown: Option<String>,
     pub article_status: ArticleStatus,
     pub article_error: Option<String>,
+    /// The existing tags, in stored order.
+    pub tags: Vec<TagRef>,
     /// Slugs of the linked topics.
     pub topics: Vec<String>,
     /// Slugs of the analyses that link it.
@@ -95,12 +102,13 @@ pub async fn find(
         .ok_or(AppError::NotFound)
 }
 
-/// Creates or updates the item of the URL's canonical form; `true` when created.
+/// Creates or updates the item of the URL's canonical form; `true` when
+/// created, and the warnings for the dropped tags.
 pub async fn upsert(
     db: &DatabaseConnection,
     space_id: Uuid,
     input: NewsInput,
-) -> Result<(news::Model, bool), AppError> {
+) -> Result<(news::Model, bool, Vec<Warning>), AppError> {
     let (url, canonical, domain) = validate::url("url", &input.url)?;
     if input
         .guid
@@ -120,6 +128,7 @@ pub async fn upsert(
     }
     let txn = db.begin().await?;
     sql::lock(&txn, space_id, "news").await?;
+    let (tags, warnings) = tags::keep_some(&txn, space_id, input.tags.as_deref()).await?;
     let existing = news::Entity::find()
         .filter(news::Column::SpaceId.eq(space_id))
         .filter(news::Column::CanonicalUrl.eq(&canonical))
@@ -143,6 +152,9 @@ pub async fn upsert(
                 am.article_markdown = Set(Some(a));
                 am.article_status = Set(ArticleStatus::Ok);
                 am.article_error = Set(None);
+            }
+            if let Some(t) = tags {
+                am.tags = Set(t);
             }
             am.updated_at = Set(now);
             am.update(&txn).await?
@@ -172,6 +184,7 @@ pub async fn upsert(
                 article_markdown: Set(input.article_markdown),
                 article_status: Set(article_status),
                 article_error: Set(None),
+                tags: Set(tags.unwrap_or_default()),
                 created_at: Set(now),
                 updated_at: Set(now),
             }
@@ -180,7 +193,7 @@ pub async fn upsert(
         }
     };
     txn.commit().await?;
-    Ok((saved, created))
+    Ok((saved, created, warnings))
 }
 
 /// The item, its row locked until the transaction ends: status changes are
@@ -198,18 +211,21 @@ async fn find_for_update(
         .ok_or(AppError::NotFound)
 }
 
-/// Replaces the item's topic links; a non-empty set makes a `new` item `triaged`.
+/// Replaces the item's topic links (and its tags when `tags` is given); a
+/// non-empty set of topics makes a `new` item `triaged`.
 pub async fn set_topics(
     db: &DatabaseConnection,
     space_id: Uuid,
     id: Uuid,
     slugs: &[String],
-) -> Result<news::Model, AppError> {
+    tags: Option<&[String]>,
+) -> Result<(news::Model, Vec<Warning>), AppError> {
     validate::at_most("topics", slugs, validate::TOPICS_MAX)?;
     let txn = db.begin().await?;
     sql::lock_shared(&txn, space_id, "topics").await?;
     let n = find_for_update(&txn, space_id, id).await?;
     let linked = topics::by_slugs(&txn, space_id, "topics", slugs).await?;
+    let (tags, warnings) = tags::keep_some(&txn, space_id, tags).await?;
     news_topic::Entity::delete_many()
         .filter(news_topic::Column::SpaceId.eq(space_id))
         .filter(news_topic::Column::NewsId.eq(n.id))
@@ -229,10 +245,13 @@ pub async fn set_topics(
     if triage {
         am.status = Set(NewsStatus::Triaged);
     }
+    if let Some(t) = tags {
+        am.tags = Set(t);
+    }
     am.updated_at = Set(Utc::now());
     let saved = am.update(&txn).await?;
     txn.commit().await?;
-    Ok(saved)
+    Ok((saved, warnings))
 }
 
 pub async fn set_status(
@@ -310,6 +329,7 @@ pub async fn view(db: &impl ConnectionTrait, n: news::Model) -> Result<NewsView,
         article_markdown: n.article_markdown,
         article_status: n.article_status,
         article_error: n.article_error,
+        tags: tags::refs(db, n.space_id, &n.tags).await?,
         topics,
         analyses,
         created_at: n.created_at,

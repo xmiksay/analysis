@@ -13,6 +13,7 @@ use super::{NewsInput, NewsView};
 use crate::app::AppState;
 use crate::domain::kinds::{ArticleStatus, NewsStatus};
 use crate::domain::sql::{self, Page, Paged, Sql};
+use crate::domain::tags::{self, Saved};
 use crate::domain::topics;
 use crate::error::{AppError, ErrorBody};
 use crate::extract::{self, Body, Params};
@@ -24,6 +25,8 @@ pub struct NewsQuery {
     pub status: Option<NewsStatus>,
     /// Topic slug: items linked to it or any of its descendants.
     pub topic: Option<String>,
+    /// Tag slug (it must exist in the space).
+    pub tag: Option<String>,
     /// `published_at` (else `created_at`) ≥ since.
     pub since: Option<DateTime<Utc>>,
     /// `published_at` (else `created_at`) ≤ until.
@@ -46,6 +49,8 @@ pub struct NewsSummary {
     pub published_at: Option<DateTime<Utc>>,
     pub status: NewsStatus,
     pub article_status: ArticleStatus,
+    /// Slugs of the existing tags (details: `GET /api/tags`).
+    pub tags: Vec<String>,
     pub topics: Vec<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -55,6 +60,10 @@ pub struct NewsSummary {
 pub struct SetTopics {
     /// Topic slugs; replaces the links (empty: none).
     pub topics: Vec<String>,
+    /// Tag slugs, replacing the item's tags (unknown ones dropped with a
+    /// warning); omitted: kept.
+    #[serde(default)]
+    pub tags: Option<Vec<String>>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -67,27 +76,28 @@ pub struct SetStatus {
     operation_id = "upsert_news",
     put, path = "/api/news", tag = "news", request_body = NewsInput,
     responses(
-        (status = 200, description = "Updated the item of the same canonical URL (editor+)",
-            body = NewsView),
+        (status = 200, description = "Updated the item of the same canonical URL; `warnings` \
+            names each dropped unknown tag (editor+)", body = Saved<NewsView>),
         (status = 201, description = "Created (`ignored` when the space ignores its domain)",
-            body = NewsView),
+            body = Saved<NewsView>),
         (status = 422, description = "`validation` (`url` = `invalid` / `too_long` (> 2048 \
-            bytes), `guid` = `too_long` (> 1024 bytes), `title`, `summary`, `article_markdown`)",
-            body = ErrorBody),
+            bytes), `guid` = `too_long` (> 1024 bytes), `title`, `summary`, `article_markdown`, \
+            `tags` = `too_many` (> 20 kept or > 100 sent))", body = ErrorBody),
     )
 )]
 pub async fn put(
     State(state): State<AppState>,
     scope: Editor,
     Body(body): Body<NewsInput>,
-) -> Result<(StatusCode, Json<NewsView>), AppError> {
-    let (n, created) = super::upsert(&state.db, scope.space_id, body).await?;
+) -> Result<(StatusCode, Json<Saved<NewsView>>), AppError> {
+    let (n, created, warnings) = super::upsert(&state.db, scope.space_id, body).await?;
     let status = if created {
         StatusCode::CREATED
     } else {
         StatusCode::OK
     };
-    Ok((status, Json(super::view(&state.db, n).await?)))
+    let item = super::view(&state.db, n).await?;
+    Ok((status, Json(Saved { item, warnings })))
 }
 
 #[utoipa::path(
@@ -95,7 +105,7 @@ pub async fn put(
     get, path = "/api/news", tag = "news", params(NewsQuery),
     responses(
         (status = 200, description = "Newest first (viewer+)", body = Paged<NewsSummary>),
-        (status = 422, description = "`validation` (`limit`, `topic` = `unknown`)",
+        (status = 422, description = "`validation` (`limit`, `topic` / `tag` = `unknown`)",
             body = ErrorBody),
     )
 )]
@@ -126,6 +136,10 @@ pub async fn list(
             sql::subtree(&s, &id)
         );
     }
+    if let Some(tag) = &f.tag {
+        let t = tags::filter(&state.db, scope.space_id, tag).await?;
+        cond += &format!(" AND n.tags @> ARRAY[{}]::text[]", q.bind(t));
+    }
     if let Some(since) = f.since {
         cond += &format!(
             " AND coalesce(n.published_at, n.created_at) >= {}",
@@ -148,11 +162,12 @@ pub async fn list(
     count.push(&format!("SELECT count(*) FROM news n WHERE {cond}"));
     q.push(&format!(
         "SELECT n.id, n.url, n.domain, n.title, n.summary, n.published_at, n.status, \
-         n.article_status, n.created_at, n.updated_at, \
+         n.article_status, {} AS tags, n.created_at, n.updated_at, \
          ARRAY(SELECT t.slug FROM news_topics l JOIN topics t ON t.id = l.topic_id \
          WHERE l.space_id = {s} AND l.news_id = n.id ORDER BY t.slug) AS topics \
          FROM news n WHERE {cond} \
-         ORDER BY coalesce(n.published_at, n.created_at) DESC, n.id"
+         ORDER BY coalesce(n.published_at, n.created_at) DESC, n.id",
+        tags::live_slugs("n.tags", &s)
     ));
     page.apply(&mut q);
     Ok(Json(Paged {
@@ -195,10 +210,11 @@ pub async fn delete(
     put, path = "/api/news/{id}/topics", tag = "news", params(("id" = Uuid, Path)),
     request_body = SetTopics,
     responses(
-        (status = 200, description = "Links replaced; a `new` item with topics becomes \
-            `triaged` (editor+)", body = NewsView),
-        (status = 422, description = "`validation` (`topics` = `unknown` / `too_many` (> 100))",
-            body = ErrorBody),
+        (status = 200, description = "Links (and tags, when sent) replaced; a `new` item with \
+            topics becomes `triaged`; `warnings` names each dropped unknown tag (editor+)",
+            body = Saved<NewsView>),
+        (status = 422, description = "`validation` (`topics` = `unknown` / `too_many` (> 100), \
+            `tags` = `too_many`)", body = ErrorBody),
     )
 )]
 pub async fn set_topics(
@@ -206,9 +222,17 @@ pub async fn set_topics(
     scope: Editor,
     Path(id): Path<String>,
     Body(body): Body<SetTopics>,
-) -> Result<Json<NewsView>, AppError> {
-    let n = super::set_topics(&state.db, scope.space_id, extract::id(&id)?, &body.topics).await?;
-    Ok(Json(super::view(&state.db, n).await?))
+) -> Result<Json<Saved<NewsView>>, AppError> {
+    let (n, warnings) = super::set_topics(
+        &state.db,
+        scope.space_id,
+        extract::id(&id)?,
+        &body.topics,
+        body.tags.as_deref(),
+    )
+    .await?;
+    let item = super::view(&state.db, n).await?;
+    Ok(Json(Saved { item, warnings }))
 }
 
 #[utoipa::path(

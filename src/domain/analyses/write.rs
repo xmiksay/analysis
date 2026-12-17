@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 use super::{AnalysisInput, NEWS_MAX, SOURCE_TITLE_MAX, SOURCES_MAX, SourceInput};
 use crate::domain::kinds::{AnalysisStatus, NewsStatus};
+use crate::domain::tags::{self, Warning};
 use crate::domain::{sql, topics, validate};
 use crate::entity::{analysis, analysis_news, analysis_source, analysis_topic, news};
 use crate::error::AppError;
@@ -70,18 +71,19 @@ async fn restore(db: &impl ConnectionTrait, space_id: Uuid, id: Uuid) -> Result<
     Ok(())
 }
 
-/// Creates or replaces the analysis `slug`; `true` when it was created.
+/// Creates or replaces the analysis `slug`; `true` when it was created, and
+/// the warnings for the dropped tags.
 pub async fn upsert(
     db: &DatabaseConnection,
     space_id: Uuid,
     slug: &str,
     input: AnalysisInput,
-) -> Result<(analysis::Model, bool), AppError> {
+) -> Result<(analysis::Model, bool, Vec<Warning>), AppError> {
     let slug = validate::slug("slug", slug)?;
     let title = crate::extract::text("title", &input.title, validate::TITLE_MAX)?;
     let summary = validate::optional("summary", input.summary.as_deref(), validate::SUMMARY_MAX)?;
     let body = validate::body("body", &input.body)?;
-    let tags = validate::tags(&input.tags)?;
+    let keywords = validate::keywords(&input.keywords)?;
     let sources = sources(&input.sources)?;
     if input.topics.is_empty() {
         return Err(AppError::field("topics", "required"));
@@ -99,6 +101,7 @@ pub async fn upsert(
     let existing = super::find(&txn, space_id, &slug).await?;
     let id = existing.as_ref().map_or_else(Uuid::new_v4, |a| a.id);
     let linked = topics::by_slugs(&txn, space_id, "topics", &input.topics).await?;
+    let (tags, warnings) = tags::keep(&txn, space_id, &input.tags).await?;
     let target = match input.supersedes.as_deref() {
         None => None,
         Some(s) => {
@@ -164,6 +167,7 @@ pub async fn upsert(
     am.impact = Set(input.impact);
     am.confidence = Set(input.confidence);
     am.tags = Set(tags);
+    am.keywords = Set(keywords);
     am.updated_at = Set(now);
     let saved = if created {
         am.insert(&txn).await?
@@ -194,7 +198,7 @@ pub async fn upsert(
         restore(&txn, space_id, prev).await?;
     }
     txn.commit().await?;
-    Ok((saved, created))
+    Ok((saved, created, warnings))
 }
 
 async fn replace_links(

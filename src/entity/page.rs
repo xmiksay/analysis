@@ -19,6 +19,8 @@ pub struct Model {
     pub body: String,
     pub version_id: Uuid,
     pub version_at: DateTimeUtc,
+    /// Tag slugs (soft references: may name a deleted tag).
+    pub tags: Vec<String>,
     pub created_at: DateTimeUtc,
     pub updated_at: DateTimeUtc,
 }

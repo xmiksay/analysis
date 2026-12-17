@@ -7,7 +7,7 @@ configuration: [`architecture.md`](architecture.md).
 | Page | Covers |
 |---|---|
 | this page | hosts, authentication, errors, the space / member / invitation / token routes, role rules |
-| [`api/domain.md`](api/domain.md) | the content of a space: topics, source relevance, news, analyses, overview pages, reviews, staleness and the work queue, search |
+| [`api/domain.md`](api/domain.md) | the content of a space: tags, topics, source relevance, news, analyses, overview pages, reviews, staleness and the work queue, search |
 
 ## Hosts
 
@@ -157,8 +157,8 @@ on the others they get 403 (after the 401 / 404 checks).
 
 An id of another space (member, invitation, token) is `404`, exactly like a nonexistent one.
 
-The content routes (`/api/topics…`, `/api/source-relevance…`, `/api/news…`, `/api/analyses…`,
-`/api/work-queue`, `/api/search`) need `viewer` to read and `editor` to write, API tokens allowed: see
+The content routes (`/api/tags…`, `/api/topics…`, `/api/source-relevance…`, `/api/news…`,
+`/api/analyses…`, `/api/work-queue`, `/api/search`) need `viewer` to read and `editor` to write, API tokens allowed: see
 [`api/domain.md`](api/domain.md).
 
 ## Role rules

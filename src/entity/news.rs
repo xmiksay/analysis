@@ -22,6 +22,8 @@ pub struct Model {
     pub article_markdown: Option<String>,
     pub article_status: ArticleStatus,
     pub article_error: Option<String>,
+    /// Tag slugs (soft references: may name a deleted tag).
+    pub tags: Vec<String>,
     pub created_at: DateTimeUtc,
     pub updated_at: DateTimeUtc,
 }

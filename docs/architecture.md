@@ -1,7 +1,7 @@
 # Analysis — architecture
 
 State after phase 3 (auth + spaces, every space with its own OIDC provider, SMTP and access policy; the
-domain core: topics, source relevance, news, analyses, overview pages, reviews, staleness, search — REST only). Scope, decisions and the later phases: [`plan.md`](plan.md); the HTTP
+domain core: tags, topics, source relevance, news, analyses, overview pages, reviews, staleness, search — REST only). Scope, decisions and the later phases: [`plan.md`](plan.md); the HTTP
 routes, access model and role rules: [`api.md`](api.md).
 
 ## Overview
@@ -64,7 +64,7 @@ in both commands. `--client-secret-stdin` prompts without echo when stdin is a t
 | `token.rs` | random tokens, SHA-256 digests, constant-time comparison, PKCE challenge, API token format `an_{prefix}_{secret}` |
 | `auth/` | `layer` (host → `Site`; on a space host Bearer / cookie of that space → `Auth`, CSRF, session refresh cookie; the base host has no credentials), `CurrentUser` / `SpaceHost` extractors; `session` (host-only session cookie — `__Host-analysis_session` on https, `analysis_session` on http —, 30-day sliding expiry or 24 h absolute in `idp` mode, valid only for a user of the space's current issuer; the `analysis_login` cookie binding a login to its browser), `oidc` (`OidcConfig`, issuer rule, discovery with its endpoints checked by `egress`, discovery / JWKS cached 1 h, a failed discovery cached 60 s, code + PKCE exchange, ID token verification against JWKS: issuer, audience / `azp`, `exp`, `nbf`, nonce), `claims` (the ID token claims incl. `roles`, the `azp` rule), `clients` (one `Oidc` per space, cached and rebuilt when the space row's settings differ — also after a change on another replica; an entry is evicted when its slug is looked up and missing, or taken by another space), `routes` (login, callback, logout, me, context) |
 | `space/` | `slug` and `role` rules (pure), `access` (access modes, owner grant + policy applied at login, `idp` role mapping, domain list), `scope` (`SpaceScope` + `Viewer` / `Editor` / `Admin` / `Owner` extractors — the only way a handler gets a space id — and `UserViewer` / `UserAdmin` / `UserOwner`, which also refuse API tokens: management is for people), rename / delete, `settings` (OIDC, SMTP, access policy; owner only), `members`, `invitations`, `tokens`, `cli` |
-| `domain/` | the content of a space ([`api/domain.md`](api/domain.md)); per module a service (`mod.rs`: functions over a connection + space id, shared with the MCP tools of phase 5) and thin handlers (`routes.rs`): `topics` (+ `tree`: depth / cycle rules in memory), `relevance` (`Resolver`: effective relevance, pure once loaded), `news`, `analyses` (`write`: upsert / delete + supersede bookkeeping, `read`: view and list), `pages` (overview pages and reviews + versions), `staleness` (one set-based SQL query: join + `GROUP BY`; work queue), `search`; shared: `kinds` (the text enums), `urls` (domain normalization, canonical URLs), `validate` (slugs, tags, texts, URL / list size caps), `sql` (statement builder, topic subtree, pagination, the per-space write locks `pg_advisory_xact_lock[_shared]('analysis:{what}:{space}')`: order `topics` → `news` → `analyses` → `pages`; writers referencing topics hold `topics` shared, analysis upserts `news` shared too; news status / triage lock the news row `FOR UPDATE`) |
+| `domain/` | the content of a space ([`api/domain.md`](api/domain.md)); per module a service (`mod.rs`: functions over a connection + space id, shared with the MCP tools of phase 5) and thin handlers (`routes.rs`): `tags` (CRUD; `soft`: soft references — `keep` drops unknown slugs at write with a `Warning`, `Lookup` / `live_slugs` resolve stored arrays at read, `filter` checks a `tag=` filter; `Saved<T>` = a record + `warnings`), `topics` (+ `tree`: depth / cycle rules in memory), `relevance` (`Resolver`: effective relevance, pure once loaded), `news`, `analyses` (`write`: upsert / delete + supersede bookkeeping, `read`: view and list), `pages` (overview pages and reviews + versions; `write`: page / review writes and deletes), `staleness` (one set-based SQL query: join + `GROUP BY`; work queue), `search`; shared: `kinds` (the text enums), `urls` (domain normalization, canonical URLs), `validate` (slugs, keywords, texts, URL / list size caps), `sql` (statement builder, topic subtree, pagination, the per-space write locks `pg_advisory_xact_lock[_shared]('analysis:{what}:{space}')`: order `topics` → `news` → `analyses` → `pages`; writers referencing topics hold `topics` shared, analysis upserts `news` shared too; news status / triage lock the news row `FOR UPDATE`; tag upserts take a `tags` lock alone) |
 | `entity/` | SeaORM entities, one per table (generated `tsv` columns are not mapped) |
 | `mail.rs` | `Mailer` trait, SMTP (lettre) built per send from the space's decrypted settings after the egress check of its host, bilingual invitation and test texts, send in a spawned task |
 | `cleanup.rs` | hourly purge of expired sessions, pending logins, invitations and owner grants (7 days) |
@@ -148,23 +148,26 @@ tests serve it.
   invitations and API tokens above the new role (all on removal / no role) first, in the same transaction.
 - `m20261219_000001_domain` (raw SQL): every table has `space_id`, every cross-row reference is a composite
   `(space_id, id)` foreign key (no link can cross spaces), enumerations are `text` + `CHECK`, slugs have a DB
-  check of their shape.
+  check of their shape. Tags are the exception: `tags text[]` (≤ 20 slugs) on topics, news, analyses and
+  pages are soft references without a foreign key — writers keep only existing slugs, a tag delete leaves
+  the arrays alone, reads resolve them against `tags`.
 
 | Table | Holds |
 |---|---|
-| `topics` | tree: `parent_id` → `(space_id, id)` (`NO ACTION`: no delete with children), `slug` unique per space, `title`, `description`, `position` |
+| `tags` | space-global: `(space_id, slug)` key (slug immutable, DB check of its shape, 1–40), `name`, `description` (≤ 4 KiB), `color` (`#rrggbb`) |
+| `topics` | tree: `parent_id` → `(space_id, id)` (`NO ACTION`: no delete with children), `slug` unique per space, `title`, `description`, `position`, `tags text[]` (GIN) |
 | `source_relevance` | space defaults: `(space_id, domain)` → `relevance` |
 | `topic_source_relevance` | topic overrides: `(topic_id, domain)` → `relevance`; cascade with the topic |
-| `news` | `url`, `canonical_url` (unique per space; both ≤ 2048 bytes, a `CHECK` that keeps the btree key small), `domain`, `title`, `summary`, `published_at`, `status`, article markdown / status / error, `feed_id` + `guid` (≤ 1024 bytes; phase 4's poller; no FK until the feeds table exists), `tsv` |
+| `news` | `url`, `canonical_url` (unique per space; both ≤ 2048 bytes, a `CHECK` that keeps the btree key small), `domain`, `title`, `summary`, `published_at`, `status`, article markdown / status / error, `feed_id` + `guid` (≤ 1024 bytes; phase 4's poller; no FK until the feeds table exists), `tags text[]` (GIN), `tsv` |
 | `news_topics` | triage links (cascade from both sides) |
-| `analyses` | `slug` unique per space, texts, `status`, `supersedes_id` (`ON DELETE SET NULL`), `relevance`, `impact`, `confidence`, `tags text[]` (GIN), `tsv` |
+| `analyses` | `slug` unique per space, texts, `status`, `supersedes_id` (`ON DELETE SET NULL`), `relevance`, `impact`, `confidence`, `tags text[]` (GIN), `keywords text[]` (≤ 30), `tsv` |
 | `analysis_topics`, `analysis_sources` (ordered by `position`), `analysis_news` | an analysis' links, cascade with it |
-| `pages` | overview pages (`kind = 'page'`, `slug` unique per topic, `title`) and reviews (`kind = 'review'`, one per topic): `position`, the **current** `summary` / `body` (so the search index covers only current versions), `version_id` (deferred FK to its version) / `version_at`, `tsv` |
+| `pages` | overview pages (`kind = 'page'`, `slug` unique per topic, `title`) and reviews (`kind = 'review'`, one per topic): `position`, the **current** `summary` / `body` (so the search index covers only current versions), `version_id` (deferred FK to its version) / `version_at`, `tags text[]` (GIN; on the page, not the version), `tsv` |
 | `page_versions` | every version: `summary`, `body`, author user / token id (no FK: history outlives them) + label, `created_at` |
 
   **Search**: `fts_unaccent(text)` (IMMUTABLE wrapper over `public.unaccent`) and `fts_doc(text | text[],
   weight)` = `setweight(to_tsvector('simple', fts_unaccent(…)), weight)` feed the stored generated `tsv`
-  columns (GIN): analyses title A, summary B, tags B, body C; news title A, summary B, article C (first
+  columns (GIN): analyses title A, summary B, keywords B, body C (tags are filters, not indexed); news title A, summary B, article C (first
   200 000 chars: a tsvector is capped at 1 MB); pages title A, summary B, body C. Queries use
   `websearch_to_tsquery('simple', fts_unaccent(q))`. The text search configuration `fts_headline` (simple +
   the unaccent dictionary) is used only by `ts_headline`, so snippets keep the original diacritics and
@@ -238,14 +241,16 @@ issuer shared by two spaces, `policy.rs` the access modes, `idp.rs` the IdP role
 API tokens in `idp` mode, `settings.rs` the write-only settings, `grants.rs` what a demotion / removal
 revokes, `cli.rs` creation and recovery (owner grants too), `hardening.rs` the egress rule, the `__Host-`
 cookie, undecryptable secrets and the OIDC client cache. The role table's phase 2 rows (members, invitations,
-tokens, settings) are in `roles_space.rs`, its phase 3 rows (every content route, with a topic, page,
+tokens, settings) are in `roles_space.rs`, its phase 3 rows (every content route, with a tag, topic, page,
 review, analysis and news item seeded per space) in `roles_domain.rs`.
 
 Phase 3 tests are the binary `tests/domain/` (`Ctx`: a schema, the router and a `Fixture` space; requests as
 its editor): `topics.rs` (tree CRUD, cycles, depth, delete rules), `relevance.rs` (inheritance, longest
 suffix), `news.rs` (canonical dedup, ignore rule, triage, status changes, filters), `analyses.rs` (whole
 replace, links, supersede / restore, filters), `pages.rs` (versions, no-op writes, staleness, review, work
-queue), `search.rs` (diacritics, snippets, filters, ranking), `access.rs` (space isolation, viewer / token
+queue), `search.rs` (diacritics, snippets, filters, ranking), `tags.rs` (tag CRUD, unknown tags dropped with
+warnings on every kind, a deleted tag gone from reads with the arrays untouched), `tag_filters.rs` (`tag=` on
+news / analyses / search, keywords in full-text search, tags across spaces), `access.rs` (space isolation, viewer / token
 roles), `races.rs` (concurrent writers: news status vs analysis linking, topic / news deletes vs the
 writers referencing them).
 `tests/migration.rs` also rolls the domain migration back and forth.
