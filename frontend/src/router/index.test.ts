@@ -17,13 +17,14 @@ async function resolve(ctx: Context, path: string) {
 describe("router", () => {
   it("serves the base routes on the base host", async () => {
     expect(await resolve(baseCtx(), "/")).toBe("home");
-    expect(await resolve(baseCtx(), "/invite/abc")).toBe("invite");
+    expect(await resolve(baseCtx(), "/invite/abc")).toBe("not-found");
     expect(await resolve(baseCtx(), "/members")).toBe("not-found");
   });
 
   it("serves the space routes on a space host", async () => {
     expect(await resolve(spaceCtx("viewer"), "/")).toBe("members");
-    expect(await resolve(spaceCtx("viewer"), "/invite/abc")).toBe("not-found");
+    expect(await resolve(spaceCtx("viewer"), "/invite/abc")).toBe("invite");
+    expect(await resolve(spaceCtx(null), "/invite/abc")).toBe("invite");
   });
 
   it.each(["/invitations", "/tokens", "/settings"])("keeps %s from viewers and editors", async (path) => {

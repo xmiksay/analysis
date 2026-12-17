@@ -17,9 +17,10 @@ const { busy, message, run } = useAction();
 
 const isSelf = (m: MemberInfo) => m.user_id === context.user?.id;
 
-/** Admins manage others; only owners touch owners (the server enforces the same). */
+/** Admins manage others; only owners touch owners; nobody when the IdP owns the roles (the server enforces the same). */
 function manageable(m: MemberInfo): boolean {
-  return context.can("admin") && !isSelf(m) && (m.role !== "owner" || context.role === "owner");
+  if (context.managedByIdp || !context.can("admin") || isSelf(m)) return false;
+  return m.role !== "owner" || context.role === "owner";
 }
 
 const assignable = () => (context.role ? rolesUpTo(context.role) : []);
@@ -35,7 +36,7 @@ function remove(m: MemberInfo) {
 
 async function leave(m: MemberInfo) {
   if (!window.confirm(t("members.confirmLeave"))) return;
-  if (await run(() => store.removeMember(m.user_id))) goTo(context.baseUrl);
+  if (await run(() => store.removeMember(m.user_id))) goTo("/");
 }
 
 onMounted(() => void run(store.loadMembers));
@@ -44,6 +45,7 @@ onMounted(() => void run(store.loadMembers));
 <template>
   <section class="space-y-4">
     <h1 class="text-2xl font-bold">{{ t("nav.members") }}</h1>
+    <p v-if="context.managedByIdp" data-test="idp-note" class="text-sm text-slate-500">{{ t("idp.managed") }}</p>
     <p v-if="message" data-test="error" class="error">{{ message }}</p>
     <table class="w-full text-left text-sm">
       <thead class="text-slate-500">
@@ -80,7 +82,7 @@ onMounted(() => void run(store.loadMembers));
           </td>
           <td>{{ formatDate(m.joined_at, locale) }}</td>
           <td class="text-right">
-            <button v-if="isSelf(m)" type="button" data-test="leave" class="btn-danger" :disabled="busy" @click="leave(m)">
+            <button v-if="isSelf(m) && !context.managedByIdp" type="button" data-test="leave" class="btn-danger" :disabled="busy" @click="leave(m)">
               {{ t("members.leave") }}
             </button>
             <button

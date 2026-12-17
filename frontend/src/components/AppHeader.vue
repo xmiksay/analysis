@@ -35,7 +35,6 @@ function onLocale(event: Event) {
       </nav>
       <div class="ml-auto flex items-center gap-3 text-sm">
         <template v-if="context.user">
-          <a v-if="context.isSpace" :href="context.baseUrl" class="hover:underline">{{ t("nav.mySpaces") }}</a>
           <span data-test="user" class="text-slate-500">{{ context.user.email ?? context.user.name }}</span>
           <button type="button" class="btn" :disabled="logout.busy.value" @click="logout.run(context.logout)">
             {{ t("auth.logout") }}

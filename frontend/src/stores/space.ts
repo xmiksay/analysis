@@ -1,7 +1,7 @@
 import { defineStore } from "pinia";
 import { ref } from "vue";
 import { get, send } from "@/api/client";
-import type { InvitationInfo, MemberInfo, Role, TokenInfo } from "@/api/types";
+import type { Accepted, InvitationInfo, MemberInfo, Role, TokenInfo } from "@/api/types";
 import { useContextStore } from "./context";
 
 /** Server state of the current space host: members, pending invitations, API tokens. */
@@ -40,6 +40,13 @@ export const useSpaceStore = defineStore("space", () => {
     invitations.value = invitations.value.filter((i) => i.id !== id);
   }
 
+  /** Accepts an invitation to this space, then reloads the context so the member UI appears. */
+  async function accept(token: string): Promise<Accepted> {
+    const accepted = await send("post", "/api/invitations/{token}/accept", { params: { token } });
+    await useContextStore().load();
+    return accepted;
+  }
+
   async function loadTokens(): Promise<void> {
     tokens.value = await get("/api/tokens");
   }
@@ -75,6 +82,7 @@ export const useSpaceStore = defineStore("space", () => {
     loadInvitations,
     invite,
     revokeInvitation,
+    accept,
     loadTokens,
     createToken,
     revokeToken,

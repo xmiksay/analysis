@@ -8,21 +8,23 @@ import { i18n, setLocale } from "@/i18n";
 import { createAppRouter } from "@/router";
 import { useContextStore } from "@/stores/context";
 
-export const BASE_URL = "http://analysis.localhost:5173";
 export const ME = { id: "u-me", email: "me@example.com", name: "Me" };
 
-export function baseCtx(loggedIn = true): Context {
-  return { kind: "base", base_url: BASE_URL, user: loggedIn ? ME : null };
+/** The base host knows no user, space or role. */
+export function baseCtx(): Context {
+  return { kind: "base" };
 }
 
-/** A space host as seen by a member with `role`; `null` = not a member. */
-export function spaceCtx(role: Role | null): Context {
+/**
+ * A space host as seen by a member with `role`; `null` = not a member.
+ * `loggedIn: false` = an anonymous visitor (then never a member).
+ */
+export function spaceCtx(role: Role | null, { loggedIn = true, managedByIdp = false } = {}): Context {
   return {
     kind: "space",
-    base_url: BASE_URL,
-    user: ME,
-    space: role ? { slug: "acme", name: "Acme" } : null,
-    role,
+    user: loggedIn ? ME : null,
+    space: role && loggedIn ? { slug: "acme", name: "Acme", managed_by_idp: managedByIdp } : null,
+    role: loggedIn ? role : null,
   };
 }
 

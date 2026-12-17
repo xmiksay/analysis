@@ -11,8 +11,9 @@
     "home": "Back to the home page"
   },
   "noAccess": {
-    "title": "Space not found",
-    "body": "This space does not exist or you are not a member of it."
+    "title": "No access",
+    "loggedOut": "This space does not exist or you have no access to it. Log in to open it.",
+    "signedIn": "You are signed in as {email} but have no access to this space. Ask an admin for an invitation."
   },
   "roles": {
     "viewer": "viewer",
@@ -24,8 +25,7 @@
     "members": "Members",
     "invitations": "Invitations",
     "tokens": "API tokens",
-    "settings": "Settings",
-    "mySpaces": "My spaces"
+    "settings": "Settings"
   },
   "auth": {
     "login": "Log in",
@@ -33,8 +33,7 @@
     "loginFailed": "Login failed. Please try again."
   },
   "home": {
-    "mySpaces": "My spaces",
-    "noSpaces": "You are not a member of any space yet. Ask for an invitation."
+    "openSpace": "Open your space at {address}."
   },
   "invite": {
     "title": "Invitation",
@@ -83,7 +82,50 @@
     "name": "Space name",
     "deleteTitle": "Delete space",
     "deleteWarning": "Deletes the space with everything in it, for good. Type its slug {slug} to confirm.",
-    "delete": "Delete space"
+    "delete": "Delete space",
+    "tabs": {
+      "general": "General",
+      "auth": "Authentication",
+      "email": "E-mail",
+      "access": "Access"
+    },
+    "unchanged": "unchanged",
+    "oidc": {
+      "issuer": "Issuer",
+      "clientId": "Client ID",
+      "clientSecret": "Client secret",
+      "redirectUri": "Redirect URI",
+      "redirectHint": "Register this redirect URI at your identity provider.",
+      "issuerWarning": "Changing the issuer: users who logged in through the current provider will no longer be able to log in (their memberships stay)."
+    },
+    "smtp": {
+      "set": "An SMTP server is set.",
+      "notSet": "No SMTP server is set: invitations are not sent by e-mail.",
+      "url": "SMTP URL",
+      "urlHint": "For example smtps://user:password{'@'}smtp.example.com:465. Left empty, the stored URL stays.",
+      "from": "Sender (From)",
+      "test": "Send test e-mail",
+      "testSent": "Test e-mail sent to your address.",
+      "remove": "Remove SMTP server",
+      "confirmRemove": "Remove the SMTP server settings?",
+      "removed": "SMTP server removed."
+    },
+    "access": {
+      "mode": "Access mode",
+      "modes": {
+        "invite_only": "Invitation only",
+        "open": "Open",
+        "idp": "Identity provider"
+      },
+      "explain": {
+        "invite_only": "Only invited people get access.",
+        "open": "Anyone who can log in through the identity provider gets the default role; with domains listed, only verified e-mails of those domains.",
+        "idp": "Roles come from the ID token's roles claim (viewer, editor, admin, owner) on every login; members and invitations cannot be managed here; sessions last at most 24 hours. With oauth.cz, create app roles named viewer/editor/admin/owner, assign them to users and enable id_token_roles=assigned on the client."
+      },
+      "defaultRole": "Default role",
+      "domains": "Allowed e-mail domains",
+      "domainsHint": "One domain per line; empty = any e-mail."
+    }
   },
   "common": {
     "copy": "Copy",
@@ -112,11 +154,42 @@
       },
       "role": {
         "owner_not_allowed": "A token cannot have the owner role."
+      },
+      "issuer": {
+        "invalid": "Enter a valid issuer URL."
+      },
+      "client_id": {
+        "invalid": "Enter a valid client ID."
+      },
+      "client_secret": {
+        "invalid": "Enter a valid client secret."
+      },
+      "url": {
+        "invalid": "Enter a valid SMTP URL (smtp:// or smtps://)."
+      },
+      "from": {
+        "invalid": "Enter a valid sender address."
+      },
+      "default_role": {
+        "invalid": "The default role can only be viewer or editor."
+      },
+      "allowed_email_domains": {
+        "invalid": "Enter valid domain names, one per line.",
+        "too_long": "Too many domains or a domain is too long."
       }
     },
     "reasons": {
       "required": "Fill in the required field.",
-      "too_long": "The value is too long."
-    }
+      "too_long": "The value is too long.",
+      "invalid": "The value is invalid."
+    },
+    "managed_by_idp": "Roles are managed by the identity provider.",
+    "oidc_discovery_failed": "The identity provider did not answer discovery at this issuer.",
+    "smtp_failed": "The e-mail could not be sent through the SMTP server.",
+    "smtp_not_configured": "No SMTP server is set.",
+    "no_email": "Your account has no e-mail address."
+  },
+  "idp": {
+    "managed": "Roles are managed by the identity provider."
   }
 }

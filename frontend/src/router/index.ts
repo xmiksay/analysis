@@ -14,12 +14,13 @@ const notFound: RouteRecordRaw = { path: "/:pathMatch(.*)*", name: "not-found", 
 
 const baseRoutes: RouteRecordRaw[] = [
   { path: "/", name: "home", component: () => import("@/views/base/HomeView.vue") },
-  { path: "/invite/:token", name: "invite", component: () => import("@/views/base/InviteView.vue"), props: true },
   notFound,
 ];
 
 const spaceRoutes: RouteRecordRaw[] = [
   { path: "/", redirect: { name: "members" } },
+  // Open to non-members too: accepting is how they become one.
+  { path: "/invite/:token", name: "invite", component: () => import("@/views/space/InviteView.vue"), props: true },
   { path: "/members", name: "members", component: () => import("@/views/space/MembersView.vue") },
   {
     path: "/invitations",
@@ -43,7 +44,7 @@ export function createAppRouter(history: RouterHistory, kind: "base" | "space") 
 
   router.beforeEach((to) => {
     const min = to.meta.minRole;
-    // A non-member gets the no-access page from the layout whatever the route.
+    // A non-member gets the no-access page from the layout on every route but the invitation.
     if (!min || useContextStore().can(min)) return true;
     return { name: "not-found", params: { pathMatch: to.path.slice(1).split("/") }, replace: true };
   });

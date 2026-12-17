@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { flushPromises } from "@vue/test-utils";
 import type { MemberInfo, Role } from "@/api/types";
 import { goTo } from "@/navigate";
-import { BASE_URL, ME, calls, mockApi, mountApp, spaceCtx } from "@/test/helpers";
+import { ME, calls, mockApi, mountApp, spaceCtx } from "@/test/helpers";
 
 vi.mock("@/navigate", () => ({ goTo: vi.fn() }));
 
@@ -17,10 +17,10 @@ const member = (user_id: string, role: Role): MemberInfo => ({
 
 const MEMBERS = [member(ME.id, "admin"), member("u-owner", "owner"), member("u-ed", "editor")];
 
-async function mountAs(role: Role, replies: Parameters<typeof mockApi>[0] = {}) {
+async function mountAs(role: Role, replies: Parameters<typeof mockApi>[0] = {}, managedByIdp = false) {
   const members = MEMBERS.map((m) => (m.user_id === ME.id ? { ...m, role } : m));
   const fn = mockApi({ "GET /api/members": { body: members }, ...replies });
-  const { wrapper } = await mountApp("/members", spaceCtx(role));
+  const { wrapper } = await mountApp("/members", spaceCtx(role, { managedByIdp }));
   return { wrapper, fn, row: (id: string) => wrapper.find(`[data-test=member-${id}]`) };
 }
 
@@ -83,12 +83,30 @@ describe("members", () => {
     expect(goTo).not.toHaveBeenCalled();
   });
 
-  it("goes to the base host after leaving", async () => {
+  it("disables role changes and removal when the identity provider manages roles", async () => {
+    const { wrapper, row } = await mountAs("owner", {}, true);
+    expect(wrapper.find("[data-test=idp-note]").text()).toBe("Roles are managed by the identity provider.");
+    expect(wrapper.findAll("tr select")).toHaveLength(0);
+    expect(wrapper.findAll("[data-test=remove]")).toHaveLength(0);
+    expect(row(ME.id).find("[data-test=leave]").exists()).toBe(false);
+    expect(row("u-ed").find("[data-test=role]").text()).toBe("editor");
+  });
+
+  it("explains managed_by_idp from the server", async () => {
+    const { wrapper, row } = await mountAs("admin", {
+      "PUT /api/members/u-ed": { status: 409, body: { code: "managed_by_idp" } },
+    });
+    await row("u-ed").find("select").setValue("viewer");
+    await flushPromises();
+    expect(wrapper.find("[data-test=error]").text()).toBe("Roles are managed by the identity provider.");
+  });
+
+  it("reloads the space host after leaving", async () => {
     vi.stubGlobal("confirm", () => true);
     const { row } = await mountAs("editor", { [`DELETE /api/members/${ME.id}`]: { status: 204 } });
     await row(ME.id).find("[data-test=leave]").trigger("click");
     await flushPromises();
-    expect(goTo).toHaveBeenCalledWith(BASE_URL);
+    expect(goTo).toHaveBeenCalledWith("/");
   });
 
   it("does nothing when the removal is not confirmed", async () => {

@@ -35,7 +35,8 @@ onMounted(() => void list.run(store.loadInvitations));
   <section class="space-y-6">
     <h1 class="text-2xl font-bold">{{ t("nav.invitations") }}</h1>
 
-    <form class="flex flex-wrap items-end gap-3" data-test="invite-form" @submit.prevent="submit">
+    <p v-if="context.managedByIdp" data-test="idp-note" class="text-sm text-slate-500">{{ t("idp.managed") }}</p>
+    <form v-else class="flex flex-wrap items-end gap-3" data-test="invite-form" @submit.prevent="submit">
       <label class="flex flex-col gap-1 text-sm">
         {{ t("invitations.email") }}
         <input v-model="email" type="email" required class="input" />

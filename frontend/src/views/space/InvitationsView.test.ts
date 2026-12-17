@@ -42,6 +42,15 @@ describe("invitations", () => {
     expect(wrapper.text()).toContain("old@example.com");
   });
 
+  it("hides creation but keeps the list and revoke when the identity provider manages roles", async () => {
+    mockApi({ "GET /api/invitations": { body: [pending] } });
+    const { wrapper } = await mountApp("/invitations", spaceCtx("owner", { managedByIdp: true }));
+    expect(wrapper.find("[data-test=invite-form]").exists()).toBe(false);
+    expect(wrapper.find("[data-test=idp-note]").text()).toBe("Roles are managed by the identity provider.");
+    expect(wrapper.text()).toContain("old@example.com");
+    expect(wrapper.find("li button").text()).toBe("Revoke");
+  });
+
   it("revokes a pending invitation", async () => {
     const fn = mockApi({ "GET /api/invitations": { body: [pending] }, "DELETE /api/invitations/i-1": { status: 204 } });
     const { wrapper } = await mountApp("/invitations", spaceCtx("admin"));

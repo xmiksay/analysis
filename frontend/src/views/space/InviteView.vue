@@ -1,21 +1,23 @@
 <script setup lang="ts">
 import { ref } from "vue";
+import { useRoute } from "vue-router";
 import { useI18n } from "vue-i18n";
 import type { Accepted } from "@/api/types";
 import { useAction } from "@/composables/useAction";
 import { useContextStore } from "@/stores/context";
-import { useSpacesStore } from "@/stores/spaces";
+import { useSpaceStore } from "@/stores/space";
 
 const props = defineProps<{ token: string }>();
 const { t } = useI18n();
+const route = useRoute();
 const context = useContextStore();
-const spaces = useSpacesStore();
+const store = useSpaceStore();
 const { busy, error, message, run } = useAction();
 const accepted = ref<Accepted | null>(null);
 
 async function accept() {
   await run(async () => {
-    accepted.value = await spaces.accept(props.token);
+    accepted.value = await store.accept(props.token);
   });
 }
 </script>
@@ -26,12 +28,14 @@ async function accept() {
 
     <div v-if="accepted" data-test="accepted" class="space-y-2">
       <p>{{ t("invite.joined", { space: accepted.space.name, role: t(`roles.${accepted.role}`) }) }}</p>
-      <a :href="accepted.url" class="link">{{ t("invite.open", { space: accepted.space.name }) }}</a>
+      <RouterLink to="/" class="link">{{ t("invite.open", { space: accepted.space.name }) }}</RouterLink>
     </div>
 
     <div v-else-if="!context.user" class="space-y-3">
       <p>{{ t("invite.loginFirst") }}</p>
-      <a data-test="login" :href="context.loginUrl()" class="btn-primary inline-block">{{ t("auth.login") }}</a>
+      <a data-test="login" :href="context.loginUrl(route.fullPath)" class="btn-primary inline-block">
+        {{ t("auth.login") }}
+      </a>
     </div>
 
     <div v-else class="space-y-3">
