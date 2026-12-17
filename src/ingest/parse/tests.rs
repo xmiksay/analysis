@@ -1,4 +1,5 @@
 use super::*;
+use crate::domain::validate::SUMMARY_MAX;
 
 fn base() -> Url {
     Url::parse("https://feeds.example/rss").expect("url")
@@ -205,7 +206,7 @@ fn full_content_becomes_the_article_by_the_setting() {
 #[test]
 fn atom_content_text_and_html() {
     let body = "Atom body &lt;b&gt;x&lt;/b&gt; ".repeat(200);
-    for (kind, expect) in [("html", "**x**"), ("text", r"\<b>x\</b>")] {
+    for (kind, expect) in [("html", "**x**"), ("text", r"\<b\>x\</b\>")] {
         let atom = format!(
             r#"<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom">
             <title>T</title><id>urn:f</id><updated>2026-12-01T00:00:00Z</updated>
@@ -247,5 +248,5 @@ Second &lt;para&gt;</summary></entry></feed>"#;
         !first.contains("line second"),
         "a line break, not a space: {first}"
     );
-    assert_eq!(second, r"Second \<para>");
+    assert_eq!(second, r"Second \<para\>");
 }

@@ -11,8 +11,6 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow = "1"
-# Feed / article HTML sanitizing before the markdown conversion (allow-listed tags, http(s) / mailto links).
-ammonia = "4"
 # AES-256-GCM of the per-space secrets (already in the tree through jsonwebtoken).
 aws-lc-rs = "1"
 axum = "0.8"
@@ -25,15 +23,13 @@ encoding_rs = "0.8"
 # RSS 0.9x / 1.0 / 2.0 and Atom parsing (quick-xml: no DTD / external entity resolution).
 feed-rs = "3"
 getrandom = { version = "0.3", features = ["std"] }
-# Sanitized HTML → markdown (feed summaries, articles).
-htmd = "0.8"
-# Its tokenizer caps the nesting of untrusted HTML in one linear pass (already in the tree via ammonia / htmd).
+# Its tokenizer (never the tree builder) drives the streaming HTML → markdown converter (`ingest::convert`).
 html5ever = "0.40"
 jsonwebtoken = { version = "10", default-features = false, features = ["aws_lc_rs"] }
 lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls", "aws-lc-rs", "webpki-roots", "hostname"] }
 mime_guess = "2"
-# Markdown articles (`Accept: text/markdown`) → HTML, re-sanitized like any page.
-pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
+# Markdown articles (`Accept: text/markdown`): its events drive the same converter (no HTML rendering).
+pulldown-cmark = { version = "0.13", default-features = false }
 reqwest = { version = "0.13", default-features = false, features = ["json", "form", "rustls", "gzip"] }
 rpassword = "7"
 rust-embed = "8"
@@ -57,4 +53,15 @@ flate2 = "1"
 # Concurrent test cells (`buffer_unordered`).
 futures = "0.3"
 http-body-util = "0.1"
+# Property tests of the converter (random HTML-ish / markdown-ish input).
+proptest = "1"
 tower = { version = "0.5", features = ["util"] }
+
+# The converter's tokenizer / parser run optimized in dev and test builds too
+# (an unoptimized html5ever is ~20× slower: the amplification tests time it).
+[profile.dev.package]
+html5ever.opt-level = 3
+markup5ever.opt-level = 3
+string_cache.opt-level = 3
+tendril.opt-level = 3
+pulldown-cmark.opt-level = 3

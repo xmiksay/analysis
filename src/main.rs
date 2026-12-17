@@ -193,8 +193,9 @@ enum ModeCommand {
 }
 
 /// Thread stack of the runtime (workers and blocking threads): a backstop for
-/// untrusted HTML that still nests deep after `ingest::depth` (the default
-/// 2 MiB would abort the process on a stack overflow).
+/// the parsers of untrusted input (feed XML, markdown), whose nesting the
+/// ingest converter does not bound itself (the default 2 MiB would abort the
+/// process on a stack overflow).
 const THREAD_STACK: usize = 16 * 1024 * 1024;
 
 fn main() -> Result<()> {

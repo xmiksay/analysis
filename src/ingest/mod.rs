@@ -16,13 +16,12 @@
 //! the service functions, never by waiting.
 
 pub mod articles;
-pub mod depth;
+pub mod convert;
 pub mod fetch;
-pub mod html;
+pub mod markdown;
 pub mod parse;
 pub mod poll;
 mod repo;
-pub mod text;
 
 use std::sync::Arc;
 use std::time::Duration;

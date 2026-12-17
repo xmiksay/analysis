@@ -5,8 +5,9 @@
 //! At most [`MAX_ENTRIES`] entries are read; an entry without a usable http(s)
 //! link is skipped. A title or summary is processed from at most
 //! [`TEXT_INPUT_MAX`] bytes, an entry's content from at most
-//! [`CONTENT_INPUT_MAX`]: sanitizing / converting stays cheap per entry.
-//! Titles are plain text (HTML reduced to its text), summaries markdown.
+//! [`CONTENT_INPUT_MAX`]: converting stays cheap per entry. Titles are plain
+//! text (HTML reduced to its text), summaries and contents safe markdown
+//! ([`super::convert`]).
 //!
 //! An entry's full content (RSS 2.0 `content:encoded`, Atom `<content>`) may
 //! become its article, per the feed's `articles` setting ([`FeedArticles`]):
@@ -17,10 +18,11 @@ use feed_rs::model::{Entry, Text};
 use sha2::{Digest, Sha256};
 use url::Url;
 
-use super::{html, text};
+use super::convert::Format;
+use super::markdown;
 use crate::domain::kinds::FeedArticles;
-use crate::domain::news::{ARTICLE_MAX_BYTES, FeedArticle, FeedItem, TITLE_MAX};
-use crate::domain::validate::{self, GUID_MAX_BYTES, SUMMARY_MAX};
+use crate::domain::news::{FeedArticle, FeedItem, TITLE_MAX};
+use crate::domain::validate::{self, GUID_MAX_BYTES};
 
 /// Entries read per fetch (feeds list the newest first).
 pub const MAX_ENTRIES: usize = 500;
@@ -28,7 +30,7 @@ pub const MAX_ENTRIES: usize = 500;
 pub const TEXT_INPUT_MAX: usize = 64 * 1024;
 /// The input of one entry's content conversion (500 entries per feed).
 pub const CONTENT_INPUT_MAX: usize = 256 * 1024;
-/// `auto`: the text length (sanitized, whitespace runs counted once) from
+/// `auto`: the text length (markup not counted, whitespace runs counted once) from
 /// which an entry's content is the article rather than a teaser.
 pub const FEED_ARTICLE_MIN_CHARS: usize = 1500;
 
@@ -59,11 +61,7 @@ pub fn parse(
         .build()
         .parse(bytes)
         .map_err(|_| INVALID_FEED)?;
-    let title = feed
-        .title
-        .as_ref()
-        .map(|t| html::cut_chars(&text_line(t), TITLE_MAX))
-        .unwrap_or_default();
+    let title = feed.title.as_ref().map(text_line).unwrap_or_default();
     let mut items = Vec::new();
     let mut skipped = 0;
     for entry in feed.entries.into_iter().take(MAX_ENTRIES) {
@@ -85,35 +83,22 @@ fn is_html(t: &Text) -> bool {
 
 /// A text construct as one plain line (HTML reduced to its text).
 fn text_line(t: &Text) -> String {
-    let content = html::head(&t.content, TEXT_INPUT_MAX);
-    if is_html(t) {
-        text::html_line(content)
-    } else {
-        html::one_line(content)
-    }
+    markdown::title(&t.content, is_html(t), TEXT_INPUT_MAX)
 }
 
-/// A summary / content as markdown: HTML sanitized, plain text escaped.
+fn format(html: bool) -> Format {
+    if html { Format::Html } else { Format::Text }
+}
+
+/// A summary / content as summary markdown.
 fn text_markdown(content: &str, html: bool, page: &Url) -> String {
-    let content = html::head(content, TEXT_INPUT_MAX);
-    if html {
-        html::to_markdown(content, Some(page))
-    } else {
-        html::text_to_markdown(content)
-    }
+    markdown::summary(content, format(html), page, TEXT_INPUT_MAX)
 }
 
-/// An entry's full content as an article: sanitized markdown (≤ the article
-/// cap) and its text length.
+/// An entry's full content as an article: markdown (≤ the article cap) and
+/// its text length.
 fn content_article(content: &str, html: bool, page: &Url) -> (String, usize) {
-    let content = html::head(content, CONTENT_INPUT_MAX);
-    let (md, chars) = if html {
-        html::to_markdown_measured(content, Some(page))
-    } else {
-        let chars = html::one_line(content).chars().count();
-        (html::text_to_markdown(content), chars)
-    };
-    (html::cut_bytes(md, ARTICLE_MAX_BYTES), chars)
+    markdown::article(content, format(html), page, CONTENT_INPUT_MAX)
 }
 
 /// The entry's id as stored: trimmed, `None` when empty, hashed (`sha256:…`)
@@ -168,11 +153,10 @@ pub fn item(
             content.map(|(body, html)| content_article(body, html, &page))
         }
     };
-    let summary = match (&entry.summary, &full, content) {
-        (Some(s), _, _) => text_markdown(&s.content, is_html(s), &page),
-        (None, Some((md, _)), _) => md.clone(),
-        (None, None, Some((body, html))) => text_markdown(body, html, &page),
-        (None, None, None) => String::new(),
+    let summary = match (&entry.summary, content) {
+        (Some(s), _) => text_markdown(&s.content, is_html(s), &page),
+        (None, Some((body, html))) => text_markdown(body, html, &page),
+        (None, None) => String::new(),
     };
     let article = match (articles, full) {
         (FeedArticles::Fetch, _) => FeedArticle::Fetch,
@@ -200,8 +184,8 @@ pub fn item(
         canonical_url,
         domain,
         guid: guid(&entry.id),
-        title: html::cut_chars(&title, TITLE_MAX),
-        summary: html::cut_markdown(&summary, SUMMARY_MAX),
+        title: markdown::cut_chars(&title, TITLE_MAX),
+        summary,
         published_at,
         article,
     })

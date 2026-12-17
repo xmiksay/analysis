@@ -21,7 +21,7 @@ use reqwest::{StatusCode, redirect};
 use tokio::sync::Semaphore;
 use url::Url;
 
-use super::html::Format;
+use super::convert::Format;
 use super::{Slot, acquire};
 use crate::egress;
 

@@ -1,15 +1,14 @@
 //! Fetching the full article of `pending` news: claim (lease), fetch through
-//! the egress-guarded client (HTML or markdown), the whole page sanitized to
-//! markdown (no content filtering).
+//! the egress-guarded client (HTML or markdown), the whole page converted to
+//! safe markdown (no content filtering).
 
 use sea_orm::{ConnectionTrait, DatabaseConnection};
 
+use super::convert::Format;
 use super::fetch::{self, Conditional, Fetched, Fetcher, Target};
-use super::html::Format;
 use super::repo::{self, ArticleClaim};
-use super::{ARTICLE_LEASE, Slot, drain, html, off_runtime};
+use super::{ARTICLE_LEASE, Slot, drain, markdown, off_runtime};
 use crate::domain::kinds::ArticleSource;
-use crate::domain::news::ARTICLE_MAX_BYTES;
 use crate::error::AppError;
 
 pub const UNSUPPORTED: &str = "unsupported content type";
@@ -40,13 +39,14 @@ pub async fn fetch_markdown(
     let (page, content_type, bytes) = (body.url, body.content_type, body.bytes);
     let md = off_runtime(fetcher.timeouts.processing, slot, move || {
         let text = fetch::decode(&bytes, content_type.as_deref());
-        html::article_markdown(&text, format, &page, ARTICLE_MAX_BYTES).map_err(str::to_string)
+        markdown::article_markdown(&text, format, &page).map_err(str::to_string)
     })
     .await
     .map_err(str::to_string)??;
     let source = match format {
-        Format::Html => ArticleSource::Html,
         Format::Markdown => ArticleSource::Markdown,
+        // `article_format` yields HTML or markdown only.
+        Format::Html | Format::Text => ArticleSource::Html,
     };
     Ok((md, source))
 }

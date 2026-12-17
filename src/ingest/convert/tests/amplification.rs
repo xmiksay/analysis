@@ -1,0 +1,101 @@
+//! Inputs that amplify a tree builder (formatting-element reconstruction,
+//! adoption agency, deep nesting) or the tokenizer (attributes) stay linear:
+//! the output (uncapped) at most 4× the input, each well within seconds even
+//! in an unoptimized build under a parallel test run.
+
+use std::time::{Duration, Instant};
+
+use super::*;
+
+const MIB2: usize = 2 * 1024 * 1024;
+
+/// `prefix`, then `unit(i)` until 2 MiB.
+fn fill(prefix: &str, unit: impl Fn(usize) -> String) -> String {
+    let mut s = String::from(prefix);
+    let mut i = 0;
+    while s.len() < MIB2 {
+        s += &unit(i);
+        i += 1;
+    }
+    s
+}
+
+fn bold60() -> String {
+    (0..60).map(|i| format!("<b id={i}>")).collect()
+}
+
+fn assert_linear(name: &str, input: &str, format: Format) -> Output {
+    let limits = Limits {
+        output_bytes: usize::MAX,
+        ..Limits::default()
+    };
+    let start = Instant::now();
+    let out = convert(input, format, None, &limits);
+    let took = start.elapsed();
+    assert!(
+        out.markdown.len() <= 4 * input.len().min(MIB2),
+        "{name}: {} bytes out",
+        out.markdown.len()
+    );
+    // ~0.2 s in a release build; the tree builder took 13–30 s and 3–5 GB.
+    assert!(took < Duration::from_secs(10), "{name}: {took:?}");
+    out
+}
+
+#[test]
+fn reconstruction_patterns() {
+    let html = fill(&format!("<ul><li>{}", bold60()), |_| "<li>x".into());
+    let out = assert_linear("li + 60 b", &html, Format::Html);
+    assert!(
+        out.markdown.starts_with("- x\n- x\n"),
+        "{:?}",
+        out.markdown.get(..40)
+    );
+    let html = fill(&format!("<p>{}", bold60()), |_| "<div>x</div>".into());
+    assert_linear("p + 60 b + div", &html, Format::Html);
+    let html = fill("", |i| format!("<b id={i}><i id={i}><p>x</b>"));
+    assert_linear("misnested b / i", &html, Format::Html);
+}
+
+#[test]
+fn deep_nesting() {
+    let n = 100_000;
+    for open in ["<div>", "<blockquote>", "<ul><li>", "<b id=1>", "<p><span>"] {
+        let html = format!("{}deep{}", open.repeat(n), "</div>".repeat(n));
+        let out = assert_linear(open, &html, Format::Html);
+        assert!(out.markdown.contains("deep"), "{open}");
+    }
+    let md = "> ".repeat(MIB2 / 2) + "deep";
+    assert_linear("> × 1M", &md, Format::Markdown);
+    let md = fill("", |_| format!("{}x\n\n", "> ".repeat(100)));
+    assert_linear("100 > per paragraph", &md, Format::Markdown);
+    let md = fill("", |_| "> * ".into());
+    assert_linear("> * × 0.5M", &md, Format::Markdown);
+}
+
+#[test]
+fn one_tag_with_many_attributes() {
+    // The tokenizer compares each attribute with the tag's earlier ones.
+    // Its `>` lies beyond the input cap.
+    let html = fill("<p>before</p><a", |i| format!(" a{i}")) + ">after";
+    let out = assert_linear("attributes", &html, Format::Html);
+    assert_eq!(out.markdown, "before");
+    let mut html = fill("<p>before</p>", |i| {
+        let attrs: String = (0..2000).map(|j| format!(" a{j}")).collect();
+        format!("<a{attrs} id={i}>x</a>")
+    });
+    html.push_str("<p>end");
+    let out = assert_linear("tags of 2000 attributes", &html, Format::Html);
+    assert!(
+        out.markdown.starts_with("before\n\nx"),
+        "{:?}",
+        out.markdown.get(..20)
+    );
+    // A big construct is abandoned; reading resumes after its `>`.
+    let html = format!(
+        "a<img src=\"data:{}\">b<!-- {} -->c",
+        "x".repeat(100_000),
+        "y".repeat(100_000)
+    );
+    assert_eq!(md(&html), "abc");
+}
