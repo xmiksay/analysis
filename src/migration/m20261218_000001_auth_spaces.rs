@@ -12,6 +12,8 @@
 
 use sea_orm_migration::prelude::*;
 
+use super::ddl::{chars_between, index, lowercase, matches, one_of, space_fk, stamp, text, uuid};
+
 pub struct Migration;
 
 impl MigrationName for Migration {
@@ -20,125 +22,348 @@ impl MigrationName for Migration {
     }
 }
 
-const UP: &str = r"
-CREATE TABLE spaces (
-    id uuid PRIMARY KEY,
-    slug text NOT NULL UNIQUE CHECK (slug ~ '^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$'),
-    name text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 100),
-    oidc_issuer text NOT NULL,
-    oidc_client_id text NOT NULL,
-    oidc_client_secret bytea NOT NULL,
-    smtp_url bytea,
-    smtp_from text,
-    access_mode text NOT NULL DEFAULT 'invite_only' CHECK (access_mode IN ('invite_only', 'open', 'idp')),
-    default_role text NOT NULL DEFAULT 'viewer' CHECK (default_role IN ('viewer', 'editor')),
-    allowed_email_domains text[] NOT NULL DEFAULT '{}',
-    created_at timestamptz NOT NULL DEFAULT now(),
-    CHECK ((smtp_url IS NULL) = (smtp_from IS NULL))
-);
+const ROLES: &[&str] = &["viewer", "editor", "admin", "owner"];
 
-CREATE TABLE users (
-    id uuid PRIMARY KEY,
-    space_id uuid NOT NULL REFERENCES spaces (id) ON DELETE CASCADE,
-    issuer text NOT NULL,
-    subject text NOT NULL,
-    email text,
-    email_verified boolean NOT NULL DEFAULT false,
-    name text,
-    role text CHECK (role IN ('viewer', 'editor', 'admin', 'owner')),
-    created_at timestamptz NOT NULL DEFAULT now(),
-    updated_at timestamptz NOT NULL DEFAULT now(),
-    last_login_at timestamptz,
-    UNIQUE (space_id, issuer, subject),
-    UNIQUE (space_id, id)
-);
-CREATE INDEX users_space_role ON users (space_id, role);
+#[derive(DeriveIden, Clone, Copy)]
+pub enum Spaces {
+    Table,
+    Id,
+    Slug,
+    Name,
+    OidcIssuer,
+    OidcClientId,
+    OidcClientSecret,
+    SmtpUrl,
+    SmtpFrom,
+    AccessMode,
+    DefaultRole,
+    AllowedEmailDomains,
+    CreatedAt,
+}
 
-CREATE TABLE sessions (
-    id uuid PRIMARY KEY,
-    user_id uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
-    token_digest bytea NOT NULL UNIQUE,
-    created_at timestamptz NOT NULL DEFAULT now(),
-    last_seen_at timestamptz NOT NULL DEFAULT now(),
-    expires_at timestamptz NOT NULL
-);
-CREATE INDEX sessions_user_id ON sessions (user_id);
-CREATE INDEX sessions_expires_at ON sessions (expires_at);
+#[derive(DeriveIden, Clone, Copy)]
+enum Users {
+    Table,
+    Id,
+    SpaceId,
+    Issuer,
+    Subject,
+    Email,
+    EmailVerified,
+    Name,
+    Role,
+    CreatedAt,
+    UpdatedAt,
+    LastLoginAt,
+}
 
-CREATE TABLE login_states (
-    state text PRIMARY KEY,
-    space_id uuid NOT NULL REFERENCES spaces (id) ON DELETE CASCADE,
-    nonce text NOT NULL,
-    pkce_verifier text NOT NULL,
-    return_to text NOT NULL,
-    expires_at timestamptz NOT NULL
-);
-CREATE INDEX login_states_expires_at ON login_states (expires_at);
+#[derive(DeriveIden, Clone, Copy)]
+enum Sessions {
+    Table,
+    Id,
+    UserId,
+    TokenDigest,
+    CreatedAt,
+    LastSeenAt,
+    ExpiresAt,
+}
 
--- Valid 7 days from created_at (checked at login, purged hourly).
-CREATE TABLE owner_grants (
-    space_id uuid NOT NULL REFERENCES spaces (id) ON DELETE CASCADE,
-    email text NOT NULL CHECK (email = lower(email) AND char_length(email) BETWEEN 3 AND 254),
-    created_at timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (space_id, email)
-);
+#[derive(DeriveIden, Clone, Copy)]
+enum LoginStates {
+    Table,
+    State,
+    SpaceId,
+    Nonce,
+    PkceVerifier,
+    ReturnTo,
+    ExpiresAt,
+}
 
-CREATE TABLE invitations (
-    id uuid PRIMARY KEY,
-    space_id uuid NOT NULL REFERENCES spaces (id) ON DELETE CASCADE,
-    email text NOT NULL CHECK (char_length(email) BETWEEN 3 AND 254),
-    role text NOT NULL CHECK (role IN ('viewer', 'editor', 'admin', 'owner')),
-    token_digest bytea NOT NULL UNIQUE,
-    created_by uuid,
-    created_at timestamptz NOT NULL DEFAULT now(),
-    expires_at timestamptz NOT NULL,
-    FOREIGN KEY (space_id, created_by) REFERENCES users (space_id, id)
-        ON DELETE SET NULL (created_by)
-);
-CREATE INDEX invitations_space_created_by ON invitations (space_id, created_by);
-CREATE INDEX invitations_expires_at ON invitations (expires_at);
+#[derive(DeriveIden, Clone, Copy)]
+enum OwnerGrants {
+    Table,
+    SpaceId,
+    Email,
+    CreatedAt,
+}
 
-CREATE TABLE api_tokens (
-    id uuid PRIMARY KEY,
-    space_id uuid NOT NULL REFERENCES spaces (id) ON DELETE CASCADE,
-    name text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 100),
-    role text NOT NULL CHECK (role IN ('viewer', 'editor', 'admin')),
-    prefix text NOT NULL UNIQUE,
-    token_digest bytea NOT NULL UNIQUE,
-    created_by uuid,
-    created_at timestamptz NOT NULL DEFAULT now(),
-    last_used_at timestamptz,
-    FOREIGN KEY (space_id, created_by) REFERENCES users (space_id, id)
-        ON DELETE SET NULL (created_by)
-);
-CREATE INDEX api_tokens_space_created_by ON api_tokens (space_id, created_by);
-";
+#[derive(DeriveIden, Clone, Copy)]
+enum Invitations {
+    Table,
+    Id,
+    SpaceId,
+    Email,
+    Role,
+    TokenDigest,
+    CreatedBy,
+    CreatedAt,
+    ExpiresAt,
+}
 
-const DOWN: &str = r"
-DROP TABLE api_tokens;
-DROP TABLE invitations;
-DROP TABLE owner_grants;
-DROP TABLE login_states;
-DROP TABLE sessions;
-DROP TABLE users;
-DROP TABLE spaces;
+#[derive(DeriveIden, Clone, Copy)]
+enum ApiTokens {
+    Table,
+    Id,
+    SpaceId,
+    Name,
+    Role,
+    Prefix,
+    TokenDigest,
+    CreatedBy,
+    CreatedAt,
+    LastUsedAt,
+}
+
+fn spaces() -> TableCreateStatement {
+    use Spaces as T;
+    Table::create()
+        .table(T::Table)
+        .col(uuid(T::Id).primary_key())
+        .col(
+            text(T::Slug)
+                .unique_key()
+                .check(matches(T::Slug, "^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$")),
+        )
+        .col(text(T::Name).check(chars_between(T::Name, 1, 100)))
+        .col(text(T::OidcIssuer))
+        .col(text(T::OidcClientId))
+        .col(ColumnDef::new(T::OidcClientSecret).binary().not_null())
+        .col(ColumnDef::new(T::SmtpUrl).binary())
+        .col(ColumnDef::new(T::SmtpFrom).text())
+        .col(
+            text(T::AccessMode)
+                .default("invite_only")
+                .check(one_of(T::AccessMode, &["invite_only", "open", "idp"])),
+        )
+        .col(
+            text(T::DefaultRole)
+                .default("viewer")
+                .check(one_of(T::DefaultRole, &["viewer", "editor"])),
+        )
+        .col(
+            ColumnDef::new(T::AllowedEmailDomains)
+                .array(ColumnType::Text)
+                .not_null()
+                .default(Expr::cust("'{}'")),
+        )
+        .col(stamp(T::CreatedAt))
+        .check(Expr::expr(Expr::col(T::SmtpUrl).is_null()).eq(Expr::col(T::SmtpFrom).is_null()))
+        .take()
+}
+
+fn users() -> TableCreateStatement {
+    use Users as T;
+    Table::create()
+        .table(T::Table)
+        .col(uuid(T::Id).primary_key())
+        .col(uuid(T::SpaceId))
+        .col(text(T::Issuer))
+        .col(text(T::Subject))
+        .col(ColumnDef::new(T::Email).text())
+        .col(
+            ColumnDef::new(T::EmailVerified)
+                .boolean()
+                .not_null()
+                .default(false),
+        )
+        .col(ColumnDef::new(T::Name).text())
+        .col(ColumnDef::new(T::Role).text().check(one_of(T::Role, ROLES)))
+        .col(stamp(T::CreatedAt))
+        .col(stamp(T::UpdatedAt))
+        .col(ColumnDef::new(T::LastLoginAt).timestamp_with_time_zone())
+        .foreign_key(&mut space_fk())
+        .index(
+            Index::create()
+                .unique()
+                .col(T::SpaceId)
+                .col(T::Issuer)
+                .col(T::Subject),
+        )
+        .index(Index::create().unique().col(T::SpaceId).col(T::Id))
+        .take()
+}
+
+fn sessions() -> TableCreateStatement {
+    use Sessions as T;
+    Table::create()
+        .table(T::Table)
+        .col(uuid(T::Id).primary_key())
+        .col(uuid(T::UserId))
+        .col(
+            ColumnDef::new(T::TokenDigest)
+                .binary()
+                .not_null()
+                .unique_key(),
+        )
+        .col(stamp(T::CreatedAt))
+        .col(stamp(T::LastSeenAt))
+        .col(
+            ColumnDef::new(T::ExpiresAt)
+                .timestamp_with_time_zone()
+                .not_null(),
+        )
+        .foreign_key(
+            ForeignKey::create()
+                .from_col(T::UserId)
+                .to(Users::Table, Users::Id)
+                .on_delete(ForeignKeyAction::Cascade),
+        )
+        .take()
+}
+
+fn login_states() -> TableCreateStatement {
+    use LoginStates as T;
+    Table::create()
+        .table(T::Table)
+        .col(text(T::State).primary_key())
+        .col(uuid(T::SpaceId))
+        .col(text(T::Nonce))
+        .col(text(T::PkceVerifier))
+        .col(text(T::ReturnTo))
+        .col(
+            ColumnDef::new(T::ExpiresAt)
+                .timestamp_with_time_zone()
+                .not_null(),
+        )
+        .foreign_key(&mut space_fk())
+        .take()
+}
+
+/// Valid 7 days from `created_at` (checked at login, purged hourly).
+fn owner_grants() -> TableCreateStatement {
+    use OwnerGrants as T;
+    Table::create()
+        .table(T::Table)
+        .col(uuid(T::SpaceId))
+        .col(text(T::Email).check(lowercase(T::Email).and(chars_between(T::Email, 3, 254))))
+        .col(stamp(T::CreatedAt))
+        .primary_key(Index::create().col(T::SpaceId).col(T::Email))
+        .foreign_key(&mut space_fk())
+        .take()
+}
+
+fn invitations() -> TableCreateStatement {
+    use Invitations as T;
+    Table::create()
+        .table(T::Table)
+        .col(uuid(T::Id).primary_key())
+        .col(uuid(T::SpaceId))
+        .col(text(T::Email).check(chars_between(T::Email, 3, 254)))
+        .col(text(T::Role).check(one_of(T::Role, ROLES)))
+        .col(
+            ColumnDef::new(T::TokenDigest)
+                .binary()
+                .not_null()
+                .unique_key(),
+        )
+        .col(ColumnDef::new(T::CreatedBy).uuid())
+        .col(stamp(T::CreatedAt))
+        .col(
+            ColumnDef::new(T::ExpiresAt)
+                .timestamp_with_time_zone()
+                .not_null(),
+        )
+        .foreign_key(&mut space_fk())
+        .take()
+}
+
+fn api_tokens() -> TableCreateStatement {
+    use ApiTokens as T;
+    Table::create()
+        .table(T::Table)
+        .col(uuid(T::Id).primary_key())
+        .col(uuid(T::SpaceId))
+        .col(text(T::Name).check(chars_between(T::Name, 1, 100)))
+        .col(text(T::Role).check(one_of(T::Role, &["viewer", "editor", "admin"])))
+        .col(text(T::Prefix).unique_key())
+        .col(
+            ColumnDef::new(T::TokenDigest)
+                .binary()
+                .not_null()
+                .unique_key(),
+        )
+        .col(ColumnDef::new(T::CreatedBy).uuid())
+        .col(stamp(T::CreatedAt))
+        .col(ColumnDef::new(T::LastUsedAt).timestamp_with_time_zone())
+        .foreign_key(&mut space_fk())
+        .take()
+}
+
+/// The creator of an invitation / token is a user of the same space. Raw SQL: the
+/// builder has no column list for `ON DELETE SET NULL (col)` (a plain `SET NULL` would
+/// also clear the NOT NULL `space_id`).
+const CREATED_BY_FKS: &str = "
+ALTER TABLE invitations ADD FOREIGN KEY (space_id, created_by) REFERENCES users (space_id, id)
+    ON DELETE SET NULL (created_by);
+ALTER TABLE api_tokens ADD FOREIGN KEY (space_id, created_by) REFERENCES users (space_id, id)
+    ON DELETE SET NULL (created_by);
 ";
 
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        for table in [
+            spaces(),
+            users(),
+            sessions(),
+            login_states(),
+            owner_grants(),
+            invitations(),
+            api_tokens(),
+        ] {
+            manager.create_table(table).await?;
+        }
         manager
             .get_connection()
-            .execute_unprepared(UP)
-            .await
-            .map(drop)
+            .execute_unprepared(CREATED_BY_FKS)
+            .await?;
+        for index in [
+            index("users_space_role", Users::Table)
+                .col(Users::SpaceId)
+                .col(Users::Role)
+                .take(),
+            index("sessions_user_id", Sessions::Table)
+                .col(Sessions::UserId)
+                .take(),
+            index("sessions_expires_at", Sessions::Table)
+                .col(Sessions::ExpiresAt)
+                .take(),
+            index("login_states_expires_at", LoginStates::Table)
+                .col(LoginStates::ExpiresAt)
+                .take(),
+            index("invitations_space_created_by", Invitations::Table)
+                .col(Invitations::SpaceId)
+                .col(Invitations::CreatedBy)
+                .take(),
+            index("invitations_expires_at", Invitations::Table)
+                .col(Invitations::ExpiresAt)
+                .take(),
+            index("api_tokens_space_created_by", ApiTokens::Table)
+                .col(ApiTokens::SpaceId)
+                .col(ApiTokens::CreatedBy)
+                .take(),
+        ] {
+            manager.create_index(index).await?;
+        }
+        Ok(())
     }
 
+    // Dropping a table drops its indexes and foreign keys.
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
-        manager
-            .get_connection()
-            .execute_unprepared(DOWN)
-            .await
-            .map(drop)
+        let tables: [DynIden; 7] = [
+            ApiTokens::Table.into_iden(),
+            Invitations::Table.into_iden(),
+            OwnerGrants::Table.into_iden(),
+            LoginStates::Table.into_iden(),
+            Sessions::Table.into_iden(),
+            Users::Table.into_iden(),
+            Spaces::Table.into_iden(),
+        ];
+        for table in tables {
+            manager
+                .drop_table(Table::drop().table(table).take())
+                .await?;
+        }
+        Ok(())
     }
 }
