@@ -10,7 +10,7 @@ pub mod members;
 pub mod settings;
 pub mod tokens;
 
-use sea_orm::{ConnectionTrait, DatabaseConnection, DbErr};
+use sea_orm::{ConnectionTrait, DatabaseConnection};
 use uuid::Uuid;
 
 use crate::auth::Actor;
@@ -21,8 +21,11 @@ use crate::space::NAME_MAX;
 use crate::space::repo::{self, SpaceModel, SpaceUpdate};
 use crate::space::scope::{ActorId, SpaceScope};
 
-pub async fn by_slug(db: &impl ConnectionTrait, slug: &str) -> Result<Option<SpaceModel>, DbErr> {
-    repo::by_slug(db, slug).await
+pub async fn by_slug(
+    db: &impl ConnectionTrait,
+    slug: &str,
+) -> Result<Option<SpaceModel>, AppError> {
+    Ok(repo::by_slug(db, slug).await?)
 }
 
 /// The space or 404.

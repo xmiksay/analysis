@@ -104,7 +104,7 @@ pub async fn start_login(
     space_id: Uuid,
     p: PendingLogin,
     ttl: TimeDelta,
-) -> Result<(), sea_orm::DbErr> {
+) -> Result<()> {
     repo::insert_login_state(
         db,
         LoginStateModel {
@@ -117,6 +117,7 @@ pub async fn start_login(
         },
     )
     .await
+    .context("insert pending login")
 }
 
 /// Consumes the pending login `state` of the space whatever happens next: a
