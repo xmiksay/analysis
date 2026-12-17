@@ -17,28 +17,34 @@ analysis space create <slug> --name <name> --owner-email <email>
                   | env OIDC_CLIENT_SECRET) [--skip-oidc-check]
                   create a space with its OIDC provider (discovery checked) and a pending owner grant
 analysis space oidc set <slug> --issuer … --client-id … (--client-secret … | --client-secret-stdin) [--skip-oidc-check]
-analysis space owner add <slug> --email <email>
+analysis space owner add <slug> --email <email> | owner list <slug> | owner revoke <slug> --email <email>
 analysis space mode set <slug> --mode invite_only|open|idp [--default-role viewer|editor] [--allowed-domain <d>]…
 analysis space list | analysis space delete <slug> --yes
 ```
 
 `space` commands need `ANALYSIS__DATABASE_URL`, `ANALYSIS__PUBLIC_URL` (for the URLs they print) and
-`ANALYSIS__SECRET_KEY`; they run pending migrations first. No HTTP route creates a space. The `oidc-` prefixed
-flag names are aliases of the plain ones in both commands.
+`ANALYSIS__SECRET_KEY` (and honour `ANALYSIS__ALLOW_PRIVATE_ENDPOINTS` for the issuer); they run pending
+migrations first. No HTTP route creates a space. The `oidc-` prefixed flag names are aliases of the plain ones
+in both commands. `--client-secret-stdin` prompts without echo when stdin is a terminal, else reads one line.
 
 ### Recovery (no local passwords: SSO + CLI only)
 
 - **Broken provider configuration** (wrong issuer / client, provider moved): `analysis space oidc set <slug>
   --issuer … --client-id … --client-secret-stdin`. A new issuer means new identities: users of the old one
-  keep their rows and roles but cannot log in again; give the new owner a grant (next point).
+  keep their rows and roles but cannot log in again, and their open sessions end at once (the settings UI
+  does the same); give the new owner a grant (next point).
 - **Nobody can act as owner** (owners left the IdP, issuer changed): `analysis space owner add <slug> --email
-  …` — the next login of that space with this e-mail, verified by the provider, becomes owner. In `idp` mode
-  this is break-glass for one login; the next login re-syncs the role from the `roles` claim.
+  …` — the next login of that space with this e-mail, verified by the provider, within 7 days becomes owner
+  (adding it again renews it; `owner list` shows the pending grants and their expiry, `owner revoke` deletes
+  one). In `idp` mode this is break-glass for one login; the next login re-syncs the role from the `roles`
+  claim.
 - **Misconfigured access policy** (e.g. `idp` mode but the IdP sends no `roles`, so nobody has access):
   `analysis space mode set <slug> --mode invite_only`, then an owner grant if needed.
-- **Lost `ANALYSIS__SECRET_KEY`**: the stored OIDC client secrets and SMTP URLs cannot be decrypted (logins
-  of every space fail). Set a new key and re-enter each space's secret with `space oidc set`; SMTP in the
-  settings UI. Key rotation is not supported otherwise.
+- **Lost `ANALYSIS__SECRET_KEY`**: the stored OIDC client secrets and SMTP URLs cannot be decrypted: login
+  and the SMTP test answer `503 unavailable` and each failure logs an ERROR naming the space and the field
+  (`oidc_client_secret` / `smtp_url`, never a value); invitation mails are skipped. Set a new key and
+  re-enter each space's secret with `space oidc set`; SMTP in the settings UI. Key rotation is not supported
+  otherwise.
 
 ## Backend (`src/`)
 
@@ -47,18 +53,19 @@ flag names are aliases of the plain ones in both commands.
 | `main.rs` | clap CLI, tracing setup, `serve` / `migrate` / `openapi` / `space …`; `serve` also spawns the cleanup task |
 | `shutdown.rs` | SIGINT / SIGTERM, graceful drain capped at 25 s (under k8s' 30 s grace period) |
 | `config/` | `ANALYSIS__*` env → `Config` (`serve`) / `CliConfig` (`space`), validated at start, every problem reported at once; `Secret` redacts credentials in `Debug` |
-| `crypto.rs` | `SecretKey` (`ANALYSIS__SECRET_KEY`, redacted in `Debug`): AES-256-GCM of the spaces' secrets, random nonce per value, stored `nonce ‖ ciphertext ‖ tag`, associated data = space id + field name |
+| `crypto.rs` | `SecretKey` (`ANALYSIS__SECRET_KEY`, redacted in `Debug`): AES-256-GCM of the spaces' secrets, random nonce per value, stored `nonce ‖ ciphertext ‖ tag`, associated data = space id + field name; `open_space_secret`: a failed decrypt → ERROR log (space, field) + 503 |
+| `egress.rs` | SSRF rule for owner-controlled endpoints (OIDC provider, SMTP): https only, no loopback / private / link-local / CGNAT / ULA / unspecified / multicast (IPv4-mapped too) — IP literals checked before connecting, names through `PublicResolver` (the OIDC HTTP client's DNS resolver), the SMTP host resolved and checked before its transport is built; all of it off with `ANALYSIS__ALLOW_PRIVATE_ENDPOINTS` |
 | `db.rs` | connection pool options (size 10, 5 s connect / acquire timeout) |
-| `app.rs` | `AppState` (db, hosts, secret key, per-space OIDC client cache, test mail override), top-level router: probes on any host, every other `/api` route behind `auth::layer`; fallbacks (JSON 404 / 405 under `/api`, else SPA for `GET`/`HEAD`), hardening headers on every response (`X-Frame-Options: DENY`, CSP `frame-ancestors 'none'`, `nosniff`, `Referrer-Policy: same-origin`), request tracing, default log filter |
+| `app.rs` | `AppState` (db, hosts, secret key, per-space OIDC client cache, the private-endpoints flag, test mail override), top-level router: probes on any host, every other `/api` route behind `auth::layer`; fallbacks (JSON 404 / 405 under `/api`, else SPA for `GET`/`HEAD`), hardening headers on every response (`X-Frame-Options: DENY`, CSP `frame-ancestors 'none'`, `nosniff`, `Referrer-Policy: same-origin`), request tracing, default log filter |
 | `error.rs` | `AppError` → `{"code": "...", "fields"?}` (`bad_request` 400, `unauthenticated` 401, `forbidden` 403, `not_found` 404, `method_not_allowed` 405, rule codes 409, `validation` 422, `unavailable` 503, `internal` 500); causes only logged |
 | `extract.rs` | `Body<T>` (JSON body, bad → 400 JSON), path ids, text / e-mail validation |
 | `host.rs` | host classification (`Site::Base` / `Site::Space(slug)` / unknown), origins, CSRF `Origin` check (own space origin only), `return_to` validation (a path on the space host) |
 | `token.rs` | random tokens, SHA-256 digests, constant-time comparison, PKCE challenge, API token format `an_{prefix}_{secret}` |
-| `auth/` | `layer` (host → `Site`; on a space host Bearer / cookie of that space → `Auth`, CSRF, session refresh cookie; the base host has no credentials), `CurrentUser` / `SpaceHost` extractors; `session` (host-only session cookie, 30-day sliding expiry or 24 h absolute in `idp` mode; the `analysis_login` cookie binding a login to its browser), `oidc` (`OidcConfig`, issuer rule, discovery, code + PKCE exchange, ID token verification against JWKS: issuer, audience / `azp`, `exp`, `nbf`, nonce; the `roles` claim), `clients` (one `Oidc` per space, cached and rebuilt when the space row's settings differ — also after a change on another replica), `routes` (login, callback, logout, me, context) |
+| `auth/` | `layer` (host → `Site`; on a space host Bearer / cookie of that space → `Auth`, CSRF, session refresh cookie; the base host has no credentials), `CurrentUser` / `SpaceHost` extractors; `session` (host-only session cookie — `__Host-analysis_session` on https, `analysis_session` on http —, 30-day sliding expiry or 24 h absolute in `idp` mode, valid only for a user of the space's current issuer; the `analysis_login` cookie binding a login to its browser), `oidc` (`OidcConfig`, issuer rule, discovery with its endpoints checked by `egress`, discovery / JWKS cached 1 h, a failed discovery cached 60 s, code + PKCE exchange, ID token verification against JWKS: issuer, audience / `azp`, `exp`, `nbf`, nonce), `claims` (the ID token claims incl. `roles`, the `azp` rule), `clients` (one `Oidc` per space, cached and rebuilt when the space row's settings differ — also after a change on another replica; an entry is evicted when its slug is looked up and missing, or taken by another space), `routes` (login, callback, logout, me, context) |
 | `space/` | `slug` and `role` rules (pure), `access` (access modes, owner grant + policy applied at login, `idp` role mapping, domain list), `scope` (`SpaceScope` + `Viewer` / `Editor` / `Admin` / `Owner` extractors — the only way a handler gets a space id — and `UserViewer` / `UserAdmin` / `UserOwner`, which also refuse API tokens: management is for people), rename / delete, `settings` (OIDC, SMTP, access policy; owner only), `members`, `invitations`, `tokens`, `cli` |
 | `entity/` | SeaORM entities, one per table |
-| `mail.rs` | `Mailer` trait, SMTP (lettre) built per send from the space's decrypted settings, bilingual invitation and test texts, send in a spawned task |
-| `cleanup.rs` | hourly purge of expired sessions, pending logins and invitations |
+| `mail.rs` | `Mailer` trait, SMTP (lettre) built per send from the space's decrypted settings after the egress check of its host, bilingual invitation and test texts, send in a spawned task |
+| `cleanup.rs` | hourly purge of expired sessions, pending logins, invitations and owner grants (7 days) |
 | `health.rs` | probes: `GET /api/live` (process only) and `GET /api/health` (DB ping, 503 `unavailable` when the DB is down) |
 | `openapi.rs` | utoipa `ApiDoc`, served at `GET /api/openapi.json` |
 | `spa.rs` | rust-embed of `frontend/dist`: files, `index.html` fallback for client routes, cache headers |
@@ -123,12 +130,12 @@ tests serve it.
 | Table | Holds |
 |---|---|
 | `spaces` | `slug` (unique, DB check of the label shape), `name`; OIDC `oidc_issuer`, `oidc_client_id`, `oidc_client_secret` (encrypted); `smtp_url` (encrypted) + `smtp_from` (both or neither); `access_mode` (`invite_only` / `open` / `idp`), `default_role` (viewer / editor), `allowed_email_domains` (`text[]`) |
-| `users` | per space: `(space_id, issuer, subject)` unique = the identity; e-mail, `email_verified`, name refreshed on each login; `role` (`NULL` = logged in, no access) |
+| `users` | per space: `(space_id, issuer, subject)` unique = the identity; e-mail, `email_verified`, name refreshed on each login; `last_login_at` (each successful login); `role` (`NULL` = logged in, no access) |
 | `sessions` | `user_id`, `token_digest` (SHA-256 of the cookie), `created_at` (the login: `idp` mode's 24 h limit), `last_seen_at`, `expires_at` |
 | `login_states` | pending OIDC logins: `state` (key), `space_id`, nonce, PKCE verifier, `return_to`, 10-minute expiry |
-| `owner_grants` | `(space_id, email)` (lowercase): pending CLI owner grants, consumed by a verified login |
+| `owner_grants` | `(space_id, email)` (lowercase), `created_at`: pending CLI owner grants, consumed by a verified login within 7 days of `created_at` (renewed by granting again), purged after |
 | `invitations` | `space_id`, e-mail, role, `token_digest`, `created_by`, `expires_at` (7 days) |
-| `api_tokens` | `space_id`, name, role (DB check: never `owner`), `prefix` (unique), `token_digest`, `last_used_at` |
+| `api_tokens` | `space_id`, name, role (DB check: never `owner`), `prefix` (unique), `token_digest`, `created_by`, `last_used_at` |
 
   Our credentials exist only as digests; the spaces' own secrets only encrypted. `created_by` of
   invitations and tokens is a composite FK `(space_id, created_by) → users (space_id, id)` (`ON DELETE SET
@@ -145,6 +152,7 @@ tests serve it.
 | `ANALYSIS__PUBLIC_URL` | `serve`, `space` | — | `http(s)://host[:port]`, no path / query / credentials, a DNS name (not an IP); the base host, spaces on `{slug}.{host}` (each space's OIDC redirect URI: `{space origin}/api/auth/callback`) |
 | `ANALYSIS__SECRET_KEY` | `serve`, `space` | — | 32 random bytes, standard base64 (`openssl rand -base64 32`); encrypts the spaces' OIDC client secrets and SMTP URLs (redacted). Changing it makes the stored secrets unreadable (see Recovery) |
 | `ANALYSIS__LISTEN` | no | `0.0.0.0:3000` | socket address `IP:port` |
+| `ANALYSIS__ALLOW_PRIVATE_ENDPOINTS` | no | `false` | `true` / `false`: a space's OIDC issuer / endpoints may be plain http on loopback and any https host, its SMTP any host, private addresses included (`egress.rs`). Local development and tests only (`.env.example` sets it); in production an owner could otherwise point them at internal services (SSRF) |
 | `RUST_LOG` | no | `analysis=info,tower_http=info,sea_orm_migration=info` | tracing filter (one INFO line per request) |
 
 An empty value counts as unset. Errors never echo a value (it may carry credentials). `.env.example`
@@ -189,13 +197,17 @@ without a role, sessions and tokens, and `Fixture` a space with one member per r
 in, no role) and tokens; `common::oidc::OidcMock::start(slug)` is an in-process OpenID provider on
 127.0.0.1 for one space (its own client id / secret and redirect URI; discovery, JWKS, a token endpoint
 checking client secret + redirect URI + PKCE, ES256 ID tokens with keys generated per run; extra JWKS keys,
-key rotation, raw tokens, JWKS fetch count); `common::mail::Captured` records the mails of spaces with SMTP
+key rotation, raw tokens, JWKS and discovery fetch counts, a discovery outage, a second space's redirect URI
+for one issuer in two spaces); `TestDb::app_strict` runs with private endpoints refused, `TestDb::app_on`
+on another public URL (https); `common::mail::Captured` records the mails of spaces with SMTP
 instead of sending (`TestDb::app_with_mail`); `common::logs::capture` records log output. `roles.rs` asserts
 the access decision of every space route for every kind of caller in one table, and that every OpenAPI
 operation is in it or in its list of non-space routes; `oidc.rs` covers rejected ID tokens, `isolation.rs`
-two spaces with two providers (no cookie, pending login or ID token of one works on the other),
-`policy.rs` the access modes, `idp.rs` the IdP role mapping, `settings.rs` the write-only settings,
-`grants.rs` what a demotion / removal revokes, `cli.rs` creation and recovery.
+two spaces with two providers (no cookie, pending login or ID token of one works on the other) and one
+issuer shared by two spaces, `policy.rs` the access modes, `idp.rs` the IdP role mapping, `idp_tokens.rs`
+API tokens in `idp` mode, `settings.rs` the write-only settings, `grants.rs` what a demotion / removal
+revokes, `cli.rs` creation and recovery (owner grants too), `hardening.rs` the egress rule, the `__Host-`
+cookie, undecryptable secrets and the OIDC client cache.
 
 ## Delivery
 

@@ -21,20 +21,28 @@ is `http://{slug}.analysis.localhost:5173`.
 
 | Credential | How | Valid on |
 |---|---|---|
-| Session | cookie `analysis_session` (opaque, 256 bits; only its SHA-256 is stored), host-only | its own space host only |
+| Session | cookie `__Host-analysis_session` on https, `analysis_session` on http (opaque, 256 bits; only its SHA-256 is stored), host-only | its own space host only, for a user of the space's current issuer |
 | API token | `Authorization: Bearer an_{8 chars}_{40 chars}` (only its SHA-256 is stored) | its own space host only |
 
 - A user belongs to one space: identity = `(space_id, issuer, sub)` of that space's provider; the role is on
   the user row (`null`: logged in, no access).
 - Session cookie: `Path=/; HttpOnly; SameSite=Lax; Max-Age=…`, no `Domain` (host-only), plus `Secure` when
-  `PUBLIC_URL` is https. The lifetime slides: a request more than 5 minutes after the last recorded one moves
+  `PUBLIC_URL` is https. On https the name carries the `__Host-` prefix, which browsers accept only from the
+  host itself with `Secure`, `Path=/` and no `Domain`: another space (a sibling subdomain) cannot plant a
+  session cookie for this one (cookie tossing); the unprefixed name is not read there. The lifetime slides: a request more than 5 minutes after the last recorded one moves
   `last_seen_at` and the expiry 30 days ahead and re-sets the cookie. In `idp` mode a session ends 24 h after
   its login, however it is used (also one created before the switch to `idp`). A session cookie sent to
-  another space's host is no session there.
+  another space's host is no session there; neither is one of a user whose issuer is no longer the space's
+  (changing the issuer also deletes those sessions).
 - API tokens are for content access (MCP / agents): every member, invitation, token and settings management
   route and space rename / delete answer a token `403 forbidden`, whatever its role. Only people manage.
 - With an `Authorization` header the cookie is ignored. A Bearer token that is malformed, unknown, revoked or
   of another space → `401 unauthenticated`. Token use updates `last_used_at` at most every 5 minutes.
+- **`idp` mode tokens**: the app learns roles only at login, so a token is accepted only while its creator
+  (`created_by`) still exists, holds a role ≥ the token's and logged in (`users.last_login_at`, set by every
+  successful login) within the last 30 days; otherwise — also a token without a creator — `401
+  unauthenticated` (the reason is logged at DEBUG). A role the IdP revokes reaches the token at the
+  creator's next login, or at the latest 30 days after their last one.
 - **CSRF**: a mutating request (anything but `GET` / `HEAD` / `OPTIONS`) authenticated by the session cookie
   must carry `Origin` equal to the request's own space origin (scheme + host + port), else `403 forbidden`.
   Bearer requests skip the check (no ambient credential).
@@ -48,7 +56,9 @@ is `http://{slug}.analysis.localhost:5173`.
    stores state, the space, nonce and the PKCE verifier in `login_states` (10 minutes), sets the cookie
    `analysis_login` = state (host-only, `Path=/api/auth/callback; Max-Age=600; HttpOnly; SameSite=Lax`,
    `Secure` on https) and answers `303` to the space provider's authorization endpoint (from its discovery;
-   `503 unavailable` when that fails). The redirect URI is `{space origin}/api/auth/callback`.
+   `503 unavailable` when that fails or the stored client secret cannot be decrypted). The redirect URI is
+   `{space origin}/api/auth/callback`. Discovery and JWKS are cached 1 h per space; a failed discovery is
+   cached 60 s, so repeated logins on a broken space do not refetch.
 2. The provider redirects to `GET {space origin}/api/auth/callback?code&state`. The `analysis_login` cookie
    must equal `state` (constant-time), checked before anything else, so a callback from another browser
    (login CSRF) fails without consuming the pending login. Then the state row of **this** space is consumed
@@ -57,9 +67,9 @@ is `http://{slug}.analysis.localhost:5173`.
    verifier; the ID token is verified against the provider's JWKS (asymmetric algorithms only; an unknown
    `kid` refetches the JWKS once; issuer, audience = client id, `azp` = client id when present and required
    with several audiences, `exp`, `nbf`, nonce). The user `(space, issuer, sub)` is created or its e-mail,
-   `email_verified` (false when absent) and name updated; then, in the same transaction:
-   - a pending **owner grant** of the space for the token's e-mail, if the e-mail is verified, is consumed and
-     makes the user owner;
+   `email_verified` (false when absent), name and `last_login_at` updated; then, in the same transaction:
+   - a pending **owner grant** of the space for the token's e-mail, if the e-mail is verified and the grant is
+     younger than 7 days, is consumed and makes the user owner;
    - else the **access policy** applies: `invite_only` — nothing (no role → the SPA's no-access page);
      `open` — a user without a role gets `default_role`, when `allowed_email_domains` is empty or the e-mail
      is verified and its domain (exact, case-insensitive) is listed; `idp` — the role becomes the claim
@@ -75,6 +85,19 @@ is `http://{slug}.analysis.localhost:5173`.
 
 Rate limiting of `/api/auth/*` is a deployment concern (Traefik middleware, phase 7).
 
+### Owner-controlled endpoints (SSRF)
+
+A space owner chooses the OIDC issuer and the SMTP server, which the server then connects to. Unless the
+instance sets `ANALYSIS__ALLOW_PRIVATE_ENDPOINTS=true` (local development, tests): the issuer must be https,
+and so must the discovery's `authorization_endpoint`, `token_endpoint` and `jwks_uri` (checked right after
+discovery: settings → `422 oidc_discovery_failed`, login → `503` / failed login); no host may be or resolve
+to a loopback, private (RFC 1918), link-local (169.254/16, fe80::/10), CGNAT (100.64/10), ULA (fc00::/7),
+unspecified or multicast address, IPv4-mapped IPv6 included. IP literals are refused before connecting; the
+OIDC client resolves names through a filtering resolver, so every connection is checked. The SMTP host is
+resolved and checked before the transport is built (`422 smtp_failed` on the test mail, a skipped
+invitation mail); lettre resolves it again, so a DNS rebinding between the two lookups is an accepted gap.
+With the flag, plain-http issuers are allowed on loopback only.
+
 `POST /api/auth/logout` (space host) deletes the session and clears the cookie (`204`).
 
 ## Errors
@@ -89,7 +112,8 @@ Rate limiting of `/api/auth/*` is a deployment concern (Traefik middleware, phas
 | 409 | `managed_by_idp` | member / invitation change in a space whose roles come from the IdP (`idp` mode) |
 | 422 | `validation` | `fields: {field: reason}` (`required`, `too_long`, `invalid`, `mismatch`, `owner_not_allowed`) |
 | 422 | `oidc_discovery_failed` | the new issuer did not answer OIDC discovery as itself (cause logged) |
-| 422 | `smtp_not_configured`, `smtp_failed`, `no_email` | test mail: no SMTP; delivery or settings failed (cause logged); the caller has no e-mail |
+| 422 | `smtp_not_configured`, `smtp_failed`, `no_email` | test mail: no SMTP; delivery or settings failed, or the SMTP host was refused (cause logged); the caller has no e-mail verified by the provider |
+| 503 | `unavailable` | the database is down; a provider's discovery failed at login; a space's stored secret cannot be decrypted (`ANALYSIS__SECRET_KEY` lost or changed: ERROR log naming the space and field, never the value — re-enter the secret, see Recovery in `architecture.md`) |
 
 ## Routes
 
@@ -108,10 +132,10 @@ on the others they get 403 (after the 401 / 404 checks).
 | `PUT /api/space` | space | admin, no token | `{name}` (1–100 chars) → `{slug, name, managed_by_idp}` |
 | `DELETE /api/space` | space | owner, no token | `{slug}` must repeat the slug (`422 mismatch`); deletes everything in it |
 | `GET /api/space/settings` | space | owner, no token | `{oidc: {issuer, client_id, client_secret_set, redirect_uri}, smtp: {smtp_set, from}, access: {mode, default_role, allowed_email_domains}}` — never a secret |
-| `PUT /api/space/settings/oidc` | space | owner, no token | `{issuer, client_id, client_secret?}` (omitted / empty secret = keep); issuer https (http only on loopback); saved only after discovery succeeds (`422 oidc_discovery_failed`) → settings |
+| `PUT /api/space/settings/oidc` | space | owner, no token | `{issuer, client_id, client_secret?}` (omitted / empty secret = keep); issuer and discovery endpoints per the SSRF rule above; saved only after discovery succeeds (`422 oidc_discovery_failed`) → settings. A changed issuer deletes the sessions of the old issuer's users, the caller's own too |
 | `PUT /api/space/settings/smtp` | space | owner, no token | `{url?, from}`: `smtp://` / `smtps://` URL (omitted = keep; `required` when none is stored), sender mailbox → settings |
 | `DELETE /api/space/settings/smtp` | space | owner, no token | `204`; links are only shown from then on |
-| `POST /api/space/settings/smtp/test` | space | owner, no token | `204`: a test mail to the caller's e-mail, sent synchronously |
+| `POST /api/space/settings/smtp/test` | space | owner, no token | `204`: a test mail to the caller's e-mail (only a verified one, else `422 no_email`), sent synchronously |
 | `PUT /api/space/settings/access` | space | owner, no token | `{mode: invite_only\|open\|idp, default_role: viewer\|editor, allowed_email_domains: [..]}` (≤ 50 DNS names, lowercased, deduplicated) → settings; applies from each user's next login |
 | `GET /api/members` | space | viewer, token ok | `[{user_id, email, email_verified, name, role, joined_at}]` (users with a role) |
 | `PUT /api/members/{user_id}` | space | admin, no token | `{role}`; see rules; `idp` mode → 409 `managed_by_idp` |
@@ -119,7 +143,7 @@ on the others they get 403 (after the 401 / 404 checks).
 | `GET /api/invitations` | space | admin, no token | pending (unexpired) only, never the link |
 | `POST /api/invitations` | space | admin, no token | `{email, role}` → `201 {invitation, url}`; `idp` mode → 409 `managed_by_idp` |
 | `DELETE /api/invitations/{id}` | space | admin, no token | `204` |
-| `GET /api/tokens` | space | admin, no token | `[{id, name, role, prefix, created_at, last_used_at}]` |
+| `GET /api/tokens` | space | admin, no token | `[{id, name, role, prefix, created_at, last_used_at, created_by: {id, name, email, last_login_at} \| null}]` (`null`: the creator's user was deleted) |
 | `POST /api/tokens` | space | admin, no token | `{name, role}` → `201 {token, secret}`; the secret is shown only here |
 | `DELETE /api/tokens/{id}` | space | admin, no token | `204`; the token stops working at once |
 
@@ -139,15 +163,17 @@ An id of another space (member, invitation, token) is `404`, exactly like a none
 - **Invitation**: role ≤ the inviter's role (owners may invite owners). Accepting binds whoever accepts it;
   an existing member keeps the higher of their role and the invitation's. At accept the inviter must still
   be a member with at least the invitation's role, else `404` (the invitation is consumed). A new space
-  gets its first owner through the CLI's pending owner grant (see Login), not an invitation.
+  gets its first owner through the CLI's pending owner grant (see Login; valid 7 days), not an invitation.
 - **`idp` mode**: the IdP owns the roles. Role changes, removals (also leaving), invitation create and
   accept answer `409 managed_by_idp`; listing and revoking invitations still work. The last-owner rule does
   not apply to roles set at login.
 - **API token**: role ≤ the creator's role and never `owner` (`422 owner_not_allowed`); created by people
   only.
-- **No privilege outlives its grantor's role**: in the role change's / removal's locked transaction, a
-  demotion deletes the member's pending invitations and revokes their API tokens above the new role; a
-  removal or leave deletes all of their pending invitations and API tokens.
+- **No privilege outlives its grantor's role** (as far as the app knows it: in `idp` mode a role revoked at
+  the IdP reaches a token only through its creator's next login or the 30-day rule above): in the role
+  change's / removal's locked transaction, a demotion deletes the member's pending invitations and revokes
+  their API tokens above the new role; a removal or leave deletes all of their pending invitations and API
+  tokens.
 
 ## Invitations and e-mail
 

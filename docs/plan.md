@@ -36,24 +36,30 @@ calls an LLM. Automatic jobs beyond feed polling (and possibly an in-system agen
   --oidc-issuer … --oidc-client-id … (--oidc-client-secret … | --oidc-client-secret-stdin | env
   OIDC_CLIENT_SECRET) --owner-email … [--skip-oidc-check]`. The OIDC settings are validated by discovery
   first (skippable offline). It creates a **pending owner grant** for the e-mail: the first login of that
-  space whose ID token carries the e-mail **verified** becomes owner (the grant is consumed; an unverified
-  e-mail gets nothing).
+  space within 7 days whose ID token carries the e-mail **verified** becomes owner (the grant is consumed; an
+  unverified e-mail gets nothing; an expired grant is purged, granting again renews it).
 - **Login = SSO through the space's own generic OIDC provider** (discovery + authorization code + PKCE),
   e.g. an oauth.cz tenant per space. No local passwords; recovery is SSO + CLI only. Login starts and finishes
   on the space host (`{space}/api/auth/login`, redirect URI `{space}/api/auth/callback`, registered at the
   provider). A user belongs to exactly one space: identity = `(space_id, issuer, sub)`, membership (role) lives
   on the user row. Changing a space's issuer leaves the old users unable to log in (they keep their rows and
-  roles; their open sessions run out normally; the settings UI warns).
-- **Sessions**: a host-only cookie per space (no `Domain`), `HttpOnly`, `SameSite=Lax`, `Secure` on https,
-  30 days sliding (24 h absolute in `idp` mode); CSRF by `Origin` = the request's own space origin on
+  roles) and ends their open sessions at once (a session is valid only for a user of the space's current
+  issuer; the settings UI warns). The same issuer configured in two spaces still gives two independent users.
+- **Owner-controlled endpoints** (OIDC issuer and its discovery endpoints, SMTP host) are an SSRF surface:
+  https only and no loopback / private / link-local / CGNAT / ULA / multicast addresses, enforced at
+  connect time for OIDC (filtering DNS resolver) and before the transport for SMTP (DNS rebinding between
+  check and connect accepted). `ANALYSIS__ALLOW_PRIVATE_ENDPOINTS=true` lifts it for local development.
+- **Sessions**: a host-only cookie per space (no `Domain`; `__Host-` prefixed on https against cookie
+  tossing from sibling spaces), `HttpOnly`, `SameSite=Lax`, `Secure` on https, 30 days sliding (24 h absolute
+  in `idp` mode); CSRF by `Origin` = the request's own space origin on
   mutations. `return_to` is a path on the same space host.
 - **Per-space settings** (owners only, people only, in the UI): OIDC issuer / client id / client secret
   (discovery-validated before saving), SMTP URL + sender (+ a test mail to oneself), access policy. The client
   secret and the SMTP URL are stored **AES-256-GCM encrypted** under `ANALYSIS__SECRET_KEY` (32 bytes,
   base64; random nonce per value; the space id and field name as associated data, so a ciphertext cannot be
   moved to another row or column) and are **write-only** over the API (`client_secret_set`, `smtp_set`).
-  Key rotation is out of scope: a new key makes the stored secrets unreadable; re-enter them (CLI `space oidc
-  set`, settings UI).
+  Key rotation is out of scope: a new key makes the stored secrets unreadable (`503 unavailable`, ERROR log
+  naming space and field); re-enter them (CLI `space oidc set`, settings UI).
 - **Access policy** per space: `invite_only` (default; a login without an invitation or owner grant gets a
   "no access" page, no membership), `open` (a user without a role gets `default_role` — viewer or editor —
   at login; with `allowed_email_domains` only verified e-mails of exactly those domains; a removed member
@@ -62,16 +68,19 @@ calls an LLM. Automatic jobs beyond feed polling (and possibly an in-system agen
 - **`idp` mode (OIDC role mapping)**: at every login the role is the ID token claim `roles` (an array of
   strings or one string): `viewer`, `editor`, `admin`, `owner` map 1:1 (exact, case-sensitive), other values
   are ignored, the highest wins. No mapped value → no access (the user row stays; their sessions and API
-  tokens are revoked). A lower role revokes grants above it like a demotion. The IdP is the authority:
-  member role change / removal and invitation create / accept answer 409 `managed_by_idp`, and the
-  last-owner rule does not apply to IdP-driven changes. Sessions end 24 h after login (no sliding beyond),
-  so an IdP change takes effect within a day. Switching to `idp` keeps the current roles until each
-  member's next login. A CLI owner grant still works as break-glass: owner for that login, the next login
-  re-syncs from the claim. With oauth.cz: app roles named viewer / editor / admin / owner, assigned to
-  users, and `id_token_roles=assigned` on the client.
+  tokens are revoked at that login). A lower role revokes grants above it like a demotion. The IdP is the
+  authority: member role change / removal and invitation create / accept answer 409 `managed_by_idp`, and
+  the last-owner rule does not apply to IdP-driven changes. The app sees roles only at login, so an IdP
+  change reaches it with a delay: sessions end 24 h after login (no sliding beyond), so a session follows
+  the IdP within a day; an API token works only while its creator still exists, holds a role ≥ the token's
+  and logged in within the last 30 days (a token without a creator never works in `idp` mode), so a role
+  revoked at the IdP of someone who stops logging in reaches their tokens within 30 days, not at once.
+  Switching to `idp` keeps the current roles until each member's next login. A CLI owner grant still works
+  as break-glass: owner for that login, the next login re-syncs from the claim. With oauth.cz: app roles
+  named viewer / editor / admin / owner, assigned to users, and `id_token_roles=assigned` on the client.
 - **Recovery** (CLI, instance admin): `space oidc set <slug> --issuer … --client-id … --client-secret…`
-  (broken provider configuration), `space owner add <slug> --email …` (pending owner grant: nobody has owner
-  any more), `space mode set <slug> --mode invite_only|open|idp [--default-role …] [--allowed-domain …]`
+  (broken provider configuration), `space owner add <slug> --email …` (pending owner grant, 7 days: nobody
+  has owner any more; `space owner list <slug>`, `space owner revoke <slug> --email …`), `space mode set <slug> --mode invite_only|open|idp [--default-role …] [--allowed-domain …]`
   (e.g. out of a misconfigured `idp` mode); `space list`, `space delete <slug> --yes`.
 - **Roles** per space: `viewer < editor < admin < owner`. viewer reads; editor writes content (topics, news,
   analyses, overview, review, feeds, source relevance); admin manages members, invitations and API tokens;

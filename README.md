@@ -44,14 +44,15 @@ ARGS='create demo --name Demo --owner-email you@example.com --oidc-issuer <issue
 printf '%s\n' "$SECRET" | make space ARGS="$ARGS --oidc-client-id <client id> --oidc-client-secret-stdin"
 ```
 
-The command checks the issuer's discovery document first (`--skip-oidc-check` when offline). Open
+The command checks the issuer's discovery document first (`--skip-oidc-check` when offline). A local IdP on
+`http://localhost:…` needs `ANALYSIS__ALLOW_PRIVATE_ENDPOINTS=true` (the Makefile and `.env.example` set it). Open
 `http://demo.analysis.localhost:5173` and log in: the first login whose ID token carries `you@example.com`
 **verified** becomes the owner. The space's settings page (owners) changes the provider, adds SMTP and sets
 the access policy. For the `idp` access mode, create app roles named `viewer` / `editor` / `admin` /
 `owner` in the tenant, assign them and enable `id_token_roles=assigned` on the client.
 
 Recovery when a space is locked out (broken provider settings, no owner, misconfigured policy) is CLI only:
-`space oidc set`, `space owner add`, `space mode set` — see
+`space oidc set`, `space owner add` / `list` / `revoke`, `space mode set` — see
 [`docs/architecture.md`](docs/architecture.md#recovery-no-local-passwords-sso--cli-only).
 
 The Makefile defaults match the setup above; put overrides into `.env`.
@@ -65,7 +66,7 @@ The Makefile defaults match the setup above; put overrides into `.env`.
 | `build` | build the SPA, then the release binary with the SPA embedded |
 | `dev-server` / `dev-frontend` | run the backend / the Vite dev server |
 | `migrate` | apply pending migrations and exit |
-| `space` | space CLI: `ARGS='create <slug> --name … --owner-email … --oidc-issuer … --oidc-client-id … --oidc-client-secret-stdin'`, `ARGS='oidc set <slug> …'`, `ARGS='owner add <slug> --email …'`, `ARGS='mode set <slug> --mode …'`, `ARGS=list`, `ARGS='delete <slug> --yes'` |
+| `space` | space CLI: `ARGS='create <slug> --name … --owner-email … --oidc-issuer … --oidc-client-id … --oidc-client-secret-stdin'`, `ARGS='oidc set <slug> …'`, `ARGS='owner add <slug> --email …'` (also `owner list <slug>`, `owner revoke <slug> --email …`), `ARGS='mode set <slug> --mode …'`, `ARGS=list`, `ARGS='delete <slug> --yes'` |
 | `frontend-install` / `frontend-build` | `npm ci` / build the SPA into `frontend/dist` |
 | `frontend-api-types` | regenerate `frontend/src/api/schema.d.ts` from the backend's OpenAPI document |
 | `fmt` | `cargo fmt` |
@@ -87,7 +88,9 @@ OIDC_CLIENT_SECRET=… analysis space create acme --name "Acme" --owner-email bo
 
 DNS / ingress must route both `analysis.example.com` and `*.analysis.example.com` to the service. OIDC, SMTP
 and the access policy are per space (CLI, settings UI); `ANALYSIS__SECRET_KEY` encrypts their secrets at rest
-— keep it in the deployment's secrets, it cannot be rotated without re-entering them.
+— keep it in the deployment's secrets, it cannot be rotated without re-entering them. Leave
+`ANALYSIS__ALLOW_PRIVATE_ENDPOINTS` unset in production: it lets space owners point OIDC / SMTP at internal
+addresses (it exists for a local IdP on `localhost`).
 
 The image (`ghcr.io/xmiksay/analysis`, built on tags `v*` after the CI gate passes) runs `analysis serve` on
 port 3000 as a non-root user. `analysis migrate` applies migrations and exits; concurrent runs wait on an
