@@ -68,12 +68,14 @@ The Makefile defaults match the setup above; put overrides into `.env`.
 | `build` | build the SPA, then the release binary with the SPA embedded |
 | `dev-server` / `dev-frontend` | run the backend / the Vite dev server |
 | `migrate` | apply pending migrations and exit |
+| `db-reset` | local dev only: drop the dev database's schema `public` and migrate afresh (after an unreleased migration was rewritten) |
 | `space` | space CLI: `ARGS='create <slug> --name … --owner-email … --oidc-issuer … --oidc-client-id … --oidc-client-secret-stdin'`, `ARGS='oidc set <slug> …'`, `ARGS='owner add <slug> --email …'` (also `owner list <slug>`, `owner revoke <slug> --email …`), `ARGS='mode set <slug> --mode …'`, `ARGS=list`, `ARGS='delete <slug> --yes'` |
 | `frontend-install` / `frontend-build` | `npm ci` / build the SPA into `frontend/dist` |
 | `frontend-api-types` | regenerate `frontend/src/api/schema.d.ts` from the backend's OpenAPI document |
 | `fmt` | `cargo fmt` |
 | `lint` | `pins-check` (Rust / Node versions agree), `lint-backend` (fmt check + clippy `-D warnings`), `lint-frontend` (ESLint + vue-tsc), `api-types-check` |
 | `test` | `test-unit`, `test-integration` (needs Postgres, builds the SPA), `test-frontend` |
+| `test-db-clean` | drop every leftover `test_*` schema in the test database (not while tests run) |
 | `docker-build` | build the image (`IMAGE=…` to tag) |
 | `clean` | remove build artifacts |
 
