@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use super::fetch::{Conditional, Fetched, Fetcher, Target};
 use super::parse::{self, Parsed};
-use super::{FEED_LEASE, drain, off_runtime, repo};
+use super::{FEED_LEASE, Slot, drain, off_runtime, repo};
 use crate::domain::feeds::repo::FeedModel;
 use crate::domain::{feeds, news};
 use crate::error::AppError;
@@ -33,6 +33,7 @@ pub struct PollResult {
 async fn fetch(
     fetcher: &Fetcher,
     feed: &FeedModel,
+    slot: &Slot,
 ) -> Result<Option<(Parsed, Option<String>, Option<String>)>, String> {
     let cond = Conditional {
         etag: feed.etag.as_deref(),
@@ -44,7 +45,7 @@ async fn fetch(
         Err(e) => return Err(e.to_string()),
     };
     let (url, bytes, articles) = (body.url, body.bytes, feed.articles);
-    let parsed = off_runtime(fetcher.timeouts.processing, move || {
+    let parsed = off_runtime(fetcher.timeouts.processing, slot, move || {
         parse::parse(&bytes, &url, Utc::now(), articles)
     })
     .await?
@@ -52,7 +53,7 @@ async fn fetch(
     Ok(Some((parsed, body.etag, body.last_modified)))
 }
 
-/// Polls `feed` (leased by the caller, who holds a feed slot) once and
+/// Polls `feed` (leased by the caller, who holds the feed `slot`) once and
 /// records the outcome, which clears the lease. A fetch or parse failure is a
 /// result (`error`), not an `Err`; `Err` is a database failure (the lease
 /// then runs out).
@@ -60,9 +61,10 @@ pub async fn poll(
     db: &DatabaseConnection,
     fetcher: &Fetcher,
     feed: &FeedModel,
+    slot: &Slot,
 ) -> Result<PollResult, AppError> {
     let mut result = PollResult::default();
-    match fetch(fetcher, feed).await {
+    match fetch(fetcher, feed, slot).await {
         Ok(None) => {
             let record = repo::PollRecord {
                 validators: None,
@@ -110,8 +112,8 @@ pub async fn poll_now(
     let feed = repo::claim_feed(db, space_id, id, FEED_LEASE)
         .await?
         .ok_or(AppError::Conflict("poll_in_progress"))?;
-    let _slot = fetcher.feed_slot().await;
-    poll(db, fetcher, &feed).await
+    let slot = fetcher.feed_slot().await;
+    poll(db, fetcher, &feed, &slot).await
 }
 
 /// Claims up to `limit` due feeds (see [`repo::claim_feeds`]), leased for
@@ -126,11 +128,11 @@ pub async fn poll_due(db: &DatabaseConnection, fetcher: &Fetcher) -> Result<usiz
     drain(
         fetcher.feed_slots(),
         || async { Ok(claim(db, 1).await?.pop()) },
-        |feed: FeedModel| {
+        |feed: FeedModel, slot| {
             let (db, fetcher) = (db.clone(), fetcher.clone());
             async move {
                 // The lease runs out and the feed is polled again.
-                if let Err(e) = poll(&db, &fetcher, &feed).await {
+                if let Err(e) = poll(&db, &fetcher, &feed, &slot).await {
                     tracing::warn!(feed = %feed.id, error = %e, "feed poll not recorded");
                 }
             }

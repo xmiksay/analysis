@@ -130,12 +130,13 @@ async fn a_crashed_workers_claim_expires() {
     assert_eq!(retry[0].id, stuck[0].id);
 
     // The crashed worker's late result is dropped; the new claim's counts.
-    let stale = articles::process(&c.db.conn, &c.fetcher, &stuck[0])
+    let slot = c.fetcher.article_slot().await;
+    let stale = articles::process(&c.db.conn, &c.fetcher, &stuck[0], &slot)
         .await
         .expect("process");
     assert!(!stale);
     assert_eq!(c.news_titled("Kept").await["article_status"], "pending");
-    let stored = articles::process(&c.db.conn, &c.fetcher, &retry[0])
+    let stored = articles::process(&c.db.conn, &c.fetcher, &retry[0], &slot)
         .await
         .expect("process");
     assert!(stored);

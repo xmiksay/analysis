@@ -8,8 +8,8 @@
 //!   same lease and slots.
 //! - **Articles** ([`articles`]): every [`ARTICLE_TICK`] the same with
 //!   `pending` articles (lease column `article_lease_until`, so a crashed
-//!   worker's rows are claimed again after [`ARTICLE_LEASE`]),
-//!   [`CONCURRENCY`] at once.
+//!   worker's rows are claimed again after [`ARTICLE_LEASE`]), one per free
+//!   [`fetch::ARTICLE_SLOTS`].
 //!
 //! Both fetch through [`fetch::Fetcher`] (egress rule, timeouts, size caps)
 //! and run their CPU work through [`off_runtime`]. Tests drive them through
@@ -27,7 +27,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use sea_orm::DatabaseConnection;
-use tokio::sync::Semaphore;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::task::JoinSet;
 use tokio::time::MissedTickBehavior;
 
@@ -37,8 +37,6 @@ pub use repo::ArticleClaim;
 
 pub const POLL_TICK: Duration = Duration::from_secs(30);
 pub const ARTICLE_TICK: Duration = Duration::from_secs(10);
-/// Articles fetched at once.
-pub const CONCURRENCY: usize = 4;
 /// How long a claimed feed is not claimed again (a poll takes ≤ 20 s fetch
 /// + 10 s processing + DB).
 pub const FEED_LEASE: chrono::Duration = chrono::Duration::minutes(10);
@@ -46,13 +44,35 @@ pub const ARTICLE_LEASE: chrono::Duration = chrono::Duration::minutes(10);
 /// The stored error when parsing / converting ran out of time.
 pub const PROCESSING_TIMED_OUT: &str = "processing timed out";
 
-/// Runs CPU work on a blocking thread, at most `timeout` long. A timed-out
-/// job is abandoned (its thread finishes it; the result is dropped): the
-/// input caps bound how long that is.
+/// A feed or article slot (a permit of [`fetch::FEED_SLOTS`] /
+/// [`fetch::ARTICLE_SLOTS`]), shared by the task working an item and its
+/// blocking job: free once both have ended.
+pub type Slot = Arc<OwnedSemaphorePermit>;
+
+async fn acquire(slots: &Arc<Semaphore>) -> Slot {
+    let permit = slots
+        .clone()
+        .acquire_owned()
+        .await
+        .expect("the ingest semaphores are never closed");
+    Arc::new(permit)
+}
+
+/// Runs CPU work on a blocking thread, waiting at most `timeout` for it.
+/// Blocking work cannot be cancelled: a timed-out job runs on and its result
+/// is dropped, but it holds `slot` until it really ends, so stuck jobs use up
+/// slots instead of piling up beyond them. The input caps bound how long it
+/// runs.
 pub async fn off_runtime<T: Send + 'static>(
     timeout: Duration,
+    slot: &Slot,
     job: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, &'static str> {
+    let slot = Arc::clone(slot);
+    let job = move || {
+        let _slot = slot;
+        job()
+    };
     match tokio::time::timeout(timeout, tokio::task::spawn_blocking(job)).await {
         Ok(Ok(v)) => Ok(v),
         Ok(Err(_)) => Err("processing failed"),
@@ -66,7 +86,7 @@ pub async fn off_runtime<T: Send + 'static>(
 async fn drain<T, Claim, Fut>(
     slots: &Arc<Semaphore>,
     claim: impl Fn() -> Claim,
-    work: impl Fn(T) -> Fut,
+    work: impl Fn(T, Slot) -> Fut,
 ) -> Result<usize, AppError>
 where
     Claim: Future<Output = Result<Option<T>, AppError>>,
@@ -75,19 +95,12 @@ where
     let mut tasks = JoinSet::new();
     let mut claimed = 0;
     let result = loop {
-        let slot = slots
-            .clone()
-            .acquire_owned()
-            .await
-            .expect("the worker's semaphore is never closed");
+        let slot = acquire(slots).await;
         match claim().await {
             Ok(Some(item)) => {
                 claimed += 1;
-                let job = work(item);
-                tasks.spawn(async move {
-                    job.await;
-                    drop(slot);
-                });
+                // The task owns the slot (and lends it to its blocking job).
+                tasks.spawn(work(item, slot));
             }
             Ok(None) => break Ok(claimed),
             Err(e) => break Err(e),
@@ -138,11 +151,21 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn blocking_jobs_time_out() {
-        let slow = off_runtime(Duration::from_millis(20), || {
+    async fn blocking_jobs_time_out_but_keep_their_slot() {
+        let slots = Arc::new(Semaphore::new(1));
+        let slot = acquire(&slots).await;
+        let slow = off_runtime(Duration::from_millis(20), &slot, || {
             std::thread::sleep(Duration::from_millis(300));
         });
         assert_eq!(slow.await, Err(PROCESSING_TIMED_OUT));
-        assert_eq!(off_runtime(Duration::from_secs(5), || 7).await, Ok(7));
+        drop(slot);
+        // The job still runs: its slot is not free yet.
+        assert_eq!(slots.available_permits(), 0);
+        let freed = tokio::time::timeout(Duration::from_secs(5), acquire(&slots)).await;
+        let slot = freed.expect("the slot is freed when the job ends");
+        assert_eq!(
+            off_runtime(Duration::from_secs(5), &slot, || 7).await,
+            Ok(7)
+        );
     }
 }

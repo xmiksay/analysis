@@ -36,7 +36,8 @@ error then: `URL not allowed` / `redirect refused …`).
 2. Limits: 20 s for the whole exchange, 5 MiB of body **after** decompression (gzip), at most 5 redirects —
    each target re-checked by the egress rule —, `User-Agent: analysis-feed/<version>`, no proxy; parsing
    and converting the entries at most 10 s (`processing timed out`). At most 2 feeds are fetched + parsed at
-   once per process (the worker and poll-now share the slots).
+   once per process (the worker and poll-now share the slots); a timed-out parse still running keeps its slot
+   until it ends (the poll is recorded failed at the timeout).
 3. At most 500 entries are read. Each entry: its `alternate` (or untyped, else first) link resolved against
    the feed URL — no usable http(s) link → skipped; `guid` = the entry id (Atom `id`, RSS `guid`; none in
    RSS 1.0), trimmed, longer than 1024 bytes → `sha256:<hex>`; `title` (HTML reduced to text, one line,
@@ -87,8 +88,8 @@ after decompression, redirects, ports and egress as above). The answer must be H
 content type`. The `Content-Type` charset is decoded (default UTF-8). HTML: the **whole page** (`<body>`; no
 readability, no content filtering — per-site selectors are a later phase) is depth-limited, sanitized and
 converted to markdown. Markdown is never stored verbatim: it is rendered to HTML and goes the same way.
-At most 10 s of processing (`processing timed out`: `failed`, not retried by itself), the markdown capped at
-1 MiB (cut with `*[Article truncated]*`). Result: `ok` + `article_markdown` + `article_source` (`html` /
+At most 10 s of processing (`processing timed out`: `failed`, not retried by itself; the conversion still
+running keeps its article slot until it ends), the markdown capped at 1 MiB (cut with `*[Article truncated]*`). Result: `ok` + `article_markdown` + `article_source` (`html` /
 `markdown`), or `failed` + `article_error` (e.g. `HTTP 404`, `timed out`, `no readable content`); a failure
 keeps a previously fetched article and its source. `article_source` is `null` without an article or for
 one written via `PUT /api/news`. Full-text search covers the article.

@@ -69,7 +69,7 @@ in both commands. `--client-secret-stdin` prompts without echo when stdin is a t
 | `entity/` | SeaORM entities, one per table (generated `tsv` columns are not mapped); named only by repositories, which re-export the row types (`SpaceModel`, `UserModel`, `TopicModel`, …) |
 | `repo_util.rs` | for repositories only: the raw SQL statement builder (`Sql`: numbered binds, pagination), the recursive topic subtree, `xact_lock` (transaction-scoped advisory locks) |
 | `mail.rs` | `Mailer` trait, SMTP (lettre) built per send from the space's decrypted settings after the egress check of its host, bilingual invitation and test texts, send in a spawned task |
-| `ingest/` | the feed and article workers ([Ingest](#ingest)): `mod` (the tasks, `drain`: claim one item per free slot, `off_runtime`: blocking work under a timeout), `fetch` (the egress-guarded HTTP client: limits, timeouts, feed slots, redirects, conditional GET, charset, article formats), `parse` (feed-rs → `news::FeedItem`, the `articles` setting), `depth` (the linear nesting cap of untrusted HTML), `html` (depth cap → ammonia → htmd markdown; plain text escaped, markdown re-rendered via pulldown-cmark; markdown-aware cuts), `poll` (poll a feed, poll-now, the worker drain), `articles` (claim, fetch, store), `repo` (the fair `SKIP LOCKED` claims, leases and result writes, database time) |
+| `ingest/` | the feed and article workers ([Ingest](#ingest)): `mod` (the tasks, `drain`: claim one item per free slot, `off_runtime`: blocking work under a timeout, holding the item's slot), `fetch` (the egress-guarded HTTP client: limits, timeouts, feed slots, redirects, conditional GET, charset, article formats), `parse` (feed-rs → `news::FeedItem`, the `articles` setting), `depth` (the linear nesting cap of untrusted HTML), `html` (depth cap → ammonia → htmd markdown; plain text escaped, markdown re-rendered via pulldown-cmark; markdown-aware cuts), `poll` (poll a feed, poll-now, the worker drain), `articles` (claim, fetch, store), `repo` (the fair `SKIP LOCKED` claims, leases and result writes, database time) |
 | `cleanup/` | hourly purge of expired sessions, pending logins, invitations and owner grants (7 days); `repo`: the deletes |
 | `health/` | probes: `GET /api/live` (process only) and `GET /api/health` (DB ping in `repo`, 503 `unavailable` when the DB is down) |
 | `openapi.rs` | utoipa `ApiDoc`, served at `GET /api/openapi.json` |
@@ -225,8 +225,8 @@ tests serve it.
 
 `serve` spawns two Tokio tasks next to the cleanup (`ingest::spawn`); tests never start them and drive the
 same functions directly. Tunables are constants in `ingest/` (not env): tick 30 s (feeds) / 10 s
-(articles), 2 feed slots per process (`fetch::FEED_SLOTS`, shared with poll-now), 4 concurrent article
-fetches, 10-minute leases, 10 s of processing per job. `main` builds the Tokio runtime with a 16 MiB thread
+(articles), 2 feed slots per process (`fetch::FEED_SLOTS`, shared with poll-now), 4 article slots
+(`fetch::ARTICLE_SLOTS`), 10-minute leases, 10 s of processing per job. `main` builds the Tokio runtime with a 16 MiB thread
 stack (workers and blocking threads) as a backstop for the converters.
 
 - **Feed worker**: each tick drains the due feeds of **every** space: whenever a feed slot is free it claims
@@ -265,7 +265,8 @@ stack (workers and blocking threads) as a backstop for the converters.
   No readability: the whole `<body>` is kept. The UI must render stored markdown with raw HTML disabled and
   the same URL allow-list — both layers are required. Parsing and conversion run through `off_runtime`
   (`spawn_blocking` under a 10 s timeout: a feed poll fails, an article is `failed`, `processing timed
-  out`). Stored errors are fixed short texts; logs name feeds and news by id only (fetch errors of articles
+  out`); the blocking job holds its feed / article slot (`ingest::Slot`, shared with the task) until it
+  really ends, so jobs that outlive the timeout cannot pile up beyond the slots. Stored errors are fixed short texts; logs name feeds and news by id only (fetch errors of articles
   at DEBUG).
 
 ## Configuration (env)

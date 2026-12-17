@@ -2,15 +2,12 @@
 //! the egress-guarded client (HTML or markdown), the whole page sanitized to
 //! markdown (no content filtering).
 
-use std::sync::Arc;
-
 use sea_orm::{ConnectionTrait, DatabaseConnection};
-use tokio::sync::Semaphore;
 
 use super::fetch::{self, Conditional, Fetched, Fetcher, Target};
 use super::html::Format;
 use super::repo::{self, ArticleClaim};
-use super::{ARTICLE_LEASE, CONCURRENCY, drain, html, off_runtime};
+use super::{ARTICLE_LEASE, Slot, drain, html, off_runtime};
 use crate::domain::kinds::ArticleSource;
 use crate::domain::news::ARTICLE_MAX_BYTES;
 use crate::error::AppError;
@@ -23,10 +20,12 @@ pub async fn claim(db: &impl ConnectionTrait, limit: u64) -> Result<Vec<ArticleC
     Ok(repo::claim_articles(db, ARTICLE_LEASE, limit).await?)
 }
 
-/// The article at `url` as markdown with its source, or the stored error text.
+/// The article at `url` as markdown with its source, or the stored error
+/// text; the caller holds the article `slot`.
 pub async fn fetch_markdown(
     fetcher: &Fetcher,
     url: &str,
+    slot: &Slot,
 ) -> Result<(String, ArticleSource), String> {
     let body = match fetcher
         .get(url, Target::Article, Conditional::default())
@@ -39,7 +38,7 @@ pub async fn fetch_markdown(
     };
     let format = fetch::article_format(body.content_type.as_deref()).ok_or(UNSUPPORTED)?;
     let (page, content_type, bytes) = (body.url, body.content_type, body.bytes);
-    let md = off_runtime(fetcher.timeouts.processing, move || {
+    let md = off_runtime(fetcher.timeouts.processing, slot, move || {
         let text = fetch::decode(&bytes, content_type.as_deref());
         html::article_markdown(&text, format, &page, ARTICLE_MAX_BYTES).map_err(str::to_string)
     })
@@ -52,32 +51,35 @@ pub async fn fetch_markdown(
     Ok((md, source))
 }
 
-/// Fetches one claimed article and stores the result; `false` when the claim
-/// was lost meanwhile (refetched, written manually, deleted).
+/// Fetches one claimed article (the caller holds the article `slot`) and
+/// stores the result; `false` when the claim was lost meanwhile (refetched,
+/// written manually, deleted).
 pub async fn process(
     db: &DatabaseConnection,
     fetcher: &Fetcher,
     claim: &ArticleClaim,
+    slot: &Slot,
 ) -> Result<bool, AppError> {
-    let result = fetch_markdown(fetcher, &claim.url).await;
+    let result = fetch_markdown(fetcher, &claim.url, slot).await;
     if let Err(error) = &result {
         tracing::debug!(news = %claim.id, %error, "article fetch failed");
     }
     Ok(repo::store_article(db, claim, result).await?)
 }
 
-/// Fetches pending articles, [`CONCURRENCY`] at once, claiming the next one
-/// as soon as a fetch ends, until none is left; the number claimed.
+/// Fetches pending articles, one per free article slot (process-wide, so a
+/// timed-out conversion still running keeps its slot across rounds),
+/// claiming the next one as soon as a fetch ends, until none is left; the
+/// number claimed.
 pub async fn fetch_due(db: &DatabaseConnection, fetcher: &Fetcher) -> Result<usize, AppError> {
-    let slots = Arc::new(Semaphore::new(CONCURRENCY));
     drain(
-        &slots,
+        fetcher.article_slots(),
         || async { Ok(claim(db, 1).await?.pop()) },
-        |c: ArticleClaim| {
+        |c: ArticleClaim, slot| {
             let (db, fetcher) = (db.clone(), fetcher.clone());
             async move {
                 // The lease runs out and the article is claimed again.
-                if let Err(e) = process(&db, &fetcher, &c).await {
+                if let Err(e) = process(&db, &fetcher, &c, &slot).await {
                     tracing::warn!(news = %c.id, error = %e, "article not recorded");
                 }
             }

@@ -18,10 +18,11 @@ use std::time::Duration;
 use anyhow::Context as _;
 use reqwest::header::{self, HeaderMap};
 use reqwest::{StatusCode, redirect};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::sync::Semaphore;
 use url::Url;
 
 use super::html::Format;
+use super::{Slot, acquire};
 use crate::egress;
 
 /// `User-Agent` of every fetch (generic: names no instance or space).
@@ -34,6 +35,8 @@ const MIB: usize = 1024 * 1024;
 /// Feed fetches + parses at once in this process (the worker and poll-now
 /// share them): a parsed feed costs a multiple of its body in memory.
 pub const FEED_SLOTS: usize = 2;
+/// Article fetches + conversions at once in this process.
+pub const ARTICLE_SLOTS: usize = 4;
 
 /// What is fetched: its body cap and `Accept` (its timeout: [`Timeouts`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -164,13 +167,14 @@ fn redirect_allowed(url: &Url, previous: usize, allow_private: bool) -> Result<(
 }
 
 /// The egress-guarded client and its limits (cheap to clone; clones share
-/// the feed slots).
+/// the feed and article slots).
 #[derive(Clone, Debug)]
 pub struct Fetcher {
     client: reqwest::Client,
     allow_private: bool,
     pub timeouts: Timeouts,
     feed_slots: Arc<Semaphore>,
+    article_slots: Arc<Semaphore>,
 }
 
 impl Fetcher {
@@ -199,6 +203,7 @@ impl Fetcher {
             allow_private,
             timeouts,
             feed_slots: Arc::new(Semaphore::new(FEED_SLOTS)),
+            article_slots: Arc::new(Semaphore::new(ARTICLE_SLOTS)),
         })
     }
 
@@ -207,13 +212,20 @@ impl Fetcher {
         &self.feed_slots
     }
 
+    /// The [`ARTICLE_SLOTS`] of this process.
+    pub(super) fn article_slots(&self) -> &Arc<Semaphore> {
+        &self.article_slots
+    }
+
     /// Waits for one of the [`FEED_SLOTS`]; held for a feed's fetch + parse.
-    pub async fn feed_slot(&self) -> OwnedSemaphorePermit {
-        self.feed_slots
-            .clone()
-            .acquire_owned()
-            .await
-            .expect("the feed semaphore is never closed")
+    pub async fn feed_slot(&self) -> Slot {
+        acquire(&self.feed_slots).await
+    }
+
+    /// Waits for one of the [`ARTICLE_SLOTS`]; held for an article's fetch +
+    /// conversion.
+    pub async fn article_slot(&self) -> Slot {
+        acquire(&self.article_slots).await
     }
 
     /// `GET url` within `target`'s limits; `304` (only with validators) →
