@@ -1,16 +1,18 @@
 //! The content of a space: tags, topics, source relevance, news, analyses, overview
-//! pages and reviews, staleness and search. Handlers stay thin; the service
-//! functions of each module take a connection and a space id, so the MCP
-//! tools of phase 5 call the same code. Reads need `viewer`, writes `editor`;
-//! API tokens act with their role.
+//! pages and reviews, staleness and search. Each module has a `repo` (the only
+//! data access), a `service` (rules, transactions, locks: functions over a
+//! connection and a space id, so the MCP tools of phase 5 call the same code)
+//! and thin `routes`. Reads need `viewer`, writes `editor`; API tokens act with
+//! their role.
 
 pub mod analyses;
 pub mod kinds;
 pub mod news;
 pub mod pages;
+pub mod paging;
 pub mod relevance;
+pub mod repo;
 pub mod search;
-pub mod sql;
 pub mod staleness;
 pub mod tags;
 pub mod topics;
@@ -85,6 +87,6 @@ pub fn router() -> Router<AppState> {
             "/tags/{slug}",
             put(tags::routes::put).delete(tags::routes::delete),
         )
-        .route("/work-queue", get(staleness::get_work_queue))
-        .route("/search", get(search::get_search))
+        .route("/work-queue", get(staleness::routes::get_work_queue))
+        .route("/search", get(search::routes::get_search))
 }

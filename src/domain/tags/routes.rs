@@ -4,9 +4,9 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 
-use super::{Tag, TagInput};
+use super::{Tag, TagInput, service};
 use crate::app::AppState;
-use crate::domain::sql::Paged;
+use crate::domain::paging::Paged;
 use crate::error::{AppError, ErrorBody};
 use crate::extract::Body;
 use crate::space::scope::{Editor, Viewer};
@@ -21,7 +21,7 @@ pub async fn list(
     State(state): State<AppState>,
     scope: Viewer,
 ) -> Result<Json<Paged<Tag>>, AppError> {
-    let items = super::list(&state.db, scope.space_id).await?;
+    let items = service::list(&state.db, scope.space_id).await?;
     Ok(Json(Paged {
         total: items.len() as u64,
         items,
@@ -47,7 +47,7 @@ pub async fn put(
     Path(slug): Path<String>,
     Body(body): Body<TagInput>,
 ) -> Result<(StatusCode, Json<Tag>), AppError> {
-    let (t, created) = super::upsert(&state.db, scope.space_id, &slug, body).await?;
+    let (t, created) = service::upsert(&state.db, scope.space_id, &slug, body).await?;
     let status = if created {
         StatusCode::CREATED
     } else {
@@ -67,6 +67,6 @@ pub async fn delete(
     scope: Editor,
     Path(slug): Path<String>,
 ) -> Result<StatusCode, AppError> {
-    super::delete(&state.db, scope.space_id, &slug).await?;
+    service::delete(&state.db, scope.space_id, &slug).await?;
     Ok(StatusCode::NO_CONTENT)
 }

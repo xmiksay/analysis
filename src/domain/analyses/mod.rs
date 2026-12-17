@@ -4,24 +4,22 @@
 //! superseding X or is retracted, X becomes `active` again if it is still
 //! `superseded` and no other non-retracted analysis supersedes it.
 
-pub mod read;
+pub mod repo;
 pub mod routes;
-pub mod write;
+pub mod service;
 
 use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
-use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, FromQueryResult, QueryFilter};
+use sea_orm::FromQueryResult;
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::domain::kinds::{
     AnalysisRelevance, AnalysisStatus, Confidence, Impact, SourceRelevance,
 };
 use crate::domain::tags::TagRef;
-use crate::domain::validate;
-use crate::entity::analysis;
 use crate::error::AppError;
 
 pub const SOURCES_MAX: usize = 200;
@@ -168,16 +166,51 @@ pub fn creates_cycle(edges: &HashMap<Uuid, Uuid>, me: Uuid, target: Uuid) -> boo
     false
 }
 
-pub async fn find(
-    db: &impl ConnectionTrait,
-    space_id: Uuid,
-    slug: &str,
-) -> Result<Option<analysis::Model>, AppError> {
-    Ok(analysis::Entity::find()
-        .filter(analysis::Column::SpaceId.eq(space_id))
-        .filter(analysis::Column::Slug.eq(validate::path_slug(slug)?))
-        .one(db)
-        .await?)
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct AnalysesQuery {
+    /// Topic slug: analyses linked to it or any of its descendants.
+    pub topic: Option<String>,
+    /// Default `active`.
+    #[param(inline)]
+    pub status: Option<StatusFilter>,
+    /// Tag slug (it must exist in the space).
+    pub tag: Option<String>,
+    /// Minimum relevance.
+    pub relevance: Option<AnalysisRelevance>,
+    pub impact: Option<Impact>,
+    /// `updated_at` ≥ since.
+    pub since: Option<DateTime<Utc>>,
+    /// `updated_at` ≤ until.
+    pub until: Option<DateTime<Utc>>,
+    /// Full-text query (web search syntax, diacritics-insensitive).
+    pub q: Option<String>,
+    /// 1–200, default 50.
+    pub limit: Option<u64>,
+    pub offset: Option<u64>,
+}
+
+/// The `status` filter of the list: one status or `any`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum StatusFilter {
+    #[default]
+    Active,
+    Superseded,
+    Retracted,
+    Any,
+}
+
+impl StatusFilter {
+    /// `None` = any status.
+    pub fn status(self) -> Option<AnalysisStatus> {
+        match self {
+            Self::Active => Some(AnalysisStatus::Active),
+            Self::Superseded => Some(AnalysisStatus::Superseded),
+            Self::Retracted => Some(AnalysisStatus::Retracted),
+            Self::Any => None,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -216,5 +249,17 @@ mod tests {
         // A broken loop in the data must not hang.
         let looped = HashMap::from([(b, c), (c, b)]);
         assert!(!creates_cycle(&looped, a, b));
+    }
+
+    #[test]
+    fn status_filter_defaults_to_active() {
+        assert_eq!(
+            StatusFilter::default().status(),
+            Some(AnalysisStatus::Active)
+        );
+        assert_eq!(StatusFilter::Any.status(), None);
+        let parse = |v: &str| serde_json::from_value::<StatusFilter>(serde_json::json!(v));
+        assert_eq!(parse("retracted").ok(), Some(StatusFilter::Retracted));
+        assert!(parse("nope").is_err());
     }
 }

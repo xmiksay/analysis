@@ -14,6 +14,7 @@ pub mod host;
 pub mod mail;
 pub mod migration;
 pub mod openapi;
+pub mod repo_util;
 pub mod shutdown;
 pub mod spa;
 pub mod space;

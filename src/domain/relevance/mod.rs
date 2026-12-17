@@ -4,22 +4,22 @@
 //! default, else `normal`; at each level the longest configured suffix of the
 //! domain wins (`zpravy.hn.cz` matches `hn.cz`).
 
+pub mod repo;
 pub mod routes;
+pub mod service;
 
 use std::collections::HashMap;
 
-use sea_orm::sea_query::OnConflict;
-use sea_orm::{
-    ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder,
-    QuerySelect, TransactionTrait,
-};
+use chrono::{DateTime, Utc};
+use serde::Serialize;
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::domain::kinds::SourceRelevance;
 use crate::domain::topics::tree::Tree;
-use crate::domain::{sql, topics, urls};
-use crate::entity::{source_relevance, topic, topic_source_relevance};
+use crate::domain::urls;
 use crate::error::AppError;
+use repo::{DefaultModel, OverrideModel};
 
 /// Where an effective relevance comes from.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -100,57 +100,6 @@ impl Resolver {
             },
         }
     }
-
-    /// Loads the space's topic tree, overrides and defaults.
-    pub async fn load(db: &impl ConnectionTrait, space_id: Uuid) -> Result<Self, AppError> {
-        let edges: Vec<(Uuid, Option<Uuid>)> = topic::Entity::find()
-            .select_only()
-            .column(topic::Column::Id)
-            .column(topic::Column::ParentId)
-            .filter(topic::Column::SpaceId.eq(space_id))
-            .into_tuple()
-            .all(db)
-            .await?;
-        let overrides = topic_source_relevance::Entity::find()
-            .filter(topic_source_relevance::Column::SpaceId.eq(space_id))
-            .all(db)
-            .await?
-            .into_iter()
-            .map(|o| (o.topic_id, o.domain, o.relevance));
-        let defaults = space_defaults(db, space_id).await?;
-        Ok(Self::new(edges, overrides, defaults))
-    }
-}
-
-async fn space_defaults(
-    db: &impl ConnectionTrait,
-    space_id: Uuid,
-) -> Result<Vec<(String, SourceRelevance)>, AppError> {
-    Ok(source_relevance::Entity::find()
-        .filter(source_relevance::Column::SpaceId.eq(space_id))
-        .order_by_asc(source_relevance::Column::Domain)
-        .all(db)
-        .await?
-        .into_iter()
-        .map(|d| (d.domain, d.relevance))
-        .collect())
-}
-
-/// The space default of `domain` (longest suffix), without topics: the ignore
-/// rule at insert.
-pub async fn space_default(
-    db: &impl ConnectionTrait,
-    space_id: Uuid,
-    domain: &str,
-) -> Result<SourceRelevance, AppError> {
-    let found = source_relevance::Entity::find()
-        .filter(source_relevance::Column::SpaceId.eq(space_id))
-        .filter(source_relevance::Column::Domain.is_in(urls::suffixes(domain)))
-        .all(db)
-        .await?
-        .into_iter()
-        .max_by_key(|d| d.domain.len());
-    Ok(found.map_or(SourceRelevance::Normal, |d| d.relevance))
 }
 
 /// A domain from a path or query: normalized, else 422 on `domain`.
@@ -158,70 +107,52 @@ pub fn domain(raw: &str) -> Result<String, AppError> {
     urls::normalize_domain(raw).ok_or_else(|| AppError::field("domain", "invalid"))
 }
 
-pub async fn set_default(
-    db: &impl ConnectionTrait,
-    space_id: Uuid,
-    domain: &str,
-    relevance: SourceRelevance,
-) -> Result<source_relevance::Model, AppError> {
-    let row = source_relevance::Model {
-        space_id,
-        domain: domain.to_string(),
-        relevance,
-        updated_at: chrono::Utc::now(),
-    };
-    source_relevance::Entity::insert(source_relevance::ActiveModel::from(row.clone()))
-        .on_conflict(
-            OnConflict::columns([
-                source_relevance::Column::SpaceId,
-                source_relevance::Column::Domain,
-            ])
-            .update_columns([
-                source_relevance::Column::Relevance,
-                source_relevance::Column::UpdatedAt,
-            ])
-            .to_owned(),
-        )
-        .exec(db)
-        .await?;
-    Ok(row)
+#[derive(Debug, Serialize, ToSchema)]
+pub struct DomainRelevance {
+    pub domain: String,
+    pub relevance: SourceRelevance,
+    pub updated_at: DateTime<Utc>,
 }
 
-/// Sets the override of `domain` in the topic `topic_slug`, holding `topics`
-/// shared so the topic cannot be deleted in between.
-pub async fn set_override(
-    db: &DatabaseConnection,
-    space_id: Uuid,
-    topic_slug: &str,
-    domain: &str,
-    relevance: SourceRelevance,
-) -> Result<topic_source_relevance::Model, AppError> {
-    let txn = db.begin().await?;
-    sql::lock_shared(&txn, space_id, "topics").await?;
-    let topic_id = topics::find(&txn, space_id, topic_slug).await?.id;
-    let row = topic_source_relevance::Model {
-        space_id,
-        topic_id,
-        domain: domain.to_string(),
-        relevance,
-        updated_at: chrono::Utc::now(),
-    };
-    topic_source_relevance::Entity::insert(topic_source_relevance::ActiveModel::from(row.clone()))
-        .on_conflict(
-            OnConflict::columns([
-                topic_source_relevance::Column::TopicId,
-                topic_source_relevance::Column::Domain,
-            ])
-            .update_columns([
-                topic_source_relevance::Column::Relevance,
-                topic_source_relevance::Column::UpdatedAt,
-            ])
-            .to_owned(),
-        )
-        .exec(&txn)
-        .await?;
-    txn.commit().await?;
-    Ok(row)
+impl From<DefaultModel> for DomainRelevance {
+    fn from(r: DefaultModel) -> Self {
+        Self {
+            domain: r.domain,
+            relevance: r.relevance,
+            updated_at: r.updated_at,
+        }
+    }
+}
+
+impl From<OverrideModel> for DomainRelevance {
+    fn from(r: OverrideModel) -> Self {
+        Self {
+            domain: r.domain,
+            relevance: r.relevance,
+            updated_at: r.updated_at,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum OriginKind {
+    Topic,
+    Space,
+    Default,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct EffectiveRelevance {
+    /// The normalized domain.
+    pub domain: String,
+    pub relevance: SourceRelevance,
+    /// `topic`: an override of `topic` (the asked one or an ancestor); `space`:
+    /// the space default; `default`: nothing configured (`normal`).
+    pub origin: OriginKind,
+    pub topic: Option<String>,
+    /// The configured domain that matched (a suffix of `domain`).
+    pub matched: Option<String>,
 }
 
 #[cfg(test)]

@@ -1,25 +1,22 @@
 //! News items: deduplicated per space by canonical URL, linked to topics by
 //! triage. Phase 3 has only manual upserts (no feed, `article_status` `none`
-//! unless an article is given); the feed poller of phase 4 reuses [`upsert`].
+//! unless an article is given); the feed poller of phase 4 reuses
+//! [`service::upsert`].
 //! A new item whose domain is `ignore` by the space default is stored as
 //! `ignored`.
 
+pub mod repo;
 pub mod routes;
+pub mod service;
 
 use chrono::{DateTime, Utc};
-use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait,
-    FromQueryResult, QueryFilter, QuerySelect, Set, TransactionTrait,
-};
+use sea_orm::FromQueryResult;
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use crate::domain::kinds::{ArticleStatus, NewsStatus, SourceRelevance};
-use crate::domain::sql::{self, Sql};
-use crate::domain::tags::{self, TagRef, Warning};
-use crate::domain::{relevance, topics, validate};
-use crate::entity::{news, news_topic};
+use crate::domain::kinds::{ArticleStatus, NewsStatus};
+use crate::domain::tags::TagRef;
 use crate::error::AppError;
 
 pub const TITLE_MAX: usize = 500;
@@ -90,251 +87,41 @@ pub fn next_status(
     }
 }
 
-pub async fn find(
-    db: &impl ConnectionTrait,
-    space_id: Uuid,
-    id: Uuid,
-) -> Result<news::Model, AppError> {
-    news::Entity::find_by_id(id)
-        .filter(news::Column::SpaceId.eq(space_id))
-        .one(db)
-        .await?
-        .ok_or(AppError::NotFound)
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct NewsQuery {
+    pub status: Option<NewsStatus>,
+    /// Topic slug: items linked to it or any of its descendants.
+    pub topic: Option<String>,
+    /// Tag slug (it must exist in the space).
+    pub tag: Option<String>,
+    /// `published_at` (else `created_at`) ≥ since.
+    pub since: Option<DateTime<Utc>>,
+    /// `published_at` (else `created_at`) ≤ until.
+    pub until: Option<DateTime<Utc>>,
+    /// Full-text query (web search syntax, diacritics-insensitive).
+    pub q: Option<String>,
+    /// 1–200, default 50.
+    pub limit: Option<u64>,
+    pub offset: Option<u64>,
 }
 
-/// Creates or updates the item of the URL's canonical form; `true` when
-/// created, and the warnings for the dropped tags.
-pub async fn upsert(
-    db: &DatabaseConnection,
-    space_id: Uuid,
-    input: NewsInput,
-) -> Result<(news::Model, bool, Vec<Warning>), AppError> {
-    let (url, canonical, domain) = validate::url("url", &input.url)?;
-    if input
-        .guid
-        .as_ref()
-        .is_some_and(|g| g.len() > validate::GUID_MAX_BYTES)
-    {
-        return Err(AppError::field("guid", "too_long"));
-    }
-    let title = crate::extract::text("title", &input.title, TITLE_MAX)?;
-    let summary = validate::optional("summary", input.summary.as_deref(), validate::SUMMARY_MAX)?;
-    if input
-        .article_markdown
-        .as_ref()
-        .is_some_and(|a| a.len() > ARTICLE_MAX_BYTES)
-    {
-        return Err(AppError::field("article_markdown", "too_long"));
-    }
-    let txn = db.begin().await?;
-    sql::lock(&txn, space_id, "news").await?;
-    let (tags, warnings) = tags::keep_some(&txn, space_id, input.tags.as_deref()).await?;
-    let existing = news::Entity::find()
-        .filter(news::Column::SpaceId.eq(space_id))
-        .filter(news::Column::CanonicalUrl.eq(&canonical))
-        .one(&txn)
-        .await?;
-    let now = Utc::now();
-    let created = existing.is_none();
-    let saved = match existing {
-        Some(n) => {
-            let mut am: news::ActiveModel = n.into();
-            am.url = Set(url);
-            am.title = Set(title);
-            am.summary = Set(summary);
-            if input.published_at.is_some() {
-                am.published_at = Set(input.published_at);
-            }
-            if input.guid.is_some() {
-                am.guid = Set(input.guid);
-            }
-            if let Some(a) = input.article_markdown {
-                am.article_markdown = Set(Some(a));
-                am.article_status = Set(ArticleStatus::Ok);
-                am.article_error = Set(None);
-            }
-            if let Some(t) = tags {
-                am.tags = Set(t);
-            }
-            am.updated_at = Set(now);
-            am.update(&txn).await?
-        }
-        None => {
-            let status = match relevance::space_default(&txn, space_id, &domain).await? {
-                SourceRelevance::Ignore => NewsStatus::Ignored,
-                _ => NewsStatus::New,
-            };
-            let article_status = if input.article_markdown.is_some() {
-                ArticleStatus::Ok
-            } else {
-                ArticleStatus::None
-            };
-            news::ActiveModel {
-                id: Set(Uuid::new_v4()),
-                space_id: Set(space_id),
-                feed_id: Set(None),
-                guid: Set(input.guid),
-                url: Set(url),
-                canonical_url: Set(canonical),
-                domain: Set(domain),
-                title: Set(title),
-                summary: Set(summary),
-                published_at: Set(input.published_at),
-                status: Set(status),
-                article_markdown: Set(input.article_markdown),
-                article_status: Set(article_status),
-                article_error: Set(None),
-                tags: Set(tags.unwrap_or_default()),
-                created_at: Set(now),
-                updated_at: Set(now),
-            }
-            .insert(&txn)
-            .await?
-        }
-    };
-    txn.commit().await?;
-    Ok((saved, created, warnings))
-}
-
-/// The item, its row locked until the transaction ends: status changes are
-/// read-modify-writes, and an analysis linking it may set `analyzed` meanwhile.
-async fn find_for_update(
-    txn: &impl ConnectionTrait,
-    space_id: Uuid,
-    id: Uuid,
-) -> Result<news::Model, AppError> {
-    news::Entity::find_by_id(id)
-        .filter(news::Column::SpaceId.eq(space_id))
-        .lock_exclusive()
-        .one(txn)
-        .await?
-        .ok_or(AppError::NotFound)
-}
-
-/// Replaces the item's topic links (and its tags when `tags` is given); a
-/// non-empty set of topics makes a `new` item `triaged`.
-pub async fn set_topics(
-    db: &DatabaseConnection,
-    space_id: Uuid,
-    id: Uuid,
-    slugs: &[String],
-    tags: Option<&[String]>,
-) -> Result<(news::Model, Vec<Warning>), AppError> {
-    validate::at_most("topics", slugs, validate::TOPICS_MAX)?;
-    let txn = db.begin().await?;
-    sql::lock_shared(&txn, space_id, "topics").await?;
-    let n = find_for_update(&txn, space_id, id).await?;
-    let linked = topics::by_slugs(&txn, space_id, "topics", slugs).await?;
-    let (tags, warnings) = tags::keep_some(&txn, space_id, tags).await?;
-    news_topic::Entity::delete_many()
-        .filter(news_topic::Column::SpaceId.eq(space_id))
-        .filter(news_topic::Column::NewsId.eq(n.id))
-        .exec(&txn)
-        .await?;
-    if !linked.is_empty() {
-        news_topic::Entity::insert_many(linked.iter().map(|t| news_topic::ActiveModel {
-            space_id: Set(space_id),
-            news_id: Set(n.id),
-            topic_id: Set(t.id),
-        }))
-        .exec(&txn)
-        .await?;
-    }
-    let triage = n.status == NewsStatus::New && !linked.is_empty();
-    let mut am: news::ActiveModel = n.into();
-    if triage {
-        am.status = Set(NewsStatus::Triaged);
-    }
-    if let Some(t) = tags {
-        am.tags = Set(t);
-    }
-    am.updated_at = Set(Utc::now());
-    let saved = am.update(&txn).await?;
-    txn.commit().await?;
-    Ok((saved, warnings))
-}
-
-pub async fn set_status(
-    db: &DatabaseConnection,
-    space_id: Uuid,
-    id: Uuid,
-    requested: NewsStatus,
-) -> Result<news::Model, AppError> {
-    let txn = db.begin().await?;
-    let n = find_for_update(&txn, space_id, id).await?;
-    let linked = news_topic::Entity::find()
-        .filter(news_topic::Column::SpaceId.eq(space_id))
-        .filter(news_topic::Column::NewsId.eq(n.id))
-        .one(&txn)
-        .await?
-        .is_some();
-    let status = next_status(n.status, requested, linked)?;
-    let mut am: news::ActiveModel = n.into();
-    am.status = Set(status);
-    am.updated_at = Set(Utc::now());
-    let saved = am.update(&txn).await?;
-    txn.commit().await?;
-    Ok(saved)
-}
-
-/// Deletes the item with its links, under the `news` lock: an analysis write
-/// (which holds it shared) never links an item deleted under its feet.
-pub async fn delete(db: &DatabaseConnection, space_id: Uuid, id: Uuid) -> Result<(), AppError> {
-    let txn = db.begin().await?;
-    sql::lock(&txn, space_id, "news").await?;
-    let res = news::Entity::delete_many()
-        .filter(news::Column::Id.eq(id))
-        .filter(news::Column::SpaceId.eq(space_id))
-        .exec(&txn)
-        .await?;
-    if res.rows_affected == 0 {
-        return Err(AppError::NotFound);
-    }
-    txn.commit().await?;
-    Ok(())
-}
-
-#[derive(Debug, FromQueryResult)]
-struct Links {
-    topics: Vec<String>,
-    analyses: Vec<String>,
-}
-
-pub async fn view(db: &impl ConnectionTrait, n: news::Model) -> Result<NewsView, AppError> {
-    let mut q = Sql::new("");
-    let (s, id) = (q.bind(n.space_id), q.bind(n.id));
-    q.push(&format!(
-        "SELECT ARRAY(SELECT t.slug FROM news_topics l JOIN topics t ON t.id = l.topic_id \
-         WHERE l.space_id = {s} AND l.news_id = {id} ORDER BY t.slug) AS topics, \
-         ARRAY(SELECT a.slug FROM analysis_news l JOIN analyses a ON a.id = l.analysis_id \
-         WHERE l.space_id = {s} AND l.news_id = {id} ORDER BY a.slug) AS analyses"
-    ));
-    let links = q
-        .all::<Links>(db)
-        .await?
-        .pop()
-        .ok_or_else(|| anyhow::anyhow!("news links row"))?;
-    let Links { topics, analyses } = links;
-    Ok(NewsView {
-        id: n.id,
-        feed_id: n.feed_id,
-        guid: n.guid,
-        url: n.url,
-        canonical_url: n.canonical_url,
-        domain: n.domain,
-        title: n.title,
-        summary: n.summary,
-        published_at: n.published_at,
-        status: n.status,
-        article_markdown: n.article_markdown,
-        article_status: n.article_status,
-        article_error: n.article_error,
-        tags: tags::refs(db, n.space_id, &n.tags).await?,
-        topics,
-        analyses,
-        created_at: n.created_at,
-        updated_at: n.updated_at,
-    })
+/// A list item: no article text.
+#[derive(Debug, Serialize, ToSchema, FromQueryResult)]
+pub struct NewsSummary {
+    pub id: Uuid,
+    pub url: String,
+    pub domain: String,
+    pub title: String,
+    pub summary: String,
+    pub published_at: Option<DateTime<Utc>>,
+    pub status: NewsStatus,
+    pub article_status: ArticleStatus,
+    /// Slugs of the existing tags (details: `GET /api/tags`).
+    pub tags: Vec<String>,
+    pub topics: Vec<String>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
 }
 
 #[cfg(test)]

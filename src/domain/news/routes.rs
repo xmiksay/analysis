@@ -3,58 +3,17 @@
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use chrono::{DateTime, Utc};
-use sea_orm::FromQueryResult;
-use serde::{Deserialize, Serialize};
-use utoipa::{IntoParams, ToSchema};
-use uuid::Uuid;
+use serde::Deserialize;
+use utoipa::ToSchema;
 
-use super::{NewsInput, NewsView};
+use super::{NewsInput, NewsQuery, NewsSummary, NewsView, service};
 use crate::app::AppState;
-use crate::domain::kinds::{ArticleStatus, NewsStatus};
-use crate::domain::sql::{self, Page, Paged, Sql};
-use crate::domain::tags::{self, Saved};
-use crate::domain::topics;
+use crate::domain::kinds::NewsStatus;
+use crate::domain::paging::Paged;
+use crate::domain::tags::Saved;
 use crate::error::{AppError, ErrorBody};
 use crate::extract::{self, Body, Params};
 use crate::space::scope::{Editor, Viewer};
-
-#[derive(Debug, Deserialize, IntoParams)]
-#[into_params(parameter_in = Query)]
-pub struct NewsQuery {
-    pub status: Option<NewsStatus>,
-    /// Topic slug: items linked to it or any of its descendants.
-    pub topic: Option<String>,
-    /// Tag slug (it must exist in the space).
-    pub tag: Option<String>,
-    /// `published_at` (else `created_at`) ≥ since.
-    pub since: Option<DateTime<Utc>>,
-    /// `published_at` (else `created_at`) ≤ until.
-    pub until: Option<DateTime<Utc>>,
-    /// Full-text query (web search syntax, diacritics-insensitive).
-    pub q: Option<String>,
-    /// 1–200, default 50.
-    pub limit: Option<u64>,
-    pub offset: Option<u64>,
-}
-
-/// A list item: no article text.
-#[derive(Debug, Serialize, ToSchema, FromQueryResult)]
-pub struct NewsSummary {
-    pub id: Uuid,
-    pub url: String,
-    pub domain: String,
-    pub title: String,
-    pub summary: String,
-    pub published_at: Option<DateTime<Utc>>,
-    pub status: NewsStatus,
-    pub article_status: ArticleStatus,
-    /// Slugs of the existing tags (details: `GET /api/tags`).
-    pub tags: Vec<String>,
-    pub topics: Vec<String>,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
-}
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct SetTopics {
@@ -90,13 +49,13 @@ pub async fn put(
     scope: Editor,
     Body(body): Body<NewsInput>,
 ) -> Result<(StatusCode, Json<Saved<NewsView>>), AppError> {
-    let (n, created, warnings) = super::upsert(&state.db, scope.space_id, body).await?;
+    let (n, created, warnings) = service::upsert(&state.db, scope.space_id, body).await?;
     let status = if created {
         StatusCode::CREATED
     } else {
         StatusCode::OK
     };
-    let item = super::view(&state.db, n).await?;
+    let item = service::view(&state.db, n).await?;
     Ok((status, Json(Saved { item, warnings })))
 }
 
@@ -114,66 +73,7 @@ pub async fn list(
     scope: Viewer,
     Params(f): Params<NewsQuery>,
 ) -> Result<Json<Paged<NewsSummary>>, AppError> {
-    let page = Page::new(f.limit, f.offset)?;
-    let mut q = Sql::new("");
-    let s = q.bind(scope.space_id);
-    let mut cond = format!("n.space_id = {s}");
-    if let Some(st) = f.status {
-        cond += &format!(" AND n.status = {}", q.bind(st));
-    }
-    if let Some(slug) = &f.topic {
-        let t = topics::by_slugs(
-            &state.db,
-            scope.space_id,
-            "topic",
-            std::slice::from_ref(slug),
-        )
-        .await?;
-        let id = q.bind(t.first().map(|t| t.id));
-        cond += &format!(
-            " AND EXISTS (SELECT 1 FROM news_topics l WHERE l.space_id = {s} AND l.news_id = n.id \
-             AND l.topic_id IN {})",
-            sql::subtree(&s, &id)
-        );
-    }
-    if let Some(tag) = &f.tag {
-        let t = tags::filter(&state.db, scope.space_id, tag).await?;
-        cond += &format!(" AND n.tags @> ARRAY[{}]::text[]", q.bind(t));
-    }
-    if let Some(since) = f.since {
-        cond += &format!(
-            " AND coalesce(n.published_at, n.created_at) >= {}",
-            q.bind(since)
-        );
-    }
-    if let Some(until) = f.until {
-        cond += &format!(
-            " AND coalesce(n.published_at, n.created_at) <= {}",
-            q.bind(until)
-        );
-    }
-    if let Some(text) = f.q.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
-        cond += &format!(
-            " AND n.tsv @@ websearch_to_tsquery('simple', fts_unaccent({}))",
-            q.bind(text)
-        );
-    }
-    let mut count = q.clone();
-    count.push(&format!("SELECT count(*) FROM news n WHERE {cond}"));
-    q.push(&format!(
-        "SELECT n.id, n.url, n.domain, n.title, n.summary, n.published_at, n.status, \
-         n.article_status, {} AS tags, n.created_at, n.updated_at, \
-         ARRAY(SELECT t.slug FROM news_topics l JOIN topics t ON t.id = l.topic_id \
-         WHERE l.space_id = {s} AND l.news_id = n.id ORDER BY t.slug) AS topics \
-         FROM news n WHERE {cond} \
-         ORDER BY coalesce(n.published_at, n.created_at) DESC, n.id",
-        tags::live_slugs("n.tags", &s)
-    ));
-    page.apply(&mut q);
-    Ok(Json(Paged {
-        total: count.count(&state.db).await?,
-        items: q.all(&state.db).await?,
-    }))
+    Ok(Json(service::list(&state.db, scope.space_id, &f).await?))
 }
 
 #[utoipa::path(
@@ -187,8 +87,8 @@ pub async fn get(
     scope: Viewer,
     Path(id): Path<String>,
 ) -> Result<Json<NewsView>, AppError> {
-    let n = super::find(&state.db, scope.space_id, extract::id(&id)?).await?;
-    Ok(Json(super::view(&state.db, n).await?))
+    let n = service::find(&state.db, scope.space_id, extract::id(&id)?).await?;
+    Ok(Json(service::view(&state.db, n).await?))
 }
 
 #[utoipa::path(
@@ -201,7 +101,7 @@ pub async fn delete(
     scope: Editor,
     Path(id): Path<String>,
 ) -> Result<StatusCode, AppError> {
-    super::delete(&state.db, scope.space_id, extract::id(&id)?).await?;
+    service::delete(&state.db, scope.space_id, extract::id(&id)?).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -223,7 +123,7 @@ pub async fn set_topics(
     Path(id): Path<String>,
     Body(body): Body<SetTopics>,
 ) -> Result<Json<Saved<NewsView>>, AppError> {
-    let (n, warnings) = super::set_topics(
+    let (n, warnings) = service::set_topics(
         &state.db,
         scope.space_id,
         extract::id(&id)?,
@@ -231,7 +131,7 @@ pub async fn set_topics(
         body.tags.as_deref(),
     )
     .await?;
-    let item = super::view(&state.db, n).await?;
+    let item = service::view(&state.db, n).await?;
     Ok(Json(Saved { item, warnings }))
 }
 
@@ -254,6 +154,6 @@ pub async fn set_status(
     Path(id): Path<String>,
     Body(body): Body<SetStatus>,
 ) -> Result<Json<NewsView>, AppError> {
-    let n = super::set_status(&state.db, scope.space_id, extract::id(&id)?, body.status).await?;
-    Ok(Json(super::view(&state.db, n).await?))
+    let n = service::set_status(&state.db, scope.space_id, extract::id(&id)?, body.status).await?;
+    Ok(Json(service::view(&state.db, n).await?))
 }

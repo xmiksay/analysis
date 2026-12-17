@@ -6,9 +6,11 @@ use axum::http::StatusCode;
 use serde::Deserialize;
 use utoipa::IntoParams;
 
-use super::{PageInput, PageView, ReviewInput, Target, VersionSummary, VersionView, Write};
+use super::{
+    PageInput, PageView, ReviewInput, Target, VersionSummary, VersionView, Write, service,
+};
 use crate::app::AppState;
-use crate::domain::sql::{Page, Paged};
+use crate::domain::paging::{Page, Paged};
 use crate::domain::tags::Saved;
 use crate::error::{AppError, ErrorBody};
 use crate::extract::{self, Body, Params};
@@ -29,13 +31,13 @@ async fn upsert(
     target: Target,
     w: Write,
 ) -> Result<(StatusCode, Json<Saved<PageView>>), AppError> {
-    let (t, p, created, warnings) = super::write(&state.db, scope, topic, target, w).await?;
+    let (t, p, created, warnings) = service::write(&state.db, scope, topic, target, w).await?;
     let status = if created {
         StatusCode::CREATED
     } else {
         StatusCode::OK
     };
-    let item = super::view(&state.db, &t, p).await?;
+    let item = service::view(&state.db, &t, p).await?;
     Ok((status, Json(Saved { item, warnings })))
 }
 
@@ -45,8 +47,8 @@ async fn show(
     topic: &str,
     target: Target,
 ) -> Result<Json<PageView>, AppError> {
-    let (t, p) = super::get(&state.db, scope.space_id, topic, &target).await?;
-    Ok(Json(super::view(&state.db, &t, p).await?))
+    let (t, p) = service::get(&state.db, scope.space_id, topic, &target).await?;
+    Ok(Json(service::view(&state.db, &t, p).await?))
 }
 
 async fn list_versions(
@@ -57,8 +59,8 @@ async fn list_versions(
     q: VersionsQuery,
 ) -> Result<Json<Paged<VersionSummary>>, AppError> {
     let page = Page::new(q.limit, q.offset)?;
-    let (_, p) = super::get(&state.db, scope.space_id, topic, &target).await?;
-    Ok(Json(super::versions(&state.db, &p, page).await?))
+    let (_, p) = service::get(&state.db, scope.space_id, topic, &target).await?;
+    Ok(Json(service::versions(&state.db, &p, page).await?))
 }
 
 async fn show_version(
@@ -69,8 +71,8 @@ async fn show_version(
     id: &str,
 ) -> Result<Json<VersionView>, AppError> {
     let id = extract::id(id)?;
-    let (_, p) = super::get(&state.db, scope.space_id, topic, &target).await?;
-    Ok(Json(super::version(&state.db, &p, id).await?))
+    let (_, p) = service::get(&state.db, scope.space_id, topic, &target).await?;
+    Ok(Json(service::version(&state.db, &p, id).await?))
 }
 
 #[utoipa::path(
@@ -126,7 +128,7 @@ pub async fn delete_page(
     scope: Editor,
     Path((topic, slug)): Path<(String, String)>,
 ) -> Result<StatusCode, AppError> {
-    super::delete(&state.db, scope.space_id, &topic, &slug).await?;
+    service::delete(&state.db, scope.space_id, &topic, &slug).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

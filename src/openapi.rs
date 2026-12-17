@@ -66,8 +66,8 @@ use utoipa::OpenApi;
         crate::domain::tags::routes::list,
         crate::domain::tags::routes::put,
         crate::domain::tags::routes::delete,
-        crate::domain::staleness::get_work_queue,
-        crate::domain::search::get_search,
+        crate::domain::staleness::routes::get_work_queue,
+        crate::domain::search::routes::get_search,
     ),
     components(schemas(crate::error::ErrorBody))
 )]

@@ -3,47 +3,16 @@
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use chrono::{DateTime, Utc};
-use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use utoipa::{IntoParams, ToSchema};
 
-use super::{Origin, Resolver};
+use super::{DomainRelevance, EffectiveRelevance, service};
 use crate::app::AppState;
 use crate::domain::kinds::SourceRelevance;
-use crate::domain::sql::{Page, Paged};
-use crate::domain::topics;
-use crate::entity::{source_relevance, topic_source_relevance};
+use crate::domain::paging::{Page, Paged};
 use crate::error::{AppError, ErrorBody};
 use crate::extract::{Body, Params};
 use crate::space::scope::{Editor, Viewer};
-
-#[derive(Debug, Serialize, ToSchema)]
-pub struct DomainRelevance {
-    pub domain: String,
-    pub relevance: SourceRelevance,
-    pub updated_at: DateTime<Utc>,
-}
-
-impl From<source_relevance::Model> for DomainRelevance {
-    fn from(r: source_relevance::Model) -> Self {
-        Self {
-            domain: r.domain,
-            relevance: r.relevance,
-            updated_at: r.updated_at,
-        }
-    }
-}
-
-impl From<topic_source_relevance::Model> for DomainRelevance {
-    fn from(r: topic_source_relevance::Model) -> Self {
-        Self {
-            domain: r.domain,
-            relevance: r.relevance,
-            updated_at: r.updated_at,
-        }
-    }
-}
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct SetRelevance {
@@ -67,27 +36,6 @@ pub struct EffectiveQuery {
     pub topic: Option<String>,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum OriginKind {
-    Topic,
-    Space,
-    Default,
-}
-
-#[derive(Debug, Serialize, ToSchema)]
-pub struct EffectiveRelevance {
-    /// The normalized domain.
-    pub domain: String,
-    pub relevance: SourceRelevance,
-    /// `topic`: an override of `topic` (the asked one or an ancestor); `space`:
-    /// the space default; `default`: nothing configured (`normal`).
-    pub origin: OriginKind,
-    pub topic: Option<String>,
-    /// The configured domain that matched (a suffix of `domain`).
-    pub matched: Option<String>,
-}
-
 #[utoipa::path(
     operation_id = "list_source_relevance",
     get, path = "/api/source-relevance", tag = "source relevance", params(ListQuery),
@@ -100,19 +48,9 @@ pub async fn list_defaults(
     Params(q): Params<ListQuery>,
 ) -> Result<Json<Paged<DomainRelevance>>, AppError> {
     let page = Page::new(q.limit, q.offset)?;
-    let base = source_relevance::Entity::find()
-        .filter(source_relevance::Column::SpaceId.eq(scope.space_id));
-    let total = base.clone().count(&state.db).await?;
-    let items = base
-        .order_by_asc(source_relevance::Column::Domain)
-        .limit(page.limit)
-        .offset(page.offset)
-        .all(&state.db)
-        .await?
-        .into_iter()
-        .map(DomainRelevance::from)
-        .collect();
-    Ok(Json(Paged { items, total }))
+    Ok(Json(
+        service::list_defaults(&state.db, scope.space_id, page).await?,
+    ))
 }
 
 #[utoipa::path(
@@ -131,7 +69,7 @@ pub async fn set_default(
     Body(body): Body<SetRelevance>,
 ) -> Result<Json<DomainRelevance>, AppError> {
     let domain = super::domain(&raw)?;
-    let r = super::set_default(&state.db, scope.space_id, &domain, body.relevance).await?;
+    let r = service::set_default(&state.db, scope.space_id, &domain, body.relevance).await?;
     Ok(Json(DomainRelevance::from(r)))
 }
 
@@ -146,13 +84,7 @@ pub async fn remove_default(
     scope: Editor,
     Path(raw): Path<String>,
 ) -> Result<StatusCode, AppError> {
-    let domain = super::domain(&raw).map_err(|_| AppError::NotFound)?;
-    let res = source_relevance::Entity::delete_by_id((scope.space_id, domain))
-        .exec(&state.db)
-        .await?;
-    if res.rows_affected == 0 {
-        return Err(AppError::NotFound);
-    }
+    service::remove_default(&state.db, scope.space_id, &raw).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -170,21 +102,9 @@ pub async fn list_overrides(
     Params(q): Params<ListQuery>,
 ) -> Result<Json<Paged<DomainRelevance>>, AppError> {
     let page = Page::new(q.limit, q.offset)?;
-    let t = topics::find(&state.db, scope.space_id, &slug).await?;
-    let base = topic_source_relevance::Entity::find()
-        .filter(topic_source_relevance::Column::SpaceId.eq(scope.space_id))
-        .filter(topic_source_relevance::Column::TopicId.eq(t.id));
-    let total = base.clone().count(&state.db).await?;
-    let items = base
-        .order_by_asc(topic_source_relevance::Column::Domain)
-        .limit(page.limit)
-        .offset(page.offset)
-        .all(&state.db)
-        .await?
-        .into_iter()
-        .map(DomainRelevance::from)
-        .collect();
-    Ok(Json(Paged { items, total }))
+    Ok(Json(
+        service::list_overrides(&state.db, scope.space_id, &slug, page).await?,
+    ))
 }
 
 #[utoipa::path(
@@ -203,7 +123,8 @@ pub async fn set_override(
     Body(body): Body<SetRelevance>,
 ) -> Result<Json<DomainRelevance>, AppError> {
     let domain = super::domain(&raw)?;
-    let r = super::set_override(&state.db, scope.space_id, &slug, &domain, body.relevance).await?;
+    let r =
+        service::set_override(&state.db, scope.space_id, &slug, &domain, body.relevance).await?;
     Ok(Json(DomainRelevance::from(r)))
 }
 
@@ -218,17 +139,7 @@ pub async fn remove_override(
     scope: Editor,
     Path((slug, raw)): Path<(String, String)>,
 ) -> Result<StatusCode, AppError> {
-    let t = topics::find(&state.db, scope.space_id, &slug).await?;
-    let domain = super::domain(&raw).map_err(|_| AppError::NotFound)?;
-    let res = topic_source_relevance::Entity::delete_many()
-        .filter(topic_source_relevance::Column::SpaceId.eq(scope.space_id))
-        .filter(topic_source_relevance::Column::TopicId.eq(t.id))
-        .filter(topic_source_relevance::Column::Domain.eq(domain))
-        .exec(&state.db)
-        .await?;
-    if res.rows_affected == 0 {
-        return Err(AppError::NotFound);
-    }
+    service::remove_override(&state.db, scope.space_id, &slug, &raw).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -247,27 +158,6 @@ pub async fn effective(
     scope: Viewer,
     Params(q): Params<EffectiveQuery>,
 ) -> Result<Json<EffectiveRelevance>, AppError> {
-    let domain = super::domain(&q.domain)?;
-    let topic = match q.topic.as_deref() {
-        Some(slug) => Some(topics::find(&state.db, scope.space_id, slug).await?),
-        None => None,
-    };
-    let resolver = Resolver::load(&state.db, scope.space_id).await?;
-    let e = resolver.resolve(&domain, topic.as_ref().map(|t| t.id));
-    let (origin, topic) = match e.origin {
-        Origin::Topic(id) => {
-            let all = topics::all(&state.db, scope.space_id).await?;
-            let slug = all.into_iter().find(|t| t.id == id).map(|t| t.slug);
-            (OriginKind::Topic, slug)
-        }
-        Origin::Space => (OriginKind::Space, None),
-        Origin::Default => (OriginKind::Default, None),
-    };
-    Ok(Json(EffectiveRelevance {
-        domain,
-        relevance: e.relevance,
-        origin,
-        topic,
-        matched: e.matched,
-    }))
+    let e = service::effective(&state.db, scope.space_id, &q.domain, q.topic.as_deref()).await?;
+    Ok(Json(e))
 }

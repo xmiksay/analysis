@@ -4,10 +4,9 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 
-use super::read::{self, AnalysesQuery};
-use super::{AnalysisInput, AnalysisSummary, AnalysisView, write};
+use super::{AnalysesQuery, AnalysisInput, AnalysisSummary, AnalysisView, service};
 use crate::app::AppState;
-use crate::domain::sql::Paged;
+use crate::domain::paging::Paged;
 use crate::domain::tags::Saved;
 use crate::error::{AppError, ErrorBody};
 use crate::extract::{Body, Params};
@@ -36,13 +35,13 @@ pub async fn put(
     Path(slug): Path<String>,
     Body(body): Body<AnalysisInput>,
 ) -> Result<(StatusCode, Json<Saved<AnalysisView>>), AppError> {
-    let (a, created, warnings) = write::upsert(&state.db, scope.space_id, &slug, body).await?;
+    let (a, created, warnings) = service::upsert(&state.db, scope.space_id, &slug, body).await?;
     let status = if created {
         StatusCode::CREATED
     } else {
         StatusCode::OK
     };
-    let item = read::view(&state.db, a).await?;
+    let item = service::view(&state.db, a).await?;
     Ok((status, Json(Saved { item, warnings })))
 }
 
@@ -57,10 +56,10 @@ pub async fn get(
     scope: Viewer,
     Path(slug): Path<String>,
 ) -> Result<Json<AnalysisView>, AppError> {
-    let a = super::find(&state.db, scope.space_id, &slug)
+    let a = service::find(&state.db, scope.space_id, &slug)
         .await?
         .ok_or(AppError::NotFound)?;
-    Ok(Json(read::view(&state.db, a).await?))
+    Ok(Json(service::view(&state.db, a).await?))
 }
 
 #[utoipa::path(
@@ -78,7 +77,7 @@ pub async fn list(
     scope: Viewer,
     Params(q): Params<AnalysesQuery>,
 ) -> Result<Json<Paged<AnalysisSummary>>, AppError> {
-    Ok(Json(read::list(&state.db, scope.space_id, &q).await?))
+    Ok(Json(service::list(&state.db, scope.space_id, &q).await?))
 }
 
 #[utoipa::path(
@@ -92,6 +91,6 @@ pub async fn delete(
     scope: Editor,
     Path(slug): Path<String>,
 ) -> Result<StatusCode, AppError> {
-    write::delete(&state.db, scope.space_id, &slug).await?;
+    service::delete(&state.db, scope.space_id, &slug).await?;
     Ok(StatusCode::NO_CONTENT)
 }

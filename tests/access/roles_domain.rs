@@ -35,14 +35,16 @@ pub async fn targets(db: &DatabaseConnection, f: &Fixture) -> Targets {
         description: None,
         color: None,
     };
-    tags::upsert(db, space, "x", tag).await.expect("tag");
-    topics::upsert(db, space, "t", input("T"))
+    tags::service::upsert(db, space, "x", tag)
+        .await
+        .expect("tag");
+    topics::service::upsert(db, space, "t", input("T"))
         .await
         .expect("topic");
-    relevance::set_default(db, space, "hn.cz", SourceRelevance::High)
+    relevance::service::set_default(db, space, "hn.cz", SourceRelevance::High)
         .await
         .expect("default");
-    relevance::set_override(db, space, "t", "hn.cz", SourceRelevance::Low)
+    relevance::service::set_override(db, space, "t", "hn.cz", SourceRelevance::Low)
         .await
         .expect("override");
     let scope = SpaceScope {
@@ -57,13 +59,13 @@ pub async fn targets(db: &DatabaseConnection, f: &Fixture) -> Targets {
         body: "Body".into(),
         tags: None,
     };
-    let (_, page, _, _) = pages::write(db, &scope, "t", Target::Page("p".into()), write())
+    let (_, page, _, _) = pages::service::write(db, &scope, "t", Target::Page("p".into()), write())
         .await
         .expect("page");
-    let (_, review, _, _) = pages::write(db, &scope, "t", Target::Review, write())
+    let (_, review, _, _) = pages::service::write(db, &scope, "t", Target::Review, write())
         .await
         .expect("review");
-    let (n, _, _) = news::upsert(
+    let (n, _, _) = news::service::upsert(
         db,
         space,
         news::NewsInput {
@@ -78,7 +80,7 @@ pub async fn targets(db: &DatabaseConnection, f: &Fixture) -> Targets {
     )
     .await
     .expect("news");
-    analyses::write::upsert(
+    analyses::service::upsert(
         db,
         space,
         "a",
