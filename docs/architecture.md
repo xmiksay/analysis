@@ -1,6 +1,7 @@
 # Analysis — architecture
 
-State after phase 1 (skeleton). Scope, decisions and the later phases: [`plan.md`](plan.md).
+State after phase 2 (auth + spaces). Scope, decisions and the later phases: [`plan.md`](plan.md); the HTTP
+routes, access model and role rules: [`api.md`](api.md).
 
 ## Overview
 
@@ -11,28 +12,45 @@ binary, on every other path. State lives in PostgreSQL 18 (SeaORM). The system n
 analysis serve    migrate, then HTTP on ANALYSIS__LISTEN until SIGTERM / SIGINT (drains ≤ 25 s)
 analysis migrate  apply pending migrations and exit (k8s Job / init container)
 analysis openapi  print the OpenAPI document (source of the frontend's wire types)
+analysis space create <slug> --name <name> --owner-email <email>
+                  create a space + an owner invitation (link printed, e-mailed with SMTP)
+analysis space list | analysis space delete <slug> --yes
 ```
+
+`space` commands need `ANALYSIS__DATABASE_URL`, `ANALYSIS__PUBLIC_URL` (for the link) and optionally SMTP,
+not the OIDC settings; they run pending migrations first. No HTTP route creates a space.
 
 ## Backend (`src/`)
 
 | Module | Role |
 |---|---|
-| `main.rs` | clap CLI, tracing setup, `serve` / `migrate` / `openapi` |
+| `main.rs` | clap CLI, tracing setup, `serve` / `migrate` / `openapi` / `space …`; `serve` also spawns the cleanup task |
 | `shutdown.rs` | SIGINT / SIGTERM, graceful drain capped at 25 s (under k8s' 30 s grace period) |
-| `config.rs` | `ANALYSIS__*` env → `Config`, validated at start; every problem reported at once |
+| `config/` | `ANALYSIS__*` env → `Config` (`serve`) / `CliConfig` (`space`), validated at start, every problem reported at once; `Secret` redacts credentials in `Debug` |
 | `db.rs` | connection pool options (size 10, 5 s connect / acquire timeout) |
-| `app.rs` | `AppState`, top-level router: `/api/*` routes, fallbacks (JSON 404 / 405 under `/api`, else SPA for `GET`/`HEAD`), request tracing, default log filter |
-| `error.rs` | `AppError` → `{"code": "..."}` (`not_found` 404, `method_not_allowed` 405, `unavailable` 503, `internal` 500); causes only logged |
+| `app.rs` | `AppState` (db, hosts, OIDC client, optional mailer), top-level router: probes on any host, every other `/api` route behind `auth::layer`; fallbacks (JSON 404 / 405 under `/api`, else SPA for `GET`/`HEAD`), request tracing, default log filter |
+| `error.rs` | `AppError` → `{"code": "...", "fields"?}` (`bad_request` 400, `unauthenticated` 401, `forbidden` 403, `not_found` 404, `method_not_allowed` 405, rule codes 409, `validation` 422, `unavailable` 503, `internal` 500); causes only logged |
+| `extract.rs` | `Body<T>` (JSON body, bad → 400 JSON), path ids, text / e-mail validation |
+| `host.rs` | host classification (`Site::Base` / `Site::Space(slug)` / unknown), origins, CSRF `Origin` check, `return_to` validation |
+| `token.rs` | random tokens, SHA-256 digests, PKCE challenge, API token format `an_{prefix}_{secret}` |
+| `auth/` | `layer` (host → `Site`, Bearer / cookie → `Auth`, CSRF, session refresh cookie), `CurrentUser` / `BaseHost` extractors; `session` (cookie, sliding expiry), `oidc` (discovery, code + PKCE exchange, ID token verification against JWKS), `routes` (login, callback, logout, me, context) |
+| `space/` | `slug` and `role` rules (pure), `scope` (`SpaceScope` + `Viewer` / `Editor` / `Admin` / `Owner` extractors — the only way a handler gets a space id), "my spaces" / rename / delete, `members`, `invitations`, `tokens`, `cli` |
+| `entity/` | SeaORM entities, one per table |
+| `mail.rs` | `Mailer` trait, SMTP (lettre) implementation, bilingual invitation text, send in a spawned task |
+| `cleanup.rs` | hourly purge of expired sessions, pending logins and invitations |
 | `health.rs` | probes: `GET /api/live` (process only) and `GET /api/health` (DB ping, 503 `unavailable` when the DB is down) |
 | `openapi.rs` | utoipa `ApiDoc`, served at `GET /api/openapi.json` |
 | `spa.rs` | rust-embed of `frontend/dist`: files, `index.html` fallback for client routes, cache headers |
 | `migration/` | sea-orm-migration `Migrator`, `up_locked` (runs it under an advisory lock); append-only `mYYYYMMDD_NNNNNN_<name>.rs` files |
 
-Rules every new route follows: handlers return `Result<_, AppError>`; a new route is added to
-`openapi.rs` and the frontend types are regenerated (`make frontend-api-types`; `make lint` fails on stale
-types).
+Rules every new route follows: handlers return `Result<_, AppError>`; a space route takes one of the role
+extractors and scopes every query by its `space_id`; a new route is added to `openapi.rs` with a unique
+`operation_id` (unit-tested: duplicates make the generated types merge routes) and the frontend types are
+regenerated (`make frontend-api-types`; `make lint` fails on stale types).
 
 ### HTTP surface
+
+The application routes (auth, spaces, members, invitations, tokens) are documented in [`api.md`](api.md).
 
 | Path | Answer |
 |---|---|
@@ -40,6 +58,7 @@ types).
 | `GET /api/health` | 200 `{"status":"ok"}` / 503 `{"code":"unavailable"}` (DB ping) — k8s **readiness** probe |
 | `GET /api/openapi.json` | OpenAPI 3.1 document |
 | a route above with another method | 405 `{"code":"method_not_allowed"}`, `Allow: GET,HEAD` |
+| an application route on an unknown host | 404 `{"code":"not_found"}` (probes answer on any host) |
 | any other `/api`, `/api/…` (any method) | 404 `{"code":"not_found"}` |
 | `GET`/`HEAD /assets/*` (Vite, content-hashed) | file, `Cache-Control: public, max-age=31536000, immutable`; missing → 404 (never `index.html`, which a browser would parse as JS/CSS) |
 | `GET`/`HEAD` other existing file (`/favicon.svg`) | file, `Cache-Control: no-cache` |
@@ -50,7 +69,7 @@ Liveness must not depend on the database: a DB outage would otherwise restart ev
 taking them out of the load balancer.
 
 Request logging (`tower_http` TraceLayer): an INFO span `request{method, path}` — the path only, query strings
-may carry tokens — and one INFO `finished processing request` line with `status` and `latency` (ms). A 5xx
+may carry tokens, and invitation tokens in paths (`/invite/…`, `/api/invitations/…/accept`) are redacted — and one INFO `finished processing request` line with `status` and `latency` (ms). A 5xx
 is not logged again at ERROR: `AppError` already logs its cause (`internal` at ERROR, `unavailable` at WARN).
 
 ### Embedded SPA and builds without the frontend
@@ -78,19 +97,39 @@ tests serve it.
   database owner may create it). Pinned to `public` so phase 3 can call `public.unaccent` whatever the
   `search_path`; created under an advisory lock because parallel test schemas share one database. Its
   `down()` is a no-op: the extension is shared by every schema of the database.
+- `m20261218_000001_auth_spaces` (raw SQL, uuid keys, `timestamptz`):
+
+| Table | Holds |
+|---|---|
+| `users` | `(issuer, subject)` unique = the identity; e-mail and name refreshed on each login |
+| `sessions` | `token_digest` (SHA-256 of the cookie), `last_seen_at`, `expires_at` |
+| `login_states` | pending OIDC logins: `state` (key), nonce, PKCE verifier, `return_to`, 10-minute expiry |
+| `spaces` | `slug` (unique, DB check of the label shape), `name` |
+| `space_members` | `(space_id, user_id)` key, `role` (`viewer`…`owner`; one or more owners) |
+| `invitations` | `space_id`, e-mail, role, `token_digest`, `created_by`, `expires_at` (7 days) |
+| `api_tokens` | `space_id`, name, role (DB check: never `owner`), `prefix` (unique), `token_digest`, `last_used_at` |
+
+  Secrets exist only as digests. `created_by` of invitations and tokens is a composite FK
+  `(space_id, created_by) → space_members` (`ON DELETE SET NULL (created_by)`): the creator is a member of
+  the same space, so a row can never point into another space. Deleting a space cascades to all of it.
 
 ## Configuration (env)
 
 | Variable | Required | Default | Meaning |
 |---|---|---|---|
 | `ANALYSIS__DATABASE_URL` | yes | — | `postgres://` / `postgresql://` URL (`serve` and `migrate`) |
-| `ANALYSIS__PUBLIC_URL` | `serve` | — | `http(s)://host[:port]`, no path / query / credentials, a DNS name (not an IP; `localhost` is fine); base host of the spaces (phase 2) |
+| `ANALYSIS__PUBLIC_URL` | `serve`, `space` | — | `http(s)://host[:port]`, no path / query / credentials, a DNS name (not an IP); the base host, spaces on `{slug}.{host}`; cookie `Domain`; OIDC redirect URI `{PUBLIC_URL}/api/auth/callback` |
+| `ANALYSIS__OIDC_ISSUER` | `serve` | — | issuer URL exactly as the provider names itself (https; http only on localhost / 127.0.0.1) |
+| `ANALYSIS__OIDC_CLIENT_ID` | `serve` | — | client id (= expected ID token audience) |
+| `ANALYSIS__OIDC_CLIENT_SECRET` | `serve` | — | client secret (redacted) |
+| `ANALYSIS__SMTP_URL` | no | — | `smtp://` / `smtps://user:pass@host:port` (redacted); with `SMTP_FROM`, both or neither |
+| `ANALYSIS__SMTP_FROM` | with `SMTP_URL` | — | sender, `Analysis <noreply@example.com>` |
 | `ANALYSIS__LISTEN` | no | `0.0.0.0:3000` | socket address `IP:port` |
 | `RUST_LOG` | no | `analysis=info,tower_http=info,sea_orm_migration=info` | tracing filter (one INFO line per request) |
 
 An empty value counts as unset. Errors never echo a value (it may carry credentials). `.env.example`
-documents the local setup; the Makefile sources `.env` with bash (shell quoting) for `dev-server`, `migrate`
-and `test-integration`.
+documents the local setup; the Makefile sources `.env` with bash (shell quoting) for `dev-server`, `migrate`,
+`space` and `test-integration`.
 
 ## Frontend (`frontend/`)
 
@@ -99,13 +138,15 @@ Vue 3 (`<script setup>`) + TypeScript + Vite + Tailwind 4 + Pinia + vue-router +
 | Path | Role |
 |---|---|
 | `src/api/schema.d.ts` | **generated** from the OpenAPI document (`make frontend-api-types`) — never edit |
-| `src/api/client.ts` | `get(path)` typed by the generated `paths`; non-2xx → `ApiError(status, code)`, network → status 0 |
-| `src/stores/` | Pinia stores (`health`) |
+| `src/api/client.ts` | `get(path)` and `send(method, path, {params, body})` typed by the generated `paths` (204 → `undefined`); non-2xx → `ApiError(status, code, fields)`, network → status 0; `types.ts` names schema shapes |
+| `src/stores/` | Pinia stores: `context` (`/api/context`, loaded before the router: host kind, user, space, role, `can`, `loginUrl`), `space` (members, invitations, tokens, rename, delete), `spaces` (my spaces, accept invitation) |
 | `src/i18n/`, `src/locales/{cs,en}.json` | vue-i18n; locale = stored choice → browser language → `en`; parity test |
-| `src/router/`, `src/views/` | routes (`/`, catch-all not-found) and views |
+| `src/router/`, `src/views/` | the route set is chosen by `context.kind` — base: `/`, `/invite/:token`; space: `/members` (also `/`), `/invitations`, `/tokens`, `/settings` — with a `meta.minRole` guard (below it → not-found view); a space host without membership shows the no-access view; `views/base/`, `views/space/`, `components/` |
 
-Dev: `make dev-server` (backend on :3000) + `make dev-frontend` (Vite, proxies `/api` with the original
-`Host`).
+Dev: `make dev-server` (backend on :3000) + `make dev-frontend` (Vite on `http://analysis.localhost:5173`,
+proxies `/api` with the original `Host`). Browsers reject a cookie `Domain=localhost`, hence the
+`analysis.localhost` base host; spaces are `http://{slug}.analysis.localhost:5173` (`*.localhost` resolves
+to loopback in browsers).
 
 ## Tests
 
@@ -121,6 +162,14 @@ drops it on `Drop` (a failed drop is printed to stderr). Tests run in parallel; 
 with a pointer to `.env.example`, never skip. `TestDb::app()` gives the full router; tests that never touch
 the database use `common::app_without_db()` (lazy pool to a closed port, no schema). `common::get` /
 `common::send` send one request through the router in-process.
+
+Phase 2 tests live in one binary, `tests/access/` (one link step): `common::request::req` sends a request
+with `Host` and a session cookie (+ the page's `Origin` on mutations) or a Bearer token; `common::seed`
+creates users, spaces, members, sessions and tokens, and `Fixture` a space with one member per role, an
+outsider and tokens; `common::oidc::OidcMock` is an in-process OpenID provider on 127.0.0.1 (discovery,
+JWKS, a token endpoint checking client secret + redirect URI + PKCE, ES256 ID tokens with keys generated per
+run); `common::mail::Captured` records mails instead of sending. `roles.rs` asserts the access decision of
+every space route for every kind of caller in one table.
 
 ## Delivery
 

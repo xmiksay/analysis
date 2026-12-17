@@ -37,9 +37,13 @@ calls an LLM. Automatic jobs beyond feed polling (and possibly an in-system agen
   CSRF by `Origin` check on mutations.
 - **Roles** per space: `viewer < editor < admin < owner`. viewer reads; editor writes content (topics, news,
   analyses, overview, review, feeds, source relevance); admin manages members, invitations and API tokens;
-  owner can delete the space and transfer ownership.
-- **Invitations**: admin+ invites by e-mail with a role; the single-use link (7 days) is shown in the UI and
-  e-mailed when SMTP is configured. Accepting requires login; the invite binds to whoever accepts it.
+  owner can delete the space. A space may have **several owners**; ownership is just a role: an owner may
+  raise a member up to owner, nobody sets a role above their own, admins cannot change or remove owners.
+  A space always keeps at least one owner (demoting / removing the last owner, or the last owner leaving,
+  is refused with 409 `last_owner`).
+- **Invitations**: admin+ invites by e-mail with a role ≤ their own (so owners may invite owners); the
+  single-use link (7 days) is shown in the UI and e-mailed when SMTP is configured. Accepting requires login;
+  the invite binds to whoever accepts it.
 - **E-mail (SMTP)** is used only for invitations in the MVP. SMTP is optional; without it links are only shown.
 - **MCP / API auth**: Bearer API tokens per space with a role (`an_{prefix}_{secret}`, only the digest stored),
   valid only on their space's host. OAuth for claude.ai connectors via oauth.cz comes later.

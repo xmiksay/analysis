@@ -6,6 +6,7 @@ backend, Vue 3 SPA embedded in the binary. The system never calls an LLM.
 
 - Agreed scope, decisions and phases: [`docs/plan.md`](../docs/plan.md) — read before any feature work.
 - Architecture and module layout: [`docs/architecture.md`](../docs/architecture.md).
+- HTTP routes, access model, role rules: [`docs/api.md`](../docs/api.md).
 
 ## Commands
 
@@ -15,7 +16,8 @@ Everything goes through `make` (`make help` lists targets). `CARGO_BUILD_JOBS=4`
 |---|---|
 | Full gate (must be green before push) | `make lint` and `make test` |
 | First setup | `make frontend-install` |
-| Run locally | `make dev-server` (backend :3000, migrates on start) + `make dev-frontend` (Vite :5173) |
+| Run locally | `.env` with `ANALYSIS__OIDC_*`; `make dev-server` (backend :3000, migrates on start) + `make dev-frontend` (Vite, `http://analysis.localhost:5173`; spaces `http://{slug}.analysis.localhost:5173`) |
+| Spaces (CLI only) | `make space ARGS='create <slug> --name … --owner-email …'`, `ARGS=list`, `ARGS='delete <slug> --yes'` |
 | Release build (SPA embedded) | `make build` |
 | Format | `make fmt` |
 | Lint parts | `make pins-check`, `make lint-backend`, `make lint-frontend`, `make api-types-check` |
@@ -32,4 +34,6 @@ Everything goes through `make` (`make help` lists targets). `CARGO_BUILD_JOBS=4`
 - Toolchain is pinned: `rust-toolchain.toml` must match the CI workflow and the `rust:` image in `Dockerfile`;
   Node is `frontend/.nvmrc` = the `node:` image. Bump them together (`make pins-check`).
 - Integration tests need Postgres (`TEST_DATABASE_URL`); they fail, not skip, without it.
-- Every domain query is scoped by `space_id`; never trust an id from the client without its space.
+- Every domain query is scoped by `space_id`; never trust an id from the client without its space. A handler
+  gets the space only through the `Viewer` / `Editor` / `Admin` / `Owner` extractors (`space/scope.rs`).
+- Every utoipa path has a unique `operation_id` (unit-tested).
