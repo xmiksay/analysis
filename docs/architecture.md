@@ -62,16 +62,39 @@ in both commands. `--client-secret-stdin` prompts without echo when stdin is a t
 | `extract.rs` | `Body<T>` (JSON body, bad → 400 JSON), `Params<T>` (query string, bad → 400 JSON), path ids, text / e-mail validation |
 | `host.rs` | host classification (`Site::Base` / `Site::Space(slug)` / unknown), origins, CSRF `Origin` check (own space origin only), `return_to` validation (a path on the space host) |
 | `token.rs` | random tokens, SHA-256 digests, constant-time comparison, PKCE challenge, API token format `an_{prefix}_{secret}` |
-| `auth/` | `layer` (host → `Site`; on a space host Bearer / cookie of that space → `Auth`, CSRF, session refresh cookie; the base host has no credentials), `CurrentUser` / `SpaceHost` extractors; `session` (host-only session cookie — `__Host-analysis_session` on https, `analysis_session` on http —, 30-day sliding expiry or 24 h absolute in `idp` mode, valid only for a user of the space's current issuer; the `analysis_login` cookie binding a login to its browser), `oidc` (`OidcConfig`, issuer rule, discovery with its endpoints checked by `egress`, discovery / JWKS cached 1 h, a failed discovery cached 60 s, code + PKCE exchange, ID token verification against JWKS: issuer, audience / `azp`, `exp`, `nbf`, nonce), `claims` (the ID token claims incl. `roles`, the `azp` rule), `clients` (one `Oidc` per space, cached and rebuilt when the space row's settings differ — also after a change on another replica; an entry is evicted when its slug is looked up and missing, or taken by another space), `routes` (login, callback, logout, me, context) |
-| `space/` | `slug` and `role` rules (pure), `access` (access modes, owner grant + policy applied at login, `idp` role mapping, domain list), `scope` (`SpaceScope` + `Viewer` / `Editor` / `Admin` / `Owner` extractors — the only way a handler gets a space id — and `UserViewer` / `UserAdmin` / `UserOwner`, which also refuse API tokens: management is for people), rename / delete, `settings` (OIDC, SMTP, access policy; owner only), `members`, `invitations`, `tokens`, `cli` |
-| `domain/` | the content of a space ([`api/domain.md`](api/domain.md)); per module a service (`mod.rs`: functions over a connection + space id, shared with the MCP tools of phase 5) and thin handlers (`routes.rs`): `tags` (CRUD; `soft`: soft references — `keep` drops unknown slugs at write with a `Warning`, `Lookup` / `live_slugs` resolve stored arrays at read, `filter` checks a `tag=` filter; `Saved<T>` = a record + `warnings`), `topics` (+ `tree`: depth / cycle rules in memory), `relevance` (`Resolver`: effective relevance, pure once loaded), `news`, `analyses` (`write`: upsert / delete + supersede bookkeeping, `read`: view and list), `pages` (overview pages and reviews + versions; `write`: page / review writes and deletes), `staleness` (one set-based SQL query: join + `GROUP BY`; work queue), `search`; shared: `kinds` (the text enums), `urls` (domain normalization, canonical URLs), `validate` (slugs, keywords, texts, URL / list size caps), `sql` (statement builder, topic subtree, pagination, the per-space write locks `pg_advisory_xact_lock[_shared]('analysis:{what}:{space}')`: order `topics` → `news` → `analyses` → `pages`; writers referencing topics hold `topics` shared, analysis upserts `news` shared too; news status / triage lock the news row `FOR UPDATE`; tag upserts take a `tags` lock alone) |
-| `entity/` | SeaORM entities, one per table (generated `tsv` columns are not mapped) |
+| `auth/` | `layer` (host → `Site`; on a space host Bearer / cookie of that space → `Auth`, CSRF, session refresh cookie; the base host has no credentials), `CurrentUser` / `SpaceHost` extractors; `session` (the cookies, pure: host-only session cookie — `__Host-analysis_session` on https, `analysis_session` on http —, 30-day sliding expiry or 24 h absolute in `idp` mode; the `analysis_login` cookie binding a login to its browser), `service` (session create / lookup — valid only for a user of the space's current issuer — / end, the database side of a login: pending login, user upsert, access policy, session in one transaction), `repo` (sessions, pending logins), `oidc` (`OidcConfig`, issuer rule, discovery with its endpoints checked by `egress`, discovery / JWKS cached 1 h, a failed discovery cached 60 s, code + PKCE exchange, ID token verification against JWKS: issuer, audience / `azp`, `exp`, `nbf`, nonce), `claims` (the ID token claims incl. `roles`, the `azp` rule), `clients` (one `Oidc` per space, cached and rebuilt when the space row's settings differ — also after a change on another replica; an entry is evicted when its slug is looked up and missing, or taken by another space), `routes` (login, callback, logout, me, context) |
+| `space/` | pure rules: `slug`, `role`, `access` (access modes, the role a login gets, `idp` role mapping, domain list); `scope` (`SpaceScope` + `Viewer` / `Editor` / `Admin` / `Owner` extractors — the only way a handler gets a space id — and `UserViewer` / `UserAdmin` / `UserOwner`, which also refuse API tokens: management is for people); `repo/` (spaces, `users`, `invitations`, `tokens`, `grants` = owner grants); `service/` (scope lookup, rename / delete, `members`, `invitations`, `tokens` incl. Bearer authentication, `settings`, `login` = owner grant + policy applied at login, `admin` = the CLI's operations); `routes/` (rename / delete, `members`, `invitations`, `tokens`, `settings`); `cli` (flag validation and output of `analysis space …`, over `service::admin`) |
+| `domain/` | the content of a space ([`api/domain.md`](api/domain.md)); per module `repo` (data access), `service` (functions over a connection + space id, shared with the MCP tools of phase 5) and thin `routes`, the module root holds its types and pure rules: `tags` (CRUD; `soft`: soft references — `service::keep` drops unknown slugs at write with a `Warning`, `Lookup` / `repo::live_slugs` resolve stored arrays at read, `service::filter` checks a `tag=` filter; `Saved<T>` = a record + `warnings`), `topics` (+ `tree`: depth / cycle rules in memory), `relevance` (`Resolver`: effective relevance, pure once loaded), `news`, `analyses` (`service/write`: upsert / delete + supersede bookkeeping, `service/read`: view and list), `pages` (overview pages and reviews + versions), `staleness` (one set-based SQL query: join + `GROUP BY`; work queue), `search`; shared: `kinds` (the text enums), `urls` (domain normalization, canonical URLs), `validate` (slugs, keywords, texts, URL / list size caps), `paging` (`Page`, `Paged`), `repo` (the per-space write locks `Lock`: `pg_advisory_xact_lock[_shared]('analysis:{what}:{space}')`, order `topics` → `news` → `analyses` → `pages`; writers referencing topics hold `topics` shared, analysis upserts `news` shared too; news status / triage lock the news row `FOR UPDATE`; tag upserts take a `tags` lock alone) |
+| `entity/` | SeaORM entities, one per table (generated `tsv` columns are not mapped); named only by repositories, which re-export the row types (`SpaceModel`, `UserModel`, `TopicModel`, …) |
+| `repo_util.rs` | for repositories only: the raw SQL statement builder (`Sql`: numbered binds, pagination), the recursive topic subtree, `xact_lock` (transaction-scoped advisory locks) |
 | `mail.rs` | `Mailer` trait, SMTP (lettre) built per send from the space's decrypted settings after the egress check of its host, bilingual invitation and test texts, send in a spawned task |
-| `cleanup.rs` | hourly purge of expired sessions, pending logins, invitations and owner grants (7 days) |
-| `health.rs` | probes: `GET /api/live` (process only) and `GET /api/health` (DB ping, 503 `unavailable` when the DB is down) |
+| `cleanup/` | hourly purge of expired sessions, pending logins, invitations and owner grants (7 days); `repo`: the deletes |
+| `health/` | probes: `GET /api/live` (process only) and `GET /api/health` (DB ping in `repo`, 503 `unavailable` when the DB is down) |
 | `openapi.rs` | utoipa `ApiDoc`, served at `GET /api/openapi.json` |
 | `spa.rs` | rust-embed of `frontend/dist`: files, `index.html` fallback for client routes, cache headers |
-| `migration/` | sea-orm-migration `Migrator`, `up_locked` (runs it under an advisory lock); append-only `mYYYYMMDD_NNNNNN_<name>.rs` files |
+| `migration/` | sea-orm-migration `Migrator`, `up_locked` (runs it under an advisory lock); append-only `mYYYYMMDD_NNNNNN_<name>.rs` files on the schema builder; `ddl` (column / key / index helpers), `domain_idens` / `domain_tables` (the domain migration's names and tables): frozen with the migrations that use them |
+
+### Layers
+
+Every module that touches the database has three layers; `src/layering.rs` (a unit test) fails when code
+outside a repository names the entities, SeaORM's query APIs (`EntityTrait`, `ActiveModelTrait`,
+`QueryFilter`, …), `Statement` / `execute_unprepared` or `repo_util`.
+
+| Layer | Holds | Never |
+|---|---|---|
+| `repo.rs` / `repo/` | queries over `&impl ConnectionTrait` (so they run inside the caller's transaction), entity models or plain structs out; the advisory-lock calls | business rules, HTTP types |
+| `service.rs` / `service/` | validation, rules, transactions (`begin` / `commit`), lock order, composing repos (also of other modules) into views | axum types, entities, query builders |
+| `routes.rs` / `routes/` | axum extractors, wire DTOs, one service call, the response; cache / mail side effects that need `AppState` | entities, query builders |
+
+| Module | repo | service | routes |
+|---|---|---|---|
+| `auth` | `auth/repo.rs` | `auth/service.rs` | `auth/routes.rs`, `auth::layer` |
+| `space` | `space/repo/` | `space/service/` | `space/routes/`, `space/cli.rs` (CLI) |
+| `domain::{tags, topics, relevance, news, pages, staleness, search}` | `…/repo.rs` | `…/service.rs` | `…/routes.rs` |
+| `domain::analyses` | `analyses/repo.rs` | `analyses/service/` (`read`, `write`) | `analyses/routes.rs` |
+| `domain` (shared) | `domain/repo.rs` (content locks) | — | `domain::router` |
+| `cleanup` | `cleanup/repo.rs` | `cleanup/mod.rs` (purge, hourly task) | — |
+| `health` | `health/repo.rs` (ping) | — | `health/mod.rs` |
 
 Rules every new route follows: handlers return `Result<_, AppError>`; a space route takes one of the role
 extractors and scopes every query by its `space_id`; a new route is added to `openapi.rs` with a unique
@@ -128,7 +151,12 @@ tests serve it.
   database owner may create it). Pinned to `public` so phase 3 can call `public.unaccent` whatever the
   `search_path`; created under an advisory lock because parallel test schemas share one database. Its
   `down()` is a no-op: the extension is shared by every schema of the database.
-- `m20261218_000001_auth_spaces` (raw SQL, uuid keys, `timestamptz`):
+- Migrations are written with the schema builder (`Table::create`, `ColumnDef` with checks and defaults,
+  composite `ForeignKey`s, `Index::create` incl. GIN, partial and expression indexes, generated `tsv` columns
+  via `.generated(…)`); constraint names are Postgres' defaults, standalone index names explicit. Raw SQL only
+  where the builder has no form: `CREATE EXTENSION`, the full-text functions and text search configuration,
+  `ON DELETE SET NULL (col)` foreign keys and the `DEFERRABLE` page → version key.
+- `m20261218_000001_auth_spaces` (uuid keys, `timestamptz`):
 
 | Table | Holds |
 |---|---|
@@ -146,7 +174,7 @@ tests serve it.
   Deleting a space cascades to all of it; removing a member deletes their user row (and sessions).
   Demoting or removing a member — also by the IdP at login in `idp` mode — deletes their pending
   invitations and API tokens above the new role (all on removal / no role) first, in the same transaction.
-- `m20261219_000001_domain` (raw SQL): every table has `space_id`, every cross-row reference is a composite
+- `m20261219_000001_domain`: every table has `space_id`, every cross-row reference is a composite
   `(space_id, id)` foreign key (no link can cross spaces), enumerations are `text` + `CHECK`, slugs have a DB
   check of their shape. Tags are the exception: `tags text[]` (≤ 20 slugs) on topics, news, analyses and
   pages are soft references without a foreign key — writers keep only existing slugs, a tag delete leaves
@@ -253,7 +281,8 @@ warnings on every kind, a deleted tag gone from reads with the arrays untouched)
 news / analyses / search, keywords in full-text search, tags across spaces), `access.rs` (space isolation, viewer / token
 roles), `races.rs` (concurrent writers: news status vs analysis linking, topic / news deletes vs the
 writers referencing them).
-`tests/migration.rs` also rolls the domain migration back and forth.
+`tests/migration.rs` also rolls the domain migration back and forth. `src/layering.rs` (unit test) checks
+the layering rule over the sources.
 
 ## Delivery
 

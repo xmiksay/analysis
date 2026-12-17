@@ -37,4 +37,11 @@ Everything goes through `make` (`make help` lists targets). `CARGO_BUILD_JOBS=4`
 - Integration tests need Postgres (`TEST_DATABASE_URL`); they fail, not skip, without it.
 - Every domain query is scoped by `space_id`; never trust an id from the client without its space. A handler
   gets the space only through the `Viewer` / `Editor` / `Admin` / `Owner` extractors (`space/scope.rs`).
+- Layers (`docs/architecture.md` → Layers): only a **repository** (`repo.rs` or a `repo/` directory) touches the
+  database — `crate::entity`, SeaORM query builders / `ActiveModel`, `Statement` / raw SQL, `repo_util` (SQL
+  builder, advisory locks). Repos are plain data access over `&impl ConnectionTrait` (they work inside a
+  transaction). A **service** holds the rules, validation, transactions and lock order, no HTTP types (MCP calls
+  it). **Routes** are axum only: extractors, wire DTOs, call the service. The unit test `src/layering.rs` fails on
+  a violation. Migrations use the sea-orm-migration schema builder; raw SQL only for what it cannot express,
+  each with a one-line why.
 - Every utoipa path has a unique `operation_id` (unit-tested).
