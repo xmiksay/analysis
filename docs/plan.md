@@ -123,8 +123,9 @@ calls an LLM. Automatic jobs beyond feed polling (and possibly an in-system agen
 - **Full article** — for every non-ignored item: the feed entry's own full content (`content:encoded` /
   Atom `<content>`) when the feed's `articles` setting takes it (`auto`: ≥ 1500 characters of text; `feed`:
   always, never fetched), else **fetched** at ingest (`Accept: text/markdown, text/html`). The whole page
-  (`<body>`, no content filtering — no readability) is depth-limited, sanitized and converted to markdown; a
-  markdown answer is re-rendered through the same path. Article state: `pending | ok | failed | none` + error
+  (`<body>`, no content filtering — no readability) is converted to safe markdown by a streaming converter
+  (html5ever's tokenizer, no tree builder: linear, hard limits; `ingest::convert`, a crate candidate); a
+  markdown answer is re-emitted through the same converter. Article state: `pending | ok | failed | none` + error
   + source (`html | markdown | feed`); failures do not block the news item and can be retried (UI / MCP
   `refetch_article`). Fetching refuses private / loopback / link-local addresses and unusual ports (SSRF), has
   a timeout (15 s), a size cap (5 MiB), a processing timeout (10 s) and bounded concurrency.

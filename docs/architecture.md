@@ -69,7 +69,7 @@ in both commands. `--client-secret-stdin` prompts without echo when stdin is a t
 | `entity/` | SeaORM entities, one per table (generated `tsv` columns are not mapped); named only by repositories, which re-export the row types (`SpaceModel`, `UserModel`, `TopicModel`, …) |
 | `repo_util.rs` | for repositories only: the raw SQL statement builder (`Sql`: numbered binds, pagination), the recursive topic subtree, `xact_lock` (transaction-scoped advisory locks) |
 | `mail.rs` | `Mailer` trait, SMTP (lettre) built per send from the space's decrypted settings after the egress check of its host, bilingual invitation and test texts, send in a spawned task |
-| `ingest/` | the feed and article workers ([Ingest](#ingest)): `mod` (the tasks, `drain`: claim one item per free slot, `off_runtime`: blocking work under a timeout, holding the item's slot), `fetch` (the egress-guarded HTTP client: limits, timeouts, feed slots, redirects, conditional GET, charset, article formats), `parse` (feed-rs → `news::FeedItem`, the `articles` setting), `depth` (the linear nesting cap of untrusted HTML), `text` (plain text of HTML: titles), `html` (depth cap → ammonia → htmd markdown; plain text escaped, markdown re-rendered via pulldown-cmark; markdown-aware cuts), `poll` (poll a feed, poll-now, the worker drain), `articles` (claim, fetch, store), `repo` (the fair `SKIP LOCKED` claims, leases and result writes, database time) |
+| `ingest/` | the feed and article workers ([Ingest](#ingest)): `mod` (the tasks, `drain`: claim one item per free slot, `off_runtime`: blocking work under a timeout, holding the item's slot), `fetch` (the egress-guarded HTTP client: limits, timeouts, feed slots, redirects, conditional GET, charset, article formats), `parse` (feed-rs → `news::FeedItem`, the `articles` setting), `convert` (the self-contained streaming HTML / markdown / text → safe markdown converter, a crate candidate: `emit` the markdown writer, `html` + `tokens` + `tags` the tokenizer side, `markdown` the pulldown-cmark side, `plain` plain text for titles, `escape`; see [Converter](#converter)), `markdown` (ingest's limits for articles, summaries and titles; the cut marks), `poll` (poll a feed, poll-now, the worker drain), `articles` (claim, fetch, store), `repo` (the fair `SKIP LOCKED` claims, leases and result writes, database time) |
 | `cleanup/` | hourly purge of expired sessions, pending logins, invitations and owner grants (7 days); `repo`: the deletes |
 | `health/` | probes: `GET /api/live` (process only) and `GET /api/health` (DB ping in `repo`, 503 `unavailable` when the DB is down) |
 | `openapi.rs` | utoipa `ApiDoc`, served at `GET /api/openapi.json` |
@@ -78,7 +78,7 @@ in both commands. `--client-secret-stdin` prompts without echo when stdin is a t
 
 ### Layers
 
-Every module that touches the database has three layers; `src/layering.rs` (a unit test) fails when code
+Every module that touches the database has three layers; `src/layering/` (a unit test) fails when code
 outside a repository names the entities, SeaORM's query APIs (`EntityTrait`, `ActiveModelTrait`,
 `ModelTrait`, `QueryFilter`, `Set(`, …), `Statement` / `execute_unprepared`, `sea_query` or `repo_util`, or
 any `sea_orm::` path (also in a multi-line `use` group) off its allowlist: `ConnectionTrait`,
@@ -102,7 +102,7 @@ are fine, and services return `AppError` / `anyhow`, never `DbErr`.
 | `domain::analyses` | `analyses/repo.rs` | `analyses/service/` (`read`, `write`) | `analyses/routes.rs` |
 | `domain` (shared) | `domain/repo.rs` (content locks) | — | `domain::router` |
 | `cleanup` | `cleanup/repo.rs` | `cleanup/mod.rs` (purge, hourly task) | — |
-| `ingest` | `ingest/repo.rs` (claims, results) | `ingest/{poll,articles}.rs` (+ pure `fetch`, `parse`, `html`), `ingest/mod.rs` (the tasks) | `domain::feeds::routes` (poll now), `news::routes::refetch` |
+| `ingest` | `ingest/repo.rs` (claims, results) | `ingest/{poll,articles}.rs` (+ pure `fetch`, `parse`, `markdown`, `convert`), `ingest/mod.rs` (the tasks) | `domain::feeds::routes` (poll now), `news::routes::refetch` |
 | `health` | `health/repo.rs` (ping) | — | `health/mod.rs` |
 
 Rules every new route follows: handlers return `Result<_, AppError>`; a space route takes one of the role
@@ -227,7 +227,7 @@ tests serve it.
 same functions directly. Tunables are constants in `ingest/` (not env): tick 30 s (feeds) / 10 s
 (articles), 2 feed slots per process (`fetch::FEED_SLOTS`, shared with poll-now), 4 article slots
 (`fetch::ARTICLE_SLOTS`), 10-minute leases, 10 s of processing per job. `main` builds the Tokio runtime with a 16 MiB thread
-stack (workers and blocking threads) as a backstop for the converters.
+stack (workers and blocking threads) as a backstop for the parsers (feed XML, markdown).
 
 - **Feed worker**: each tick drains the due feeds of **every** space: whenever a feed slot is free it claims
   one feed (`ingest::repo::claim_feeds`: enabled, `next_poll_at <= now()`, no live `poll_lease_until`;
@@ -257,20 +257,62 @@ stack (workers and blocking threads) as a backstop for the converters.
   local feeds).
 - **Untrusted content**: feed XML through feed-rs / quick-xml (no DTD, no external entities). Input caps
   before any conversion: titles and summaries 64 KiB, an entry's content 256 KiB, an article page 2 MiB
-  (cut at a char boundary; also the HTML rendered from fetched markdown). Titles are plain text
-  (`ingest::text`: the tokenizer's text tokens, entities decoded, scripts / styles dropped, one line). Every
-  HTML input (summaries, feed content and pages) goes `depth::limit` (html5ever's
-  tokenizer, one linear pass: balanced re-emission, ≤ 64 levels — the tree builder is quadratic and htmd
-  recursive in the depth) → ammonia (allow-list; `script`, `style`, `iframe`, `object`, `svg`, `title`, …
-  dropped with their content; URLs `http` / `https` / `mailto`, relative ones resolved against the page) →
-  htmd (escapes markup-like text, a bare `<pre>` fenced, no raw HTML; deeper subtrees skipped). Plain text
-  is HTML-escaped first (paragraphs and line breaks kept); fetched markdown is rendered to HTML (pulldown-cmark) first, never stored verbatim.
-  No readability: the whole `<body>` is kept. The UI must render stored markdown with raw HTML disabled and
-  the same URL allow-list — both layers are required. Parsing and conversion run through `off_runtime`
+  (cut at a char boundary). Everything goes through `ingest::convert` ([Converter](#converter)): HTML
+  (summaries, feed content, pages), fetched markdown (never stored verbatim: its events are re-emitted)
+  and plain text (escaped; paragraphs and line breaks kept) become escaped, allow-listed markdown; titles
+  are plain text (`convert::plain_text`). Output caps (`ingest::markdown`): an article 1 MiB (a cut ends
+  with `*[Article truncated]*`), a summary 2000 bytes (`SUMMARY_MAX`, so never over the API's 2000
+  characters; a cut ends with `…`), a title 500 characters. No readability: the whole `<body>` is kept.
+  The UI must render stored markdown with raw HTML disabled and the same URL allow-list — both layers are
+  required. Parsing and conversion run through `off_runtime`
   (`spawn_blocking` under a 10 s timeout: a feed poll fails, an article is `failed`, `processing timed
   out`); the blocking job holds its feed / article slot (`ingest::Slot`, shared with the task) until it
   really ends, so jobs that outlive the timeout cannot pile up beyond the slots. Stored errors are fixed short texts; logs name feeds and news by id only (fetch errors of articles
   at DEBUG).
+
+### Converter
+
+`ingest::convert` turns untrusted HTML, markdown or plain text into safe markdown in one streaming pass.
+It is self-contained (only `std`, html5ever's **tokenizer**, pulldown-cmark, `url`; checked by
+`src/layering/`) so it can become a crate; a fuzz target is planned for then.
+
+- **Why no tree.** html5ever's tree builder reconstructs the open formatting elements at every block and
+  runs the adoption agency for misnested ones: hostile pages amplify 50–85× (a 2 MiB page of `<ul><li>` +
+  60 × `<b id=N>` + `<li>x` × N took 31 s and 5 GB; the tokenizer-only converter takes 0.2 s and 7 MB).
+- **HTML** (`html`, `tokens`, `tags`): html5ever's `Tokenizer` with a `TokenSink`; the sink switches the
+  tokenizer state itself (`script` script data; `style`, `xmp`, `iframe`, `noembed`, `noframes` raw text;
+  `title`, `textarea` RCDATA; `plaintext`). An element stack of fixed capacity (`max_depth`, 64): deeper
+  structure is ignored, its text kept. Implied closing only in the spec's simple cases (a block closes an
+  open `p`; `li`, `dt` / `dd`, `tr`, `td` / `th` their sibling; a heading an open heading; any start tag
+  outside `head`'s content closes `head`); an end tag without an open element is ignored, nothing is ever
+  reopened, everything open is closed at EOF. Every token costs O(depth). Dropped with their content:
+  `script`, `style`, `template`, `head`, `title`, `svg`, `math`, `iframe`, `object`, `embed`, `noembed`,
+  `noframes`, `canvas`, `select`, `button`, form controls (raw text of a dropped element is dropped even
+  beyond the stack's capacity); `noscript` is kept.
+- **Tokenizer guard** (`tokens`): the tokenizer compares each attribute with the tag's earlier ones
+  (quadratic: one 2 MiB tag took 52 s). The input is fed in 2 KiB chunks; after 8 KiB without a token (only
+  a tag, comment or doctype accumulates that long) the construct is abandoned and reading resumes after the
+  next `>` with a fresh tokenizer. A comment or data-URI image longer than that degrades (the rest of a long
+  comment may appear as text, escaped).
+- **Markdown** (`markdown`): pulldown-cmark (tables, strikethrough) events drive the same emitter; raw HTML
+  events (inline and block) are dropped.
+- **Emitter** (`emit`): allow-list → markdown — ATX headings, paragraphs, hard breaks (`\`), `---`,
+  lists (≤ `max_list_depth` 8 nested, deeper items flattened into the deepest), links (`http` / `https` /
+  `mailto`, resolved against the page; a nested link is text), images (`http` / `https`, else the alt
+  text), strong / emphasis (opened lazily: an empty span leaves nothing; reopened after a block
+  boundary), code spans (a backtick run longer than any inside), fenced code blocks (a fence longer than
+  any backtick run; content verbatim), block quotes (≤ `max_depth`), tables as lines of cells joined by
+  ` | ` (structure inside a cell flattened). Text is always escaped (`\`, `` ` ``, `*`, `_`, `[`, `]`, `<`,
+  `>`, `!`, `~`; at a line start `#`, `-`, `+`, `=`, digits + `.` / `)`; `#` in headings; `|` in tables; `&`
+  before an entity-like sequence), whitespace collapsed outside code blocks.
+- **Invariants**: outside code no raw `<` and no raw HTML; links and images only with the allowed schemes;
+  the output never exceeds `output_bytes` — each write is all or nothing, the closers of open spans are
+  reserved, a link cut short is dropped, code is written whole or cut inside its fence. Limits
+  (`convert::Limits`, ingest defaults): input 2 MiB, output 1 MiB, depth 64, list depth 8, 2 000 000
+  tokens / events; any cut sets `truncated`. Tests: per-construct unit tests, property tests (`proptest`:
+  random HTML-ish / markdown-ish input → bounded, safe, no panic, checked by an independent parse with
+  pulldown-cmark), amplification regressions (2 MiB patterns, output ≤ 4 × input, timed), fixtures.
+  html5ever, its atoms and pulldown-cmark build optimized in dev / test profiles (`Cargo.toml`).
 
 ## Configuration (env)
 
@@ -362,8 +404,8 @@ conditional GET, redirects, backoff, limits, timeouts, dedup by GUID and canonic
 order), `articles.rs` (ok / failed, refetch, lease recovery, markdown answers and `Accept`, processing
 timeout), `content.rs` (the `articles` setting), `claims.rs` (`SKIP LOCKED`: two claimers get disjoint
 feeds; leases vs interval change and poll-now; fairness across spaces; the worker drain). The role table has the feed and refetch routes.
-`tests/migration.rs` also rolls the domain and ingest migrations back and forth. `src/layering.rs` (unit test) checks
-the layering rule over the sources.
+`tests/migration.rs` also rolls the domain and ingest migrations back and forth. `src/layering/` (unit tests) checks
+the layering rule over the sources, and that `ingest::convert` stays self-contained (`layering/converter.rs`).
 
 ## Delivery
 

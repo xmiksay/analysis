@@ -42,10 +42,10 @@ error then: `URL not allowed` / `redirect refused …`).
    the feed URL — no usable http(s) link → skipped; `guid` = the entry id (Atom `id`, RSS `guid`; none in
    RSS 1.0), trimmed, longer than 1024 bytes → `sha256:<hex>`; `title` — plain text, never markdown
    (HTML reduced to its text, entities decoded, scripts / styles dropped; one line, ≤ 500 chars, else the
-   URL); `summary` = the summary (`description`) or else the content: HTML sanitized → markdown, plain text
-   escaped (never raw HTML or link syntax; blank lines separate paragraphs, a single newline is a line
-   break), each from at most 64 KiB of input (the content: 256 KiB), ≤ 2000
-   chars (cut with `…`, never inside a link or an escape); `published_at` = published, else updated, else
+   URL); `summary` = the summary (`description`) or else the content: HTML converted to safe markdown
+   ([What the markdown looks like](#what-the-markdown-looks-like)), plain text escaped (never raw HTML or
+   link syntax; blank lines separate paragraphs, a single newline is a line break), from at most 64 KiB of
+   input, ≤ 2000 bytes (so ≤ 2000 chars; a cut ends with `…` and never leaves a link or code span open); `published_at` = published, else updated, else
    now — a future date becomes now.
 4. Dedup, in one transaction under the `news` lock: an entry whose `(feed, guid)` or canonical URL is
    already stored (by any feed or manually) is a duplicate and skipped (the stored item is not changed).
@@ -57,13 +57,38 @@ error then: `URL not allowed` / `redirect refused …`).
    `consecutive_failures + 1`, `next_poll_at = now + min(interval × 2^failures, 24 h)`. Both computed in the
    database from the row's current interval (a change during the poll counts).
 
-Feed content is attacker-controlled: XML is parsed without DTDs or external entities; HTML is first cut to
-64 levels of element nesting (a linear pass), then sanitized before the markdown conversion (no scripts,
-styles, frames, objects, form controls or event handlers; link and image URLs only `http` / `https` /
-`mailto`, relative ones resolved against the entry's link); the converter emits no raw HTML (a bare `<pre>`
-becomes a fenced code block). Nothing from a feed is logged above DEBUG except the feed id.
+Feed content is attacker-controlled: XML is parsed without DTDs or external entities; HTML goes through a
+streaming converter (html5ever's tokenizer, no tree builder: linear in the input, hard limits on input,
+output, nesting and tokens) that emits only allow-listed markdown, escapes all text and never emits raw
+HTML. Nothing from a feed is logged above DEBUG except the feed id.
 
-**Rendering stored markdown** (summaries, articles): it is sanitized at ingest, **and** every client must
+### What the markdown looks like
+
+The same for summaries, feed content and fetched articles (HTML, markdown or plain text input):
+
+| Input | Markdown |
+|---|---|
+| `h1`–`h6` | `#`–`######` headings |
+| `p`, `div`, `section`, `article`, `dt`, `dd`, other blocks | paragraphs (blank line) |
+| `br` | hard line break (`\` at the line end) |
+| `hr` | `---` |
+| `ul` / `ol` / `li` | `- ` / `1. ` items, nested up to 8 levels (deeper items flattened) |
+| `a href` | `[text](url)` — `http` / `https` / `mailto` only, relative URLs resolved against the page; else the text alone |
+| `img src alt` | `![alt](url)` — `http` / `https` only; else the alt text |
+| `strong` / `b`, `em` / `i` | `**…**`, `*…*` |
+| `code` | `` `…` `` (a longer backtick run when the code contains backticks) |
+| `pre` | a fenced code block (fence longer than any backtick run inside), content verbatim |
+| `blockquote` | `> ` quotes, nested up to 64 levels |
+| `table` | each row a line, cells joined by ` \| ` (no header row) |
+| any other tag | ignored, its text kept |
+| `script`, `style`, `template`, `head`, `title`, `svg`, `math`, `iframe`, `object`, `embed`, `select`, `button`, form controls | dropped with their content (`noscript` content is kept) |
+| comments, doctypes, raw HTML inside markdown | dropped |
+
+Text is always escaped (`\*`, `\_`, `\[`, `\<`, …; list / heading markers at a line start), so text that
+looks like markup stays text; whitespace is collapsed outside code blocks. A conversion stops at its output
+limit and closes what is open (a link cut short is dropped).
+
+**Rendering stored markdown** (summaries, articles): it is safe by construction at ingest, **and** every client must
 render it with raw HTML disabled and links / images restricted to `http` / `https` / `mailto`. Both layers
 are required: the ingest is one parser's view of hostile input, the renderer is the last line.
 
@@ -74,26 +99,26 @@ RSS 2.0 `content:encoded` or Atom `<content>` (html / xhtml / text):
 
 | `articles` | Article |
 |---|---|
-| `auto` (default) | the content, when its text — after sanitizing, markup not counted, a whitespace run counted once — has **≥ 1500 characters**; else (a teaser, or no content) fetched |
+| `auto` (default) | the content, when its text — markup not counted, a whitespace run counted once — has **≥ 1500 characters**; else (a teaser, or no content) fetched |
 | `feed` | the content (any length), never fetched; an entry without content gets `article_status: none` |
 | `fetch` | always fetched |
 
 The ignore rule wins (an `ignored` item has no article). An article from the content is stored at once:
-`ok`, `article_source: feed`, through the same pipeline as a page (depth limit → sanitize → markdown; plain
-text escaped, paragraphs kept), converted from at most 256 KiB of the content, at most 1 MiB. The summary stays the short description; an entry with only the content takes
-its summary from it (cut as above).
+`ok`, `article_source: feed`, through the same converter as a page (plain text escaped, paragraphs kept),
+converted from at most 256 KiB of the content, at most 1 MiB (a cut ends with `*[Article truncated]*`). The
+summary stays the short description; an entry with only the content takes its summary from it (as above).
 
 A fetched article (`article_status: pending`) is fetched by the article worker with `Accept: text/markdown,
 text/html;q=0.9, application/xhtml+xml;q=0.9` (content negotiation, e.g. "Markdown for Agents"; 15 s, 5 MiB
 after decompression, redirects, ports and egress as above). The answer must be HTML (`text/html`,
 `application/xhtml+xml`) or markdown (`text/markdown`, `text/x-markdown`), else `failed`, `unsupported
 content type`. The `Content-Type` charset is decoded (default UTF-8). HTML: the **whole page** (`<body>`; no
-readability, no content filtering — per-site selectors are a later phase) is depth-limited, sanitized and
-converted to markdown. Markdown is never stored verbatim: it is rendered to HTML and goes the same way.
-Only the first 2 MiB of the decoded page are converted (a longer page is cut at a character boundary first —
-the stored markdown is capped at 1 MiB anyway; HTML rendered from markdown is cut to 2 MiB too). At most 10 s
-of processing (`processing timed out`: `failed`, not retried by itself; the conversion still running keeps
-its article slot until it ends), the markdown capped at 1 MiB (cut with `*[Article truncated]*`). Result: `ok` + `article_markdown` + `article_source` (`html` /
+readability, no content filtering — per-site selectors are a later phase) is converted to markdown.
+Markdown is never stored verbatim: it is parsed and re-emitted by the same converter (raw HTML in it is
+dropped). Only the first 2 MiB of the decoded page are converted (a longer page is cut at a character
+boundary first). At most 10 s of processing (`processing timed out`: `failed`, not retried by itself; the
+conversion still running keeps its article slot until it ends), the markdown capped at 1 MiB (a cut — of the
+input or the output — ends with `*[Article truncated]*`). Result: `ok` + `article_markdown` + `article_source` (`html` /
 `markdown`), or `failed` + `article_error` (e.g. `HTTP 404`, `timed out`, `no readable content`); a failure
 keeps a previously fetched article and its source. `article_source` is `null` without an article or for
 one written via `PUT /api/news`. Full-text search covers the article.
