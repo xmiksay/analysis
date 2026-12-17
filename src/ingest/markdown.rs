@@ -44,17 +44,30 @@ pub fn article_markdown(text: &str, format: Format, page: &Url) -> Result<String
 /// A summary from at most `input_max` bytes: markdown of at most
 /// [`SUMMARY_MAX`] bytes (so also characters), ending with `…` when cut.
 pub fn summary(text: &str, format: Format, base: &Url, input_max: usize) -> String {
+    const PARAGRAPH: &str = "\n\n";
     let limits = Limits {
         input_bytes: input_max,
-        output_bytes: SUMMARY_MAX - CUT.len(),
+        output_bytes: SUMMARY_MAX - PARAGRAPH.len() - CUT.len(),
         ..Limits::default()
     };
     let out = convert::convert(text, format, Some(base), &limits);
     let mut md = out.markdown;
     if out.truncated && !md.is_empty() {
+        // After a closing fence `…` would be its info string: the fence
+        // would no longer close.
+        if ends_with_fence(&md) {
+            md.push_str(PARAGRAPH);
+        }
         md.push_str(CUT);
     }
     md
+}
+
+/// The last line of `md` is a code fence (in quotes or list items).
+fn ends_with_fence(md: &str) -> bool {
+    let last = md.rsplit('\n').next().unwrap_or_default();
+    let fence = last.trim_start_matches(['>', ' ']);
+    fence.len() >= 3 && fence.chars().all(|c| c == '`')
 }
 
 /// A title from at most `input_max` bytes: plain text in one line (HTML

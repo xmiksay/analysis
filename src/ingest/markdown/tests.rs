@@ -66,6 +66,14 @@ fn summaries_fit_the_summary_limit() {
     let html = format!("{} <a href='/x'>{}</a>", "a".repeat(1990), "b".repeat(50));
     let s = summary(&html, Format::Html, &base(), 64 * 1024);
     assert_eq!(s, format!("{}…", "a".repeat(1990)));
+    // After a closing fence: a paragraph of its own.
+    let html = format!("<blockquote><pre>{}</pre></blockquote>", "c\n".repeat(2000));
+    let s = summary(&html, Format::Html, &base(), 64 * 1024);
+    assert!(
+        s.len() <= SUMMARY_MAX && s.ends_with("\n> c\n> ```\n\n…"),
+        "{s:?}"
+    );
+    assert!(ends_with_fence("x\n  ````") && !ends_with_fence("```x") && !ends_with_fence("``"));
 }
 
 #[test]
