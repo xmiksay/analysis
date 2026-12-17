@@ -1,8 +1,13 @@
 # Analysis — HTTP API reference
 
 Routes under `/api`, JSON only. The OpenAPI document (`GET /api/openapi.json`, `analysis openapi`) is the
-machine-readable source; this page explains the access model the document cannot express. Module layout
-and configuration: [`architecture.md`](architecture.md).
+machine-readable source; these pages explain what the document cannot express. Module layout and
+configuration: [`architecture.md`](architecture.md).
+
+| Page | Covers |
+|---|---|
+| this page | hosts, authentication, errors, the space / member / invitation / token routes, role rules |
+| [`api/domain.md`](api/domain.md) | the content of a space: topics, source relevance, news, analyses, overview pages, reviews, staleness and the work queue, search |
 
 ## Hosts
 
@@ -104,13 +109,14 @@ With the flag, plain-http issuers are allowed on loopback only.
 
 | Status | `code` | When |
 |---|---|---|
-| 400 | `bad_request` | body is not the expected JSON |
+| 400 | `bad_request` | body is not the expected JSON; a query string value does not parse |
 | 401 | `unauthenticated` | no valid session / token where one is needed |
 | 403 | `forbidden` | role too low, a role rule, or a failed CSRF check |
 | 404 | `not_found` | unknown host or route; also **a space the caller is not a member of** — identical to a space that does not exist |
 | 409 | `last_owner` | the change would leave the space without an owner |
 | 409 | `managed_by_idp` | member / invitation change in a space whose roles come from the IdP (`idp` mode) |
-| 422 | `validation` | `fields: {field: reason}` (`required`, `too_long`, `invalid`, `mismatch`, `owner_not_allowed`) |
+| 409 | `topic_cycle`, `topic_has_children`, `supersede_cycle`, `news_analyzed`, `news_not_ignored` | content rules, see [`api/domain.md`](api/domain.md) |
+| 422 | `validation` | `fields: {field: reason}` (`required`, `too_long`, `invalid`, `mismatch`, `owner_not_allowed`; content routes add more, see [`api/domain.md`](api/domain.md)) |
 | 422 | `oidc_discovery_failed` | the new issuer did not answer OIDC discovery as itself (cause logged) |
 | 422 | `smtp_not_configured`, `smtp_failed`, `no_email` | test mail: no SMTP; delivery or settings failed, or the SMTP host was refused (cause logged); the caller has no e-mail verified by the provider |
 | 503 | `unavailable` | the database is down; a provider's discovery failed at login; a space's stored secret cannot be decrypted (`ANALYSIS__SECRET_KEY` lost or changed: ERROR log naming the space and field, never the value — re-enter the secret, see Recovery in `architecture.md`) |
@@ -148,6 +154,10 @@ on the others they get 403 (after the 401 / 404 checks).
 | `DELETE /api/tokens/{id}` | space | admin, no token | `204`; the token stops working at once |
 
 An id of another space (member, invitation, token) is `404`, exactly like a nonexistent one.
+
+The content routes (`/api/topics…`, `/api/source-relevance…`, `/api/news…`, `/api/analyses…`,
+`/api/work-queue`, `/api/search`) need `viewer` to read and `editor` to write, API tokens allowed: see
+[`api/domain.md`](api/domain.md).
 
 ## Role rules
 

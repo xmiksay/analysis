@@ -176,8 +176,8 @@ calls an LLM. Automatic jobs beyond feed polling (and possibly an in-system agen
 |---|---|---|
 | 1 | Skeleton | Cargo crate, config (env `ANALYSIS__*`), tracing, `serve` / `migrate` CLI, health + OpenAPI, SeaORM migrations scaffold, integration test harness (schema per test), Vue skeleton embedded in the binary, Makefile, CI, Dockerfile, release workflow, docs |
 | 2 | Auth + spaces | host classification (base / space), per-space OIDC login + SMTP + access policy (encrypted settings), sessions, per-space users, spaces + `space` CLI (bootstrap, recovery), members + roles, invitations, API tokens, role extractors |
-| 3 | Domain core | topics (tree), source relevance, analyses (+ sources, tags, news links, supersede), overview pages + versions, review + versions, staleness, full-text search, REST |
-| 4 | Ingest | feeds CRUD, poller (conditional GET, dedup, ignore rule), article fetch + markdown, news REST + triage |
+| 3 | Domain core | topics (tree), source relevance, news table + manual news REST (upsert by canonical URL, ignore rule, triage, status), analyses (+ sources, tags, news links, supersede), overview pages + versions, review + versions, staleness + work queue, full-text search, REST |
+| 4 | Ingest | feeds CRUD (+ the `news.feed_id` foreign key), poller (conditional GET, GUID + canonical URL dedup, ignore rule), article fetch + markdown, refetch |
 | 5 | MCP | tools above over the phase 3–4 services |
 | 6 | UI | all screens above, cs + en |
 | 7 | Deploy | chart + Application in `Sourcelab/deploy`, DB + Secrets in `ansible`, first release; Traefik rate-limit middleware on `/api/auth/*` |

@@ -9,9 +9,11 @@ Rust (Axum, SeaORM, PostgreSQL 18) with the Vue 3 SPA embedded in the binary. Sc
 [`docs/plan.md`](docs/plan.md); module layout, env vars and tests: [`docs/architecture.md`](docs/architecture.md);
 HTTP routes and the access model: [`docs/api.md`](docs/api.md).
 
-Status: phase 2 (auth + spaces) — spaces on subdomains (created by the CLI), each autonomous: its own OIDC
+Status: phase 3 (domain core) — spaces on subdomains (created by the CLI), each autonomous: its own OIDC
 provider, SMTP, users and access policy (invite only / open / roles from the IdP); sessions, members and
-roles, invitations, API tokens; minimal UI for all of it.
+roles, invitations, API tokens; minimal UI for all of it. The content REST API (no UI yet): topic tree,
+source relevance, news (manual), analyses with supersede, versioned overview pages and reviews with
+staleness, the agent's work queue and full-text search ([`docs/api/domain.md`](docs/api/domain.md)).
 
 ## Development setup
 
