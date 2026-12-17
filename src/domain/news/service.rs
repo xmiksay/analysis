@@ -1,5 +1,8 @@
 //! News reads and writes: upsert by canonical URL (the ignore rule for new
-//! items), triage, status changes, delete, the view and the filtered list.
+//! items), feed ingest, triage, status changes, article refetch, delete, the
+//! view and the filtered list.
+
+use std::collections::HashMap;
 
 use chrono::Utc;
 use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
@@ -7,7 +10,8 @@ use uuid::Uuid;
 
 use super::repo::{self, Filter, NewsModel, NewsUpdate};
 use super::{
-    ARTICLE_MAX_BYTES, NewsInput, NewsQuery, NewsSummary, NewsView, TITLE_MAX, next_status,
+    ARTICLE_MAX_BYTES, FeedItem, Ingested, NewsInput, NewsQuery, NewsSort, NewsSummary, NewsView,
+    TITLE_MAX, next_status,
 };
 use crate::domain::kinds::{ArticleStatus, NewsStatus, SourceRelevance};
 use crate::domain::paging::{Page, Paged};
@@ -95,6 +99,7 @@ pub async fn upsert(
                 article_markdown: input.article_markdown,
                 article_status,
                 article_error: None,
+                article_lease_until: None,
                 tags: tags.unwrap_or_default(),
                 created_at: now,
                 updated_at: now,
@@ -104,6 +109,98 @@ pub async fn upsert(
     };
     txn.commit().await?;
     Ok((saved, created, warnings))
+}
+
+/// Inserts the feed's new items (one transaction under the `news` lock):
+/// an item known by `(feed, guid)` or by canonical URL is a duplicate and
+/// skipped; a domain the space ignores by default is stored `ignored` without
+/// an article fetch, every other item `new` with the article `pending`.
+pub async fn ingest(
+    db: &DatabaseConnection,
+    space_id: Uuid,
+    feed_id: Uuid,
+    items: Vec<FeedItem>,
+) -> Result<Ingested, AppError> {
+    let mut done = Ingested::default();
+    if items.is_empty() {
+        return Ok(done);
+    }
+    let txn = db.begin().await?;
+    lock(&txn, space_id, Lock::News).await?;
+    let mut ignored: HashMap<String, bool> = HashMap::new();
+    let now = Utc::now();
+    for item in items {
+        let known = match &item.guid {
+            Some(g) => repo::by_feed_guid(&txn, space_id, feed_id, g)
+                .await?
+                .is_some(),
+            None => false,
+        };
+        if known
+            || repo::by_canonical_url(&txn, space_id, &item.canonical_url)
+                .await?
+                .is_some()
+        {
+            done.duplicates += 1;
+            continue;
+        }
+        let ignore = match ignored.get(&item.domain) {
+            Some(&i) => i,
+            None => {
+                let r = relevance::service::space_default(&txn, space_id, &item.domain).await?;
+                let i = r == SourceRelevance::Ignore;
+                ignored.insert(item.domain.clone(), i);
+                i
+            }
+        };
+        let (status, article_status) = if ignore {
+            done.ignored += 1;
+            (NewsStatus::Ignored, ArticleStatus::None)
+        } else {
+            done.new += 1;
+            (NewsStatus::New, ArticleStatus::Pending)
+        };
+        let n = NewsModel {
+            id: Uuid::new_v4(),
+            space_id,
+            feed_id: Some(feed_id),
+            guid: item.guid,
+            url: item.url,
+            canonical_url: item.canonical_url,
+            domain: item.domain,
+            title: item.title,
+            summary: item.summary,
+            published_at: Some(item.published_at),
+            status,
+            article_markdown: None,
+            article_status,
+            article_error: None,
+            article_lease_until: None,
+            tags: Vec::new(),
+            created_at: now,
+            updated_at: now,
+        };
+        repo::insert(&txn, n).await?;
+    }
+    txn.commit().await?;
+    Ok(done)
+}
+
+/// Queues the item's article for a new fetch (`pending`, any previous lease
+/// void). An ignored item is refused (`409 news_ignored`): restore it first.
+pub async fn refetch(
+    db: &DatabaseConnection,
+    space_id: Uuid,
+    id: Uuid,
+) -> Result<NewsModel, AppError> {
+    let txn = db.begin().await?;
+    let n = find_for_update(&txn, space_id, id).await?;
+    if n.status == NewsStatus::Ignored {
+        return Err(AppError::Conflict("news_ignored"));
+    }
+    let saved = repo::set_article_pending(&txn, n, Utc::now()).await?;
+    txn.commit().await?;
+    Ok(saved)
 }
 
 /// The item, its row locked until the transaction ends: status changes are
@@ -192,7 +289,7 @@ pub async fn view(db: &impl ConnectionTrait, n: NewsModel) -> Result<NewsView, A
     })
 }
 
-/// One page of the matching items, newest first.
+/// One page of the matching items, newest first (or oldest, `sort`).
 pub async fn list(
     db: &impl ConnectionTrait,
     space_id: Uuid,
@@ -218,6 +315,7 @@ pub async fn list(
         since: f.since,
         until: f.until,
         text: f.q.as_deref().map(str::trim).filter(|t| !t.is_empty()),
+        ascending: f.sort.unwrap_or_default() == NewsSort::PublishedAsc,
     };
     let (items, total) = repo::list(db, space_id, filter, page.limit, page.offset).await?;
     Ok(Paged { items, total })

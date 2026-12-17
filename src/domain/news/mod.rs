@@ -1,9 +1,9 @@
-//! News items: deduplicated per space by canonical URL, linked to topics by
-//! triage. Phase 3 has only manual upserts (no feed, `article_status` `none`
-//! unless an article is given); the feed poller of phase 4 reuses
-//! [`service::upsert`].
-//! A new item whose domain is `ignore` by the space default is stored as
-//! `ignored`.
+//! News items: deduplicated per space by canonical URL (and feed items by
+//! `(feed, guid)`), linked to topics by triage. Manual upserts
+//! ([`service::upsert`]: `article_status` `none` unless an article is given)
+//! and feed items ([`service::ingest`]: `pending`, fetched by the article
+//! worker). A new item whose domain is `ignore` by the space default is stored
+//! as `ignored` (a feed item then never fetches its article).
 
 pub mod repo;
 pub mod routes;
@@ -41,6 +41,32 @@ pub struct NewsInput {
     /// omitted: kept (none for a new item).
     #[serde(default)]
     pub tags: Option<Vec<String>>,
+}
+
+/// A feed entry ready for insert (validated by the feed parser).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FeedItem {
+    pub url: String,
+    pub canonical_url: String,
+    pub domain: String,
+    /// The entry id (≤ 1024 bytes, longer ones hashed).
+    pub guid: Option<String>,
+    /// 1–500 characters.
+    pub title: String,
+    /// Markdown, ≤ 2000 characters.
+    pub summary: String,
+    pub published_at: DateTime<Utc>,
+}
+
+/// What [`service::ingest`] did with a batch of feed items.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Ingested {
+    /// Inserted as `new` (article `pending`).
+    pub new: u32,
+    /// Already known by `(feed, guid)` or canonical URL: skipped.
+    pub duplicates: u32,
+    /// Inserted as `ignored` (the space ignores the domain).
+    pub ignored: u32,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -87,6 +113,15 @@ pub fn next_status(
     }
 }
 
+/// List order by `published_at` (else `created_at`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum NewsSort {
+    PublishedAsc,
+    #[default]
+    PublishedDesc,
+}
+
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct NewsQuery {
@@ -101,6 +136,10 @@ pub struct NewsQuery {
     pub until: Option<DateTime<Utc>>,
     /// Full-text query (web search syntax, diacritics-insensitive).
     pub q: Option<String>,
+    /// `published_desc` (default, newest first) or `published_asc` (oldest
+    /// first: triage in arrival order).
+    #[param(inline)]
+    pub sort: Option<NewsSort>,
     /// 1–200, default 50.
     pub limit: Option<u64>,
     pub offset: Option<u64>,

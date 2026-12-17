@@ -9,7 +9,7 @@ use analysis::openapi::ApiDoc;
 use analysis::space::access::AccessMode;
 use analysis::space::cli;
 use analysis::space::role::Role;
-use analysis::{cleanup, db, migration, shutdown};
+use analysis::{cleanup, db, ingest, migration, shutdown};
 use anyhow::{Context, Result};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use tokio::sync::oneshot;
@@ -312,8 +312,9 @@ async fn serve() -> Result<()> {
         &cfg.public_url,
         cfg.secret_key.clone(),
         cfg.allow_private_endpoints,
-    );
+    )?;
     cleanup::spawn(db.clone());
+    ingest::spawn(db.clone(), state.fetcher.clone());
 
     let listener = tokio::net::TcpListener::bind(cfg.listen)
         .await

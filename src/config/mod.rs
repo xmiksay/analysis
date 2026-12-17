@@ -53,7 +53,8 @@ pub struct Config {
     /// `ANALYSIS__SECRET_KEY` (required): encrypts the spaces' OIDC / SMTP secrets.
     pub secret_key: SecretKey,
     /// `ANALYSIS__ALLOW_PRIVATE_ENDPOINTS` (default false): a space's OIDC / SMTP
-    /// endpoints may be plain-http loopback or private addresses (`egress.rs`).
+    /// endpoints, feeds and articles may be plain-http loopback or private
+    /// addresses (`egress.rs`).
     pub allow_private_endpoints: bool,
 }
 

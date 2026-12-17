@@ -11,6 +11,7 @@ pub mod error;
 pub mod extract;
 pub mod health;
 pub mod host;
+pub mod ingest;
 #[cfg(test)]
 mod layering;
 pub mod mail;

@@ -52,7 +52,7 @@ pub fn key() -> SecretKey {
 /// endpoints are allowed: the mock providers listen on 127.0.0.1 over http.
 pub fn state(db: DatabaseConnection, public_url: &str, mail: Option<Arc<dyn Mailer>>) -> AppState {
     let url = url::Url::parse(public_url).expect("public url");
-    let mut state = AppState::new(db, &url, key(), true);
+    let mut state = AppState::new(db, &url, key(), true).expect("app state");
     state.mail_override = mail;
     state
 }
@@ -176,6 +176,7 @@ impl TestDb {
     pub fn app_strict(&self) -> Router {
         let mut s = state(self.conn.clone(), PUBLIC_URL, None);
         s.allow_private_endpoints = false;
+        s.fetcher = analysis::ingest::Fetcher::new(false).expect("fetcher");
         app::router(s)
     }
 

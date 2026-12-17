@@ -11,6 +11,8 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow = "1"
+# Feed / article HTML sanitizing before the markdown conversion (allow-listed tags, http(s) / mailto links).
+ammonia = "4"
 # AES-256-GCM of the per-space secrets (already in the tree through jsonwebtoken).
 aws-lc-rs = "1"
 axum = "0.8"
@@ -18,11 +20,19 @@ base64 = "0.22"
 bytes = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
 clap = { version = "4", features = ["derive", "env"] }
+# Readability extraction of fetched articles (a port of Mozilla's readability.js).
+dom_smoothie = "0.20"
+# Charset of fetched articles (Content-Type `charset`).
+encoding_rs = "0.8"
+# RSS 0.9x / 1.0 / 2.0 and Atom parsing (quick-xml: no DTD / external entity resolution).
+feed-rs = "3"
 getrandom = { version = "0.3", features = ["std"] }
+# Sanitized HTML → markdown (feed summaries, articles).
+htmd = "0.8"
 jsonwebtoken = { version = "10", default-features = false, features = ["aws_lc_rs"] }
 lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls", "aws-lc-rs", "webpki-roots", "hostname"] }
 mime_guess = "2"
-reqwest = { version = "0.13", default-features = false, features = ["json", "form", "rustls"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "form", "rustls", "gzip"] }
 rpassword = "7"
 rust-embed = "8"
 sea-orm = { version = "1", default-features = false, features = ["sqlx-postgres", "runtime-tokio-rustls", "macros", "with-chrono", "with-uuid", "postgres-array"] }
@@ -40,6 +50,8 @@ utoipa = { version = "5", features = ["uuid", "chrono"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 
 [dev-dependencies]
+# The gzip bomb served by the ingest tests.
+flate2 = "1"
 # Concurrent test cells (`buffer_unordered`).
 futures = "0.3"
 http-body-util = "0.1"

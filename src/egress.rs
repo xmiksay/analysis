@@ -1,9 +1,10 @@
-//! Outbound connections to endpoints a space owner controls (the space's
-//! OIDC provider, its SMTP server): SSRF protection.
+//! Outbound connections to endpoints a space member controls (the space's
+//! OIDC provider, its SMTP server, its feeds and the articles they link):
+//! SSRF protection.
 //!
 //! Unless the instance sets `ANALYSIS__ALLOW_PRIVATE_ENDPOINTS` (local
-//! development, tests), such an endpoint must be https (SMTP: any scheme) and
-//! may not reach loopback, private, link-local, CGNAT, ULA, unspecified or
+//! development, tests), such an endpoint must be https (SMTP: any scheme;
+//! feeds and articles: http too) and may not reach loopback, private, link-local, CGNAT, ULA, unspecified or
 //! multicast addresses (IPv4-mapped IPv6 included). IP-literal hosts are
 //! checked before connecting; DNS names through [`PublicResolver`], which the
 //! OIDC HTTP client uses for every connection, so a name cannot resolve to an
@@ -78,6 +79,16 @@ pub fn http_url_allowed(url: &Url, allow_private: bool) -> bool {
         _ => false,
     };
     no_credentials && scheme_ok && (allow_private || literal_is_public(url.host()))
+}
+
+/// A feed or article URL (also every redirect target): http or https, no
+/// credentials, an IP-literal host public unless `allow_private` (a name is
+/// checked by [`PublicResolver`] when it resolves).
+pub fn fetch_url_allowed(url: &Url, allow_private: bool) -> bool {
+    let no_credentials = url.username().is_empty() && url.password().is_none();
+    matches!(url.scheme(), "http" | "https")
+        && no_credentials
+        && (allow_private || literal_is_public(url.host()))
 }
 
 /// Resolves `host:port` and fails unless every address is public (or
@@ -185,6 +196,27 @@ mod tests {
         assert!(allowed("https://10.0.0.1/", true));
         assert!(!allowed("http://id.example.com", true));
         assert!(!allowed("http://169.254.169.254/", true));
+    }
+
+    #[test]
+    fn fetch_urls() {
+        let allowed = |u: &str, private| fetch_url_allowed(&Url::parse(u).expect("url"), private);
+        for bad in [
+            "http://127.0.0.1/feed",
+            "http://10.0.0.1/",
+            "https://[::1]/",
+            "http://169.254.169.254/latest",
+            "https://u:p@news.example.com/",
+            "file:///etc/passwd",
+            "ftp://news.example.com/",
+            "data:text/html,x",
+        ] {
+            assert!(!allowed(bad, false), "{bad}");
+        }
+        assert!(allowed("http://news.example.com/rss", false));
+        assert!(allowed("https://1.1.1.1/rss", false));
+        assert!(allowed("http://127.0.0.1:8080/rss", true));
+        assert!(!allowed("file:///etc/passwd", true));
     }
 
     #[tokio::test]

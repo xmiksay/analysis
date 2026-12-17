@@ -53,6 +53,21 @@ pub async fn by_canonical_url(
         .await
 }
 
+/// The item of feed `feed_id` with entry id `guid`.
+pub async fn by_feed_guid(
+    db: &impl ConnectionTrait,
+    space_id: Uuid,
+    feed_id: Uuid,
+    guid: &str,
+) -> Result<Option<NewsModel>, DbErr> {
+    news::Entity::find()
+        .filter(news::Column::SpaceId.eq(space_id))
+        .filter(news::Column::FeedId.eq(feed_id))
+        .filter(news::Column::Guid.eq(guid))
+        .one(db)
+        .await
+}
+
 /// The items `ids` of the space.
 pub async fn by_ids(
     db: &impl ConnectionTrait,
@@ -82,6 +97,7 @@ pub async fn insert(db: &impl ConnectionTrait, n: NewsModel) -> Result<NewsModel
         article_markdown: Set(n.article_markdown),
         article_status: Set(n.article_status),
         article_error: Set(n.article_error),
+        article_lease_until: Set(n.article_lease_until),
         tags: Set(n.tags),
         created_at: Set(n.created_at),
         updated_at: Set(n.updated_at),
@@ -122,6 +138,7 @@ pub async fn update(
         am.article_markdown = Set(Some(a));
         am.article_status = Set(ArticleStatus::Ok);
         am.article_error = Set(None);
+        am.article_lease_until = Set(None);
     }
     if let Some(t) = u.tags {
         am.tags = Set(t);
@@ -145,6 +162,20 @@ pub async fn set_status_and_tags(
     if let Some(t) = tags {
         am.tags = Set(t);
     }
+    am.updated_at = Set(now);
+    am.update(db).await
+}
+
+/// Makes the article `pending` again (no error, no lease: claimable at once).
+pub async fn set_article_pending(
+    db: &impl ConnectionTrait,
+    n: NewsModel,
+    now: DateTime<Utc>,
+) -> Result<NewsModel, DbErr> {
+    let mut am: news::ActiveModel = n.into();
+    am.article_status = Set(ArticleStatus::Pending);
+    am.article_error = Set(None);
+    am.article_lease_until = Set(None);
     am.updated_at = Set(now);
     am.update(db).await
 }
@@ -251,9 +282,11 @@ pub struct Filter<'a> {
     pub since: Option<DateTime<Utc>>,
     pub until: Option<DateTime<Utc>>,
     pub text: Option<&'a str>,
+    /// Oldest first (else newest first).
+    pub ascending: bool,
 }
 
-/// One page of the matching items, newest first, and their number.
+/// One page of the matching items, newest (or oldest) first, and their number.
 pub async fn list(
     db: &impl ConnectionTrait,
     space_id: Uuid,
@@ -304,8 +337,9 @@ pub async fn list(
          ARRAY(SELECT t.slug FROM news_topics l JOIN topics t ON t.id = l.topic_id \
          WHERE l.space_id = {s} AND l.news_id = n.id ORDER BY t.slug) AS topics \
          FROM news n WHERE {cond} \
-         ORDER BY coalesce(n.published_at, n.created_at) DESC, n.id",
-        live_slugs("n.tags", &s)
+         ORDER BY coalesce(n.published_at, n.created_at) {}, n.id",
+        live_slugs("n.tags", &s),
+        if f.ascending { "ASC" } else { "DESC" }
     ));
     q.paginate(limit, offset);
     let total = count.count(db).await?;

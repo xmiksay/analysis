@@ -9,7 +9,7 @@ pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub id: Uuid,
     pub space_id: Uuid,
-    /// The feed of phase 4; `None`: inserted manually.
+    /// The feed it came from; `None`: inserted manually (or its feed was deleted).
     pub feed_id: Option<Uuid>,
     pub guid: Option<String>,
     pub url: String,
@@ -22,6 +22,8 @@ pub struct Model {
     pub article_markdown: Option<String>,
     pub article_status: ArticleStatus,
     pub article_error: Option<String>,
+    /// A worker fetching the article holds it until then (`pending` only).
+    pub article_lease_until: Option<DateTimeUtc>,
     /// Tag slugs (soft references: may name a deleted tag).
     pub tags: Vec<String>,
     pub created_at: DateTimeUtc,
