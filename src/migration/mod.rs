@@ -10,13 +10,17 @@ use sea_orm::{ConnectOptions, Database};
 pub use sea_orm_migration::prelude::*;
 
 mod m20261217_000001_unaccent;
+mod m20261218_000001_auth_spaces;
 
 pub struct Migrator;
 
 #[async_trait::async_trait]
 impl MigratorTrait for Migrator {
     fn migrations() -> Vec<Box<dyn MigrationTrait>> {
-        vec![Box::new(m20261217_000001_unaccent::Migration)]
+        vec![
+            Box::new(m20261217_000001_unaccent::Migration),
+            Box::new(m20261218_000001_auth_spaces::Migration),
+        ]
     }
 }
 

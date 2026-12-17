@@ -1,9 +1,13 @@
 use std::future::IntoFuture;
+use std::sync::Arc;
 
 use analysis::app::{self, AppState};
-use analysis::config::{self, Config};
+use analysis::config::{self, CliConfig, Config, SmtpConfig};
+use analysis::host::Hosts;
+use analysis::mail::{Mailer, SmtpMailer};
 use analysis::openapi::ApiDoc;
-use analysis::{db, migration, shutdown};
+use analysis::space::cli;
+use analysis::{cleanup, db, migration, shutdown};
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use tokio::sync::oneshot;
@@ -29,6 +33,31 @@ enum Command {
     Migrate,
     /// Print the OpenAPI document (as served at /api/openapi.json) to stdout.
     Openapi,
+    /// Manage spaces (the only way to create one).
+    #[command(subcommand)]
+    Space(SpaceCommand),
+}
+
+#[derive(Subcommand)]
+enum SpaceCommand {
+    /// Create a space and an owner invitation (link printed, e-mailed with SMTP).
+    Create {
+        /// Subdomain label: 3–40 chars of a-z, 0-9, '-'.
+        slug: String,
+        #[arg(long)]
+        name: String,
+        #[arg(long)]
+        owner_email: String,
+    },
+    /// List spaces.
+    List,
+    /// Delete a space with all its data.
+    Delete {
+        slug: String,
+        /// Confirm the deletion.
+        #[arg(long)]
+        yes: bool,
+    },
 }
 
 #[tokio::main]
@@ -50,7 +79,40 @@ async fn main() -> Result<()> {
             println!("{json}");
             Ok(())
         }
+        Command::Space(cmd) => {
+            init_tracing();
+            space(cmd).await
+        }
     }
+}
+
+async fn space(cmd: SpaceCommand) -> Result<()> {
+    let cfg = CliConfig::from_env()?;
+    migration::up_locked(db::options(cfg.database_url.expose())).await?;
+    let db = db::connect(cfg.database_url.expose()).await?;
+    let out = match cmd {
+        SpaceCommand::Create {
+            slug,
+            name,
+            owner_email,
+        } => {
+            let mailer = mailer(cfg.smtp.as_ref())?;
+            let hosts = Hosts::new(&cfg.public_url);
+            cli::create(&db, &hosts, mailer.as_deref(), &slug, &name, &owner_email).await
+        }
+        SpaceCommand::List => cli::list(&db).await,
+        SpaceCommand::Delete { slug, yes } => cli::delete(&db, &slug, yes).await,
+    };
+    db.close().await.context("close the database pool")?;
+    print!("{}", out?);
+    Ok(())
+}
+
+fn mailer(smtp: Option<&SmtpConfig>) -> Result<Option<Arc<dyn Mailer>>> {
+    Ok(match smtp {
+        Some(cfg) => Some(Arc::new(SmtpMailer::new(cfg)?)),
+        None => None,
+    })
 }
 
 fn init_tracing() {
@@ -62,22 +124,29 @@ fn init_tracing() {
 }
 
 async fn migrate() -> Result<()> {
-    migration::up_locked(db::options(&config::database_url_from_env()?)).await?;
+    migration::up_locked(db::options(config::database_url_from_env()?.expose())).await?;
     tracing::info!("migrations applied");
     Ok(())
 }
 
 async fn serve() -> Result<()> {
     let cfg = Config::from_env()?;
-    migration::up_locked(db::options(&cfg.database_url)).await?;
-    let db = db::connect(&cfg.database_url).await?;
+    migration::up_locked(db::options(cfg.database_url.expose())).await?;
+    let db = db::connect(cfg.database_url.expose()).await?;
+    let state = AppState::new(
+        db.clone(),
+        &cfg.public_url,
+        cfg.oidc.clone(),
+        mailer(cfg.smtp.as_ref())?,
+    )?;
+    cleanup::spawn(db.clone());
 
     let listener = tokio::net::TcpListener::bind(cfg.listen)
         .await
         .with_context(|| format!("bind {}", cfg.listen))?;
     tracing::info!(listen = %cfg.listen, public_url = %cfg.public_url, "serving");
 
-    let app = app::router(AppState { db: db.clone() });
+    let app = app::router(state);
     let (signalled_tx, signalled_rx) = oneshot::channel();
     let server = axum::serve(listener, app).with_graceful_shutdown(async move {
         shutdown::signal().await;

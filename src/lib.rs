@@ -1,9 +1,17 @@
 pub mod app;
+pub mod auth;
+pub mod cleanup;
 pub mod config;
 pub mod db;
+pub mod entity;
 pub mod error;
+pub mod extract;
 pub mod health;
+pub mod host;
+pub mod mail;
 pub mod migration;
 pub mod openapi;
 pub mod shutdown;
 pub mod spa;
+pub mod space;
+pub mod token;

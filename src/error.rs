@@ -3,6 +3,8 @@
 //! Internal causes (database, I/O, bugs) are logged server-side and reach the
 //! client only as the generic `internal` code — never the underlying message.
 
+use std::collections::BTreeMap;
+
 use axum::Json;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -12,8 +14,29 @@ use utoipa::ToSchema;
 
 #[derive(Debug, thiserror::Error)]
 pub enum AppError {
+    /// Malformed request (unparsable JSON body, missing content type).
+    #[error("bad request")]
+    BadRequest,
+
+    /// No valid session or API token.
+    #[error("unauthenticated")]
+    Unauthenticated,
+
+    /// Authenticated, but the role or a rule does not allow it (also a failed CSRF check).
+    #[error("forbidden")]
+    Forbidden,
+
+    /// Also "exists, but not yours": a space never reveals itself to non-members.
     #[error("not found")]
     NotFound,
+
+    /// The request conflicts with the current state; the code names the rule.
+    #[error("conflict: {0}")]
+    Conflict(&'static str),
+
+    /// Invalid input: field name → reason code.
+    #[error("validation failed")]
+    Validation(BTreeMap<String, String>),
 
     #[error("method not allowed")]
     MethodNotAllowed,
@@ -29,15 +52,29 @@ pub enum AppError {
 /// Body of every error response.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ErrorBody {
-    /// Stable machine-readable code: `not_found`, `method_not_allowed`, `unavailable`,
-    /// `internal`.
+    /// Stable machine-readable code: `bad_request`, `unauthenticated`, `forbidden`,
+    /// `not_found`, `method_not_allowed`, `validation`, `unavailable`, `internal`, or the
+    /// rule of a 409 (`last_owner`, `slug_taken`).
     pub code: &'static str,
+    /// `validation` only: field name → reason code.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fields: Option<BTreeMap<String, String>>,
 }
 
 impl AppError {
+    /// A validation error of one field.
+    pub fn field(name: &str, reason: &str) -> Self {
+        Self::Validation(BTreeMap::from([(name.to_string(), reason.to_string())]))
+    }
+
     pub fn status(&self) -> StatusCode {
         match self {
+            Self::BadRequest => StatusCode::BAD_REQUEST,
+            Self::Unauthenticated => StatusCode::UNAUTHORIZED,
+            Self::Forbidden => StatusCode::FORBIDDEN,
             Self::NotFound => StatusCode::NOT_FOUND,
+            Self::Conflict(_) => StatusCode::CONFLICT,
+            Self::Validation(_) => StatusCode::UNPROCESSABLE_ENTITY,
             Self::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
             Self::Unavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
             Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
@@ -46,7 +83,12 @@ impl AppError {
 
     pub fn code(&self) -> &'static str {
         match self {
+            Self::BadRequest => "bad_request",
+            Self::Unauthenticated => "unauthenticated",
+            Self::Forbidden => "forbidden",
             Self::NotFound => "not_found",
+            Self::Conflict(code) => code,
+            Self::Validation(_) => "validation",
             Self::MethodNotAllowed => "method_not_allowed",
             Self::Unavailable(_) => "unavailable",
             Self::Internal(_) => "internal",
@@ -65,9 +107,14 @@ impl IntoResponse for AppError {
         match &self {
             Self::Internal(e) => tracing::error!(error = ?e, "internal error"),
             Self::Unavailable(e) => tracing::warn!(error = %format!("{e:#}"), "unavailable"),
-            Self::NotFound | Self::MethodNotAllowed => {}
+            _ => {}
         }
-        (self.status(), Json(ErrorBody { code: self.code() })).into_response()
+        let (status, code) = (self.status(), self.code());
+        let fields = match self {
+            Self::Validation(fields) => Some(fields),
+            _ => None,
+        };
+        (status, Json(ErrorBody { code, fields })).into_response()
     }
 }
 
@@ -103,6 +150,33 @@ mod tests {
         let (status, json) = body(e).await;
         assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
         assert_eq!(json, serde_json::json!({"code": "internal"}));
+    }
+
+    #[tokio::test]
+    async fn auth_errors_map_to_401_and_403() {
+        let (status, json) = body(AppError::Unauthenticated).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(json, serde_json::json!({"code": "unauthenticated"}));
+        let (status, json) = body(AppError::Forbidden).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(json, serde_json::json!({"code": "forbidden"}));
+    }
+
+    #[tokio::test]
+    async fn validation_lists_fields() {
+        let (status, json) = body(AppError::field("slug", "too_short")).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(
+            json,
+            serde_json::json!({"code": "validation", "fields": {"slug": "too_short"}})
+        );
+    }
+
+    #[tokio::test]
+    async fn conflict_carries_its_rule() {
+        let (status, json) = body(AppError::Conflict("last_owner")).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(json, serde_json::json!({"code": "last_owner"}));
     }
 
     #[tokio::test]
