@@ -101,10 +101,15 @@ async fn search_ignores_diacritics_and_filters() {
     // Accented queries match too.
     assert_eq!(c.json("/api/search?q=ZADLUŽENOST").await["total"], 3);
     assert_eq!(hits(&c, "q=pujcuji").await, [hit("analysis", "dluh")]);
-    assert_eq!(
-        hits(&c, "q=ekonomika").await,
-        [hit("analysis", "dluh")],
-        "keywords"
+    let by_keyword = c.json("/api/search?q=ekonomika").await;
+    assert_eq!(by_keyword["total"], 1, "keywords");
+    assert_eq!(by_keyword["items"][0]["key"], "dluh");
+    assert!(
+        by_keyword["items"][0]["snippet"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("<b>ekonomika</b>"),
+        "a keyword-only hit highlights the keyword: {by_keyword}"
     );
 
     assert_eq!(

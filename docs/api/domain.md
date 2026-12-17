@@ -203,7 +203,7 @@ number of news items in status `new`.
 keywords, body), news (title, summary, article) and overview pages (title, summary, body of the current version;
 reviews are not searched). `key`: the analysis slug, the news id, or `{topic}/{page}`; `topic` only for pages.
 Weights: titles A, summaries and analysis keywords B, bodies / articles C (tags are not indexed); ordered by `ts_rank`, then newest. `snippet`
-is a `ts_headline` of the summary + body (matches in `<b>…</b>`, original diacritics kept; the text is
+is a `ts_headline` of the summary + body, for an analysis its keywords first (so a keyword-only hit is highlighted too) (matches in `<b>…</b>`, original diacritics kept; the text is
 markdown, not HTML-escaped: escape it before rendering).
 
 - `q` required (`422 q required`); `kind`: `analysis | news | overview`; `limit` 1–50 (default 20; else

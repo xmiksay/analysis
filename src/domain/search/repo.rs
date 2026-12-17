@@ -149,11 +149,13 @@ pub async fn search(
         q.bind(i64::try_from(limit).unwrap_or(i64::MAX)),
         q.bind(i64::try_from(offset).unwrap_or(i64::MAX)),
     );
-    // Snippets only for the page of hits: ts_headline re-parses the whole text.
+    // Snippets only for the page of hits: ts_headline re-parses the whole text. An analysis's
+    // keywords lead its text, so a keyword-only hit still gets a highlighted snippet.
     q.push(&format!(
         "SELECT h.kind, h.key, h.topic, h.title, h.rank, h.updated_at, h.total, \
          ts_headline('fts_headline', CASE h.kind \
-            WHEN 'analysis' THEN (SELECT a.summary || E'\\n\\n' || a.body FROM analyses a WHERE a.id = h.doc_id) \
+            WHEN 'analysis' THEN (SELECT array_to_string(a.keywords, ', ') || E'\\n\\n' || a.summary \
+                || E'\\n\\n' || a.body FROM analyses a WHERE a.id = h.doc_id) \
             WHEN 'news' THEN (SELECT n.summary || E'\\n\\n' || coalesce(left(n.article_markdown, 200000), '') \
                 FROM news n WHERE n.id = h.doc_id) \
             ELSE (SELECT p.summary || E'\\n\\n' || p.body FROM pages p WHERE p.id = h.doc_id) END, \
