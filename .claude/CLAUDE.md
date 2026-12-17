@@ -40,10 +40,10 @@ Everything goes through `make` (`make help` lists targets). `CARGO_BUILD_JOBS=4`
   gets the space only through the `Viewer` / `Editor` / `Admin` / `Owner` extractors (`space/scope.rs`).
 - Layers (`docs/architecture.md` → Layers): only a **repository** (`repo.rs` or a `repo/` directory) touches the
   database — `crate::entity`, SeaORM query builders / `ActiveModel`, `Statement` / raw SQL, `repo_util` (SQL
-  builder, advisory locks). Elsewhere a `sea_orm::` path must be on the allowlist in `src/layering.rs`
+  builder, advisory locks). Elsewhere a `sea_orm::` path must be on the allowlist in `src/layering/`
   (connections, transactions, `DbErr`, the enum derives); no globs. Repos are plain data access over
   `&impl ConnectionTrait` (they work inside a transaction). A **service** holds the rules, validation, transactions and lock order, no HTTP types (MCP calls
-  it). **Routes** are axum only: extractors, wire DTOs, call the service. The unit test `src/layering.rs` fails on
+  it). **Routes** are axum only: extractors, wire DTOs, call the service. The unit test `src/layering/` fails on
   a violation. Migrations use the sea-orm-migration schema builder; raw SQL only for what it cannot express,
   each with a one-line why.
 - Migrations are append-only once released (a `v*` tag, or deployed anywhere). Before the first release a
@@ -51,3 +51,6 @@ Everything goes through `make` (`make help` lists targets). `CARGO_BUILD_JOBS=4`
   or the migration is not on `master` yet; a local dev database that applied the earlier version is then
   reset with `make db-reset`.
 - Every utoipa path has a unique `operation_id` (unit-tested).
+- `src/ingest/convert/` (the HTML / markdown → safe markdown converter, a crate candidate) stays self-contained:
+  `use` only from `std`, `html5ever` (tokenizer, never the tree builder), `pulldown_cmark`, `url`, its own
+  modules; never `crate::` (`src/layering/converter.rs` checks it).
