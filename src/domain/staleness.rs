@@ -4,7 +4,8 @@
 //! any descendant was updated after the current version was written; a topic
 //! without a review is stale as soon as such an analysis exists. One SQL query
 //! counts those analyses (`newer_analyses`) for every page and review of a
-//! space, or of one topic.
+//! space, or of one topic: a join + `GROUP BY` (hash join on the topic), not a
+//! count per page, so the work queue stays linear in pages + analyses.
 
 use axum::Json;
 use axum::extract::State;
@@ -43,9 +44,12 @@ WITH RECURSIVE roots AS (
         AND p.kind = 'review')
 )
 SELECT tg.topic_id, t.slug AS topic_slug, tg.page_id, tg.kind, tg.page_slug,
-    (SELECT count(*) FROM active x WHERE x.root = tg.topic_id
-        AND (tg.version_at IS NULL OR x.updated_at > tg.version_at)) AS newer_analyses
-FROM targets tg JOIN topics t ON t.id = tg.topic_id
+    count(x.id) AS newer_analyses
+FROM targets tg
+JOIN topics t ON t.id = tg.topic_id
+LEFT JOIN active x ON x.root = tg.topic_id
+    AND (tg.version_at IS NULL OR x.updated_at > tg.version_at)
+GROUP BY tg.topic_id, t.slug, tg.page_id, tg.kind, tg.page_slug
 ORDER BY t.slug, tg.kind, tg.page_slug";
 
 /// One page or review (`page_id: None`: a review not written yet).
