@@ -1,7 +1,7 @@
 # Analysis — project brief
 
 Topic analysis storage: RSS news → agent-written, sourced analyses → per-topic overview pages and review.
-Multi-space (namespaces on subdomains), OIDC SSO, REST + MCP for an external agent. Rust/Axum + SeaORM/Postgres
+Multi-space (namespaces on subdomains, each with its own OIDC provider, SMTP and users), REST + MCP for an external agent. Rust/Axum + SeaORM/Postgres
 backend, Vue 3 SPA embedded in the binary. The system never calls an LLM.
 
 - Agreed scope, decisions and phases: [`docs/plan.md`](../docs/plan.md) — read before any feature work.
@@ -16,8 +16,8 @@ Everything goes through `make` (`make help` lists targets). `CARGO_BUILD_JOBS=4`
 |---|---|
 | Full gate (must be green before push) | `make lint` and `make test` |
 | First setup | `make frontend-install` |
-| Run locally | `.env` with `ANALYSIS__OIDC_*`; `make dev-server` (backend :3000, migrates on start) + `make dev-frontend` (Vite, `http://analysis.localhost:5173`; spaces `http://{slug}.analysis.localhost:5173`) |
-| Spaces (CLI only) | `make space ARGS='create <slug> --name … --owner-email …'`, `ARGS=list`, `ARGS='delete <slug> --yes'` |
+| Run locally | `.env` with `ANALYSIS__SECRET_KEY`; a space with its own OIDC client (`make space ARGS='create …'`, README); `make dev-server` (backend :3000, migrates on start) + `make dev-frontend` (Vite, `http://analysis.localhost:5173`; spaces `http://{slug}.analysis.localhost:5173`) |
+| Spaces (CLI only) | `make space ARGS='create <slug> --name … --owner-email … --oidc-issuer … --oidc-client-id … --oidc-client-secret-stdin'`; recovery `oidc set`, `owner add`, `mode set`; `list`, `delete <slug> --yes` (`docs/architecture.md`) |
 | Release build (SPA embedded) | `make build` |
 | Format | `make fmt` |
 | Lint parts | `make pins-check`, `make lint-backend`, `make lint-frontend`, `make api-types-check` |

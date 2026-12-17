@@ -27,30 +27,69 @@ calls an LLM. Automatic jobs beyond feed polling (and possibly an in-system agen
 ### Tenancy, auth
 
 - **Spaces** (namespaces) like invoiceapp, but a fresh minimal implementation (no code copied): a space lives at
-  `{slug}.{PUBLIC_HOST}` (prod `{slug}.analysis.sourcelab.cz`), the base host `analysis.sourcelab.cz` serves
-  login and "my spaces". Every domain row carries `space_id`; no query crosses spaces.
-- Spaces are created **only by the instance admin via CLI** (`analysis space create <slug> --name … --owner-email …`),
-  which creates the space and an owner invitation (link printed, e-mailed when SMTP is configured).
-- **Login = SSO through generic OIDC** (discovery + authorization code + PKCE), configured for an oauth.cz tenant.
-  No local passwords. Users are created on first login (`sub` + issuer is the identity; e-mail is informational).
-  The session cookie is set for the base host's domain so it covers every space subdomain; `SameSite=Lax`,
-  CSRF by `Origin` check on mutations.
+  `{slug}.{PUBLIC_HOST}` (prod `{slug}.analysis.sourcelab.cz`). Every space is **autonomous**: its own OIDC
+  provider, its own SMTP, its own users and access policy. The base host `analysis.sourcelab.cz` is a static
+  landing page only ("open your space at {slug}.{host}"); it has no login and no API besides the probes,
+  the OpenAPI document and `/api/context` (`{kind: "base"}`). Every domain row carries `space_id`; no query
+  crosses spaces.
+- Spaces are created **only by the instance admin via CLI**: `analysis space create <slug> --name …
+  --oidc-issuer … --oidc-client-id … (--oidc-client-secret … | --oidc-client-secret-stdin | env
+  OIDC_CLIENT_SECRET) --owner-email … [--skip-oidc-check]`. The OIDC settings are validated by discovery
+  first (skippable offline). It creates a **pending owner grant** for the e-mail: the first login of that
+  space whose ID token carries the e-mail **verified** becomes owner (the grant is consumed; an unverified
+  e-mail gets nothing).
+- **Login = SSO through the space's own generic OIDC provider** (discovery + authorization code + PKCE),
+  e.g. an oauth.cz tenant per space. No local passwords; recovery is SSO + CLI only. Login starts and finishes
+  on the space host (`{space}/api/auth/login`, redirect URI `{space}/api/auth/callback`, registered at the
+  provider). A user belongs to exactly one space: identity = `(space_id, issuer, sub)`, membership (role) lives
+  on the user row. Changing a space's issuer leaves the old users unable to log in (they keep their rows and
+  roles; their open sessions run out normally; the settings UI warns).
+- **Sessions**: a host-only cookie per space (no `Domain`), `HttpOnly`, `SameSite=Lax`, `Secure` on https,
+  30 days sliding (24 h absolute in `idp` mode); CSRF by `Origin` = the request's own space origin on
+  mutations. `return_to` is a path on the same space host.
+- **Per-space settings** (owners only, people only, in the UI): OIDC issuer / client id / client secret
+  (discovery-validated before saving), SMTP URL + sender (+ a test mail to oneself), access policy. The client
+  secret and the SMTP URL are stored **AES-256-GCM encrypted** under `ANALYSIS__SECRET_KEY` (32 bytes,
+  base64; random nonce per value; the space id and field name as associated data, so a ciphertext cannot be
+  moved to another row or column) and are **write-only** over the API (`client_secret_set`, `smtp_set`).
+  Key rotation is out of scope: a new key makes the stored secrets unreadable; re-enter them (CLI `space oidc
+  set`, settings UI).
+- **Access policy** per space: `invite_only` (default; a login without an invitation or owner grant gets a
+  "no access" page, no membership), `open` (a user without a role gets `default_role` — viewer or editor —
+  at login; with `allowed_email_domains` only verified e-mails of exactly those domains; a removed member
+  regains the default role at the next login — open means open) or `idp` (see below). A policy change
+  applies from each user's next login and never lowers a role, except in `idp` mode.
+- **`idp` mode (OIDC role mapping)**: at every login the role is the ID token claim `roles` (an array of
+  strings or one string): `viewer`, `editor`, `admin`, `owner` map 1:1 (exact, case-sensitive), other values
+  are ignored, the highest wins. No mapped value → no access (the user row stays; their sessions and API
+  tokens are revoked). A lower role revokes grants above it like a demotion. The IdP is the authority:
+  member role change / removal and invitation create / accept answer 409 `managed_by_idp`, and the
+  last-owner rule does not apply to IdP-driven changes. Sessions end 24 h after login (no sliding beyond),
+  so an IdP change takes effect within a day. Switching to `idp` keeps the current roles until each
+  member's next login. A CLI owner grant still works as break-glass: owner for that login, the next login
+  re-syncs from the claim. With oauth.cz: app roles named viewer / editor / admin / owner, assigned to
+  users, and `id_token_roles=assigned` on the client.
+- **Recovery** (CLI, instance admin): `space oidc set <slug> --issuer … --client-id … --client-secret…`
+  (broken provider configuration), `space owner add <slug> --email …` (pending owner grant: nobody has owner
+  any more), `space mode set <slug> --mode invite_only|open|idp [--default-role …] [--allowed-domain …]`
+  (e.g. out of a misconfigured `idp` mode); `space list`, `space delete <slug> --yes`.
 - **Roles** per space: `viewer < editor < admin < owner`. viewer reads; editor writes content (topics, news,
   analyses, overview, review, feeds, source relevance); admin manages members, invitations and API tokens;
-  owner can delete the space. A space may have **several owners**; ownership is just a role: an owner may
-  raise a member up to owner, nobody sets a role above their own, admins cannot change or remove owners.
-  A space always keeps at least one owner (demoting / removing the last owner, or the last owner leaving,
-  is refused with 409 `last_owner`).
+  owner can delete the space and manage its settings. A space may have **several owners**; ownership is just
+  a role: an owner may raise a member up to owner, nobody sets a role above their own, admins cannot change
+  or remove owners. A space always keeps at least one owner (demoting / removing the last owner, or the last
+  owner leaving, is refused with 409 `last_owner`; not in `idp` mode, where the IdP decides).
 - **Invitations**: admin+ invites by e-mail with a role ≤ their own (so owners may invite owners); the
-  single-use link (7 days) is shown in the UI and e-mailed when SMTP is configured. Accepting requires login;
-  the invite binds to whoever accepts it.
-- **E-mail (SMTP)** is used only for invitations in the MVP. SMTP is optional; without it links are only shown.
+  single-use link (7 days) on the space host is shown in the UI and e-mailed when the space has SMTP.
+  Accepting requires logging in through that space's provider; the invite binds to whoever accepts it.
+- **E-mail (SMTP)** per space, optional, used for invitations (and the settings' test mail). Without it
+  links are only shown.
 - **MCP / API auth**: Bearer API tokens per space with a role (`an_{prefix}_{secret}`, only the digest stored),
   valid only on their space's host. Tokens are for content access (MCP / agents), not administration: a
-  token gets 403 on member, invitation and token management and on space rename / delete. A member's
-  demotion or removal deletes their pending invitations and revokes their tokens above the new role (all of
-  them on removal); an invitation whose creator no longer holds its role is refused at accept (CLI
-  invitations stay valid). OAuth for claude.ai connectors via oauth.cz comes later.
+  token gets 403 on member, invitation, token and settings management and on space rename / delete. A
+  member's demotion or removal deletes their pending invitations and revokes their tokens above the new role
+  (all of them on removal); an invitation whose creator no longer holds its role is refused at accept (CLI
+  grants have no creator). OAuth for claude.ai connectors via oauth.cz comes later.
 
 ### Domain (inside a space)
 
@@ -127,7 +166,7 @@ calls an LLM. Automatic jobs beyond feed polling (and possibly an in-system agen
 | # | Phase | Content |
 |---|---|---|
 | 1 | Skeleton | Cargo crate, config (env `ANALYSIS__*`), tracing, `serve` / `migrate` CLI, health + OpenAPI, SeaORM migrations scaffold, integration test harness (schema per test), Vue skeleton embedded in the binary, Makefile, CI, Dockerfile, release workflow, docs |
-| 2 | Auth + spaces | host classification (base / space), OIDC login, sessions, users, spaces + `space` CLI, members + roles, invitations + SMTP, API tokens, role extractors |
+| 2 | Auth + spaces | host classification (base / space), per-space OIDC login + SMTP + access policy (encrypted settings), sessions, per-space users, spaces + `space` CLI (bootstrap, recovery), members + roles, invitations, API tokens, role extractors |
 | 3 | Domain core | topics (tree), source relevance, analyses (+ sources, tags, news links, supersede), overview pages + versions, review + versions, staleness, full-text search, REST |
 | 4 | Ingest | feeds CRUD, poller (conditional GET, dedup, ignore rule), article fetch + markdown, news REST + triage |
 | 5 | MCP | tools above over the phase 3–4 services |

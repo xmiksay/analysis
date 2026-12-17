@@ -9,8 +9,9 @@ Rust (Axum, SeaORM, PostgreSQL 18) with the Vue 3 SPA embedded in the binary. Sc
 [`docs/plan.md`](docs/plan.md); module layout, env vars and tests: [`docs/architecture.md`](docs/architecture.md);
 HTTP routes and the access model: [`docs/api.md`](docs/api.md).
 
-Status: phase 2 (auth + spaces) — OIDC login, sessions, spaces on subdomains (created by the CLI), members
-and roles, invitations (+ SMTP), API tokens; minimal UI for all of it.
+Status: phase 2 (auth + spaces) — spaces on subdomains (created by the CLI), each autonomous: its own OIDC
+provider, SMTP, users and access policy (invite only / open / roles from the IdP); sessions, members and
+roles, invitations, API tokens; minimal UI for all of it.
 
 ## Development setup
 
@@ -24,16 +25,36 @@ psql -U postgres -c "create role analysis login password 'analysis'" \
   -c "create database analysis_test owner analysis"
 
 make frontend-install
-cp .env.example .env # then set ANALYSIS__OIDC_* to a client of your OpenID provider
+cp .env.example .env # then set ANALYSIS__SECRET_KEY=$(openssl rand -base64 32)
 make dev-server      # backend on :3000 (migrates on start)
 make dev-frontend    # Vite on http://analysis.localhost:5173, proxies /api to :3000
-make space ARGS='create demo --name "Demo" --owner-email you@example.com'
 ```
 
-Open `http://analysis.localhost:5173`, log in, then open the printed invitation link to become the owner of
-`http://demo.analysis.localhost:5173`. Browsers reject a cookie for `Domain=localhost`, hence the
-`analysis.localhost` base host. Register `http://analysis.localhost:5173/api/auth/callback` as the redirect
-URI at the provider. The Makefile defaults match the setup above; put overrides into `.env`.
+### A space against a dev identity provider
+
+Every space logs in through its own OpenID provider. For local development create an OIDC client at a dev
+IdP, e.g. a test tenant at [test.oauth.cz](https://test.oauth.cz), with the redirect URI
+`http://demo.analysis.localhost:5173/api/auth/callback` (scopes `openid email profile`); `<issuer>` below is
+the tenant's issuer exactly as its `/.well-known/openid-configuration` names it. Then create the
+space with that client; the secret is read from stdin so it stays out of the shell history:
+
+```sh
+read -rs SECRET    # paste the client secret, Enter
+ARGS='create demo --name Demo --owner-email you@example.com --oidc-issuer <issuer>'
+printf '%s\n' "$SECRET" | make space ARGS="$ARGS --oidc-client-id <client id> --oidc-client-secret-stdin"
+```
+
+The command checks the issuer's discovery document first (`--skip-oidc-check` when offline). Open
+`http://demo.analysis.localhost:5173` and log in: the first login whose ID token carries `you@example.com`
+**verified** becomes the owner. The space's settings page (owners) changes the provider, adds SMTP and sets
+the access policy. For the `idp` access mode, create app roles named `viewer` / `editor` / `admin` /
+`owner` in the tenant, assign them and enable `id_token_roles=assigned` on the client.
+
+Recovery when a space is locked out (broken provider settings, no owner, misconfigured policy) is CLI only:
+`space oidc set`, `space owner add`, `space mode set` — see
+[`docs/architecture.md`](docs/architecture.md#recovery-no-local-passwords-sso--cli-only).
+
+The Makefile defaults match the setup above; put overrides into `.env`.
 
 ## Make targets
 
@@ -44,7 +65,7 @@ URI at the provider. The Makefile defaults match the setup above; put overrides 
 | `build` | build the SPA, then the release binary with the SPA embedded |
 | `dev-server` / `dev-frontend` | run the backend / the Vite dev server |
 | `migrate` | apply pending migrations and exit |
-| `space` | space CLI: `make space ARGS='create <slug> --name … --owner-email …'`, `ARGS=list`, `ARGS='delete <slug> --yes'` |
+| `space` | space CLI: `ARGS='create <slug> --name … --owner-email … --oidc-issuer … --oidc-client-id … --oidc-client-secret-stdin'`, `ARGS='oidc set <slug> …'`, `ARGS='owner add <slug> --email …'`, `ARGS='mode set <slug> --mode …'`, `ARGS=list`, `ARGS='delete <slug> --yes'` |
 | `frontend-install` / `frontend-build` | `npm ci` / build the SPA into `frontend/dist` |
 | `frontend-api-types` | regenerate `frontend/src/api/schema.d.ts` from the backend's OpenAPI document |
 | `fmt` | `cargo fmt` |
@@ -59,13 +80,14 @@ URI at the provider. The Makefile defaults match the setup above; put overrides 
 
 ```sh
 ANALYSIS__DATABASE_URL=postgres://… ANALYSIS__PUBLIC_URL=https://analysis.example.com \
-ANALYSIS__OIDC_ISSUER=https://id.example.com ANALYSIS__OIDC_CLIENT_ID=… ANALYSIS__OIDC_CLIENT_SECRET=… \
-  analysis serve
-analysis space create acme --name "Acme" --owner-email boss@example.com   # → https://acme.analysis.example.com
+ANALYSIS__SECRET_KEY=… analysis serve
+OIDC_CLIENT_SECRET=… analysis space create acme --name "Acme" --owner-email boss@example.com \
+  --oidc-issuer https://id.example.com --oidc-client-id acme   # → https://acme.analysis.example.com
 ```
 
-DNS / ingress must route both `analysis.example.com` and `*.analysis.example.com` to the service. SMTP
-(`ANALYSIS__SMTP_URL`, `ANALYSIS__SMTP_FROM`) is optional; see `.env.example`.
+DNS / ingress must route both `analysis.example.com` and `*.analysis.example.com` to the service. OIDC, SMTP
+and the access policy are per space (CLI, settings UI); `ANALYSIS__SECRET_KEY` encrypts their secrets at rest
+— keep it in the deployment's secrets, it cannot be rotated without re-entering them.
 
 The image (`ghcr.io/xmiksay/analysis`, built on tags `v*` after the CI gate passes) runs `analysis serve` on
 port 3000 as a non-root user. `analysis migrate` applies migrations and exits; concurrent runs wait on an
