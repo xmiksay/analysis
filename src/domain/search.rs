@@ -20,6 +20,7 @@ use crate::extract::Params;
 use crate::space::scope::Viewer;
 
 #[derive(Debug, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct SearchQuery {
     /// Web search syntax (`"phrase"`, `or`, `-word`), diacritics-insensitive.
     pub q: Option<String>,

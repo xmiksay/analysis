@@ -15,6 +15,7 @@ use crate::entity::{analysis, analysis_source, analysis_topic, topic};
 use crate::error::AppError;
 
 #[derive(Debug, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct AnalysesQuery {
     /// Topic slug: analyses linked to it or any of its descendants.
     pub topic: Option<String>,

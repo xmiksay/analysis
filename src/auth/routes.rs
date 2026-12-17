@@ -105,6 +105,7 @@ pub async fn me(CurrentUser(user): CurrentUser) -> Json<UserInfo> {
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct LoginQuery {
     /// Where to go after login: a path on this space host (default `/`).
     pub return_to: Option<String>,
@@ -173,6 +174,7 @@ pub async fn login(
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct CallbackQuery {
     pub code: Option<String>,
     pub state: Option<String>,

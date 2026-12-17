@@ -51,6 +51,7 @@ pub struct SetRelevance {
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct ListQuery {
     /// 1–200, default 50.
     pub limit: Option<u64>,
@@ -58,6 +59,7 @@ pub struct ListQuery {
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct EffectiveQuery {
     /// A host name (normalized like the stored domains).
     pub domain: String,

@@ -1327,27 +1327,27 @@ export type $defs = Record<string, never>;
 export interface operations {
     list_analyses: {
         parameters: {
-            query?: never;
-            header?: never;
-            path: {
+            query?: {
                 /** @description Topic slug: analyses linked to it or any of its descendants. */
-                topic: string | null;
+                topic?: string;
                 /** @description Default `active`. */
-                status: null | ("active" | "superseded" | "retracted" | "any");
-                tag: string | null;
+                status?: "active" | "superseded" | "retracted" | "any";
+                tag?: string;
                 /** @description Minimum relevance. */
-                relevance: null | components["schemas"]["AnalysisRelevance"];
-                impact: null | components["schemas"]["Impact"];
+                relevance?: components["schemas"]["AnalysisRelevance"];
+                impact?: components["schemas"]["Impact"];
                 /** @description `updated_at` ≥ since. */
-                since: string | null;
+                since?: string;
                 /** @description `updated_at` ≤ until. */
-                until: string | null;
+                until?: string;
                 /** @description Full-text query (web search syntax, diacritics-insensitive). */
-                q: string | null;
+                q?: string;
                 /** @description 1–200, default 50. */
-                limit: number | null;
-                offset: number | null;
+                limit?: number;
+                offset?: number;
             };
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -1469,14 +1469,14 @@ export interface operations {
     };
     callback: {
         parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                code: string | null;
-                state: string | null;
+            query?: {
+                code?: string;
+                state?: string;
                 /** @description Set by the provider when the user cancelled or the request was refused. */
-                error: string | null;
+                error?: string;
             };
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -1501,12 +1501,12 @@ export interface operations {
     };
     login: {
         parameters: {
-            query?: never;
-            header?: never;
-            path: {
+            query?: {
                 /** @description Where to go after login: a path on this space host (default `/`). */
-                return_to: string | null;
+                return_to?: string;
             };
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -1916,22 +1916,22 @@ export interface operations {
     };
     list_news: {
         parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                status: null | components["schemas"]["NewsStatus"];
+            query?: {
+                status?: components["schemas"]["NewsStatus"];
                 /** @description Topic slug: items linked to it or any of its descendants. */
-                topic: string | null;
+                topic?: string;
                 /** @description `published_at` (else `created_at`) ≥ since. */
-                since: string | null;
+                since?: string;
                 /** @description `published_at` (else `created_at`) ≤ until. */
-                until: string | null;
+                until?: string;
                 /** @description Full-text query (web search syntax, diacritics-insensitive). */
-                q: string | null;
+                q?: string;
                 /** @description 1–200, default 50. */
-                limit: number | null;
-                offset: number | null;
+                limit?: number;
+                offset?: number;
             };
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -2121,30 +2121,30 @@ export interface operations {
     };
     search: {
         parameters: {
-            query?: never;
-            header?: never;
-            path: {
+            query?: {
                 /** @description Web search syntax (`"phrase"`, `or`, `-word`), diacritics-insensitive. */
-                q: string | null;
-                kind: null | components["schemas"]["SearchKind"];
+                q?: string;
+                kind?: components["schemas"]["SearchKind"];
                 /** @description Topic slug, descendants included. */
-                topic: string | null;
+                topic?: string;
                 /**
                  * @description An analysis status (then only analyses), a news status (then only news),
                  *     or `any` (default: no filter).
                  */
-                status: null | ("any" | "active" | "superseded" | "retracted" | "new" | "triaged" | "ignored" | "analyzed");
+                status?: "any" | "active" | "superseded" | "retracted" | "new" | "triaged" | "ignored" | "analyzed";
                 /** @description Analyses only. */
-                tag: string | null;
+                tag?: string;
                 /** @description Minimum analysis relevance (analyses only). */
-                relevance: null | components["schemas"]["AnalysisRelevance"];
+                relevance?: components["schemas"]["AnalysisRelevance"];
                 /** @description Analyses: `updated_at`; news: `published_at` (else `created_at`); pages: current version. */
-                since: string | null;
-                until: string | null;
+                since?: string;
+                until?: string;
                 /** @description 1–50, default 20. */
-                limit: number | null;
-                offset: number | null;
+                limit?: number;
+                offset?: number;
             };
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -2171,13 +2171,13 @@ export interface operations {
     };
     list_source_relevance: {
         parameters: {
-            query?: never;
-            header?: never;
-            path: {
+            query?: {
                 /** @description 1–200, default 50. */
-                limit: number | null;
-                offset: number | null;
+                limit?: number;
+                offset?: number;
             };
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -2195,14 +2195,14 @@ export interface operations {
     };
     effective_source_relevance: {
         parameters: {
-            query?: never;
-            header?: never;
-            path: {
+            query: {
                 /** @description A host name (normalized like the stored domains). */
                 domain: string;
                 /** @description Topic slug; omitted: the space default only. */
-                topic: string | null;
+                topic?: string;
             };
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -2888,14 +2888,15 @@ export interface operations {
     };
     list_overview_page_versions: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 1–200, default 50. */
+                limit?: number;
+                offset?: number;
+            };
             header?: never;
             path: {
                 slug: string;
                 page: string;
-                /** @description 1–200, default 50. */
-                limit: number | null;
-                offset: number | null;
             };
             cookie?: never;
         };
@@ -3004,13 +3005,14 @@ export interface operations {
     };
     list_review_versions: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 1–200, default 50. */
+                limit?: number;
+                offset?: number;
+            };
             header?: never;
             path: {
                 slug: string;
-                /** @description 1–200, default 50. */
-                limit: number | null;
-                offset: number | null;
             };
             cookie?: never;
         };
@@ -3052,13 +3054,14 @@ export interface operations {
     };
     list_topic_source_relevance: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 1–200, default 50. */
+                limit?: number;
+                offset?: number;
+            };
             header?: never;
             path: {
                 slug: string;
-                /** @description 1–200, default 50. */
-                limit: number | null;
-                offset: number | null;
             };
             cookie?: never;
         };

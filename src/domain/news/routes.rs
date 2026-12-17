@@ -19,6 +19,7 @@ use crate::extract::{self, Body, Params};
 use crate::space::scope::{Editor, Viewer};
 
 #[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct NewsQuery {
     pub status: Option<NewsStatus>,
     /// Topic slug: items linked to it or any of its descendants.

@@ -14,6 +14,7 @@ use crate::extract::{self, Body, Params};
 use crate::space::scope::{Editor, Viewer};
 
 #[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct VersionsQuery {
     /// 1–200, default 50.
     pub limit: Option<u64>,

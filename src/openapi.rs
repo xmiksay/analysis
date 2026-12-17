@@ -108,4 +108,30 @@ mod tests {
             }
         }
     }
+
+    /// `IntoParams` defaults to `in: path`: a query struct without
+    /// `parameter_in = Query` would type its filters as path params in `schema.d.ts`.
+    #[test]
+    fn path_params_appear_in_their_template() {
+        use utoipa::openapi::path::ParameterIn;
+        let doc = ApiDoc::openapi();
+        let mut checked = 0;
+        for (path, item) in &doc.paths.paths {
+            let ops = [&item.get, &item.put, &item.post, &item.delete, &item.patch];
+            for op in ops.into_iter().flatten() {
+                for p in op.parameters.iter().flatten() {
+                    if matches!(p.parameter_in, ParameterIn::Path) {
+                        let placeholder = format!("{{{}}}", p.name);
+                        assert!(
+                            path.contains(&placeholder),
+                            "{path}: `{}` is in: path but not in the template",
+                            p.name
+                        );
+                        checked += 1;
+                    }
+                }
+            }
+        }
+        assert!(checked > 0, "no path params found: the walk is broken");
+    }
 }
