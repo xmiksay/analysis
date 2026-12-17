@@ -65,10 +65,14 @@ impl Mailer for SmtpMailer {
 pub fn send_in_background(mailer: Option<Arc<dyn Mailer>>, mail: Mail) {
     let Some(mailer) = mailer else { return };
     tokio::spawn(async move {
+        // Recipient addresses are personal data: only at DEBUG.
         let to = mail.to.clone();
         match mailer.send(mail).await {
-            Ok(()) => tracing::info!(%to, "invitation e-mail sent"),
-            Err(e) => tracing::warn!(%to, error = %format!("{e:#}"), "invitation e-mail failed"),
+            Ok(()) => tracing::debug!(%to, "invitation e-mail sent"),
+            Err(e) => {
+                tracing::debug!(%to, "invitation e-mail failed");
+                tracing::warn!(error = %format!("{e:#}"), "invitation e-mail failed");
+            }
         }
     });
 }
