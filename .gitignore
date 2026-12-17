@@ -1,0 +1,6 @@
+/target
+.env
+frontend/node_modules
+frontend/dist
+frontend/.tsbuild-node
+frontend/tsconfig.tsbuildinfo
