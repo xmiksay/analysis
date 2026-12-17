@@ -8,7 +8,7 @@ UI; it never calls an LLM.
 Rust (Axum, SeaORM, PostgreSQL 18) with the Vue 3 SPA embedded in the binary. Scope and phases:
 [`docs/plan.md`](docs/plan.md); module layout, env vars and tests: [`docs/architecture.md`](docs/architecture.md).
 
-Status: phase 1 (skeleton) — health check, OpenAPI, migrations, SPA shell.
+Status: phase 1 (skeleton) — liveness / readiness probes, OpenAPI, migrations, SPA shell.
 
 ## Development setup
 
@@ -40,7 +40,7 @@ The Makefile defaults match the setup above; put overrides into `.env` (see `.en
 | `frontend-install` / `frontend-build` | `npm ci` / build the SPA into `frontend/dist` |
 | `frontend-api-types` | regenerate `frontend/src/api/schema.d.ts` from the backend's OpenAPI document |
 | `fmt` | `cargo fmt` |
-| `lint` | `lint-backend` (fmt check + clippy `-D warnings`), `lint-frontend` (ESLint + vue-tsc), `api-types-check` |
+| `lint` | `pins-check` (Rust / Node versions agree), `lint-backend` (fmt check + clippy `-D warnings`), `lint-frontend` (ESLint + vue-tsc), `api-types-check` |
 | `test` | `test-unit`, `test-integration` (needs Postgres, builds the SPA), `test-frontend` |
 | `docker-build` | build the image (`IMAGE=…` to tag) |
 | `clean` | remove build artifacts |
@@ -53,5 +53,6 @@ The Makefile defaults match the setup above; put overrides into `.env` (see `.en
 ANALYSIS__DATABASE_URL=postgres://… ANALYSIS__PUBLIC_URL=https://analysis.example.com analysis serve
 ```
 
-The image (`ghcr.io/xmiksay/analysis`, built on tags `v*`) runs `analysis serve` on port 3000 as a non-root
-user. `analysis migrate` applies migrations and exits.
+The image (`ghcr.io/xmiksay/analysis`, built on tags `v*` after the CI gate passes) runs `analysis serve` on
+port 3000 as a non-root user. `analysis migrate` applies migrations and exits; concurrent runs wait on an
+advisory lock. Probes: liveness `GET /api/live`, readiness `GET /api/health` (pings the database).

@@ -18,7 +18,7 @@ Everything goes through `make` (`make help` lists targets). `CARGO_BUILD_JOBS=4`
 | Run locally | `make dev-server` (backend :3000, migrates on start) + `make dev-frontend` (Vite :5173) |
 | Release build (SPA embedded) | `make build` |
 | Format | `make fmt` |
-| Lint parts | `make lint-backend`, `make lint-frontend`, `make api-types-check` |
+| Lint parts | `make pins-check`, `make lint-backend`, `make lint-frontend`, `make api-types-check` |
 | Test parts | `make test-unit`, `make test-integration` (Postgres; builds the SPA), `make test-frontend` |
 | After changing an API route / schema | `make frontend-api-types` (generated `frontend/src/api/schema.d.ts`) |
 | Migrations | `make migrate`; new file in `src/migration/`, append-only |
@@ -30,6 +30,6 @@ Everything goes through `make` (`make help` lists targets). `CARGO_BUILD_JOBS=4`
 - Default branch `master`. One PR per phase from `docs/plan.md`; work on a feature branch, fast-forward only,
   Conventional Commits, no Claude attribution lines.
 - Toolchain is pinned: `rust-toolchain.toml` must match the CI workflow and the `rust:` image in `Dockerfile`;
-  Node is `frontend/.nvmrc`. Bump them together.
+  Node is `frontend/.nvmrc` = the `node:` image. Bump them together (`make pins-check`).
 - Integration tests need Postgres (`TEST_DATABASE_URL`); they fail, not skip, without it.
 - Every domain query is scoped by `space_id`; never trust an id from the client without its space.
