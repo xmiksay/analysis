@@ -75,7 +75,7 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/logout", post(auth::routes::logout))
         .route(
             "/space",
-            put(space_routes::rename).delete(space_routes::delete),
+            put(space_routes::update).delete(space_routes::delete),
         )
         .route("/space/settings", get(settings::get))
         .route("/space/settings/oidc", put(settings::set_oidc))

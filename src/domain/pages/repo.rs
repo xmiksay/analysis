@@ -72,22 +72,23 @@ pub async fn of_topic(
         .await
 }
 
-/// The highest position of the topic's overview pages.
+/// The highest position of the topic's overview pages (but `except`).
 pub async fn max_position(
     db: &impl ConnectionTrait,
     space_id: Uuid,
     topic_id: Uuid,
+    except: Option<Uuid>,
 ) -> Result<Option<i32>, DbErr> {
-    Ok(page::Entity::find()
+    let mut q = page::Entity::find()
         .select_only()
         .column_as(page::Column::Position.max(), "max")
         .filter(page::Column::SpaceId.eq(space_id))
         .filter(page::Column::TopicId.eq(topic_id))
-        .filter(page::Column::Kind.eq(PageKind::Page))
-        .into_tuple::<Option<i32>>()
-        .one(db)
-        .await?
-        .flatten())
+        .filter(page::Column::Kind.eq(PageKind::Page));
+    if let Some(id) = except {
+        q = q.filter(page::Column::Id.ne(id));
+    }
+    Ok(q.into_tuple::<Option<i32>>().one(db).await?.flatten())
 }
 
 pub async fn insert(db: &impl ConnectionTrait, p: PageModel) -> Result<PageModel, DbErr> {
@@ -119,11 +120,13 @@ pub struct Current {
     pub version_at: DateTime<Utc>,
 }
 
-/// What a write of an existing page changes (`None`: kept).
+/// An existing page's fields after a write (merged by the service); `current`:
+/// a new version (`None`: the text is unchanged).
 pub struct PageUpdate {
+    /// `None` for the review.
     pub title: Option<String>,
-    pub position: Option<i32>,
-    pub tags: Option<Vec<String>>,
+    pub position: i32,
+    pub tags: Vec<String>,
     pub current: Option<Current>,
     pub now: DateTime<Utc>,
 }
@@ -134,15 +137,9 @@ pub async fn update(
     u: PageUpdate,
 ) -> Result<PageModel, DbErr> {
     let mut am: page::ActiveModel = p.into();
-    if u.title.is_some() {
-        am.title = Set(u.title);
-    }
-    if let Some(pos) = u.position {
-        am.position = Set(pos);
-    }
-    if let Some(t) = u.tags {
-        am.tags = Set(t);
-    }
+    am.title = Set(u.title);
+    am.position = Set(u.position);
+    am.tags = Set(u.tags);
     if let Some(c) = u.current {
         am.summary = Set(c.summary);
         am.body = Set(c.body);

@@ -17,11 +17,13 @@ use crate::space::scope::{Editor, Viewer};
     put, path = "/api/analyses/{slug}", tag = "analyses", params(("slug" = String, Path)),
     request_body = AnalysisInput,
     responses(
-        (status = 200, description = "Replaced, links included; `created_at` kept; `warnings` \
+        (status = 200, description = "Updated the fields and link sets sent (omitted: kept, \
+            `null`: cleared); `created_at` kept; `warnings` \
             names each dropped unknown tag (editor+)", body = Saved<AnalysisView>),
         (status = 201, description = "Created", body = Saved<AnalysisView>),
         (status = 409, description = "`supersede_cycle`", body = ErrorBody),
-        (status = 422, description = "`validation` (`slug`, `title`, `summary`, `body`, \
+        (status = 422, description = "`validation` (`slug`; `title` / `body` / `relevance` / \
+            `impact` / `confidence` = `required` (a new analysis, or `null`); `summary`, `body`, \
             `status`, `supersedes` = `self` / `unknown`, `tags` (`too_many`: > 20 kept or > 100 \
             sent), `keywords` (`invalid` (blank), `too_long` (> 60), `too_many`: > 30 distinct \
             or > 100 sent), `topics` = `required` / `unknown` / `too_many` (> 100), `sources` = \

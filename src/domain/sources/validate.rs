@@ -1,12 +1,12 @@
-//! Validation of a [`SourceInput`]: selectors parsed, header values bounded.
+//! Validation of a [`SourceSettings`]: selectors parsed, header values bounded.
 
 use std::collections::BTreeMap;
 
-use super::{ACCEPT_LANGUAGE_MAX, SELECTOR_MAX, SELECTORS_MAX, SourceInput, USER_AGENT_MAX};
+use super::{ACCEPT_LANGUAGE_MAX, SELECTOR_MAX, SELECTORS_MAX, SourceSettings, USER_AGENT_MAX};
 use crate::error::AppError;
 use crate::ingest::convert::Selector;
 
-/// A validated [`SourceInput`] (selectors trimmed, blank headers `None`).
+/// A validated [`SourceSettings`] (selectors trimmed, blank headers `None`).
 #[derive(Debug, PartialEq, Eq)]
 pub struct Valid {
     pub include: Vec<String>,
@@ -16,7 +16,7 @@ pub struct Valid {
 }
 
 /// Checks every field; all failures at once (422 `validation`).
-pub fn validate(input: &SourceInput) -> Result<Valid, AppError> {
+pub fn validate(input: &SourceSettings) -> Result<Valid, AppError> {
     let mut errors = BTreeMap::new();
     let include = selectors("include", &input.include, &mut errors);
     let exclude = selectors("exclude", &input.exclude, &mut errors);

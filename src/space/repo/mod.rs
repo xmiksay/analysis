@@ -93,6 +93,7 @@ pub async fn insert(db: &impl ConnectionTrait, new: NewSpace) -> Result<SpaceMod
         default_role: Set(Role::Viewer),
         allowed_email_domains: Set(Vec::new()),
         created_at: Set(chrono::Utc::now()),
+        mcp_remove_tools: Set(false),
     }
     .insert(db)
     .await
@@ -110,6 +111,7 @@ pub struct SpaceUpdate {
     pub access_mode: Option<AccessMode>,
     pub default_role: Option<Role>,
     pub allowed_email_domains: Option<Vec<String>>,
+    pub mcp_remove_tools: Option<bool>,
 }
 
 /// Updates the given columns of space `id`; returns the row as stored.
@@ -132,6 +134,7 @@ pub async fn update(
         access_mode: set(u.access_mode),
         default_role: set(u.default_role),
         allowed_email_domains: set(u.allowed_email_domains),
+        mcp_remove_tools: set(u.mcp_remove_tools),
         ..Default::default()
     }
     .update(db)

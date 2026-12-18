@@ -17,6 +17,7 @@ mod m20261218_000001_auth_spaces;
 mod m20261219_000001_domain;
 mod m20261220_000001_ingest;
 mod m20261221_000001_sources;
+mod m20261222_000001_mcp;
 
 pub struct Migrator;
 
@@ -29,6 +30,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261219_000001_domain::Migration),
             Box::new(m20261220_000001_ingest::Migration),
             Box::new(m20261221_000001_sources::Migration),
+            Box::new(m20261222_000001_mcp::Migration),
         ]
     }
 }

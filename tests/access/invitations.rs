@@ -173,7 +173,8 @@ async fn accept_needs_login_binds_the_acceptor_and_is_single_use() {
     assert_eq!(res.status, StatusCode::OK, "{}", res.text());
     assert_eq!(
         res.json(),
-        json!({"space": {"slug": "acme", "name": "Space acme", "managed_by_idp": false},
+        json!({"space": {"slug": "acme", "name": "Space acme", "managed_by_idp": false,
+                    "mcp_remove_tools": false},
                "role": "editor", "url": "http://acme.analysis.test"})
     );
     assert_eq!(

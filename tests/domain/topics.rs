@@ -23,7 +23,7 @@ async fn topic_tree_crud() {
     assert_eq!(nvidia["parent_id"], stocks["id"]);
     assert_eq!(nvidia["description"], "**GPU**");
 
-    // A replace keeps the id and creation time, and the position when omitted.
+    // A merge keeps the id and creation time, and every field omitted.
     let res = c
         .put(
             "/api/topics/nvidia",
@@ -35,7 +35,29 @@ async fn topic_tree_crud() {
     assert_eq!(updated["id"], nvidia["id"]);
     assert_eq!(updated["created_at"], nvidia["created_at"]);
     assert_eq!(updated["position"], 3);
-    assert_eq!(updated["description"], "", "a whole replace");
+    assert_eq!(updated["description"], "**GPU**", "omitted: kept");
+    let res = c
+        .put(
+            "/api/topics/nvidia",
+            json!({"description": null, "position": null}),
+        )
+        .await;
+    let cleared = res.json();
+    assert_eq!(
+        (&cleared["description"], &cleared["position"]),
+        (&json!(""), &json!(0))
+    );
+    assert_eq!(
+        (&cleared["title"], &cleared["parent"]),
+        (&json!("Nvidia Corp"), &json!("stocks"))
+    );
+    let res = c
+        .put(
+            "/api/topics/nvidia",
+            json!({"position": 3, "description": "**GPU**"}),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK);
 
     let list = c.json("/api/topics").await;
     assert_eq!(list["total"], 2);
@@ -81,8 +103,10 @@ async fn topic_tree_crud() {
         StatusCode::NOT_FOUND
     );
 
-    // Moving to the root.
-    let moved = c.ok("/api/topics/nvidia", json!({"title": "N"})).await;
+    // Moving to the root: `null` (omitted keeps the parent).
+    let kept = c.ok("/api/topics/nvidia", json!({"title": "N"})).await;
+    assert_eq!(kept["parent"], "stocks");
+    let moved = c.ok("/api/topics/nvidia", json!({"parent": null})).await;
     assert_eq!(moved["parent"], serde_json::Value::Null);
     c.topic("nvidia", Some("stocks")).await;
 

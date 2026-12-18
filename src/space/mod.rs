@@ -1,4 +1,4 @@
-//! Spaces (`{slug}.{base host}`): rename, delete, settings, members,
+//! Spaces (`{slug}.{base host}`): rename / MCP switch, delete, settings, members,
 //! invitations, API tokens. Layers: [`repo`] (the only data access), [`service`]
 //! (rules and transactions), [`routes`] (HTTP) and [`cli`] (the instance
 //! admin's commands; spaces are created only there). Pure rules: [`slug`],
@@ -27,6 +27,9 @@ pub struct SpaceInfo {
     /// Roles come from the IdP (`idp` access mode): members and invitations
     /// cannot be managed in the app.
     pub managed_by_idp: bool,
+    /// The MCP server lists and allows its `remove_*` tools (set by admins;
+    /// REST deletes do not depend on it).
+    pub mcp_remove_tools: bool,
 }
 
 impl From<&SpaceModel> for SpaceInfo {
@@ -35,6 +38,7 @@ impl From<&SpaceModel> for SpaceInfo {
             slug: s.slug.clone(),
             name: s.name.clone(),
             managed_by_idp: s.access_mode == access::AccessMode::Idp,
+            mcp_remove_tools: s.mcp_remove_tools,
         }
     }
 }

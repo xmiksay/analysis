@@ -12,6 +12,7 @@ use crate::domain::kinds::PageKind;
 use crate::domain::tags::{self, Warning};
 use crate::domain::{pages, staleness, validate};
 use crate::error::AppError;
+use crate::patch::Patch;
 use crate::space;
 
 /// Every topic of the space, ordered by position, then title.
@@ -90,9 +91,10 @@ pub async fn view(db: &impl ConnectionTrait, t: &TopicModel) -> Result<Topic, Ap
     Ok(topic)
 }
 
-/// Creates or replaces the topic `slug`; `true` when it was created, and the
-/// warnings for the dropped tags. Under the space row's lock: the tree rules
-/// (no cycle, a parent that exists) span rows.
+/// Creates the topic `slug` or changes the fields sent (merged over the
+/// stored row); `true` when it was created, and the warnings for the dropped
+/// tags. Under the space row's lock: the tree rules (no cycle, a parent that
+/// exists) span rows.
 pub async fn upsert(
     db: &DatabaseConnection,
     space_id: Uuid,
@@ -100,30 +102,37 @@ pub async fn upsert(
     input: TopicInput,
 ) -> Result<(TopicModel, bool, Vec<Warning>), AppError> {
     let slug = validate::slug("slug", slug)?;
-    let title = crate::extract::text("title", &input.title, validate::TITLE_MAX)?;
-    let description = validate::optional(
-        "description",
-        input.description.as_deref(),
-        validate::DESCRIPTION_MAX,
-    )?;
     let txn = db.begin().await?;
     space::service::lock(&txn, space_id).await?;
     let topics = all(&txn, space_id).await?;
     let existing = topics.iter().find(|t| t.slug == slug).cloned();
-    let parent_id = match input.parent.as_deref() {
-        None => None,
-        Some(p) if p == slug => return Err(AppError::Conflict("topic_cycle")),
-        Some(p) => {
+    let cur = existing.as_ref();
+    let title = input
+        .title
+        .required("title", cur.map(|t| t.title.clone()))?;
+    let title = crate::extract::text("title", &title, validate::TITLE_MAX)?;
+    let description = input
+        .description
+        .or_empty(cur.map(|t| t.description.clone()));
+    let description =
+        validate::optional("description", Some(&description), validate::DESCRIPTION_MAX)?;
+    let parent_id = match input.parent {
+        Patch::Missing => cur.and_then(|t| t.parent_id),
+        Patch::Null => None,
+        Patch::Value(p) if p == slug => return Err(AppError::Conflict("topic_cycle")),
+        Patch::Value(p) => {
             let parent = topics
                 .iter()
                 .find(|t| t.slug == p)
                 .ok_or_else(|| AppError::field("parent", "unknown"))?;
             let tree = Tree::new(topics.iter().map(|t| (t.id, t.parent_id)));
-            tree.check_parent(existing.as_ref().map(|e| e.id), parent.id)?;
+            tree.check_parent(cur.map(|e| e.id), parent.id)?;
             Some(parent.id)
         }
     };
-    let (tags, warnings) = tags::service::keep_some(&txn, space_id, input.tags.as_deref()).await?;
+    let position = input.position.or_empty(cur.map(|t| t.position));
+    let current_tags = cur.map(|t| t.tags.as_slice());
+    let (tags, warnings) = tags::service::merge(&txn, space_id, &input.tags, current_tags).await?;
     let now = Utc::now();
     let created = existing.is_none();
     let saved = match existing {
@@ -132,7 +141,7 @@ pub async fn upsert(
                 parent_id,
                 title,
                 description,
-                position: input.position,
+                position,
                 tags,
                 now,
             };
@@ -146,8 +155,8 @@ pub async fn upsert(
                 slug,
                 title,
                 description,
-                position: input.position.unwrap_or(0),
-                tags: tags.unwrap_or_default(),
+                position,
+                tags,
                 created_at: now,
                 updated_at: now,
             };

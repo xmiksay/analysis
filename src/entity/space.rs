@@ -25,6 +25,8 @@ pub struct Model {
     /// Lowercase; empty = any e-mail (`open` mode only).
     pub allowed_email_domains: Vec<String>,
     pub created_at: DateTimeUtc,
+    /// The MCP server lists and allows its `remove_*` tools (default `false`).
+    pub mcp_remove_tools: bool,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

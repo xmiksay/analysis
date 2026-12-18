@@ -23,7 +23,7 @@ export function spaceCtx(role: Role | null, { loggedIn = true, managedByIdp = fa
   return {
     kind: "space",
     user: loggedIn ? ME : null,
-    space: role && loggedIn ? { slug: "acme", name: "Acme", managed_by_idp: managedByIdp } : null,
+    space: role && loggedIn ? { slug: "acme", name: "Acme", managed_by_idp: managedByIdp, mcp_remove_tools: false } : null,
     role: loggedIn ? role : null,
   };
 }

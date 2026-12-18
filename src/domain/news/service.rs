@@ -10,14 +10,15 @@ use uuid::Uuid;
 
 use super::repo::{self, Filter, NewsModel, NewsUpdate};
 use super::{
-    ARTICLE_MAX_BYTES, FeedArticle, FeedItem, Ingested, NewsInput, NewsQuery, NewsSort,
-    NewsSummary, NewsView, TITLE_MAX, next_status,
+    FeedArticle, FeedItem, Ingested, NewsInput, NewsQuery, NewsSort, NewsSummary, NewsView,
+    TriageInput, next_status,
 };
 use crate::domain::kinds::{ArticleSource, ArticleStatus, NewsStatus, SourceRelevance};
 use crate::domain::paging::{Page, Paged};
 use crate::domain::tags::{self, Warning};
 use crate::domain::{UPSERT_ATTEMPTS, sources, topics, validate};
 use crate::error::AppError;
+use crate::patch::Patch;
 
 pub async fn find(
     db: &impl ConnectionTrait,
@@ -29,85 +30,70 @@ pub async fn find(
         .ok_or(AppError::NotFound)
 }
 
-/// Creates or updates the item of the URL's canonical form; `true` when
-/// created, and the warnings for the dropped tags.
+/// Creates the item of the URL's canonical form or changes the fields sent
+/// (merged over the row locked by key); `true` when created, and the warnings
+/// for the dropped tags.
 pub async fn upsert(
     db: &DatabaseConnection,
     space_id: Uuid,
     input: NewsInput,
 ) -> Result<(NewsModel, bool, Vec<Warning>), AppError> {
     let (url, canonical, domain) = validate::url("url", &input.url)?;
-    if input
-        .guid
-        .as_ref()
-        .is_some_and(|g| g.len() > validate::GUID_MAX_BYTES)
-    {
-        return Err(AppError::field("guid", "too_long"));
-    }
-    let title = crate::extract::text("title", &input.title, TITLE_MAX)?;
-    let summary = validate::optional("summary", input.summary.as_deref(), validate::SUMMARY_MAX)?;
-    if input
-        .article_markdown
-        .as_ref()
-        .is_some_and(|a| a.len() > ARTICLE_MAX_BYTES)
-    {
-        return Err(AppError::field("article_markdown", "too_long"));
-    }
     let txn = db.begin().await?;
-    let (tags, warnings) = tags::service::keep_some(&txn, space_id, input.tags.as_deref()).await?;
-    let status = match sources::service::relevance(&txn, space_id, &domain).await? {
-        SourceRelevance::Ignore => NewsStatus::Ignored,
-        _ => NewsStatus::New,
-    };
-    let article_status = if input.article_markdown.is_some() {
-        ArticleStatus::Ok
-    } else {
-        ArticleStatus::None
-    };
     for _ in 0..UPSERT_ATTEMPTS {
         let now = Utc::now();
+        if let Some(n) = repo::by_canonical_url_for_update(&txn, space_id, &canonical).await? {
+            let f = input.merge(Some(&n))?;
+            let current = Some(n.tags.as_slice());
+            let (tags, warnings) =
+                tags::service::merge(&txn, space_id, &input.tags, current).await?;
+            let update = NewsUpdate {
+                url,
+                fields: f,
+                tags,
+                now,
+            };
+            let saved = repo::update(&txn, n, update).await?;
+            txn.commit().await?;
+            return Ok((saved, false, warnings));
+        }
+        let f = input.merge(None)?;
+        let (tags, warnings) = tags::service::merge(&txn, space_id, &input.tags, None).await?;
+        let status = match sources::service::relevance(&txn, space_id, &domain).await? {
+            SourceRelevance::Ignore => NewsStatus::Ignored,
+            _ => NewsStatus::New,
+        };
+        let article = f.article.value();
         let n = NewsModel {
             id: Uuid::new_v4(),
             space_id,
             feed_id: None,
-            guid: input.guid.clone(),
+            guid: f.guid,
             url: url.clone(),
             canonical_url: canonical.clone(),
             domain: domain.clone(),
-            title: title.clone(),
-            summary: summary.clone(),
-            published_at: input.published_at,
+            title: f.title,
+            summary: f.summary,
+            published_at: f.published_at,
             status,
-            article_markdown: input.article_markdown.clone(),
-            article_status,
+            article_status: if article.is_some() {
+                ArticleStatus::Ok
+            } else {
+                ArticleStatus::None
+            },
+            article_markdown: article,
             article_error: None,
             article_lease_until: None,
             article_source: None,
-            tags: tags.clone().unwrap_or_default(),
+            tags,
             created_at: now,
             updated_at: now,
         };
+        // `None`: inserted concurrently meanwhile; the next round updates it.
         if let Some(saved) = repo::insert_new(&txn, n).await? {
             txn.commit().await?;
             return Ok((saved, true, warnings));
         }
-        let Some(existing) = repo::by_canonical_url_for_update(&txn, space_id, &canonical).await?
-        else {
-            continue;
-        };
-        let update = NewsUpdate {
-            url,
-            title,
-            summary,
-            published_at: input.published_at,
-            guid: input.guid,
-            article_markdown: input.article_markdown,
-            tags,
-            now,
-        };
-        let saved = repo::update(&txn, existing, update).await?;
-        txn.commit().await?;
-        return Ok((saved, false, warnings));
     }
     Err(AppError::Conflict("conflict"))
 }
@@ -242,42 +228,50 @@ async fn find_for_update(
         .ok_or(AppError::NotFound)
 }
 
-/// Replaces the item's topic links (and its tags when `tags` is given); a
-/// non-empty set of topics makes a `new` item `triaged`.
-pub async fn set_topics(
+/// Triage of one item, in one transaction: replaces its topic links and / or
+/// its tags (when sent) and applies an explicit `status` (`ignored`, or `new`
+/// = restore, by [`next_status`]: `409 news_analyzed` / `news_not_ignored`).
+/// Without a `status`, a `new` item linked to topics by this write becomes
+/// `triaged` (other statuses stay).
+pub async fn triage(
     db: &DatabaseConnection,
     space_id: Uuid,
     id: Uuid,
-    slugs: &[String],
-    tags: Option<&[String]>,
+    input: TriageInput,
 ) -> Result<(NewsModel, Vec<Warning>), AppError> {
-    validate::at_most("topics", slugs, validate::TOPICS_MAX)?;
+    if let Patch::Value(slugs) = &input.topics {
+        validate::at_most("topics", slugs, validate::TOPICS_MAX)?;
+    }
     let txn = db.begin().await?;
     // Lock order: topics before news.
-    let linked = topics::service::for_link(&txn, space_id, "topics", slugs).await?;
+    let linked = match &input.topics {
+        Patch::Value(slugs) => {
+            Some(topics::service::for_link(&txn, space_id, "topics", slugs).await?)
+        }
+        Patch::Null => Some(Vec::new()),
+        Patch::Missing => None,
+    };
     let n = find_for_update(&txn, space_id, id).await?;
-    let (tags, warnings) = tags::service::keep_some(&txn, space_id, tags).await?;
-    let ids: Vec<Uuid> = linked.iter().map(|t| t.id).collect();
-    repo::replace_topics(&txn, space_id, n.id, &ids).await?;
-    let triage = (n.status == NewsStatus::New && !linked.is_empty()).then_some(NewsStatus::Triaged);
-    let saved = repo::set_status_and_tags(&txn, n, triage, tags, Utc::now()).await?;
+    let current = Some(n.tags.as_slice());
+    let (tags, warnings) = tags::service::merge(&txn, space_id, &input.tags, current).await?;
+    let has_topics = match &linked {
+        Some(l) => {
+            let ids: Vec<Uuid> = l.iter().map(|t| t.id).collect();
+            repo::replace_topics(&txn, space_id, n.id, &ids).await?;
+            !l.is_empty()
+        }
+        None => repo::has_topics(&txn, space_id, n.id).await?,
+    };
+    let status = match input.status {
+        Some(requested) => next_status(n.status, requested, has_topics)?,
+        None if n.status == NewsStatus::New && linked.is_some() && has_topics => {
+            NewsStatus::Triaged
+        }
+        None => n.status,
+    };
+    let saved = repo::set_status_and_tags(&txn, n, status, tags, Utc::now()).await?;
     txn.commit().await?;
     Ok((saved, warnings))
-}
-
-pub async fn set_status(
-    db: &DatabaseConnection,
-    space_id: Uuid,
-    id: Uuid,
-    requested: NewsStatus,
-) -> Result<NewsModel, AppError> {
-    let txn = db.begin().await?;
-    let n = find_for_update(&txn, space_id, id).await?;
-    let linked = repo::has_topics(&txn, space_id, n.id).await?;
-    let status = next_status(n.status, requested, linked)?;
-    let saved = repo::set_status_and_tags(&txn, n, Some(status), None, Utc::now()).await?;
-    txn.commit().await?;
-    Ok(saved)
 }
 
 /// Deletes the item with its links. An analysis write linking it holds its

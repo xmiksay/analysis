@@ -1,5 +1,5 @@
 //! Phase 3 — the domain (tags, topics, source relevance, news, analyses,
-//! overview pages, reviews, staleness, search), as one test binary.
+//! overview pages, reviews, skills, staleness, search), as one test binary.
 
 #[path = "../common/mod.rs"]
 mod common;
@@ -8,11 +8,13 @@ mod access;
 mod analyses;
 mod controls;
 mod deadlocks;
+mod merge;
 mod news;
 mod pages;
 mod races;
 mod row_locks;
 mod search;
+mod skills;
 mod sources;
 mod tag_filters;
 mod tags;

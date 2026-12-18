@@ -50,7 +50,8 @@ pub async fn get(
     put, path = "/api/topics/{slug}", tag = "topics", params(("slug" = String, Path)),
     request_body = TopicInput,
     responses(
-        (status = 200, description = "Replaced; `warnings` names each dropped unknown tag \
+        (status = 200, description = "Updated the fields sent (omitted: kept, `null`: \
+            cleared); `warnings` names each dropped unknown tag \
             (editor+)", body = Saved<Topic>),
         (status = 201, description = "Created", body = Saved<Topic>),
         (status = 409, description = "`topic_cycle`: the parent is the topic or below it",

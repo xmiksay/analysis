@@ -206,6 +206,7 @@ mod tests {
             default_role: crate::space::role::Role::Viewer,
             allowed_email_domains: Vec::new(),
             created_at: chrono::Utc::now(),
+            mcp_remove_tools: false,
         };
         let e = open_space_secret(&key(7), &s, Field::SmtpUrl, &stored).expect_err("wrong key");
         assert!(matches!(e, AppError::Unavailable(_)));

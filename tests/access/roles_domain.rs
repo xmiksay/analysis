@@ -1,7 +1,7 @@
 //! The phase 3 rows of the role table: content routes, `viewer` to read and
 //! `editor` to write, API tokens allowed. Every cell gets a tag `x`, a topic
 //! `t` (with a page `p` and a review), a source record for `hn.cz`, an
-//! analysis `a`, an untriaged news item and a feed.
+//! analysis `a`, an untriaged news item, a feed and a skill `s`.
 
 use axum::http::{Method, StatusCode};
 use sea_orm::DatabaseConnection;
@@ -11,7 +11,8 @@ use super::Route;
 use crate::common::seed::Fixture;
 use analysis::domain::kinds::{AnalysisRelevance, Confidence, Impact, SourceRelevance};
 use analysis::domain::pages::{self, Target, Write};
-use analysis::domain::{analyses, feeds, news, sources, tags, topics};
+use analysis::domain::{analyses, feeds, news, skills, sources, tags, topics};
+use analysis::patch::Patch;
 use analysis::space::role::Role;
 use analysis::space::scope::{ActorId, SpaceScope};
 
@@ -25,26 +26,30 @@ pub struct Targets {
 pub async fn targets(db: &DatabaseConnection, f: &Fixture) -> Targets {
     let space = f.space.id;
     let input = |title: &str| topics::TopicInput {
-        title: title.into(),
-        description: None,
-        parent: None,
-        position: None,
-        tags: None,
+        title: Patch::Value(title.into()),
+        ..topics::TopicInput::default()
     };
     let tag = tags::TagInput {
-        name: "X".into(),
-        description: None,
-        color: None,
+        name: Patch::Value("X".into()),
+        ..tags::TagInput::default()
     };
     tags::service::upsert(db, space, "x", tag)
         .await
         .expect("tag");
+    let skill = skills::SkillInput {
+        name: Patch::Value("S".into()),
+        description: Patch::Value("When".into()),
+        body: Patch::Value("Do".into()),
+    };
+    skills::service::upsert(db, space, "s", skill)
+        .await
+        .expect("skill");
     topics::service::upsert(db, space, "t", input("T"))
         .await
         .expect("topic");
     let source = sources::SourceInput {
-        relevance: SourceRelevance::High,
-        exclude: vec!["nav".into()],
+        relevance: Patch::Value(SourceRelevance::High),
+        exclude: Patch::Value(vec!["nav".into()]),
         ..sources::SourceInput::default()
     };
     sources::service::put(db, space, "hn.cz", source)
@@ -56,11 +61,9 @@ pub async fn targets(db: &DatabaseConnection, f: &Fixture) -> Targets {
         actor: ActorId::User(f.editor.user.id),
     };
     let write = || Write {
-        title: Some("P".into()),
-        position: None,
-        summary: String::new(),
-        body: "Body".into(),
-        tags: None,
+        title: Patch::Value("P".into()),
+        body: Patch::Value("Body".into()),
+        ..Write::default()
     };
     let (page, _, _) = pages::service::write(db, &scope, "t", Target::Page("p".into()), write())
         .await
@@ -73,12 +76,8 @@ pub async fn targets(db: &DatabaseConnection, f: &Fixture) -> Targets {
         space,
         news::NewsInput {
             url: "https://hn.cz/1".into(),
-            title: "N".into(),
-            summary: None,
-            published_at: None,
-            guid: None,
-            article_markdown: None,
-            tags: None,
+            title: Patch::Value("N".into()),
+            ..news::NewsInput::default()
         },
     )
     .await
@@ -86,10 +85,7 @@ pub async fn targets(db: &DatabaseConnection, f: &Fixture) -> Targets {
     // Nothing listens on port 1: a poll fails at once (and answers 200 with `error`).
     let feed = feeds::FeedInput {
         url: "http://127.0.0.1:1/rss".into(),
-        title: None,
-        poll_interval_minutes: None,
-        enabled: None,
-        articles: None,
+        ..feeds::FeedInput::default()
     };
     let (feed, _) = feeds::service::upsert(db, space, feed, true)
         .await
@@ -99,19 +95,13 @@ pub async fn targets(db: &DatabaseConnection, f: &Fixture) -> Targets {
         space,
         "a",
         analyses::AnalysisInput {
-            title: "A".into(),
-            summary: None,
-            body: "Body".into(),
-            status: None,
-            supersedes: None,
-            relevance: AnalysisRelevance::Normal,
-            impact: Impact::Neutral,
-            confidence: Confidence::Low,
-            tags: Vec::new(),
-            keywords: Vec::new(),
-            topics: vec!["t".into()],
-            sources: Vec::new(),
-            news: Vec::new(),
+            title: Patch::Value("A".into()),
+            body: Patch::Value("Body".into()),
+            relevance: Patch::Value(AnalysisRelevance::Normal),
+            impact: Patch::Value(Impact::Neutral),
+            confidence: Patch::Value(Confidence::Low),
+            topics: Patch::Value(vec!["t".into()]),
+            ..analyses::AnalysisInput::default()
         },
     )
     .await
@@ -312,6 +302,22 @@ pub fn routes() -> Vec<Route> {
             M::DELETE,
             "/api/tags/{slug}",
             |_| "/api/tags/x".into(),
+            None,
+            S::NO_CONTENT,
+        ),
+        read("/api/skills", |_| "/api/skills".into()),
+        read("/api/skills/{slug}", |_| "/api/skills/s".into()),
+        write(
+            M::PUT,
+            "/api/skills/{slug}",
+            |_| "/api/skills/new".into(),
+            Some(json!({"name": "N", "description": "D", "body": "B"})),
+            S::CREATED,
+        ),
+        write(
+            M::DELETE,
+            "/api/skills/{slug}",
+            |_| "/api/skills/s".into(),
             None,
             S::NO_CONTENT,
         ),

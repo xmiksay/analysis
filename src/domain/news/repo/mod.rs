@@ -12,10 +12,11 @@ use sea_orm::{
 };
 use uuid::Uuid;
 
-use super::NewsSummary;
+use super::{NewsFields, NewsSummary};
 use crate::domain::kinds::{ArticleStatus, NewsStatus};
 use crate::domain::tags::repo::live_slugs;
 use crate::entity::{news, news_topic};
+use crate::patch::Patch;
 use crate::repo_util::{Sql, subtree};
 
 /// A `news` row.
@@ -122,60 +123,53 @@ fn active(n: NewsModel) -> news::ActiveModel {
 /// What a repeated upsert changes (`None`: kept). Never the status.
 pub struct NewsUpdate {
     pub url: String,
-    pub title: String,
-    pub summary: String,
-    pub published_at: Option<DateTime<Utc>>,
-    pub guid: Option<String>,
-    /// The article (then `article_status` `ok`, no error).
-    pub article_markdown: Option<String>,
-    pub tags: Option<Vec<String>>,
+    pub fields: NewsFields,
+    pub tags: Vec<String>,
     pub now: DateTime<Utc>,
 }
 
+/// Stores the merged fields of `n`; an article sent sets `article_status`
+/// `ok` (no error, no source: written via the API), a removed one `none`.
 pub async fn update(
     db: &impl ConnectionTrait,
     n: NewsModel,
     u: NewsUpdate,
 ) -> Result<NewsModel, DbErr> {
+    let f = u.fields;
     let mut am: news::ActiveModel = n.into();
     am.url = Set(u.url);
-    am.title = Set(u.title);
-    am.summary = Set(u.summary);
-    if u.published_at.is_some() {
-        am.published_at = Set(u.published_at);
-    }
-    if u.guid.is_some() {
-        am.guid = Set(u.guid);
-    }
-    if let Some(a) = u.article_markdown {
-        am.article_markdown = Set(Some(a));
-        am.article_status = Set(ArticleStatus::Ok);
+    am.title = Set(f.title);
+    am.summary = Set(f.summary);
+    am.published_at = Set(f.published_at);
+    am.guid = Set(f.guid);
+    let article = match f.article {
+        Patch::Missing => None,
+        Patch::Null => Some((None, ArticleStatus::None)),
+        Patch::Value(a) => Some((Some(a), ArticleStatus::Ok)),
+    };
+    if let Some((markdown, status)) = article {
+        am.article_markdown = Set(markdown);
+        am.article_status = Set(status);
         am.article_error = Set(None);
         am.article_lease_until = Set(None);
         am.article_source = Set(None);
     }
-    if let Some(t) = u.tags {
-        am.tags = Set(t);
-    }
+    am.tags = Set(u.tags);
     am.updated_at = Set(u.now);
     am.update(db).await
 }
 
-/// Sets the status (when given) and the tags (when given) of `n`.
+/// Sets the status and the tags of `n`.
 pub async fn set_status_and_tags(
     db: &impl ConnectionTrait,
     n: NewsModel,
-    status: Option<NewsStatus>,
-    tags: Option<Vec<String>>,
+    status: NewsStatus,
+    tags: Vec<String>,
     now: DateTime<Utc>,
 ) -> Result<NewsModel, DbErr> {
     let mut am: news::ActiveModel = n.into();
-    if let Some(s) = status {
-        am.status = Set(s);
-    }
-    if let Some(t) = tags {
-        am.tags = Set(t);
-    }
+    am.status = Set(status);
+    am.tags = Set(tags);
     am.updated_at = Set(now);
     am.update(db).await
 }

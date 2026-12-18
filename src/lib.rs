@@ -17,6 +17,7 @@ mod layering;
 pub mod mail;
 pub mod migration;
 pub mod openapi;
+pub mod patch;
 pub mod repo_util;
 pub mod shutdown;
 pub mod spa;

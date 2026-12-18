@@ -1,4 +1,4 @@
-//! Rename, delete.
+//! Rename and the MCP switch (`PUT /api/space`, merge semantics), delete.
 
 use axum::http::{Method, StatusCode};
 use sea_orm::EntityTrait;
@@ -22,20 +22,74 @@ async fn rename_validates_the_name() {
     let ok = rename("  Acme Corp ".into()).send(&app).await;
     assert_eq!(
         ok.json(),
-        json!({"slug": "acme", "name": "Acme Corp", "managed_by_idp": false})
+        json!({"slug": "acme", "name": "Acme Corp", "managed_by_idp": false,
+               "mcp_remove_tools": false})
     );
     for (bad, reason) in [(" ".to_string(), "required"), ("x".repeat(101), "too_long")] {
         let res = rename(bad).send(&app).await;
         assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY);
         assert_eq!(res.json()["fields"]["name"], reason);
     }
+    let null = req(Method::PUT, &f.host(), "/api/space")
+        .session(&f.admin.session)
+        .json(json!({"name": null}))
+        .send(&app)
+        .await;
+    assert_eq!(null.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(null.json()["fields"]["name"], "required");
     let garbage = req(Method::PUT, &f.host(), "/api/space")
         .session(&f.admin.session)
-        .json(json!({"nope": 1}))
+        .json(json!({"name": 1}))
         .send(&app)
         .await;
     assert_eq!(garbage.status, StatusCode::BAD_REQUEST);
     assert_eq!(garbage.json()["code"], "bad_request");
+}
+
+#[tokio::test]
+async fn mcp_remove_tools_is_off_by_default_and_merged() {
+    let db = TestDb::new().await;
+    let app = db.app();
+    let f = Fixture::new(&db.conn, "acme").await;
+    let put = |body: serde_json::Value| {
+        req(Method::PUT, &f.host(), "/api/space")
+            .session(&f.admin.session)
+            .json(body)
+    };
+    let context = || req(Method::GET, &f.host(), "/api/context").session(&f.viewer.session);
+    let ctx = context().send(&app).await.json();
+    assert_eq!(ctx["space"]["mcp_remove_tools"], false, "default off");
+
+    let on = put(json!({"mcp_remove_tools": true})).send(&app).await;
+    assert_eq!(on.status, StatusCode::OK);
+    assert_eq!(on.json()["mcp_remove_tools"], true);
+    assert_eq!(on.json()["name"], "Space acme", "an omitted name is kept");
+    let ctx = context().send(&app).await.json();
+    assert_eq!(ctx["space"]["mcp_remove_tools"], true, "viewers read it");
+
+    let renamed = put(json!({"name": "Acme"})).send(&app).await.json();
+    assert_eq!(
+        renamed["mcp_remove_tools"], true,
+        "an omitted switch is kept"
+    );
+    let reset = put(json!({"mcp_remove_tools": null}))
+        .send(&app)
+        .await
+        .json();
+    assert_eq!(
+        (reset["mcp_remove_tools"].clone(), reset["name"].clone()),
+        (json!(false), json!("Acme"))
+    );
+    let empty = put(json!({})).send(&app).await;
+    assert_eq!(empty.status, StatusCode::OK, "nothing to change");
+
+    // An editor (and any API token) cannot switch it.
+    let editor = req(Method::PUT, &f.host(), "/api/space")
+        .session(&f.editor.session)
+        .json(json!({"mcp_remove_tools": true}))
+        .send(&app)
+        .await;
+    assert_eq!(editor.status, StatusCode::FORBIDDEN);
 }
 
 #[tokio::test]

@@ -6,13 +6,14 @@ use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
 use uuid::Uuid;
 
 use super::repo::{self, Current, PageModel, PageUpdate, VersionModel};
-use super::{PageView, Target, VersionSummary, VersionView, Write, author};
+use super::{PageView, Target, VersionSummary, VersionView, Write, author, merge_texts};
 use crate::domain::kinds::PageKind;
 use crate::domain::paging::{Page, Paged};
 use crate::domain::tags::{self, Warning};
 use crate::domain::topics::repo::TopicModel;
 use crate::domain::{staleness, topics, validate};
 use crate::error::AppError;
+use crate::patch::Patch;
 use crate::space::repo::{tokens, users};
 use crate::space::scope::{ActorId, SpaceScope};
 
@@ -165,8 +166,10 @@ async fn actor(
     })
 }
 
-/// Writes a page / review; a new version only when summary or body changed
-/// (tags live on the page, not the version). Concurrent writes of one page
+/// Writes a page / review, the fields sent merged over the stored page
+/// (omitted: kept); a new version only when the merged summary or body differs
+/// from the current version (tags, title and position live on the page, not
+/// the version). Concurrent writes of one page
 /// take turns on its row (see [`lock_page`]): versions stay sequential. Returns the page's
 /// view, whether the page was created and the warnings for the dropped tags. The
 /// view is read before the commit: a topic delete waiting on the topic row would
@@ -182,30 +185,45 @@ pub async fn write(
     if let Target::Page(slug) = &target {
         validate::slug("slug", slug)?;
     }
+    let (kind, slug) = match &target {
+        Target::Page(s) => (PageKind::Page, Some(s.clone())),
+        Target::Review => (PageKind::Review, None),
+    };
     let txn = db.begin().await?;
     let t = topics::service::find(&txn, space_id, topic_slug).await?;
     let existing = lock_page(&txn, space_id, &t, &target).await?;
-    let (tags, warnings) = tags::service::keep_some(&txn, space_id, w.tags.as_deref()).await?;
+    let cur = existing.as_ref();
+    let (title, summary, body) = merge_texts(&w, kind, cur)?;
+    let current_tags = cur.map(|p| p.tags.as_slice());
+    let (tags, warnings) = tags::service::merge(&txn, space_id, &w.tags, current_tags).await?;
+    let position = match (w.position, cur) {
+        (Patch::Value(p), _) => p,
+        (Patch::Missing, Some(p)) => p.position,
+        // Last: after the topic's other pages.
+        (Patch::Missing, None) | (Patch::Null, _) => {
+            repo::max_position(&txn, space_id, t.id, cur.map(|p| p.id))
+                .await?
+                .map_or(0, |m| m.saturating_add(1))
+        }
+    };
     let now = Utc::now();
-    let unchanged = existing
-        .as_ref()
-        .is_some_and(|p| p.summary == w.summary && p.body == w.body);
+    let unchanged = cur.is_some_and(|p| p.summary == summary && p.body == body);
     let version_id = if unchanged {
         None
     } else {
         Some(Uuid::new_v4())
     };
     let created = existing.is_none();
-    let page_id = existing.as_ref().map_or_else(Uuid::new_v4, |p| p.id);
+    let page_id = cur.map_or_else(Uuid::new_v4, |p| p.id);
     let saved = match existing {
         Some(p) => {
             let update = PageUpdate {
-                title: w.title,
-                position: w.position,
+                title,
+                position,
                 tags,
                 current: version_id.map(|v| Current {
-                    summary: w.summary.clone(),
-                    body: w.body.clone(),
+                    summary: summary.clone(),
+                    body: body.clone(),
                     version_id: v,
                     version_at: now,
                 }),
@@ -214,29 +232,19 @@ pub async fn write(
             repo::update(&txn, p, update).await?
         }
         None => {
-            let position = match w.position {
-                Some(p) => p,
-                None => repo::max_position(&txn, space_id, t.id)
-                    .await?
-                    .map_or(0, |m| m.saturating_add(1)),
-            };
-            let (kind, slug) = match &target {
-                Target::Page(s) => (PageKind::Page, Some(s.clone())),
-                Target::Review => (PageKind::Review, None),
-            };
             let p = PageModel {
                 id: page_id,
                 space_id,
                 topic_id: t.id,
                 kind,
                 slug,
-                title: w.title,
+                title,
                 position,
-                summary: w.summary.clone(),
-                body: w.body.clone(),
+                summary: summary.clone(),
+                body: body.clone(),
                 version_id: version_id.unwrap_or_else(Uuid::new_v4),
                 version_at: now,
-                tags: tags.unwrap_or_default(),
+                tags,
                 created_at: now,
                 updated_at: now,
             };
@@ -249,8 +257,8 @@ pub async fn write(
             id: v,
             space_id,
             page_id,
-            summary: w.summary,
-            body: w.body,
+            summary,
+            body,
             author_user_id: user_id,
             author_token_id: token_id,
             author_label: label,

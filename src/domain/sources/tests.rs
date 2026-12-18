@@ -2,15 +2,15 @@ use std::collections::BTreeMap;
 
 use super::*;
 
-fn input(include: &[&str], exclude: &[&str]) -> SourceInput {
-    SourceInput {
+fn input(include: &[&str], exclude: &[&str]) -> SourceSettings {
+    SourceSettings {
         include: include.iter().map(|s| s.to_string()).collect(),
         exclude: exclude.iter().map(|s| s.to_string()).collect(),
-        ..SourceInput::default()
+        ..SourceSettings::default()
     }
 }
 
-fn errors(i: &SourceInput) -> BTreeMap<String, String> {
+fn errors(i: &SourceSettings) -> BTreeMap<String, String> {
     match validate(i) {
         Err(AppError::Validation(e)) => e,
         other => panic!("{other:?}"),
@@ -134,7 +134,33 @@ fn an_unconfigured_domain_has_the_defaults() {
     );
     assert!(v.include.is_empty() && v.exclude.is_empty() && v.user_agent.is_none());
     let i: SourceInput = serde_json::from_str("{}").expect("empty input");
-    assert_eq!((i.relevance, i.fetch_articles), (d.relevance, true));
+    let new = i.merge(None);
+    assert_eq!((new.relevance, new.fetch_articles), (d.relevance, true));
+}
+
+#[test]
+fn a_write_merges_over_the_stored_record() {
+    let stored = SourceSettings {
+        relevance: SourceRelevance::High,
+        include: vec!["article".into()],
+        user_agent: Some("UA".into()),
+        fetch_articles: false,
+        try_md_variant: true,
+        ..SourceSettings::default()
+    };
+    let parse = |j: &str| serde_json::from_str::<SourceInput>(j).expect(j);
+    let kept = parse(r#"{"exclude": ["nav"]}"#).merge(Some(stored.clone()));
+    assert_eq!(kept.exclude, ["nav"]);
+    assert_eq!(
+        SourceSettings {
+            exclude: Vec::new(),
+            ..kept
+        },
+        stored
+    );
+    let json = r#"{"relevance": null, "include": [], "user_agent": null,
+                   "fetch_articles": null, "try_md_variant": null}"#;
+    assert_eq!(parse(json).merge(Some(stored)), SourceSettings::default());
 }
 
 #[test]

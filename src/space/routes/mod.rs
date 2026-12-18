@@ -15,30 +15,45 @@ use utoipa::ToSchema;
 use crate::app::AppState;
 use crate::error::{AppError, ErrorBody};
 use crate::extract::Body;
+use crate::patch::Patch;
 use crate::space::SpaceInfo;
 use crate::space::scope::{UserAdmin, UserOwner};
 use crate::space::service;
 
-#[derive(Debug, Deserialize, ToSchema)]
-pub struct RenameSpace {
-    pub name: String,
+/// A partial write of the space: an omitted field is kept.
+#[derive(Debug, Default, Deserialize, ToSchema)]
+pub struct SpaceInput {
+    /// 1–100 characters (`null`: 422 `required`).
+    #[serde(default)]
+    #[schema(value_type = Option<String>)]
+    pub name: Patch<String>,
+    /// Whether the MCP server lists and allows its `remove_*` tools (`null`:
+    /// `false`, the default).
+    #[serde(default)]
+    #[schema(value_type = Option<bool>)]
+    pub mcp_remove_tools: Patch<bool>,
 }
 
 #[utoipa::path(
-    operation_id = "rename_space",
-    put, path = "/api/space", tag = "spaces", request_body = RenameSpace,
+    operation_id = "update_space",
+    put, path = "/api/space", tag = "spaces", request_body = SpaceInput,
     responses(
-        (status = 200, description = "Renamed (admin+, not API tokens)", body = SpaceInfo),
+        (status = 200, description = "The fields sent changed (admin+, not API tokens)",
+            body = SpaceInfo),
         (status = 403, description = "`forbidden`", body = ErrorBody),
         (status = 422, description = "`validation` (`name`)", body = ErrorBody),
     )
 )]
-pub async fn rename(
+pub async fn update(
     State(state): State<AppState>,
     scope: UserAdmin,
-    Body(body): Body<RenameSpace>,
+    Body(body): Body<SpaceInput>,
 ) -> Result<Json<SpaceInfo>, AppError> {
-    let s = service::rename(&state.db, scope.space_id, &body.name).await?;
+    let patch = service::SpacePatch {
+        name: body.name,
+        mcp_remove_tools: body.mcp_remove_tools,
+    };
+    let s = service::update(&state.db, scope.space_id, patch).await?;
     Ok(Json(SpaceInfo::from(&s)))
 }
 

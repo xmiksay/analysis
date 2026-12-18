@@ -144,10 +144,7 @@ async fn private_feeds_are_refused_without_the_flag() {
     // checked when they resolve), but the fetch refuses it.
     let input = FeedInput {
         url: "http://localhost/rss".into(),
-        title: None,
-        poll_interval_minutes: None,
-        enabled: None,
-        articles: None,
+        ..FeedInput::default()
     };
     let (feed, _) = feeds::upsert(&c.db.conn, c.f.space.id, input, false)
         .await
@@ -200,10 +197,7 @@ async fn a_space_has_at_most_200_feeds() {
     for i in 0..MAX_FEEDS {
         let input = FeedInput {
             url: format!("https://news.example/{i}"),
-            title: None,
-            poll_interval_minutes: None,
-            enabled: None,
-            articles: None,
+            ..FeedInput::default()
         };
         feeds::upsert(&c.db.conn, c.f.space.id, input, false)
             .await

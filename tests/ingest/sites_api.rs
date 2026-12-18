@@ -11,7 +11,7 @@ use crate::common::seed::Fixture;
 use crate::sites::settings;
 
 #[tokio::test]
-async fn entries_are_replaced_whole() {
+async fn entries_are_merged() {
     let c = Ctx::new("settings").await;
     let res = c
         .call(
@@ -27,11 +27,21 @@ async fn entries_are_replaced_whole() {
     assert_eq!(v["exclude"], json!([]));
     assert_eq!(v["fetch_articles"], true);
     assert_eq!(v["try_md_variant"], true);
-    // A PUT replaces every field.
+    // A PUT changes the fields sent; `null` resets one to its default, `[]` empties a list.
     let v = settings(&c, "example.com", json!({"exclude": ["nav"]})).await;
+    assert_eq!(v["include"], json!(["article"]));
+    assert_eq!(v["user_agent"], "UA/1");
+    assert_eq!(v["try_md_variant"], true);
+    let v = settings(
+        &c,
+        "example.com",
+        json!({"include": [], "user_agent": null, "try_md_variant": null}),
+    )
+    .await;
     assert_eq!(v["include"], json!([]));
     assert!(v["user_agent"].is_null());
     assert_eq!(v["try_md_variant"], false);
+    assert_eq!(v["exclude"], json!(["nav"]));
     let got = c.json("/api/sources/example.com").await;
     assert_eq!(got["exclude"], json!(["nav"]));
     settings(&c, "a.org", json!({})).await;

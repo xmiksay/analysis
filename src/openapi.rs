@@ -15,7 +15,7 @@ use utoipa::OpenApi;
         crate::auth::routes::login,
         crate::auth::routes::callback,
         crate::auth::routes::logout,
-        crate::space::routes::rename,
+        crate::space::routes::update,
         crate::space::routes::delete,
         crate::space::routes::settings::get,
         crate::space::routes::settings::set_oidc,
@@ -69,6 +69,10 @@ use utoipa::OpenApi;
         crate::domain::tags::routes::list,
         crate::domain::tags::routes::put,
         crate::domain::tags::routes::delete,
+        crate::domain::skills::routes::list,
+        crate::domain::skills::routes::get,
+        crate::domain::skills::routes::put,
+        crate::domain::skills::routes::delete,
         crate::domain::staleness::routes::get_work_queue,
         crate::domain::search::routes::get_search,
     ),
@@ -111,6 +115,40 @@ mod tests {
                     seen.insert(id.clone()),
                     "{path}: duplicate operationId {id}"
                 );
+            }
+        }
+    }
+
+    /// The partial-write inputs (merge semantics): every field but a key is
+    /// optional and nullable, so `schema.d.ts` types them `x?: T | null`.
+    #[test]
+    fn patch_inputs_are_optional_and_nullable() {
+        let doc = serde_json::to_value(ApiDoc::openapi()).expect("json");
+        let inputs = [
+            ("TagInput", &[][..]),
+            ("TopicInput", &[]),
+            ("NewsInput", &["url"]),
+            ("TriageInput", &[]),
+            ("AnalysisInput", &[]),
+            ("PageInput", &[]),
+            ("ReviewInput", &[]),
+            ("FeedInput", &["url"]),
+            ("SourceInput", &[]),
+            ("SkillInput", &[]),
+            ("SpaceInput", &[]),
+        ];
+        let null = serde_json::json!("null");
+        for (name, keys) in inputs {
+            let schema = &doc["components"]["schemas"][name];
+            let required = schema["required"].as_array().cloned().unwrap_or_default();
+            assert_eq!(required, keys.to_vec(), "{name}: required");
+            let props = schema["properties"].as_object().expect(name);
+            for (field, s) in props.iter().filter(|(f, _)| !keys.contains(&f.as_str())) {
+                let typed = s["type"].as_array().is_some_and(|t| t.contains(&null));
+                let one_of = s["oneOf"]
+                    .as_array()
+                    .is_some_and(|o| o.iter().any(|i| i["type"] == null));
+                assert!(typed || one_of, "{name}.{field}: not nullable: {s}");
             }
         }
     }

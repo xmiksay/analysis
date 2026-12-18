@@ -9,21 +9,22 @@ use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
 use uuid::Uuid;
 
 use super::find;
-use crate::domain::analyses::repo::{self, AnalysisModel, SourceModel};
+use crate::domain::analyses::repo::{self, AnalysisModel, Links, SourceModel};
 use crate::domain::analyses::{
-    AnalysisInput, NEWS_MAX, SOURCE_TITLE_MAX, SOURCES_MAX, SourceInput, creates_cycle,
+    AnalysisInput, CitedSourceInput, NEWS_MAX, SOURCE_TITLE_MAX, SOURCES_MAX, creates_cycle,
     stored_status,
 };
 use crate::domain::kinds::AnalysisStatus;
 use crate::domain::tags::{self, Warning};
 use crate::domain::{news, topics, validate};
 use crate::error::AppError;
+use crate::patch::Patch;
 use crate::space;
 
 /// A validated source: `(url, domain, title, published_at)`.
 type Source = (String, String, String, Option<DateTime<Utc>>);
 
-fn sources(input: &[SourceInput]) -> Result<Vec<Source>, AppError> {
+fn sources(input: &[CitedSourceInput]) -> Result<Vec<Source>, AppError> {
     validate::at_most("sources", input, SOURCES_MAX)?;
     input
         .iter()
@@ -75,8 +76,29 @@ async fn restore(db: &impl ConnectionTrait, space_id: Uuid, id: Uuid) -> Result<
     Ok(())
 }
 
-/// Creates or replaces the analysis `slug`; `true` when it was created, and
-/// the warnings for the dropped tags.
+/// The analysis the write supersedes: the one named (422 `supersedes
+/// unknown` / `self`), none for `null`, the stored target when omitted.
+async fn supersedes(
+    txn: &impl ConnectionTrait,
+    space_id: Uuid,
+    slug: &str,
+    patch: &Patch<String>,
+    current: Option<&AnalysisModel>,
+) -> Result<Option<AnalysisModel>, AppError> {
+    match patch {
+        Patch::Value(t) if t == slug => Err(AppError::field("supersedes", "self")),
+        Patch::Value(t) => Ok(Some(find_target(txn, space_id, t).await?)),
+        Patch::Null => Ok(None),
+        Patch::Missing => match current.and_then(|a| a.supersedes_id) {
+            Some(id) => Ok(repo::by_id(txn, space_id, id).await?),
+            None => Ok(None),
+        },
+    }
+}
+
+/// Creates the analysis `slug` or changes the fields and link sets sent
+/// (merged over the stored record, omitted ones kept); `true` when it was
+/// created, and the warnings for the dropped tags.
 pub async fn upsert(
     db: &DatabaseConnection,
     space_id: Uuid,
@@ -84,65 +106,83 @@ pub async fn upsert(
     input: AnalysisInput,
 ) -> Result<(AnalysisModel, bool, Vec<Warning>), AppError> {
     let slug = validate::slug("slug", slug)?;
-    let title = crate::extract::text("title", &input.title, validate::TITLE_MAX)?;
-    let summary = validate::optional("summary", input.summary.as_deref(), validate::SUMMARY_MAX)?;
-    let body = validate::body("body", &input.body)?;
-    let keywords = validate::keywords(&input.keywords)?;
-    let sources = sources(&input.sources)?;
-    if input.topics.is_empty() {
-        return Err(AppError::field("topics", "required"));
+    let sources = match &input.sources {
+        Patch::Value(s) => Some(sources(s)?),
+        Patch::Null => Some(Vec::new()),
+        Patch::Missing => None,
+    };
+    if let Patch::Value(t) = &input.topics {
+        validate::at_most("topics", t, validate::TOPICS_MAX)?;
     }
-    validate::at_most("topics", &input.topics, validate::TOPICS_MAX)?;
-    validate::at_most("news", &input.news, NEWS_MAX)?;
-    if input.supersedes.as_deref() == Some(slug.as_str()) {
-        return Err(AppError::field("supersedes", "self"));
+    if let Patch::Value(n) = &input.news {
+        validate::at_most("news", n, NEWS_MAX)?;
     }
 
     let txn = db.begin().await?;
     lock_space(&txn, space_id).await?;
-    let linked = topics::service::for_link(&txn, space_id, "topics", &input.topics).await?;
-    let (tags, warnings) = tags::service::keep(&txn, space_id, &input.tags).await?;
-    let mut news_ids = input.news.clone();
-    news_ids.sort_unstable();
-    news_ids.dedup();
-    let known = news::repo::lock_ids(&txn, space_id, news_ids.clone()).await?;
-    if known.len() != news_ids.len() {
-        return Err(AppError::field("news", "unknown"));
-    }
     let existing = find(&txn, space_id, &slug).await?;
-    let target = match input.supersedes.as_deref() {
-        Some(t) => Some(find_target(&txn, space_id, t).await?),
-        None => None,
+    let cur = existing.as_ref();
+    let fields = input.merge(cur)?;
+    // The links sent replace the stored ones (`None`: kept).
+    let topic_ids = match &input.topics {
+        Patch::Value(t) if !t.is_empty() => {
+            let linked = topics::service::for_link(&txn, space_id, "topics", t).await?;
+            Some(linked.iter().map(|t| t.id).collect::<Vec<_>>())
+        }
+        Patch::Missing if cur.is_some() => None,
+        _ => return Err(AppError::field("topics", "required")),
     };
-    let id = existing.as_ref().map_or_else(Uuid::new_v4, |a| a.id);
+    if let (None, Some(a)) = (&topic_ids, cur)
+        && repo::topic_ids(&txn, space_id, a.id).await?.is_empty()
+    {
+        return Err(AppError::field("topics", "required"));
+    }
+    let current_tags = cur.map(|a| a.tags.as_slice());
+    let (tags, warnings) = tags::service::merge(&txn, space_id, &input.tags, current_tags).await?;
+    let news_ids = match &input.news {
+        Patch::Value(n) => {
+            let mut ids = n.clone();
+            ids.sort_unstable();
+            ids.dedup();
+            let known = news::repo::lock_ids(&txn, space_id, ids.clone()).await?;
+            if known.len() != ids.len() {
+                return Err(AppError::field("news", "unknown"));
+            }
+            Some(ids)
+        }
+        Patch::Null => Some(Vec::new()),
+        Patch::Missing => None,
+    };
+    let target = supersedes(&txn, space_id, &slug, &input.supersedes, cur).await?;
+    let id = cur.map_or_else(Uuid::new_v4, |a| a.id);
     if let Some(t) = &target {
         let edges = repo::supersede_edges(&txn, space_id).await?;
         if creates_cycle(&edges, id, t.id) {
             return Err(AppError::Conflict("supersede_cycle"));
         }
     }
-    let superseded_by_other = match &existing {
+    let superseded_by_other = match cur {
         Some(a) => repo::held(&txn, space_id, a.id).await?,
         None => false,
     };
-    let status = stored_status(input.status, superseded_by_other)?;
+    let status = stored_status(fields.requested, superseded_by_other)?;
     let now = Utc::now();
     let created = existing.is_none();
-    let previous = existing.as_ref().and_then(|a| a.supersedes_id);
+    let previous = cur.and_then(|a| a.supersedes_id);
     let record = AnalysisModel {
         id,
         space_id,
         slug,
-        title,
-        summary,
-        body,
+        title: fields.title,
+        summary: fields.summary,
+        body: fields.body,
         status,
         supersedes_id: target.as_ref().map(|t| t.id),
-        relevance: input.relevance,
-        impact: input.impact,
-        confidence: input.confidence,
+        relevance: fields.relevance,
+        impact: fields.impact,
+        confidence: fields.confidence,
         tags,
-        keywords,
+        keywords: fields.keywords,
         created_at: now,
         updated_at: now,
     };
@@ -152,25 +192,30 @@ pub async fn upsert(
         .ok_or(AppError::Conflict("conflict"))?;
     let id = saved.id;
     let now = saved.updated_at;
-    let topic_ids: Vec<Uuid> = linked.iter().map(|t| t.id).collect();
-    let sources = sources
-        .into_iter()
-        .zip(0..)
-        .map(
-            |((url, domain, title, published_at), position)| SourceModel {
-                space_id,
-                analysis_id: id,
-                position,
-                url,
-                domain,
-                title,
-                published_at,
-            },
-        )
-        .collect();
-    repo::replace_links(&txn, space_id, id, &topic_ids, sources, &news_ids).await?;
-    if !news_ids.is_empty() {
-        news::repo::mark_analyzed(&txn, space_id, news_ids, Utc::now()).await?;
+    let sources = sources.map(|s| {
+        s.into_iter()
+            .zip(0..)
+            .map(
+                |((url, domain, title, published_at), position)| SourceModel {
+                    space_id,
+                    analysis_id: id,
+                    position,
+                    url,
+                    domain,
+                    title,
+                    published_at,
+                },
+            )
+            .collect()
+    });
+    let links = Links {
+        topic_ids: topic_ids.as_deref(),
+        sources,
+        news_ids: news_ids.as_deref(),
+    };
+    repo::replace_links(&txn, space_id, id, links).await?;
+    if let Some(ids) = news_ids.filter(|n| !n.is_empty()) {
+        news::repo::mark_analyzed(&txn, space_id, ids, Utc::now()).await?;
     }
 
     match &target {

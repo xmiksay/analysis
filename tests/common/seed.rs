@@ -41,6 +41,7 @@ pub async fn space_with(db: &DatabaseConnection, slug: &str, oidc: &OidcConfig) 
         default_role: Set(Role::Viewer),
         allowed_email_domains: Set(Vec::new()),
         created_at: Set(Utc::now()),
+        mcp_remove_tools: Set(false),
     }
     .insert(db)
     .await
