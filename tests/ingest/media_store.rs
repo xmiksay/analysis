@@ -163,6 +163,12 @@ async fn store_sources_serve_their_images_from_the_storage() {
     assert_eq!(res.status, StatusCode::NOT_MODIFIED);
     assert_eq!(res.header("etag"), etag);
     assert!(res.body.is_empty());
+    let res = get(&c, &app, &dot, Some("*")).await;
+    assert_eq!(
+        res.status,
+        StatusCode::NOT_MODIFIED,
+        "`*` matches a stored blob"
+    );
     assert_eq!(hits(&c), before, "never fetched upstream");
 
     // A refused image is not stored; the proxy fallback refuses it as well.
@@ -186,6 +192,31 @@ async fn store_sources_serve_their_images_from_the_storage() {
         c.storage.get(&key).await.expect("stored again").as_ref(),
         PNG
     );
+}
+
+/// A storage failure ends the round: no download per queued image while
+/// it is down; the claimed rows wait for their lease, the rest stay queued.
+#[tokio::test]
+async fn a_failing_storage_ends_the_round() {
+    let c = Ctx::new("store-down").await;
+    settings(&c, "localhost", json!({"images": "store"})).await;
+    queue(&c, &format!("{}/img/article", c.srv.local), "Pics").await;
+    c.fetch_articles().await;
+    let dir = c.scratch.0.join("down");
+    let broken = Storage::local(&dir).expect("fs storage");
+    // Its directory replaced by a file: every write fails.
+    std::fs::remove_dir(&dir).expect("remove");
+    std::fs::write(&dir, b"").expect("a file");
+    let claimed = store::store_due(&c.db.conn, &c.fetcher, &broken)
+        .await
+        .expect("store round");
+    assert!(claimed < 6, "stopped early: {claimed}");
+    let pending = rows(&c)
+        .await
+        .into_iter()
+        .filter(|r| r.1.as_deref() == Some("pending"))
+        .count();
+    assert!(pending >= 1, "the failed one waits for its lease");
 }
 
 #[tokio::test]

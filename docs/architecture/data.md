@@ -117,9 +117,11 @@ concurrent writers are ordered.
 ## Blobs and the GC
 
 Object storage (`storage/`, optional) holds a space's blobs under `{space_id}/blobs/{sha256}`; `blobs` rows
-say which ones the space keeps. A writer (`blobs::service`) writes the **object first** — always, even when an
-equal one exists, so its modification time is the upload's — and then, in the transaction that references
-it, inserts or locks the **row** (`keep`). Precisely:
+say which ones the space keeps. A writer (`blobs::service::put`, every blob write: stored images, uploads,
+`from-url`, fetched PDFs, figures) first **upserts the row** in a statement of its own — `INSERT … ON
+CONFLICT (space_id, sha256) DO UPDATE` setting its `size`, `content_type` and `created_at = now()` —
+and commits it, then writes the **object** (always, even when an equal one exists), then, in the
+transaction that references it, inserts or locks the row again (`keep`). Precisely:
 
 - a `blobs` row is **garbage** when no row references it (no `media.blob_sha256`, no attachment's
   `blob_sha256`, no `attachment_figures` row)
@@ -132,14 +134,23 @@ The GC (`blobs::gc`) deletes the garbage rows first, then lists every object and
 (rows looked up 500 objects at a time). A blob that lost its last reference loses its row and then, being
 at least as old, its object in the same run. A deleted space's rows cascade with the space, so its objects
 go at the next run (no extra step at the delete). It runs once a day — every replica checks hourly, the
-`jobs` lease (1 h) and `last_run_at` decide — and on `analysis gc` (`--dry-run`: counts only, no lease;
-a held lease is an error). It logs (prints) the rows and objects deleted, the objects kept (with a row),
-young (without a row, < 24 h) and other.
+`jobs` lease (1 h, renewed after every batch of 500 rows or objects; a lost lease ends the run) and
+`last_run_at` decide — and on `analysis gc` (`--dry-run`: counts only, no lease, the rows the run would
+delete counted as gone; a held lease is an error). It logs (prints) the rows and objects deleted, the
+objects kept (with a row), young (without a row, < 24 h) and other.
 
-Concurrent uploads: the 24 h guard covers the gap between an object and its row; an upload of bytes equal
-to an orphaned object rewrites it (young again). Not covered: such an upload landing between the GC's row
-lookup and its delete of exactly that object; the stored image is then served through the proxy, logged,
-and queued to be stored again.
+Concurrent uploads: the row step takes up to 500 garbage rows `FOR UPDATE SKIP LOCKED` (a row a writer
+holds is skipped), then deletes those still unreferenced in a second statement of the same transaction —
+its fresh snapshot sees a reference committed in between, so the `NO ACTION` keys never fail the run. A
+writer's upsert resets `created_at`, so its row is young until the reference commits. The object step
+deletes each object under a **claim** of its key: one transaction inserts a row `ON CONFLICT DO NOTHING
+RETURNING` (`size` 0, `content_type` `application/x-gc-claim`); inserted — no row and no writer's
+uncommitted insert (that one is waited for) — the object is deleted and the transaction **rolled back**, so
+the claim row never commits and no reader ever sees it; not inserted, the object is kept — unless its
+space is gone (no writer can add a row for it), then it is deleted without a claim. A writer's upsert
+of a claimed key waits for that rollback, then inserts its row and writes the object after the delete: an
+upload never loses its object to the GC. A writer whose reference never commits (a lost lease, a failed
+request) leaves a young unreferenced row: the GC takes the row a day later, the object in the same run.
 
 ## Concurrency
 
@@ -181,13 +192,14 @@ token and invitation creates. Writes of different records otherwise never wait f
 | domain-wide refetch, an analysis marking news `analyzed` | the news rows `ORDER BY id FOR NO KEY UPDATE` | multi-row updates in id order |
 | feed / article / image-store claims | `FOR UPDATE SKIP LOCKED` + leases (Ingest) | |
 | media registration of a `store` source | after the inserts, the existing rows of its URLs that are neither stored nor queued `ORDER BY url FOR NO KEY UPDATE`, set `pending` | the inserts' order; rows inserted by a concurrent writer are not visible to it, and nothing else locks several media rows |
-| an image stored (store worker) | the object written first (no lock); then `blobs` `INSERT … ON CONFLICT (space_id, sha256) DO UPDATE` (inserted or locked: a concurrent GC delete is waited for, then it inserts), then the media row's result `WHERE` its lease, one row | the blob row is held until the reference commits, so the GC (below) skips it; a lost lease rolls both back (the object is the GC's) |
-| attachment stored (upload, `from-url`, a fetched PDF) | the object first (`blobs::service::put`, no lock); then the attachment of these bytes `FOR NO KEY UPDATE` — none: the **spaces row** `FOR NO KEY UPDATE`, look again, count; the `blobs` row inserted or locked (`blobs::service::keep`), then the new attachment, then its links (a known one whose file was dropped: the blob row, then the attachment's file reference) | the cap (1000) is exact and two uploads of equal bytes converge on one row; the blob row is held until the reference commits |
+| an image stored (store worker) | the blob written first (`blobs::service::put`: its row committed, then the object); then `blobs` `INSERT … ON CONFLICT (space_id, sha256) DO UPDATE` (inserted or locked: a concurrent GC delete is waited for, then it inserts), then the media row's result `WHERE` its lease, one row | the blob row is held until the reference commits, so the GC (below) skips it; a lost lease rolls both back (the blob is the GC's) |
+| attachment stored (upload, `from-url`, a fetched PDF) | the blob first (`blobs::service::put`: its row committed, then the object); then the attachment of these bytes `FOR NO KEY UPDATE` — none: the **spaces row** `FOR NO KEY UPDATE`, look again, count; the `blobs` row inserted or locked (`blobs::service::keep`), then the new attachment, then its links (a known one whose file was dropped: the blob row, then the attachment's file reference) | the cap (1000) is exact and two uploads of equal bytes converge on one row; the blob row is held until the reference commits |
 | a fetched PDF's article | after the attachment's own transaction: in the article's, the attachment `FOR KEY SHARE` (gone: the article `failed`), then the news row's result under its lease, its links | the reference's key share comes before the news row, as every attachment → news writer orders them |
-| extraction result (worker) | the figures' objects first (no lock); then the attachment's result `WHERE` its lease (one row), the news items awaiting it `ORDER BY id FOR NO KEY UPDATE` and their links, the figures' `blobs` rows, then the figure rows | a lost lease rolls everything back (the objects are the GC's) |
+| extraction result (worker) | the figures' blobs first (`blobs::service::put` each); then the attachment's result `WHERE` its lease (one row), the news items awaiting it `ORDER BY id FOR NO KEY UPDATE` and their links, the figures' `blobs` rows, then the figure rows | a lost lease rolls everything back (the blobs are the GC's) |
 | attachment metadata (`PUT`), drop the file, queue the extraction | the attachment `FOR NO KEY UPDATE`, then its links | one row |
 | attachment delete | the attachment `FOR UPDATE`, then the news items referencing it `ORDER BY id FOR NO KEY UPDATE` (the awaiting ones failed), then the delete (`SET NULL` on those news, figures and links cascade) | the `SET NULL` cascade finds its rows held in id order; attachment before news as everywhere |
-| blob GC (daily, `analysis gc`) | the `jobs` row `gc`: `INSERT … ON CONFLICT DO UPDATE … WHERE` the lease ran out (and the last run is a day old) `RETURNING`; unreferenced `blobs` rows older than 24 h `FOR UPDATE SKIP LOCKED`, deleted in one statement | one run at a time across replicas and the CLI; a row a writer holds is left for the next run; a reference committed under it fails the delete through the `NO ACTION` key (the run is retried an hour later), never a dangling reference |
+| blob GC (daily, `analysis gc`) | the `jobs` row `gc`: `INSERT … ON CONFLICT DO UPDATE … WHERE` the lease ran out (and the last run is a day old) `RETURNING`, renewed per batch `WHERE lease_until` is still its own; per transaction up to 500 unreferenced `blobs` rows older than 24 h `ORDER BY` key `FOR UPDATE SKIP LOCKED`, then `DELETE` of those still unreferenced; per object without a row its claim (`INSERT … ON CONFLICT DO NOTHING RETURNING`, the object deleted, rolled back), alone | one run at a time across replicas and the CLI; a row a writer holds is left for the next run; the second statement's snapshot sees a reference committed after the lock, never a dangling reference or an FK failure; a writer's upsert waits for a claim (above) |
+| blob row of a write (`blobs::service::put`) | `INSERT … ON CONFLICT (space_id, sha256) DO UPDATE` (size, type, `created_at`), alone, committed before the object is written | waits for a GC claim, a row delete of the key, or a writer holding the row (`keep`) until its commit; holds nothing else, so no cycle; from its commit the GC keeps the object |
 | a record's links (analysis, page / review, news write; a fetched article stored) | none of their own: `DELETE` of the record's rows, then one `INSERT … SELECT unnest(…)`, after the record's row was written in the same transaction (an analysis: after its news, supersede and restore writes; skipped when the texts are unchanged) | the record's own lock (the space row for analyses, the page row, the news row's update or insert) orders the writers of one record's links; nothing else locks link rows. Link rows are written after the record they belong to, only media after them |
 
 `FOR NO KEY UPDATE` on the spaces row excludes the other lockers of the space row but not the `KEY SHARE`

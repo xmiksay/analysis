@@ -36,17 +36,13 @@ pub async fn targets(db: &DatabaseConnection, storage: &Storage, f: &Fixture) ->
     let (a, _, _) = save::save(db, storage, space, new)
         .await
         .expect("attachment");
-    let sha = blobs::service::put(storage, space, PNG.into())
+    let sha = blobs::service::put(db, storage, space, PNG.into(), "image/png")
         .await
-        .expect("figure object");
+        .expect("figure blob");
     for sql in [
         format!(
             "UPDATE attachments SET extract_status = 'ok', markdown = 'x' WHERE id = '{}'",
             a.id
-        ),
-        format!(
-            "INSERT INTO blobs (space_id, sha256, size, content_type) \
-             VALUES ('{space}', '{sha}', 1, 'image/png')"
         ),
         format!(
             "INSERT INTO attachment_figures (space_id, attachment_id, sha256) \

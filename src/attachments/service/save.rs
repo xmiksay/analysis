@@ -1,5 +1,5 @@
-//! Storing a file as an attachment: the blob (object first, through
-//! `blobs::service`), then in one transaction the attachment — a new one
+//! Storing a file as an attachment: the blob (its row, then the object,
+//! through `blobs::service::put`), then in one transaction the attachment — a new one
 //! under the space row's lock (the cap of [`MAX_ATTACHMENTS`] is exact), or
 //! the one these bytes already are (deduplicated by SHA-256; a dropped file
 //! is stored again).
@@ -71,9 +71,7 @@ pub async fn save(
     )?;
     let content_type = file::sniff(&f.bytes);
     let size = f.bytes.len();
-    let sha = blobs::service::put(storage, space_id, f.bytes)
-        .await
-        .map_err(|e| AppError::Unavailable(e.into()))?;
+    let sha = blobs::service::put(db, storage, space_id, f.bytes, content_type).await?;
     let now = Utc::now();
     let txn = db.begin().await?;
     let mut existing = repo::lock_by_sha(&txn, space_id, &sha).await?;

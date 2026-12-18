@@ -97,7 +97,7 @@ pub async fn get_figure(
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
     let id = extract::id(&id)?;
-    if entity_tags(&headers).contains(&sha256.as_str()) {
+    if crate::media::etag_matches(&entity_tags(&headers), &sha256) {
         // Only a known figure: an unknown one is still a 404 below.
         service::figure_exists(&state.db, scope.space_id, id, &sha256).await?;
         return Ok(not_modified(&sha256));

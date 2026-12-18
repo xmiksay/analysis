@@ -3,9 +3,9 @@
 //!
 //! Like the article worker: claim one row per free slot (lease [`LEASE`],
 //! `FOR UPDATE SKIP LOCKED`, fair across spaces), read the file, extract it
-//! ([`pdf::extract`]: 60 s, 300 pages), write the figures' objects
-//! (`blobs::service::put`), then in one transaction, only under the claim's
-//! lease (else rolled back: the objects are the GC's): the result on the
+//! ([`pdf::extract`]: 60 s, 300 pages), write the figures' blobs
+//! (`blobs::service::put`: each row, then its object), then in one transaction, only under the claim's
+//! lease (else rolled back: the blobs are the GC's): the result on the
 //! attachment, the news items awaiting it (+ their links), the figures'
 //! blob rows and figure rows. A storage failure records nothing (logged;
 //! claimed again after the lease).
@@ -56,9 +56,9 @@ pub async fn process(
     let mut figures = Vec::new();
     if let Ok(done) = &result {
         for f in &done.figures {
-            let sha = blobs::service::put(storage, claim.space_id, f.bytes.clone())
-                .await
-                .map_err(|e| AppError::Unavailable(e.into()))?;
+            let sha =
+                blobs::service::put(db, storage, claim.space_id, f.bytes.clone(), f.content_type)
+                    .await?;
             figures.push((sha, f.bytes.len(), f.content_type));
         }
     }

@@ -5,17 +5,19 @@
 //! Like the article worker: claim one `pending` row per free slot (lease
 //! [`LEASE`], `FOR UPDATE SKIP LOCKED`, fair across spaces), download it
 //! through the ingest [`Fetcher`] with the proxy's checks ([`download`]: the
-//! egress rule, 10 s, 5 MiB, a raster image by its bytes), write the object,
-//! then in one transaction the `blobs` row (inserted or locked) and the
-//! media row's result — only under the claim's lease, else rolled back (the
-//! object is the GC's). A failed download is recorded (`failed` + the
-//! reason; a later registration queues it again); a storage failure leaves
-//! the row for another claim after the lease.
+//! egress rule, 10 s, 5 MiB, a raster image by its bytes), write the blob
+//! (`blobs::service::put`: its row, then the object), then in one
+//! transaction the `blobs` row (locked) and the media row's result — only
+//! under the claim's lease, else rolled back (the blob is the GC's). A
+//! failed download is recorded (`failed` + the reason; a later registration
+//! queues it again); a storage failure leaves the row for another claim
+//! after the lease and ends the round (no more downloads until the next
+//! tick).
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use anyhow::Context as _;
 use sea_orm::{DatabaseConnection, TransactionTrait};
 use tokio::sync::Semaphore;
 use tokio::time::MissedTickBehavior;
@@ -50,9 +52,8 @@ pub async fn process(
         }
     };
     let size = image.bytes.len();
-    let sha = blobs::service::put(storage, claim.space_id, image.bytes)
-        .await
-        .context("write the image blob")?;
+    let sha =
+        blobs::service::put(db, storage, claim.space_id, image.bytes, image.content_type).await?;
     let txn = db.begin().await?;
     blobs::service::keep(&txn, claim.space_id, &sha, size, image.content_type).await?;
     let stored = StoreOutcome::Stored { sha256: &sha };
@@ -73,14 +74,28 @@ pub async fn store_due(
     storage: &Storage,
 ) -> Result<usize, AppError> {
     let slots = Arc::new(Semaphore::new(SLOTS));
+    // Set by the first storage (or database) failure: no more claims this
+    // round, so a storage outage does not cost a download per queued image.
+    let down = Arc::new(AtomicBool::new(false));
     ingest::drain(
         &slots,
-        || async { Ok(repo::claim_store(db, LEASE, 1).await?.pop()) },
-        |claim: StoreClaim, _slot| {
+        || async {
+            if down.load(Ordering::Relaxed) {
+                return Ok(None);
+            }
+            Ok(repo::claim_store(db, LEASE, 1).await?.pop())
+        },
+        |claim: StoreClaim, slot| {
             let (db, fetcher, storage) = (db.clone(), fetcher.clone(), storage.clone());
+            let down = down.clone();
             async move {
+                // Held until the download is recorded: at most SLOTS at once.
+                let _slot = slot;
                 // The lease runs out and the image is claimed again.
                 if let Err(e) = process(&db, &fetcher, &storage, &claim).await {
+                    if matches!(e, AppError::Unavailable(_)) {
+                        down.store(true, Ordering::Relaxed);
+                    }
                     tracing::warn!(media = %claim.id, error = %e, "image not recorded");
                 }
             }

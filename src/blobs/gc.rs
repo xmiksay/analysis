@@ -10,20 +10,27 @@
 //!    modified more than [`AGE`] ago is deleted (a deleted space's rows are
 //!    gone, so its objects go too). Other keys are left alone.
 //!
-//! An upload writes the object first and its row after (in the transaction
-//! that references it): the age guard keeps the object meanwhile, and an
-//! upload of the same bytes rewrites the object, renewing its age. What it
-//! cannot cover is an upload of exactly an orphaned object's bytes between
-//! the GC's row check and its delete; serving then finds the object missing,
-//! falls back to the proxy and queues the image again.
+//! Every step runs in small batches; a leased run renews its lease after
+//! each (a lost lease ends the run).
+//!
+//! A writer ([`service::put`](super::service::put)) upserts and commits the
+//! row before it writes the object, and the object step takes each key it
+//! deletes as a claim: a [`repo::GC_CLAIM`] row inserted `ON CONFLICT DO
+//! NOTHING` in a transaction that deletes the object and is then rolled
+//! back. A row already there (or a writer's uncommitted insert, waited for)
+//! means skip; a writer arriving meanwhile waits for the rollback, then
+//! inserts its row and writes the object again. The row step locks its
+//! candidates `FOR UPDATE SKIP LOCKED` and deletes those still unreferenced
+//! in a second statement (a fresh snapshot: a reference committed in
+//! between keeps its row).
 
 use std::collections::HashSet;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use futures_util::StreamExt as _;
-use sea_orm::DatabaseConnection;
+use sea_orm::{DatabaseConnection, TransactionTrait};
 use uuid::Uuid;
 
 use super::repo;
@@ -56,65 +63,138 @@ pub struct Collected {
     pub other: u64,
 }
 
-/// One pass over the rows and the objects (see the module docs); `dry`:
-/// count only.
+/// One pass over the rows and the objects (see the module docs) without
+/// the lease; `dry`: count only.
 pub async fn collect(db: &DatabaseConnection, storage: &Storage, dry: bool) -> Result<Collected> {
-    let mut done = Collected {
-        rows: if dry {
-            repo::count_garbage(db, AGE).await
-        } else {
-            repo::delete_garbage(db, AGE).await
-        }
-        .context("blob rows")?,
-        ..Collected::default()
-    };
-    let cutoff = Utc::now() - AGE;
-    let mut candidates: Vec<(Object, Uuid, String)> = Vec::new();
-    let mut objects = storage.list(None);
-    while let Some(object) = objects.next().await {
-        let object = object.context("list the storage")?;
-        let Some((space, sha)) = storage::parse_blob_key(&object.key) else {
-            done.other += 1;
-            continue;
-        };
-        if object.last_modified >= cutoff {
-            // Young: in an upload, or its row may still come.
-            done.young += 1;
-            continue;
-        }
-        candidates.push((object, space, sha));
-        if candidates.len() >= BATCH {
-            sweep(db, storage, std::mem::take(&mut candidates), dry, &mut done).await?;
-        }
-    }
-    sweep(db, storage, candidates, dry, &mut done).await?;
-    Ok(done)
+    let mut run = Run::new(db, storage, dry, None);
+    run.pass().await?;
+    Ok(run.done)
 }
 
-/// Deletes the `candidates` that have no row.
-async fn sweep(
-    db: &DatabaseConnection,
-    storage: &Storage,
-    candidates: Vec<(Object, Uuid, String)>,
+/// A pass in progress.
+struct Run<'a> {
+    db: &'a DatabaseConnection,
+    storage: &'a Storage,
     dry: bool,
-    done: &mut Collected,
-) -> Result<()> {
-    let keys: Vec<(Uuid, String)> = candidates.iter().map(|(_, s, h)| (*s, h.clone())).collect();
-    let rows: HashSet<(Uuid, String)> = repo::existing(db, &keys).await.context("blob rows")?;
-    for ((object, _, _), key) in candidates.into_iter().zip(keys) {
-        if rows.contains(&key) {
-            done.kept += 1;
-            continue;
+    /// The `gc` lease held (`lease_until` as stored), renewed per batch.
+    lease: Option<DateTime<Utc>>,
+    done: Collected,
+}
+
+impl<'a> Run<'a> {
+    fn new(
+        db: &'a DatabaseConnection,
+        storage: &'a Storage,
+        dry: bool,
+        lease: Option<DateTime<Utc>>,
+    ) -> Self {
+        Self {
+            db,
+            storage,
+            dry,
+            lease,
+            done: Collected::default(),
         }
-        if !dry {
-            storage
-                .delete(&object.key)
-                .await
-                .context("delete an object")?;
-        }
-        done.objects += 1;
     }
-    Ok(())
+
+    async fn pass(&mut self) -> Result<()> {
+        self.rows().await?;
+        let cutoff = Utc::now() - AGE;
+        let mut candidates: Vec<(Object, Uuid, String)> = Vec::new();
+        let mut objects = self.storage.list(None);
+        while let Some(object) = objects.next().await {
+            let object = object.context("list the storage")?;
+            let Some((space, sha)) = storage::parse_blob_key(&object.key) else {
+                self.done.other += 1;
+                continue;
+            };
+            if object.last_modified >= cutoff {
+                // Young: left for a day whatever its row (a margin; a
+                // writer commits the row before the object anyway).
+                self.done.young += 1;
+                continue;
+            }
+            candidates.push((object, space, sha));
+            if candidates.len() >= BATCH {
+                self.sweep(std::mem::take(&mut candidates)).await?;
+            }
+        }
+        self.sweep(candidates).await
+    }
+
+    /// The row step, [`BATCH`] rows per transaction.
+    async fn rows(&mut self) -> Result<()> {
+        if self.dry {
+            self.done.rows = repo::count_garbage(self.db, AGE)
+                .await
+                .context("count blob rows")?;
+            return Ok(());
+        }
+        loop {
+            let txn = self.db.begin().await.context("begin")?;
+            let keys = repo::lock_garbage(&txn, AGE, BATCH as u64)
+                .await
+                .context("lock blob rows")?;
+            self.done.rows += repo::delete_unreferenced(&txn, &keys)
+                .await
+                .context("delete blob rows")?;
+            txn.commit().await.context("commit blob rows")?;
+            self.renew().await?;
+            if keys.len() < BATCH {
+                return Ok(());
+            }
+        }
+    }
+
+    /// Deletes the `candidates` that have no row, each under a claim.
+    async fn sweep(&mut self, candidates: Vec<(Object, Uuid, String)>) -> Result<()> {
+        let keys: Vec<(Uuid, String)> =
+            candidates.iter().map(|(_, s, h)| (*s, h.clone())).collect();
+        // A dry run sees the rows the row step would have deleted as gone.
+        let minus = self.dry.then_some(AGE);
+        let rows: HashSet<(Uuid, String)> = repo::existing(self.db, &keys, minus)
+            .await
+            .context("blob rows")?;
+        for ((object, space, sha), key) in candidates.into_iter().zip(keys) {
+            if rows.contains(&key) {
+                self.done.kept += 1;
+            } else if self.dry || self.delete(&object, space, &sha).await? {
+                self.done.objects += 1;
+            } else {
+                self.done.kept += 1;
+            }
+        }
+        self.renew().await
+    }
+
+    /// Deletes the object of a key without a row under the GC's claim;
+    /// `false` when a row turned up (kept).
+    async fn delete(&self, object: &Object, space: Uuid, sha: &str) -> Result<bool> {
+        let txn = self.db.begin().await.context("begin")?;
+        if !repo::claim_orphan(&txn, space, sha)
+            .await
+            .context("claim a blob key")?
+        {
+            txn.rollback().await.context("rollback")?;
+            return Ok(false);
+        }
+        let deleted = self.storage.delete(&object.key).await;
+        // The claim row never commits; a writer waiting on it goes on.
+        txn.rollback().await.context("release the claim")?;
+        deleted.context("delete an object")?;
+        Ok(true)
+    }
+
+    /// Renews the lease, if held; a lost one ends the run.
+    async fn renew(&mut self) -> Result<()> {
+        if let Some(until) = self.lease {
+            let renewed = repo::renew_job(self.db, JOB, until, LEASE)
+                .await
+                .context("renew the gc lease")?;
+            self.lease = Some(renewed.context("lost the gc lease")?);
+        }
+        Ok(())
+    }
 }
 
 /// A run under the `gc` lease: `every` = only when the last completed run is
@@ -130,11 +210,14 @@ async fn leased(
     else {
         return Ok(None);
     };
-    let ran = collect(db, storage, false).await;
-    repo::finish_job(db, JOB, lease, ran.is_ok())
-        .await
-        .context("release the gc lease")?;
-    ran.map(Some)
+    let mut run = Run::new(db, storage, false, Some(lease));
+    let ran = run.pass().await;
+    if let Some(until) = run.lease {
+        repo::finish_job(db, JOB, until, ran.is_ok())
+            .await
+            .context("release the gc lease")?;
+    }
+    ran.map(|()| Some(run.done))
 }
 
 /// `analysis gc`: a run now (`dry`: counts only, without the lease); fails

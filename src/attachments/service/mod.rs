@@ -235,7 +235,7 @@ pub async fn file(
         return Err(AppError::Gone("file_deleted"));
     };
     let storage = storage.ok_or(AppError::Conflict(STORAGE_NOT_CONFIGURED))?;
-    if if_none_match.contains(&sha.as_str()) {
+    if crate::media::etag_matches(if_none_match, &sha) {
         return Ok(Served::NotModified { sha256: sha });
     }
     let body = storage

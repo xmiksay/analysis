@@ -60,9 +60,14 @@ fn s3(get: Lookup) -> Result<S3Config, String> {
         && url::Url::parse(e)
             .ok()
             .filter(|u| matches!(u.scheme(), "http" | "https") && u.has_host())
+            // Credentials belong in their own settings, never in a URL
+            // that may be logged.
+            .filter(|u| u.username().is_empty() && u.password().is_none())
             .is_none()
     {
-        errors.push(format!("{S3_ENDPOINT} must be an http(s) URL"));
+        errors.push(format!(
+            "{S3_ENDPOINT} must be an http(s) URL without user info"
+        ));
     }
     let mut required = |key: &str| {
         let v = value(get, key);
@@ -170,6 +175,17 @@ mod tests {
         assert_eq!(s3.endpoint, None);
         assert_eq!(s3.region, DEFAULT_S3_REGION);
         assert!(!s3.path_style);
+    }
+
+    #[test]
+    fn s3_endpoint_with_user_info_is_refused() {
+        for endpoint in ["http://user:pw@garage:3900", "https://user@garage"] {
+            let mut vars = S3.to_vec();
+            vars.retain(|(k, _)| *k != S3_ENDPOINT);
+            vars.push((S3_ENDPOINT, endpoint));
+            let err = load(&vars).expect_err("user info");
+            assert!(err.contains(S3_ENDPOINT) && !err.contains("pw"), "{err}");
+        }
     }
 
     #[test]

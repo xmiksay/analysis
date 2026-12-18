@@ -40,11 +40,12 @@ stack (workers and blocking threads) as a backstop for the parsers (feed XML, ma
   the same drain over `media` rows `pending` (lease `store_lease_until`, 10 minutes, fair across spaces,
   oldest first within one), 2 downloads at once per process (`store::SLOTS`, apart from the proxy's
   slots). Each download goes through the `Fetcher` with the image proxy's rules (`media::service::download`:
-  `Target::Media`, 10 s in all, 5 MiB, a raster image by its magic bytes); the object is written to the
-  storage (`blobs::service::put`), then one transaction inserts or locks the `blobs` row and records
-  `stored` + `blob_sha256` only under the claim's lease (else it rolls back; the object is left to the GC).
-  A refused image is recorded `failed` with the fetch error's fixed text; a storage failure records nothing
-  (logged; claimed again after the lease). Queued rows wait while no storage is configured. The **blob GC**
+  `Target::Media`, 10 s in all, 5 MiB, a raster image by its magic bytes); the blob is written
+  (`blobs::service::put`: its row committed, then the object), then one transaction inserts or locks the
+  `blobs` row and records `stored` + `blob_sha256` only under the claim's lease (else it rolls back; the blob
+  is left to the GC). A refused image is recorded `failed` with the fetch error's fixed text; a storage
+  failure records nothing (logged; claimed again after the lease) and ends the round: no further claims
+  until the next tick. Queued rows wait while no storage is configured. The **blob GC**
   (`blobs::gc`) is spawned with it: [data → Blobs and the GC](data.md#blobs-and-the-gc).
 - **Extraction worker** (phase 8, `attachments::extract`; spawned only with a blob storage): every 10 s
   the same drain over `attachments` `pending` with a stored file (lease `extract_lease_until`, 10 minutes,

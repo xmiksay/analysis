@@ -3,10 +3,10 @@
 //! `blobs` rows, which the records keeping them reference (`media`,
 //! attachments and their figures).
 //!
-//! Writing one ([`service`]): the object first ([`service::put`], always
-//! written — so its modification time is the upload's), then the row in the
-//! caller's transaction ([`service::keep`], which locks it until commit) with
-//! the record that references it. The [`gc`] removes what nothing holds.
+//! Writing one ([`service`]): the row first ([`service::put`], upserted and
+//! committed: from then on the [`gc`] keeps the object), then the object
+//! (always written), then the reference in the caller's transaction, which
+//! locks the row ([`service::keep`]). The [`gc`] removes what nothing holds.
 //!
 //! [`Storage`]: crate::storage::Storage
 

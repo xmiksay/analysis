@@ -33,7 +33,11 @@ async fn pdf_articles_become_attachments() {
     assert_eq!(copy["article_attachment"], report["article_attachment"]);
     let a = attachment(&c, &report).await;
     assert_eq!(a["source"], "fetch");
-    assert_eq!(a["origin_url"], report["url"]);
+    // The two fetches run concurrently: either stores the bytes first.
+    assert!(
+        a["origin_url"] == report["url"] || a["origin_url"] == copy["url"],
+        "{a}"
+    );
     assert_eq!(a["created_by"]["label"], "article fetcher");
     // A PDF may be larger than an HTML page, up to its own cap.
     let big = c.news_titled("Big").await;

@@ -45,6 +45,12 @@ const EXTENSIONS: [&str; 6] = ["png", "jpg", "jpeg", "gif", "webp", "avif"];
 /// which leave this room); a manual article is checked after it.
 pub const GROWTH_MAX: usize = MAX_IMAGES * growth_max(PATH.len() + 16 + ".jpeg".len());
 
+/// `If-None-Match` (its entity tags, unquoted) matches a stored blob of
+/// SHA-256 `sha` (its tag): `*` or the tag itself.
+pub fn etag_matches(if_none_match: &[&str], sha: &str) -> bool {
+    if_none_match.iter().any(|t| *t == "*" || *t == sha)
+}
+
 /// An image URL to register under its key.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MediaRef {
@@ -147,6 +153,14 @@ fn is_avif(bytes: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stored_blob_matches_its_tag_or_any() {
+        assert!(etag_matches(&["x", "abc"], "abc"));
+        assert!(etag_matches(&["*"], "abc"));
+        assert!(!etag_matches(&["abd"], "abc"));
+        assert!(!etag_matches(&[], "abc"));
+    }
 
     #[test]
     fn keys_hash_the_url_and_keep_an_image_extension() {

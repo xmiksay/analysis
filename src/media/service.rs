@@ -25,6 +25,8 @@ use crate::storage::{self, Storage};
 pub const UNAVAILABLE: &str = "media_unavailable";
 /// No key is longer (16 hex digits + `.jpeg`).
 const KEY_MAX: usize = 21;
+/// A stored image slower than this is fetched through the proxy instead.
+pub const STORED_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// An article about to be stored for a news item of `domain`: its images as
 /// the domain's source says (`images`, see [`super::rewrite`]) and the URLs
@@ -126,7 +128,7 @@ pub async fn image(
         .await?
         .ok_or(AppError::NotFound)?;
     if let (Some(storage), Some(sha)) = (storage, row.blob_sha256.as_deref()) {
-        if if_none_match.contains(&sha) {
+        if super::etag_matches(if_none_match, sha) {
             return Ok(Served::NotModified {
                 sha256: sha.to_string(),
             });
@@ -149,14 +151,20 @@ pub async fn image(
 }
 
 /// The blob `sha` of `row`, its type by its bytes; `None` (logged) when the
-/// storage fails or the object is missing — then the row is queued again.
+/// storage fails or takes over [`STORED_TIMEOUT`], or the object is missing
+/// — then the row is queued again.
 async fn stored(
     db: &impl ConnectionTrait,
     storage: &Storage,
     row: &MediaModel,
     sha: &str,
 ) -> Result<Option<Image>, AppError> {
-    match storage.get(&storage::blob_key(row.space_id, sha)).await {
+    let key = storage::blob_key(row.space_id, sha);
+    let Ok(got) = tokio::time::timeout(STORED_TIMEOUT, storage.get(&key)).await else {
+        tracing::warn!(media = %row.id, "stored image timed out");
+        return Ok(None);
+    };
+    match got {
         Ok(bytes) => Ok(sniff(&bytes).map(|content_type| Image {
             content_type,
             bytes,
