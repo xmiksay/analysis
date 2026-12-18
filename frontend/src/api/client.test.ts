@@ -51,6 +51,19 @@ describe("api client", () => {
     expect(err).toMatchObject({ status: 0, code: "network" });
   });
 
+  it("passes an upload's signal to fetch and reports its abort as `aborted`, not a network failure", async () => {
+    const fn = vi.fn((_url: string, init?: RequestInit) => {
+      const signal = init!.signal!;
+      return new Promise<Response>((_, reject) => signal.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError"))));
+    });
+    vi.stubGlobal("fetch", fn);
+    const controller = new AbortController();
+    const sent = sendForm("/api/attachments", new FormData(), controller.signal).catch((e: unknown) => e);
+    controller.abort();
+    expect(await sent).toMatchObject({ status: 0, code: "aborted" });
+    expect(fn.mock.calls[0]![1]!.signal).toBe(controller.signal);
+  });
+
   it("sends Accept: application/json by default", async () => {
     const fn = mockFetch(() => json(200, { status: "ok" }));
     await get("/api/health");

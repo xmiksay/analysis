@@ -116,7 +116,8 @@
     "file": {
       "required": "Vyberte soubor.",
       "too_large": "Soubor je větší než 50 MiB.",
-      "too_many": "Posílejte jeden soubor najednou."
+      "too_many": "Posílejte jeden soubor najednou.",
+      "folder": "Složku nahrát nelze: přetáhněte jeden soubor."
     }
   },
   "reasons": {

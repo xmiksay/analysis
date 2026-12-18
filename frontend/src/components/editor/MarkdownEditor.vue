@@ -27,11 +27,22 @@ const tab = ref<Tab>("wysiwyg");
 const id = useId();
 
 const picking = ref(false);
+const opener = ref<HTMLButtonElement | null>(null);
 const raw = ref<HTMLTextAreaElement | null>(null);
 /** The WYSIWYG tab's component (its exposed `editor`); a ref on the async wrapper reaches the loaded component. */
 const wysiwyg = ref<{ editor?: Editor } | null>(null);
 
-/** Inserts a link to the picked attachment at the cursor (replacing a selection) of the open tab. */
+/** The picker closed without a pick: the focus goes back to the button that opened it. */
+async function closePicker() {
+  picking.value = false;
+  await nextTick();
+  opener.value?.focus();
+}
+
+/**
+ * Inserts a link to the picked attachment at the cursor (replacing a selection) of the open tab. In a WYSIWYG code
+ * block, where a link cannot be (it would stay literal text), it goes in as a paragraph right after the block.
+ */
 async function insertAttachment({ id: attachmentId, title }: { id: string; title: string }) {
   picking.value = false;
   if (tab.value === "raw" && raw.value) {
@@ -43,11 +54,14 @@ async function insertAttachment({ id: attachmentId, title }: { id: string; title
     el.focus();
     el.setSelectionRange(start + link.length, start + link.length);
   } else if (tab.value === "wysiwyg") {
-    wysiwyg.value?.editor
-      ?.chain()
-      .focus()
-      .insertContent({ type: "text", text: title || attachmentId, marks: [{ type: "link", attrs: { href: attachmentPath(attachmentId) } }] })
-      .run();
+    const editor = wysiwyg.value?.editor;
+    if (!editor) return;
+    const link = { type: "text", text: title || attachmentId, marks: [{ type: "link", attrs: { href: attachmentPath(attachmentId) } }] };
+    if (editor.isActive("codeBlock")) {
+      editor.chain().focus().insertContentAt(editor.state.selection.$from.after(), { type: "paragraph", content: [link] }).run();
+    } else {
+      editor.chain().focus().insertContent(link).run();
+    }
   }
 }
 </script>
@@ -78,6 +92,7 @@ async function insertAttachment({ id: attachmentId, title }: { id: string; title
       </div>
       <button
         v-if="tab !== 'preview'"
+        ref="opener"
         type="button"
         class="mb-1 rounded px-2 py-0.5 text-xs hover:bg-slate-100 dark:hover:bg-slate-900"
         :aria-expanded="picking"
@@ -88,7 +103,7 @@ async function insertAttachment({ id: attachmentId, title }: { id: string; title
         {{ t("editor.attachment") }}
       </button>
     </div>
-    <AttachmentPicker v-if="picking && tab !== 'preview'" @pick="insertAttachment" @close="picking = false" />
+    <AttachmentPicker v-if="picking && tab !== 'preview'" @pick="insertAttachment" @close="closePicker" />
     <div :id="`${id}-panel`" role="tabpanel" :aria-labelledby="`${id}-${tab}`">
       <WysiwygEditor v-if="tab === 'wysiwyg'" ref="wysiwyg" v-model="model" :label="props.label" :disabled="props.disabled" />
       <textarea

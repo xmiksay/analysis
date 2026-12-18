@@ -20,8 +20,13 @@ export const attachmentPath = (id: string) => `/attachments/${id}`;
 /** The download URL of the original file. */
 export const fileUrl = (id: string) => `/api/attachments/${id}/file`;
 
-/** The label of a markdown link to an attachment: brackets and backslashes escaped so they cannot end it. */
-export const linkLabel = (title: string, id: string) => title.replace(/([\\[\]])/g, "\\$1") || id;
+/**
+ * The label of a markdown link to an attachment, read back as exactly the title's text: one line (a blank line would
+ * end the paragraph) and every ASCII punctuation backslash-escaped (CommonMark allows it for all of them), so no
+ * bracket, backtick code span, `<…>` autolink, emphasis or entity can end or reshape it.
+ */
+export const linkLabel = (title: string, id: string) =>
+  title.replace(/\s+/g, " ").trim().replace(/[!-/:-@[-`{-~]/g, "\\$&") || id;
 
 /** A markdown link to an attachment. */
 export const attachmentLink = (title: string, id: string) => `[${linkLabel(title, id)}](${attachmentPath(id)})`;

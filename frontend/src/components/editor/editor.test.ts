@@ -245,8 +245,8 @@ describe("inserting an attachment link", () => {
     expect(value.value).toBe("[Fresh](/attachments/n1)");
   });
 
-  it("inserts a link in the WYSIWYG editor", async () => {
-    // Focusing scrolls the selection into view, which measures a Range: jsdom has no layout.
+  /** Focusing scrolls the selection into view, which measures a Range: jsdom has no layout. */
+  function stubRangeLayout() {
     const proto = Range.prototype as unknown as Record<string, unknown>;
     proto.getClientRects = () => [];
     proto.getBoundingClientRect = () => ({ top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 });
@@ -254,6 +254,41 @@ describe("inserting an attachment link", () => {
       delete proto.getClientRects;
       delete proto.getBoundingClientRect;
     });
+  }
+
+  it("is a dialog: the search box takes the focus, Escape closes it and the opener gets the focus back", async () => {
+    mockApi({ "GET /api/attachments?limit=20": { body: FOUND } });
+    const { wrapper } = mountEditor("");
+    await wrapper.find("[data-test=tab-raw]").trigger("click");
+    const opener = wrapper.find("[data-test=insert-attachment]");
+    await opener.trigger("click");
+    await flushPromises();
+    const picker = wrapper.find("[data-test=attachment-picker]");
+    expect(picker.attributes("role")).toBe("dialog");
+    expect(picker.attributes("aria-label")).toBe("Attachment link");
+    expect(document.activeElement).toBe(wrapper.find("[data-test=picker-q]").element);
+
+    await wrapper.find("[data-test=picker-q]").trigger("keydown", { key: "Escape" });
+    await flushPromises();
+    expect(wrapper.find("[data-test=attachment-picker]").exists()).toBe(false);
+    expect(document.activeElement).toBe(opener.element);
+  });
+
+  it("puts the link after a WYSIWYG code block, where it could only be literal text", async () => {
+    stubRangeLayout();
+    mockApi({ "GET /api/attachments?limit=20": { body: FOUND } });
+    const { wrapper, value } = mountEditor("```\nlet x = 1;\n```");
+    await flushPromises();
+    wrapper.findComponent(WysiwygEditor).vm.editor!.commands.focus("end");
+    await wrapper.find("[data-test=insert-attachment]").trigger("click");
+    await flushPromises();
+    await wrapper.find("[data-test=pick-a1]").trigger("click");
+    await flushPromises();
+    expect(value.value).toBe("```\nlet x = 1;\n```\n\n[Q3 \\[draft\\]](/attachments/a1)");
+  });
+
+  it("inserts a link in the WYSIWYG editor", async () => {
+    stubRangeLayout();
     mockApi({ "GET /api/attachments?limit=20": { body: FOUND } });
     const { wrapper, value } = mountEditor("Start");
     await flushPromises();

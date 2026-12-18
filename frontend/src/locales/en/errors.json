@@ -116,7 +116,8 @@
     "file": {
       "required": "Pick a file.",
       "too_large": "The file is larger than 50 MiB.",
-      "too_many": "Send one file at a time."
+      "too_many": "Send one file at a time.",
+      "folder": "A folder cannot be uploaded: drop a single file."
     }
   },
   "reasons": {

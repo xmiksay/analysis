@@ -62,8 +62,9 @@ export const useAttachmentsStore = defineStore("attachments", () => {
     return { saved, created };
   }
 
-  async function upload(file: File, fields: UploadFields = {}): Promise<AttachmentResult> {
-    const { status, body } = await sendForm("/api/attachments", uploadForm(file, fields));
+  /** `signal` aborts the upload (an `ApiError` of code `aborted`). */
+  async function upload(file: File, fields: UploadFields = {}, signal?: AbortSignal): Promise<AttachmentResult> {
+    const { status, body } = await sendForm("/api/attachments", uploadForm(file, fields), signal);
     return applyCreated({ saved: body, created: status === 201 });
   }
 

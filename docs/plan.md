@@ -320,14 +320,16 @@ store` + GC, **B** attachments (backend), **C** the UI of both.
   its signature, ≤ 50 MiB) into an attachment (`source: fetch`) + the article's markdown once extracted
   (`pending` until then), linked by `article_attachment`. The UI is part C.
 - **Part C, the UI** (built): `/attachments` in the navigation (list with `q` / `tag` / type filters, load
-  more; editors upload — file input or drag & drop, 50 MiB checked before sending, no progress bar (`fetch`)
-  — or add from a URL, then land on the attachment; a `200` says it is the existing one, unchanged),
+  more; editors upload — file input or drag & drop of one file (several files or a folder are refused before
+  sending), 50 MiB checked before sending, no progress bar (`fetch`), aborted when the form goes away — or
+  add from a URL, then land on the attachment; a `200` says it is the existing one, unchanged),
   `/attachments/:id` (download, description, extracted markdown with its figures, status / error, backlinks;
   editors edit — merge —, extract again, "keep only markdown" behind a confirmation that warns the file is
   gone for good and the markdown may be truncated, delete). Figure images render only in their own
   attachment's markdown and in a PDF article (which also links its attachment and the PDF download);
-  every other image stays a link. The markdown editor gets an "attachment link" picker (search or upload
-  inline) that inserts `[title](/attachments/{id})`. The sources form offers `images: store`.
+  every other image stays a link (only exact figure / `/api/media/{key}` paths show). The markdown editor gets
+  an "attachment link" picker (a non-modal dialog: search or upload inline) that inserts
+  `[title](/attachments/{id})` (title on one line, punctuation escaped; in a WYSIWYG code block, after it). The sources form offers `images: store`.
 
 ## Phases
 

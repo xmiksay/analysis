@@ -84,6 +84,22 @@ describe("attachment detail", () => {
     expect(wrapper.find("[data-test=action-error]").text()).toBe("The original file was deleted: only the markdown is kept.");
   });
 
+  it("forgets a failed action when another attachment opens in the same view", async () => {
+    mockApi({
+      [DETAIL]: { body: attachmentView("a1") },
+      "GET /api/attachments/b2": { body: attachmentView("b2", { title: "Other" }) },
+      "POST /api/attachments/a1/extract": { status: 409, body: { code: "file_deleted" } },
+    });
+    const { wrapper, router } = await mountApp("/attachments/a1", spaceCtx("editor"));
+    await wrapper.find("[data-test=extract]").trigger("click");
+    await flushPromises();
+    expect(wrapper.find("[data-test=action-error]").exists()).toBe(true);
+    await router.push("/attachments/b2");
+    await flushPromises();
+    expect(wrapper.find("[data-test=heading]").text()).toBe("Other");
+    expect(wrapper.find("[data-test=action-error]").exists()).toBe(false);
+  });
+
   it("keeps only the markdown after a confirmation that warns the file is gone for good", async () => {
     const fn = mockApi({
       [DETAIL]: { body: attachmentView("a1", { markdown_total: 4200 }) },

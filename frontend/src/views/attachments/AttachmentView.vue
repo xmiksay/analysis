@@ -39,6 +39,7 @@ const poll = usePolling(async () => {
 
 async function open(): Promise<void> {
   poll.stop();
+  act.reset();
   if ((await load.run(() => store.loadDetail(props.id))) && pending.value) poll.start();
 }
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { nextTick, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import type { AttachmentSummary } from "@/api/types";
 import { useAction } from "@/composables/useAction";
@@ -7,7 +7,10 @@ import { formatSize } from "@/content/attachments";
 import { useAttachmentsStore, type AttachmentResult } from "@/stores/attachments";
 import AddAttachment from "./AddAttachment.vue";
 
-/** Picks an attachment to link: found by text (newest first without one), or uploaded / downloaded right here. */
+/**
+ * Picks an attachment to link: found by text (newest first without one), or uploaded / downloaded right here. A
+ * non-modal dialog: the search box takes the focus, Escape closes it (the opener gets the focus back).
+ */
 const emit = defineEmits<{ pick: [attachment: { id: string; title: string }]; close: [] }>();
 const { t, locale } = useI18n();
 const store = useAttachmentsStore();
@@ -15,6 +18,7 @@ const search = useAction();
 const q = ref("");
 const found = ref<AttachmentSummary[]>([]);
 const adding = ref(false);
+const searchBox = ref<HTMLInputElement | null>(null);
 
 async function find() {
   const text = q.value.trim();
@@ -23,11 +27,32 @@ async function find() {
 
 const onAdded = ({ saved }: AttachmentResult) => emit("pick", { id: saved.id, title: saved.title });
 
-onMounted(find);
+const focusSearch = () => searchBox.value?.focus();
+
+/** Escape closes the picker, not a dialog around it (an enclosing one would close too). */
+function onEscape(event: KeyboardEvent) {
+  if (event.isComposing) return;
+  event.stopPropagation();
+  emit("close");
+}
+
+// Back from adding: the search box again.
+watch(adding, (on) => void (on ? undefined : nextTick(focusSearch)));
+
+onMounted(() => {
+  focusSearch();
+  void find();
+});
 </script>
 
 <template>
-  <div class="space-y-3 border-b border-slate-200 p-3 text-sm dark:border-slate-800" data-test="attachment-picker">
+  <div
+    role="dialog"
+    :aria-label="t('editor.attachment')"
+    class="space-y-3 border-b border-slate-200 p-3 text-sm dark:border-slate-800"
+    data-test="attachment-picker"
+    @keydown.esc="onEscape"
+  >
     <div class="flex flex-wrap items-center gap-2">
       <span class="font-medium">{{ t("editor.attachment") }}</span>
       <button type="button" class="btn ml-auto" :aria-expanded="adding" data-test="picker-add" @click="adding = !adding">
@@ -40,6 +65,7 @@ onMounted(find);
       <!-- Not a nested <form>: the picker sits inside the record's form, Enter must not submit that one. -->
       <div class="flex gap-2">
         <input
+          ref="searchBox"
           v-model="q"
           type="search"
           class="input flex-1"

@@ -26,13 +26,17 @@ export function isAllowedUrl(url: string): boolean {
 md.validateLink = isAllowedUrl;
 
 const isExternal = (href: string) => /^https?:/i.test(href);
-/** The app's own image proxy (`/api/media/…`): a news article's images. */
-const isMedia = (src: string) => src.startsWith("/api/media/");
+/**
+ * The app's own image proxy: a news article's images. Exactly the keys the server writes (`media::key`: 16
+ * lowercase hex digits, an image extension kept), so no `..`, escape, query or fragment reaches another resource.
+ */
+const MEDIA = /^\/api\/media\/[0-9a-f]{16}(?:\.(?:png|jpg|jpeg|gif|webp|avif))?$/;
+const isMedia = (src: string) => MEDIA.test(src);
 
-/** A figure of the attachment `id`'s extracted markdown (`/api/attachments/{id}/figures/{sha256}`). */
+/** A figure of the attachment `id`'s extracted markdown: exactly `/api/attachments/{id}/figures/{sha256}` as written. */
 function isFigureOf(src: string, id: string): boolean {
   const prefix = `/api/attachments/${id}/figures/`;
-  return src.toLowerCase().startsWith(prefix.toLowerCase()) && /^[0-9a-f]{64}$/i.test(src.slice(prefix.length));
+  return src.startsWith(prefix) && /^[0-9a-f]{64}$/.test(src.slice(prefix.length));
 }
 
 export interface RenderOptions {
