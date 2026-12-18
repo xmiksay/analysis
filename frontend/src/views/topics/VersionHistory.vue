@@ -6,13 +6,14 @@ import Badge from "@/components/content/Badge.vue";
 import Markdown from "@/components/content/Markdown.vue";
 import { useAction } from "@/composables/useAction";
 import { formatDate } from "@/format";
-import { usePagesStore, type PageRef } from "@/stores/pages";
+import { pageKey, usePagesStore, type PageRef } from "@/stores/pages";
 import DiffView from "./DiffView.vue";
 
 const props = defineProps<{ target: PageRef }>();
 const { t, locale } = useI18n();
 const store = usePagesStore();
 const list = useAction();
+const more = useAction();
 const open = useAction();
 
 const selected = ref<VersionView | null>(null);
@@ -22,14 +23,22 @@ const mode = ref<"rendered" | "diff">("diff");
 
 const selectedIndex = computed(() => store.versions.findIndex((v) => v.id === selected.value?.id));
 
+/** Bumped by every selection and target change: only the latest selection lands. */
+let selecting = 0;
+
 async function select(id: string): Promise<void> {
+  const target = props.target;
+  const mine = ++selecting;
   const index = store.versions.findIndex((v) => v.id === id);
-  const prevId = store.versions[index + 1]?.id;
   await open.run(async () => {
+    // Past the loaded list's end the predecessor is fetched by its offset; there is none for the oldest version.
+    let prevId = store.versions[index + 1]?.id ?? null;
+    if (!prevId && index + 1 < store.versionsTotal) prevId = await store.versionIdAt(target, index + 1);
     const [v, p] = await Promise.all([
-      store.version(props.target, id),
-      prevId ? store.version(props.target, prevId) : Promise.resolve(null),
+      store.version(target, id),
+      prevId ? store.version(target, prevId) : Promise.resolve(null),
     ]);
+    if (mine !== selecting) return;
     selected.value = v;
     previous.value = p;
   });
@@ -38,8 +47,9 @@ async function select(id: string): Promise<void> {
 const close = () => (selected.value = null);
 
 watch(
-  () => `${props.target.topic}/${props.target.page ?? ""}`,
+  () => pageKey(props.target),
   () => {
+    selecting++;
     selected.value = null;
     void list.run(() => store.loadVersions(props.target));
   },
@@ -66,6 +76,17 @@ watch(
         <Badge v-if="v.current" tone="green">{{ t("history.current") }}</Badge>
       </li>
     </ul>
+    <p v-if="more.message.value" class="error">{{ more.message.value }}</p>
+    <button
+      v-if="store.moreVersions"
+      type="button"
+      class="btn"
+      data-test="more-versions"
+      :disabled="more.busy.value || list.busy.value"
+      @click="more.run(store.loadMoreVersions)"
+    >
+      {{ t("common.loadMore") }}
+    </button>
     <p v-if="open.message.value" class="error">{{ open.message.value }}</p>
 
     <div v-if="selected" class="space-y-3 rounded border border-slate-200 p-4 dark:border-slate-800" data-test="version">

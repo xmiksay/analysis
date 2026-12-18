@@ -8,13 +8,32 @@ export interface TopicNode {
 const byPositionThenTitle = (a: TopicNode, b: TopicNode) =>
   a.topic.position - b.topic.position || a.topic.title.localeCompare(b.topic.title);
 
-/** `GET /api/topics`' flat list → the tree by `parent_id`; a topic whose parent is missing becomes a root. */
+/**
+ * `GET /api/topics`' flat list → the tree by `parent_id`. A topic whose parent is missing becomes a root, and so
+ * does one in a parent cycle (which the server refuses, but the list is a snapshot): no topic is ever dropped.
+ */
 export function buildTree(topics: readonly Topic[]): TopicNode[] {
   const nodes = new Map(topics.map((topic) => [topic.id, { topic, children: [] as TopicNode[] }]));
+  const parents = new Map<TopicNode, TopicNode>();
   const roots: TopicNode[] = [];
   for (const node of nodes.values()) {
     const parent = node.topic.parent_id ? nodes.get(node.topic.parent_id) : undefined;
+    if (parent) parents.set(node, parent);
     (parent ? parent.children : roots).push(node);
+  }
+  const reached = new Set<TopicNode>();
+  const reach = (n: TopicNode) => {
+    reached.add(n);
+    n.children.forEach(reach);
+  };
+  roots.forEach(reach);
+  // Each unreached node sits in a cycle or under one: cutting it from its parent makes the cycle a tree.
+  for (const node of nodes.values()) {
+    if (reached.has(node)) continue;
+    const siblings = parents.get(node)!.children;
+    siblings.splice(siblings.indexOf(node), 1);
+    roots.push(node);
+    reach(node);
   }
   const sort = (list: TopicNode[]) => {
     list.sort(byPositionThenTitle);

@@ -18,18 +18,24 @@ export function useAction() {
     return te(`errors.${e.code}`) ? t(`errors.${e.code}`) : t("errors.generic");
   });
 
-  /** Resolves to false when the action failed (the error is then in `message`). */
+  let seq = 0;
+
+  /**
+   * Resolves to false when the action failed (the error is then in `message`). A run superseded by a later one
+   * leaves `busy` and `error` to that later run.
+   */
   async function run(action: () => Promise<unknown>): Promise<boolean> {
+    const mine = ++seq;
     busy.value = true;
     error.value = null;
     try {
       await action();
       return true;
     } catch (e) {
-      error.value = e instanceof ApiError ? e : new ApiError(0, "generic");
+      if (mine === seq) error.value = e instanceof ApiError ? e : new ApiError(0, "generic");
       return false;
     } finally {
-      busy.value = false;
+      if (mine === seq) busy.value = false;
     }
   }
 

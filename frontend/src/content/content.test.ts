@@ -42,6 +42,15 @@ describe("buildTree", () => {
     expect(shape(buildTree([topic("x", "gone")]))).toEqual([["x", []]]);
   });
 
+  it("breaks a parent cycle instead of dropping its topics", () => {
+    const tree = buildTree([topic("r", null), topic("a", "b"), topic("b", "a"), topic("c", "b"), topic("s", "s")]);
+    expect(shape(tree)).toEqual([
+      ["a", [["b", [["c", []]]]]],
+      ["r", []],
+      ["s", []],
+    ]);
+  });
+
   it("lists the ancestors of a topic, nearest first", () => {
     const topics = [topic("r", null), topic("m", "r"), topic("l", "m")];
     expect(ancestorIds(topics, "s-l")).toEqual(["m", "r"]);

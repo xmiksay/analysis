@@ -62,15 +62,15 @@ export function pageCalls(fn: ReturnType<typeof mockApi>): string[] {
   return calls(fn).filter((c) => !LAYOUT_CALLS.includes(c));
 }
 
-/** Mounts the whole app at `path` with the given boot context (English). */
-export async function mountApp(path: string, ctx: Context) {
+/** Mounts the whole app at `path` with the given boot context (English); `attach` for focus tests (unmount after). */
+export async function mountApp(path: string, ctx: Context, { attach = false } = {}) {
   setLocale("en");
   const pinia = createPinia();
   setActivePinia(pinia);
   useContextStore(pinia).ctx = ctx;
   const router = createAppRouter(createMemoryHistory(), ctx.kind);
   await router.push(path);
-  const wrapper = mount(App, { global: { plugins: [pinia, router, i18n] } });
+  const wrapper = mount(App, { global: { plugins: [pinia, router, i18n] }, attachTo: attach ? document.body : undefined });
   await flushPromises();
   return { wrapper, router };
 }

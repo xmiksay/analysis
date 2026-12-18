@@ -81,7 +81,7 @@ onMounted(() => feeds.load().catch(() => undefined));
           </button>
         </div>
         <p v-if="item.article_status === 'failed' && item.article_error" class="error">{{ item.article_error }}</p>
-        <Markdown v-if="item.article_markdown" :source="item.article_markdown" :linked-news="item.linked_news" />
+        <Markdown v-if="item.article_markdown" :source="item.article_markdown" :linked-news="item.linked_news" images />
         <p v-else-if="item.article_status === 'none'" class="text-sm text-slate-500">{{ t("news.noArticle") }}</p>
       </section>
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute } from "vue-router";
 import type { Role } from "@/api/types";
@@ -7,7 +7,8 @@ import { LOCALES, setLocale, type Locale } from "@/i18n";
 import { useContextStore } from "@/stores/context";
 import { useAction } from "@/composables/useAction";
 
-defineProps<{ sidebar: boolean }>();
+/** `drawer`: the topic tree drawer (narrow screens) is open. */
+defineProps<{ sidebar: boolean; drawer: boolean }>();
 const emit = defineEmits<{ toggleSidebar: [] }>();
 const { t, locale } = useI18n();
 const route = useRoute();
@@ -38,12 +39,28 @@ const active = (path: string) =>
 const spaceActive = computed(() => spaceMenu.value.some((n) => route.name === n.name));
 
 const menu = ref<HTMLDetailsElement | null>(null);
-watch(
-  () => route.fullPath,
-  () => {
-    if (menu.value) menu.value.open = false;
-  },
-);
+const closeMenu = () => {
+  if (menu.value) menu.value.open = false;
+};
+watch(() => route.fullPath, closeMenu);
+
+/** The space menu closes on a click outside it and on Escape (focus back on its summary). */
+function onDocumentClick(event: MouseEvent) {
+  if (menu.value?.open && !menu.value.contains(event.target as Node | null)) closeMenu();
+}
+function onDocumentKeydown(event: KeyboardEvent) {
+  if (event.key !== "Escape" || !menu.value?.open) return;
+  closeMenu();
+  menu.value.querySelector("summary")?.focus();
+}
+onMounted(() => {
+  document.addEventListener("click", onDocumentClick);
+  document.addEventListener("keydown", onDocumentKeydown);
+});
+onBeforeUnmount(() => {
+  document.removeEventListener("click", onDocumentClick);
+  document.removeEventListener("keydown", onDocumentKeydown);
+});
 
 function onLocale(event: Event) {
   setLocale((event.target as HTMLSelectElement).value as Locale);
@@ -59,6 +76,8 @@ function onLocale(event: Event) {
         class="btn lg:hidden"
         data-test="sidebar-toggle"
         :aria-label="t('topics.title')"
+        aria-controls="topic-drawer"
+        :aria-expanded="drawer"
         @click="emit('toggleSidebar')"
       >
         ☰

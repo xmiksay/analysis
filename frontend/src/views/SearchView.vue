@@ -72,7 +72,14 @@ onFilters((f) => {
       </ul>
       <p v-if="!load.busy.value && !load.message.value && !store.items.length" class="text-slate-500">{{ t("search.none") }}</p>
       <p v-if="more.message.value" class="error">{{ more.message.value }}</p>
-      <button v-if="store.hasMore" type="button" class="btn" data-test="more" :disabled="more.busy.value" @click="more.run(store.more)">
+      <button
+        v-if="store.hasMore"
+        type="button"
+        class="btn"
+        data-test="more"
+        :disabled="more.busy.value || load.busy.value"
+        @click="more.run(store.more)"
+      >
         {{ t("common.loadMore") }}
       </button>
     </template>

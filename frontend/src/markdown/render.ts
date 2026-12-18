@@ -26,7 +26,7 @@ export function isAllowedUrl(url: string): boolean {
 md.validateLink = isAllowedUrl;
 
 const isExternal = (href: string) => /^https?:/i.test(href);
-/** Only the app's own image proxy is shown as an image (the CSP refuses any other source anyway). */
+/** Only the app's own image proxy can be shown as an image (the CSP refuses any other source anyway). */
 const isMedia = (src: string) => src.startsWith("/api/media/");
 
 export interface RenderOptions {
@@ -34,6 +34,8 @@ export interface RenderOptions {
   linkedNews?: readonly LinkedNews[];
   /** Label of the link to the original URL of such a news item. */
   originalLabel?: string;
+  /** Show `/api/media/…` images as images (a news article's text); elsewhere every image is a link. */
+  images?: boolean;
 }
 
 /** What a link's closing tag needs: the external icon, the original URL of a linked news item. */
@@ -42,6 +44,7 @@ type LinkMeta = { external: boolean; original?: string };
 interface Ctx {
   news: Map<string, string>;
   originalLabel: string;
+  images: boolean;
 }
 
 const EXT_ICON = '<span class="md-ext" aria-hidden="true">↗</span>';
@@ -79,9 +82,13 @@ function decorate(tokens: Token[], ctx: Ctx): void {
         tok.meta = open.pop()?.meta ?? null;
       } else if (tok.type === "image") {
         const src = String(tok.attrGet("src") ?? "");
-        if (isMedia(src)) {
+        if (ctx.images && isMedia(src)) {
           tok.attrSet("loading", "lazy");
           tok.attrSet("referrerpolicy", "no-referrer");
+        } else if (open.length) {
+          // Inside a link an image link would nest <a> elements: only its alt text stays.
+          tok.type = "image_text";
+          tok.attrs = null;
         } else {
           // Any other image is a link labelled by its alt text.
           tok.type = "image_link";
@@ -112,6 +119,9 @@ md.renderer.rules.image_link = (tokens, idx, opts, env, self) => {
   return `<a${self.renderAttrs(tok)}>${md.utils.escapeHtml(alt)}${closing(tok.meta as LinkMeta, ctxOf(env))}`;
 };
 
+md.renderer.rules.image_text = (tokens, idx, opts, env, self) =>
+  md.utils.escapeHtml(self.renderInlineAsText(tokens[idx]!.children ?? [], opts, env));
+
 /** Markdown → HTML for `v-html`. */
 export function renderMarkdown(source: string, options: RenderOptions = {}): string {
   const news = new Map<string, string>();
@@ -119,7 +129,7 @@ export function renderMarkdown(source: string, options: RenderOptions = {}): str
     news.set(n.url, n.id);
     news.set(md.normalizeLink(n.url), n.id);
   }
-  const env = { ctx: { news, originalLabel: options.originalLabel ?? "original" } };
+  const env = { ctx: { news, originalLabel: options.originalLabel ?? "original", images: options.images ?? false } };
   const tokens = md.parse(source, env);
   decorate(tokens, env.ctx);
   return md.renderer.render(tokens, md.options, env);

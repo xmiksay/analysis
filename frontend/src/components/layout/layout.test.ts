@@ -11,15 +11,17 @@ const TOPICS = [
   topic("leaf", { parent_id: "id-mid", parent: "mid" }),
 ];
 
-async function mountAt(path: string) {
+async function mountAt(path: string, attach = false) {
   mockApi({
     "GET /api/topics": { body: page(TOPICS) },
     "GET /api/topics/leaf": { body: topicDetail("leaf") },
     "GET /api/topics/first": { body: topicDetail("first") },
     "GET /api/members": { body: [] },
   });
-  return mountApp(path, spaceCtx("viewer"));
+  return mountApp(path, spaceCtx("viewer"), { attach });
 }
+
+const escape = () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
 
 describe("topic tree sidebar", () => {
   beforeEach(() => localStorage.clear());
@@ -71,6 +73,38 @@ describe("topic tree sidebar", () => {
     await router.push("/topics/first");
     await flushPromises();
     expect(sidebar().classes()).toContain("hidden");
+  });
+
+  it("moves focus into the drawer and back to the toggle on Escape", async () => {
+    const { wrapper } = await mountAt("/members", true);
+    const toggle = wrapper.find("[data-test=sidebar-toggle]");
+    expect(toggle.attributes("aria-expanded")).toBe("false");
+    expect(toggle.attributes("aria-controls")).toBe("topic-drawer");
+    (toggle.element as HTMLElement).focus();
+    await toggle.trigger("click");
+    await flushPromises();
+    expect(toggle.attributes("aria-expanded")).toBe("true");
+    expect(document.activeElement).toBe(wrapper.find("#topic-drawer").element);
+    escape();
+    await flushPromises();
+    expect(wrapper.find("[data-test=sidebar]").classes()).toContain("hidden");
+    expect(document.activeElement).toBe(toggle.element);
+    wrapper.unmount();
+  });
+
+  it("closes the space menu on an outside click and on Escape", async () => {
+    const { wrapper } = await mountAt("/members", true);
+    const menu = wrapper.find("[data-test=space-menu]").element as HTMLDetailsElement;
+    menu.open = true;
+    document.body.click();
+    expect(menu.open).toBe(false);
+    menu.open = true;
+    (menu.querySelector("a") as HTMLElement).click();
+    expect(menu.open).toBe(true);
+    escape();
+    expect(menu.open).toBe(false);
+    expect(document.activeElement).toBe(menu.querySelector("summary"));
+    wrapper.unmount();
   });
 
   it("has no sidebar on the base host", async () => {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute } from "vue-router";
 import AppHeader from "@/components/layout/AppHeader.vue";
@@ -15,21 +15,51 @@ const noAccess = computed(() => context.isSpace && !context.space && route.name 
 const sidebar = computed(() => !context.failed && !!context.space);
 /** The topic tree as a drawer on narrow screens. */
 const drawer = ref(false);
+const aside = ref<HTMLElement | null>(null);
+/** What had focus when the drawer opened (the toggle): it gets it back when the drawer is dismissed. */
+let opener: HTMLElement | null = null;
+
+async function openDrawer() {
+  opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  drawer.value = true;
+  document.addEventListener("keydown", onKeydown);
+  await nextTick();
+  aside.value?.focus();
+}
+
+/** `restore`: dismissed (Escape, backdrop, toggle), not left by navigating. */
+function closeDrawer(restore: boolean) {
+  if (!drawer.value) return;
+  drawer.value = false;
+  document.removeEventListener("keydown", onKeydown);
+  if (restore) opener?.focus();
+  opener = null;
+}
+
+function onKeydown(event: KeyboardEvent) {
+  if (event.key === "Escape") closeDrawer(true);
+}
+
+const toggleDrawer = () => (drawer.value ? closeDrawer(true) : void openDrawer());
 
 watch(
   () => route.fullPath,
-  () => (drawer.value = false),
+  () => closeDrawer(false),
 );
+onBeforeUnmount(() => document.removeEventListener("keydown", onKeydown));
 </script>
 
 <template>
   <div class="min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
-    <AppHeader :sidebar="sidebar" @toggle-sidebar="drawer = !drawer" />
+    <AppHeader :sidebar="sidebar" :drawer="drawer" @toggle-sidebar="toggleDrawer" />
     <div class="mx-auto flex max-w-7xl gap-8 px-4 py-8">
-      <div v-if="sidebar && drawer" class="fixed inset-0 z-20 bg-black/40 lg:hidden" data-test="drawer-backdrop" @click="drawer = false"></div>
+      <div v-if="sidebar && drawer" class="fixed inset-0 z-20 bg-black/40 lg:hidden" data-test="drawer-backdrop" @click="closeDrawer(true)"></div>
       <aside
         v-if="sidebar"
+        id="topic-drawer"
+        ref="aside"
         data-test="sidebar"
+        :tabindex="drawer ? -1 : undefined"
         class="lg:static lg:z-auto lg:block lg:w-60 lg:shrink-0 lg:overflow-visible lg:bg-transparent lg:p-0 lg:shadow-none dark:lg:bg-transparent"
         :class="drawer ? 'fixed inset-y-0 left-0 z-30 block w-72 overflow-y-auto bg-white p-4 shadow dark:bg-slate-900' : 'hidden'"
       >

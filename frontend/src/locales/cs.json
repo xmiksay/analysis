@@ -26,7 +26,7 @@
     "invitations": "Pozvánky",
     "tokens": "API tokeny",
     "settings": "Nastavení",
-    "dashboard": "Přehled",
+    "dashboard": "Nástěnka",
     "news": "Zprávy",
     "analyses": "Analýzy",
     "search": "Hledání",
@@ -308,9 +308,9 @@
     "description": "Popis",
     "newSubtopic": "Nové podtéma",
     "newPage": "Nová stránka",
-    "editReview": "Upravit přehled",
-    "writeReview": "Napsat přehled",
-    "confirmDelete": "Smazat téma {title} i s jeho stránkami a přehledem? Jeho zprávy a analýzy zůstanou."
+    "editReview": "Upravit shrnutí",
+    "writeReview": "Napsat shrnutí",
+    "confirmDelete": "Smazat téma {title} i s jeho stránkami a shrnutím? Jeho zprávy a analýzy zůstanou."
   },
   "filters": {
     "any": "vše",
@@ -356,7 +356,7 @@
     "critical": "kritická"
   },
   "sourceRelevance": {
-    "ignore": "ignorovaný",
+    "ignore": "ignorovaná",
     "low": "nízká",
     "normal": "běžná",
     "high": "vysoká",

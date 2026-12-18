@@ -6,7 +6,7 @@ import type { Patch } from "@/forms/patch";
 import { latestOnly, pagedList } from "./paged";
 
 export const useAnalysesStore = defineStore("analyses", () => {
-  const list = pagedList((query: AnalysesQuery) => get("/api/analyses", { query }));
+  const list = pagedList((query: AnalysesQuery) => get("/api/analyses", { query }), (a) => a.slug);
   const detail = ref<AnalysisView | null>(null);
   const latest = latestOnly();
 

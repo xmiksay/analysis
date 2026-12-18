@@ -20,9 +20,29 @@ describe("link policy", () => {
   );
 
   it("renders a refused link as plain text", () => {
-    const el = dom("[click](javascript:alert(1)) and [p](//evil.com)");
+    const el = dom("[click](javascript:alert(1)) and [p](//evil.com) and [v](vbscript:msgbox(1))");
     expect(el.querySelector("a")).toBeNull();
     expect(el.textContent).toContain("click");
+  });
+
+  it("keeps /\\host a same-origin path: the backslash is percent-encoded", () => {
+    for (const src of ["[q](/\\evil.com)", "[q](/\\\\evil.com)"]) {
+      expect(dom(src).querySelector("a")!.getAttribute("href")).toBe("/%5Cevil.com");
+    }
+  });
+
+  it.each(["<javascript:alert(1)>", "<vbscript:msgbox(1)>", "<data:text/html,x>"])("refuses the autolink %s", (src) => {
+    expect(dom(src).querySelector("a")).toBeNull();
+  });
+
+  it.each([
+    "[x](&#106;avascript:alert(1))",
+    "[x](java&#115;cript:alert(1))",
+    "[x](javascript&colon;alert(1))",
+    "[x](&#x6A;avascript:alert(1))",
+    "[x](%6Aavascript:alert(1))",
+  ])("refuses the encoded scheme in %s", (src) => {
+    expect(dom(src).querySelector("a")).toBeNull();
   });
 
   it("opens external links in a new tab without referrer, marked external", () => {
@@ -68,8 +88,8 @@ describe("internal links", () => {
 });
 
 describe("images", () => {
-  it("shows proxied media lazily without referrer", () => {
-    const img = dom("![chart](/api/media/3fa9.png)").querySelector("img")!;
+  it("shows proxied media lazily without referrer when images are on", () => {
+    const img = dom("![chart](/api/media/3fa9.png)", { images: true }).querySelector("img")!;
     expect(img.getAttribute("src")).toBe("/api/media/3fa9.png");
     expect(img.getAttribute("alt")).toBe("chart");
     expect(img.getAttribute("loading")).toBe("lazy");
@@ -87,6 +107,28 @@ describe("images", () => {
 
   it("labels an image link without alt text by its URL", () => {
     expect(dom("![](/img/x.png)").querySelector("a")!.textContent).toBe("/img/x.png");
+  });
+
+  it("links proxied media when images are off (anything but a news article)", () => {
+    const el = dom("![chart](/api/media/3fa9.png)");
+    expect(el.querySelector("img")).toBeNull();
+    const a = el.querySelector("a")!;
+    expect(a.getAttribute("href")).toBe("/api/media/3fa9.png");
+    expect(a.textContent).toBe("chart");
+  });
+
+  it("never nests links: an image inside a link keeps only its alt text", () => {
+    const el = dom("[![logo <b>](https://x.cz/i.png) and ![m](/api/media/k.png)](https://x.cz/a)");
+    const links = el.querySelectorAll("a");
+    expect(links).toHaveLength(1);
+    expect(links[0]!.getAttribute("href")).toBe("https://x.cz/a");
+    expect(links[0]!.querySelector("a")).toBeNull();
+    expect(links[0]!.textContent).toBe("logo <b> and m↗");
+  });
+
+  it("keeps a proxied image inside a link when images are on", () => {
+    const a = dom("[![m](/api/media/k.png)](https://x.cz/a)", { images: true }).querySelector("a")!;
+    expect(a.querySelector("img")!.getAttribute("src")).toBe("/api/media/k.png");
   });
 
   it("drops an image with a refused source", () => {

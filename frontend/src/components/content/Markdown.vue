@@ -5,12 +5,13 @@ import { useRouter } from "vue-router";
 import type { LinkedNews } from "@/api/types";
 import { renderMarkdown } from "@/markdown/render";
 
-const props = defineProps<{ source: string; linkedNews?: readonly LinkedNews[] }>();
+/** `images`: show the app's proxied images as images, only in a news article's text (docs/plan.md). */
+const props = defineProps<{ source: string; linkedNews?: readonly LinkedNews[]; images?: boolean }>();
 const { t } = useI18n();
 const router = useRouter();
 
 const html = computed(() =>
-  renderMarkdown(props.source, { linkedNews: props.linkedNews, originalLabel: t("content.original") }),
+  renderMarkdown(props.source, { linkedNews: props.linkedNews, originalLabel: t("content.original"), images: props.images }),
 );
 
 /** App links in the rendered text navigate in the SPA; modified clicks (new tab, …) stay the browser's. */

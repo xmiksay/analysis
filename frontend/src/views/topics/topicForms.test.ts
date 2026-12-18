@@ -99,6 +99,30 @@ describe("topic form", () => {
     await router.push("/search");
     expect(router.currentRoute.value.path).toBe("/search");
   });
+
+  it("asks before switching the same form to another record", async () => {
+    mockApi({
+      "GET /api/topics": { body: TOPICS },
+      "GET /api/tags": { body: TAGS },
+      "GET /api/topics/t": { body: topicDetail("t") },
+      "GET /api/topics/u": { body: topicDetail("u") },
+    });
+    const { wrapper, router } = await mountApp("/topics/t/edit", spaceCtx("editor"));
+    await wrapper.find("[data-test=field-title] input").setValue("Changed");
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal("confirm", confirm);
+    await router.push("/topics/u/edit");
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(router.currentRoute.value.path).toBe("/topics/t/edit");
+    expect(wrapper.find<HTMLInputElement>("[data-test=field-title] input").element.value).toBe("Changed");
+    await router.push("/topics/t/edit?x=1");
+    expect(confirm).toHaveBeenCalledOnce();
+    confirm.mockReturnValue(true);
+    await router.push("/topics/u/edit");
+    await flushPromises();
+    expect(router.currentRoute.value.path).toBe("/topics/u/edit");
+    expect(wrapper.find<HTMLInputElement>("[data-test=field-title] input").element.value).toBe("U");
+  });
 });
 
 describe("topic actions", () => {

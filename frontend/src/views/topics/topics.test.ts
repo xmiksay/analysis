@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { flushPromises } from "@vue/test-utils";
-import { mockApi, mountApp, spaceCtx } from "@/test/helpers";
+import { calls, mockApi, mountApp, spaceCtx } from "@/test/helpers";
 import { page, pageView, topic, topicDetail, version } from "@/test/content";
 
 const TOPICS = page([topic("t"), topic("kid", { parent_id: "id-t", parent: "t" })]);
@@ -94,6 +94,42 @@ describe("overview page and review", () => {
     await flushPromises();
     expect(wrapper.findAll("[data-test=diff] [data-kind=add]")).toHaveLength(2);
     expect(wrapper.text()).toContain("The first version: everything is new.");
+  });
+
+  it("diffs the last loaded version against its unloaded predecessor and loads more", async () => {
+    const fn = mockApi({
+      ...replies,
+      [`GET ${base}/versions?offset=0&limit=200`]: { body: { items: [version("v2", true), version("v1")], total: 3 } },
+      [`GET ${base}/versions?offset=2&limit=1`]: { body: { items: [version("v0")], total: 3 } },
+      [`GET ${base}/versions?offset=2&limit=200`]: { body: { items: [version("v0")], total: 3 } },
+      [`GET ${base}/versions/v0`]: { body: { ...version("v0"), body: "line 1\n" } },
+    });
+    const { wrapper } = await mountApp("/topics/t/overview/p", spaceCtx("viewer"));
+    await wrapper.find("[data-test=version-v1] button").trigger("click");
+    await flushPromises();
+    expect(calls(fn)).toContain(`GET ${base}/versions/v0`);
+    expect(wrapper.text()).toContain("Changes against the previous version.");
+    expect(wrapper.findAll("[data-test=diff] [data-kind=add]")).toHaveLength(1);
+
+    await wrapper.find("[data-test=more-versions]").trigger("click");
+    await flushPromises();
+    expect(wrapper.findAll("[data-test^=version-]")).toHaveLength(3);
+    expect(wrapper.find("[data-test=more-versions]").exists()).toBe(false);
+  });
+
+  it("drops the version list and selection of the previous page", async () => {
+    mockApi({
+      ...replies,
+      "GET /api/topics/t/overview/q": { body: pageView("t", "q") },
+      "GET /api/topics/t/overview/q/versions": { body: page([version("q1", true)]) },
+    });
+    const { wrapper, router } = await mountApp("/topics/t/overview/p", spaceCtx("viewer"));
+    await wrapper.find("[data-test=version-v2] button").trigger("click");
+    await flushPromises();
+    await router.push("/topics/t/overview/q");
+    await flushPromises();
+    expect(wrapper.findAll("[data-test^=version-]").map((v) => v.attributes("data-test"))).toEqual(["version-q1"]);
+    expect(wrapper.find("[data-test=version]").exists()).toBe(false);
   });
 
   it("shows a topic's review under its own route", async () => {

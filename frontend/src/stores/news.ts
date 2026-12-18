@@ -5,7 +5,7 @@ import type { NewsQuery, NewsView } from "@/api/types";
 import { latestOnly, pagedList } from "./paged";
 
 export const useNewsStore = defineStore("news", () => {
-  const list = pagedList((query: NewsQuery) => get("/api/news", { query }));
+  const list = pagedList((query: NewsQuery) => get("/api/news", { query }), (n) => n.id);
   const detail = ref<NewsView | null>(null);
   const latest = latestOnly();
 
