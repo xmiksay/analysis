@@ -80,7 +80,7 @@ calls an LLM. Automatic jobs beyond feed polling (and possibly an in-system agen
   named viewer / editor / admin / owner, assigned to users, and `id_token_roles=assigned` on the client.
 - **Recovery** (CLI, instance admin): `space oidc set <slug> --issuer … --client-id … --client-secret…`
   (broken provider configuration), `space owner add <slug> --email …` (pending owner grant, 7 days: nobody
-  has owner any more; `space owner list <slug>`, `space owner revoke <slug> --email …`), `space mode set <slug> --mode invite_only|open|idp [--default-role …] [--allowed-domain …]`
+  has owner any more; `space owner list <slug>`, `space owner revoke <slug> --email …`), `space mode set <slug> --mode invite-only|open|idp [--default-role …] [--allowed-domain …]`
   (e.g. out of a misconfigured `idp` mode); `space list`, `space delete <slug> --yes`.
 - **Roles** per space: `viewer < editor < admin < owner`. viewer reads; editor writes content (tags, topics,
   news, analyses, overview, review, feeds, sources, skills); admin manages members, invitations, API tokens
@@ -254,9 +254,11 @@ calls an LLM. Automatic jobs beyond feed polling (and possibly an in-system agen
   (chart + Application), Postgres database and Secrets via the `ansible` repo (role per app), like invoiceapp.
 - Phase 7 (deploy) decisions; the runbook is [`deploy.md`](deploy.md):
   - **Migrations in one transaction**: `up_locked` runs every pending migration in a single transaction that
-    first takes `pg_advisory_xact_lock(hashtext('analysis:migrate:' || current_schema()))`; any failure rolls
+    first takes `pg_advisory_xact_lock(hashtext('analysis:migrate:' || current_schema()))` (waiting at most
+    5 min, `lock_timeout`); any failure rolls
     the whole run back (bookkeeping included). No session state, so the app runs through PgBouncer in
     transaction pooling (production: `max_db_connections = 5`, `max_prepared_statements = 200`,
+    `ignore_startup_parameters = extra_float_digits`,
     `sslmode=require` with a snakeoil cert). No migration may use what cannot run in a transaction.
   - **Two instances** like xmiksay/oauth, namespace `sites`, Argo CD project `sourcelab`: prod
     `analysis.sourcelab.cz` + `*.analysis.sourcelab.cz` (Application `analysis`, image `X.Y.Z` from tag

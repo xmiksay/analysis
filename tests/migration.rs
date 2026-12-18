@@ -64,6 +64,23 @@ async fn migrations_wait_for_the_schema_lock() {
         .expect("migrations");
 }
 
+/// A run waits for the lock at most its lock timeout, then fails naming it.
+#[tokio::test]
+async fn a_held_lock_times_out() {
+    let db = TestDb::new().await;
+    let _holder = hold_migration_lock(&db).await;
+    let err = tokio::time::timeout(
+        Duration::from_secs(10),
+        migration::up_locked_with::<Migrator>(db.connect_options(), Duration::from_millis(200)),
+    )
+    .await
+    .expect("the lock wait is bounded")
+    .expect_err("the lock stays held");
+    let msg = format!("{err:#}");
+    assert!(msg.contains("another migration run"), "{msg}");
+    assert!(msg.contains("lock timeout"), "{msg}");
+}
+
 #[tokio::test]
 async fn other_schemas_do_not_wait() {
     let (a, b) = (TestDb::new().await, TestDb::new().await);
@@ -135,7 +152,7 @@ impl MigratorTrait for Broken {
 #[tokio::test]
 async fn a_failed_run_leaves_no_trace() {
     let db = TestDb::empty().await;
-    let err = migration::up_locked_with::<Broken>(db.connect_options())
+    let err = migration::up_locked_with::<Broken>(db.connect_options(), migration::LOCK_TIMEOUT)
         .await
         .expect_err("the injected migration fails");
     assert!(format!("{err:#}").contains("injected failure"), "{err:#}");

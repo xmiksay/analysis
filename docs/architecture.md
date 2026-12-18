@@ -23,7 +23,7 @@ analysis space create <slug> --name <name> --owner-email <email>
                   create a space with its OIDC provider (discovery checked) and a pending owner grant
 analysis space oidc set <slug> --issuer … --client-id … (--client-secret … | --client-secret-stdin) [--skip-oidc-check]
 analysis space owner add <slug> --email <email> | owner list <slug> | owner revoke <slug> --email <email>
-analysis space mode set <slug> --mode invite_only|open|idp [--default-role viewer|editor] [--allowed-domain <d>]…
+analysis space mode set <slug> --mode invite-only|open|idp [--default-role viewer|editor] [--allowed-domain <d>]…
 analysis space list | analysis space delete <slug> --yes
 ```
 
@@ -44,7 +44,7 @@ in both commands. `--client-secret-stdin` prompts without echo when stdin is a t
   one). In `idp` mode this is break-glass for one login; the next login re-syncs the role from the `roles`
   claim.
 - **Misconfigured access policy** (e.g. `idp` mode but the IdP sends no `roles`, so nobody has access):
-  `analysis space mode set <slug> --mode invite_only`, then an owner grant if needed.
+  `analysis space mode set <slug> --mode invite-only`, then an owner grant if needed.
 - **Lost `ANALYSIS__SECRET_KEY`**: the stored OIDC client secrets and SMTP URLs cannot be decrypted: login
   and the SMTP test answer `503 unavailable` and each failure logs an ERROR naming the space and the field
   (`oidc_client_secret` / `smtp_url`, never a value); invitation mails are skipped. Set a new key and
@@ -297,9 +297,12 @@ schemas valid JSON Schema.
 - `rust-toolchain.toml` (1.100.1) = CI (`dtolnay/rust-toolchain`) = `Dockerfile` (`rust:1.100.1-trixie`);
   Node `frontend/.nvmrc` (22) = `Dockerfile` (`node:22-…`). `make pins-check` (part of `make lint`) fails
   when they disagree.
-- CI (`.github/workflows/ci.yml`, pull requests + reusable): Postgres 17 service (matches production; Debian 13 ships 17, 18 would need an external repo), `make frontend-install`, `make lint`, `make test`.
-- Images (`.github/workflows/docker.yml`), each after the CI gate (reusable `ci.yml`): tag `vX.Y.Z` (must
-  equal `Cargo.toml`'s version and be on master) → `ghcr.io/<repo>:X.Y.Z`, `latest` only for a release,
+- CI (`.github/workflows/ci.yml`, pull requests + reusable): Postgres 17 service (matches production; Debian 13 ships 17, 18 would need an external repo), `make frontend-install`, `make lint`, `make test`; on pull requests also a build-only `docker` job (no
+  push), so a broken `Dockerfile` fails the PR. Every third-party action is pinned to a full commit SHA (tag
+  in a trailing comment).
+- Images (`.github/workflows/docker.yml`, one run per ref at a time; a running one is never cancelled, a newer push supersedes a pending one), each after the CI
+  gate (reusable `ci.yml`): tag `vX.Y.Z` (must equal `Cargo.toml`'s version, be on master and not exist in
+  GHCR yet; built without the layer cache) → `ghcr.io/<repo>:X.Y.Z`, `latest` only for a release,
   never for a prerelease (`v1.2.0-rc.1`); every push to master → `:master`, the immutable sortable
   `:master-<YYYYMMDDHHmmss>` (commit time, UTC) and `:sha-<short>`, never `latest` or a version. Prod
   follows the versions, the test instance the `master-…` tags ([`deploy.md`](deploy.md)).

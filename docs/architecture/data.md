@@ -12,7 +12,8 @@ concurrent writers are ordered.
 - `migration::up_locked` runs every pending migration in **one transaction** that first takes the
   transaction advisory lock `pg_advisory_xact_lock(hashtext('analysis:migrate:' || current_schema()))`, so
   concurrently starting replicas and migrate jobs wait for each other instead of racing; the waiter then
-  finds nothing pending. The key is per schema: parallel test schemas do not serialize. Commit or rollback
+  finds nothing pending. `SET LOCAL lock_timeout = 5min` (`migration::LOCK_TIMEOUT`) bounds every lock wait of
+  the run, this one included: a run stuck behind another fails instead of hanging. The key is per schema: parallel test schemas do not serialize. Commit or rollback
   releases the lock — no session state, so it works through PgBouncer in transaction pooling (production).
   A failure rolls back every migration of the run together with its `seaql_migrations` rows; a migration
   therefore must not use what cannot run in a transaction (`CREATE INDEX CONCURRENTLY`, a new enum value

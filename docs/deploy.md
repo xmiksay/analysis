@@ -35,9 +35,17 @@ The Secret / ConfigMap keys ([`architecture.md`](architecture.md) → Configurat
 
 PgBouncer works because the app keeps no session state: migrations run in one transaction under a
 transaction advisory lock ([`architecture/data.md`](architecture/data.md) → Database), every other write is
-a transaction of its own, no `SET`, `LISTEN`, temp tables or cursors; named prepared statements are tracked by
-PgBouncer (`max_prepared_statements`). It keeps at most 5 server connections per database
-(`max_db_connections`); the app's pool (10) and the migration connection queue there.
+a transaction of its own, no session `SET` (only the migration run's `SET LOCAL lock_timeout`), `LISTEN`, temp
+tables or cursors. The cluster's PgBouncer config (`roles/pgbouncer/templates/pgbouncer.ini.j2` in the ansible
+repo) carries the two settings sqlx needs:
+
+- `max_prepared_statements` (PgBouncer ≥ 1.21): tracks sqlx's named prepared statements across server
+  connections;
+- `ignore_startup_parameters = extra_float_digits`: sqlx sends `extra_float_digits` in its startup packet,
+  which PgBouncer otherwise rejects (`unsupported startup parameter`) — no connection would open.
+
+It keeps at most 5 server connections per database (`max_db_connections`); the app's pool (10) and the
+migration connection queue there.
 
 ## First deploy
 
@@ -46,7 +54,7 @@ The exact ansible target names are defined by the ansible role — check the
 the ones below are its names at the time of writing.
 
 1. **Release** (prod only): with `Cargo.toml`'s version `0.1.0` on master, tag and push `v0.1.0`. The
-   `Docker` workflow runs the CI gate, checks that the tag equals the crate version and is on master, then
+   `Docker` workflow runs the CI gate, checks that the tag equals the crate version, is on master and `:0.1.0` is not in GHCR yet, then
    publishes `ghcr.io/xmiksay/analysis:0.1.0` and `:latest`. The test instance needs no tag: any green push
    to master publishes `:master` and `:master-<YYYYMMDDHHmmss>`.
 2. **DNS** — records of their own (once `_acme-challenge.analysis` exists, a zone wildcard `*.sourcelab.cz` /
@@ -134,13 +142,16 @@ command runs pending migrations first, as `serve` does:
 ```sh
 K='kubectl -n sites exec -i deploy/analysis --'       # deploy/analysis-test for the test instance
 $K analysis space list
+read -rs SECRET                                       # the client secret, not echoed nor kept in history
 printf '%s\n' "$SECRET" | $K analysis space oidc set <slug> --issuer <issuer> --client-id <id> --client-secret-stdin
+unset SECRET
 $K analysis space owner add <slug> --email <email>    # next verified login with it (7 days) becomes owner
 $K analysis space owner list <slug>
 $K analysis space owner revoke <slug> --email <email>
-$K analysis space mode set <slug> --mode invite_only|open|idp [--default-role viewer|editor] [--allowed-domain <d>]…
+$K analysis space mode set <slug> --mode invite-only|open|idp [--default-role viewer|editor] [--allowed-domain <d>]…
 $K analysis space delete <slug> --yes                 # irreversible: the space and all its data
 ```
 
 `analysis migrate` (`$K analysis migrate`) applies pending migrations and exits; concurrent runs wait on the
-schema's advisory lock.
+schema's advisory lock, at most 5 minutes (`lock_timeout`), then fail with "another migration run of this schema
+holds it".
