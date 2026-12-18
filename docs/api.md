@@ -7,7 +7,7 @@ configuration: [`architecture.md`](architecture.md).
 | Page | Covers |
 |---|---|
 | this page | hosts, authentication, errors, the space / member / invitation / token routes, role rules |
-| [`api/domain.md`](api/domain.md) | the content of a space: tags, topics, sources (relevance), news, analyses, overview pages, reviews, staleness and the work queue, search |
+| [`api/domain.md`](api/domain.md) | the content of a space: merge writes, tags, topics, sources (relevance), news, analyses, overview pages, reviews, skills, staleness and the work queue, search |
 | [`api/ingest.md`](api/ingest.md) | feeds, poll now, the full-article fetcher and refetch, sources (relevance + per-site selectors, `.md` variant, headers), the agent's triage workflow |
 
 ## Hosts
@@ -121,6 +121,7 @@ With the flag, plain-http issuers are allowed on loopback only.
 | 409 | `topic_cycle`, `topic_has_children`, `supersede_cycle`, `news_analyzed`, `news_not_ignored`, `news_ignored` | content rules, see [`api/domain.md`](api/domain.md) |
 | 409 | `conflict` | a concurrent write changed a row the request depends on (a constraint it would now break); retry after re-reading |
 | 422 | `validation` | `fields: {field: reason}` (`required`, `too_long`, `invalid`, `mismatch`, `owner_not_allowed`; content routes add more, see [`api/domain.md`](api/domain.md)) |
+| 422 | `too_many_feeds`, `too_many_sources`, `too_many_skills` | a new record beyond the space's cap (200 feeds, 500 sources, 200 skills) |
 | 422 | `oidc_discovery_failed` | the new issuer did not answer OIDC discovery as itself (cause logged) |
 | 422 | `smtp_not_configured`, `smtp_failed`, `no_email` | test mail: no SMTP; delivery or settings failed, or the SMTP host was refused (cause logged); the caller has no e-mail verified by the provider |
 | 503 | `unavailable` | the database is down; a provider's discovery failed at login; a space's stored secret cannot be decrypted (`ANALYSIS__SECRET_KEY` lost or changed: ERROR log naming the space and field, never the value — re-enter the secret, see Recovery in `architecture.md`) |
@@ -138,12 +139,12 @@ on the others they get 403 (after the 401 / 404 checks).
 
 | Route | Host | Minimum | Notes |
 |---|---|---|---|
-| `GET /api/context` | any | — | base: `{kind}`; space: `{kind, user?, space?, role?}`, `space` (`{slug, name, managed_by_idp}`) / `role` only for members |
+| `GET /api/context` | any | — | base: `{kind}`; space: `{kind, user?, space?, role?}`, `space` (`{slug, name, managed_by_idp, mcp_remove_tools}`) / `role` only for members |
 | `GET /api/me` | space | user | `{id, email, name}` |
 | `GET /api/auth/login`, `GET /api/auth/callback` | space | — | see Login |
 | `POST /api/auth/logout` | space | — | `204` |
 | `POST /api/invitations/{token}/accept` | space | user | `{space, role, url}`; unknown / used / expired / of another space, or its creator no longer holds its role → 404; `idp` mode → 409 `managed_by_idp` (stays pending) |
-| `PUT /api/space` | space | admin, no token | `{name}` (1–100 chars) → `{slug, name, managed_by_idp}` |
+| `PUT /api/space` | space | admin, no token | `{name?, mcp_remove_tools?}`, a merge ([`api/domain.md`](api/domain.md#merge-writes)): `name` 1–100 chars (`null` → `422 required`), `mcp_remove_tools` (default `false`, `null` resets it): whether the MCP server lists and allows its `remove_*` tools — REST deletes do not depend on it → `{slug, name, managed_by_idp, mcp_remove_tools}`. People only: an agent's token cannot switch on its own remove tools |
 | `DELETE /api/space` | space | owner, no token | `{slug}` must repeat the slug (`422 mismatch`); deletes everything in it |
 | `GET /api/space/settings` | space | owner, no token | `{oidc: {issuer, client_id, client_secret_set, redirect_uri}, smtp: {smtp_set, from}, access: {mode, default_role, allowed_email_domains}}` — never a secret |
 | `PUT /api/space/settings/oidc` | space | owner, no token | `{issuer, client_id, client_secret?}` (omitted / empty secret = keep); issuer and discovery endpoints per the SSRF rule above; saved only after discovery succeeds (`422 oidc_discovery_failed`) → settings. A changed issuer deletes the sessions of the old issuer's users, the caller's own too |
@@ -164,7 +165,7 @@ on the others they get 403 (after the 401 / 404 checks).
 An id of another space (member, invitation, token) is `404`, exactly like a nonexistent one.
 
 The content routes (`/api/tags…`, `/api/topics…`, `/api/sources…`,
-`/api/news…`, `/api/analyses…`, `/api/feeds…`, `/api/work-queue`, `/api/search`) need `viewer` to read and
+`/api/news…`, `/api/analyses…`, `/api/feeds…`, `/api/skills…`, `/api/work-queue`, `/api/search`) need `viewer` to read and
 `editor` to write (`POST /api/feeds/{id}/poll`, `POST /api/news/{id}/refetch` and `POST
 /api/sources/{domain}/refetch` included), API tokens allowed: see
 [`api/domain.md`](api/domain.md) and [`api/ingest.md`](api/ingest.md).

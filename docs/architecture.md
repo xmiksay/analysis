@@ -61,12 +61,13 @@ in both commands. `--client-secret-stdin` prompts without echo when stdin is a t
 | `db.rs` | connection pool options (size 10, 5 s connect / acquire timeout) |
 | `app.rs` | `AppState` (db, hosts, secret key, per-space OIDC client cache, the private-endpoints flag, the ingest `Fetcher`, test mail override), top-level router: probes on any host, every other `/api` route behind `auth::layer`; fallbacks (JSON 404 / 405 under `/api`, else SPA for `GET`/`HEAD`), hardening headers on every response (`X-Frame-Options: DENY`, CSP `frame-ancestors 'none'`, `nosniff`, `Referrer-Policy: same-origin`), request tracing, default log filter |
 | `error.rs` | `AppError` → `{"code": "...", "fields"?}` (`bad_request` 400, `unauthenticated` 401, `forbidden` 403, `not_found` 404, `method_not_allowed` 405, rule codes 409, `validation` 422, `unavailable` / `busy` 503, `internal` 500); causes only logged. Safety net for database errors: SQLSTATE 23503 / 23505 and `RecordNotUpdated` (the row vanished under an update) → 409 `conflict`, 40P01 / 40001 → 503 `busy` (also through `anyhow` context) |
+| `patch.rs` | `Patch<T>` (`Missing` / `Null` / `Value`): one field of a partial write — every upsert input field (`#[serde(default)]`, OpenAPI `T \| null`, not required) — and its merge helpers (`or_default`, `or_keep`, `or_empty`, `required`); the merge semantics: [`api/domain.md`](api/domain.md#merge-writes) |
 | `extract.rs` | `Body<T>` (JSON body, bad → 400 JSON), `Params<T>` (query string, bad → 400 JSON), path ids, text / e-mail validation |
 | `host.rs` | host classification (`Site::Base` / `Site::Space(slug)` / unknown), origins, CSRF `Origin` check (own space origin only), `return_to` validation (a path on the space host) |
 | `token.rs` | random tokens, SHA-256 digests, constant-time comparison, PKCE challenge, API token format `an_{prefix}_{secret}` |
 | `auth/` | `layer` (host → `Site`; on a space host Bearer / cookie of that space → `Auth`, CSRF, session refresh cookie; the base host has no credentials), `CurrentUser` / `SpaceHost` extractors; `session` (the cookies, pure: host-only session cookie — `__Host-analysis_session` on https, `analysis_session` on http —, 30-day sliding expiry or 24 h absolute in `idp` mode; the `analysis_login` cookie binding a login to its browser), `service` (session create / lookup — valid only for a user of the space's current issuer — / end, the database side of a login: pending login, user upsert, access policy, session in one transaction), `repo` (sessions, pending logins), `oidc` (`OidcConfig`, issuer rule, discovery with its endpoints checked by `egress`, discovery / JWKS cached 1 h, a failed discovery cached 60 s, code + PKCE exchange, ID token verification against JWKS: issuer, audience / `azp`, `exp`, `nbf`, nonce), `claims` (the ID token claims incl. `roles`, the `azp` rule), `clients` (one `Oidc` per space, cached and rebuilt when the space row's settings differ — also after a change on another replica; an entry is evicted when its slug is looked up and missing, or taken by another space), `routes` (login, callback, logout, me, context) |
-| `space/` | pure rules: `slug`, `role`, `access` (access modes, the role a login gets, `idp` role mapping, domain list); `scope` (`SpaceScope` + `Viewer` / `Editor` / `Admin` / `Owner` extractors — the only way a handler gets a space id — and `UserViewer` / `UserAdmin` / `UserOwner`, which also refuse API tokens: management is for people); `repo/` (spaces, `users`, `invitations`, `tokens`, `grants` = owner grants); `service/` (scope lookup, rename / delete, `members`, `invitations`, `tokens` incl. Bearer authentication, `settings`, `login` = owner grant + policy applied at login, `admin` = the CLI's operations); `routes/` (rename / delete, `members`, `invitations`, `tokens`, `settings`); `cli` (flag validation and output of `analysis space …`, over `service::admin`) |
-| `domain/` | the content of a space ([`api/domain.md`](api/domain.md)); per module `repo` (data access), `service` (functions over a connection + space id, shared with the MCP tools of phase 5) and thin `routes`, the module root holds its types and pure rules: `feeds` (CRUD: upsert by URL, the URL / interval rules; the workers are `ingest`), `tags` (CRUD; `soft`: soft references — `service::keep` drops unknown slugs at write with a `Warning`, `Lookup` / `repo::live_slugs` resolve stored arrays at read, `service::filter` checks a `tag=` filter; `Saved<T>` = a record + `warnings`), `topics` (+ `tree`: depth / cycle rules in memory), `sources` (one record per exact domain: relevance + fetcher settings; whole-replace upsert, `validate`: selector / header validation, `rules`: `SiteRules` (`fetches()`: not disabled, not `ignore`) + `Sites` (the exact-domain map a poll uses); a domain without a record gets the defaults; `repo::queue_refetch`: the domain-wide refetch in one `UPDATE` over rows locked in id order), `news` (+ `service::ingest`: a feed's items — dedup by `(feed, guid)` and canonical URL, also against a concurrent writer (`ON CONFLICT DO NOTHING`), the ignore rule —, `refetch`), `analyses` (`service/write`: upsert / delete + supersede bookkeeping, `service/read`: view and list), `pages` (overview pages and reviews + versions), `staleness` (one set-based SQL query: join + `GROUP BY`; work queue), `search`; shared: `kinds` (the text enums), `urls` (domain normalization, canonical URLs), `validate` (slugs, keywords, texts, URL / list size caps), `paging` (`Page`, `Paged`), `UPSERT_ATTEMPTS`; concurrency by row locks and unique keys: [Concurrency](#concurrency) |
+| `space/` | pure rules: `slug`, `role`, `access` (access modes, the role a login gets, `idp` role mapping, domain list); `scope` (`SpaceScope` + `Viewer` / `Editor` / `Admin` / `Owner` extractors — the only way a handler gets a space id — and `UserViewer` / `UserAdmin` / `UserOwner`, which also refuse API tokens: management is for people); `repo/` (spaces, `users`, `invitations`, `tokens`, `grants` = owner grants); `service/` (scope lookup, `update` (name, `mcp_remove_tools`: a merge) / delete, `members`, `invitations`, `tokens` incl. Bearer authentication, `settings`, `login` = owner grant + policy applied at login, `admin` = the CLI's operations); `routes/` (`PUT` / `DELETE /api/space`, `members`, `invitations`, `tokens`, `settings`); `cli` (flag validation and output of `analysis space …`, over `service::admin`) |
+| `domain/` | the content of a space ([`api/domain.md`](api/domain.md)); per module `repo` (data access), `service` (functions over a connection + space id, shared with the MCP tools of phase 5) and thin `routes`, the module root holds its types and pure rules: `feeds` (CRUD: upsert by URL, the URL / interval rules; the workers are `ingest`), `tags` (CRUD; `soft`: soft references — `service::keep` drops unknown slugs at write with a `Warning`, `service::merge` the tags of a partial write, `Lookup` / `repo::live_slugs` resolve stored arrays at read, `service::filter` checks a `tag=` filter; `Saved<T>` = a record + `warnings`), `topics` (+ `tree`: depth / cycle rules in memory), `sources` (one record per exact domain: relevance + fetcher settings; merge upsert (`SourceInput` over the stored `SourceSettings`), `validate`: selector / header validation, `rules`: `SiteRules` (`fetches()`: not disabled, not `ignore`) + `Sites` (the exact-domain map a poll uses); a domain without a record gets the defaults; `repo::queue_refetch`: the domain-wide refetch in one `UPDATE` over rows locked in id order), `news` (`input`: the upsert and triage inputs; `service::triage`: topics, tags and status in one transaction — the status route is the triage with only `status`; `service::ingest`: a feed's items — dedup by `(feed, guid)` and canonical URL, also against a concurrent writer (`ON CONFLICT DO NOTHING`), the ignore rule —, `refetch`), `analyses` (`service/write`: upsert / delete + supersede bookkeeping, `service/read`: view and list), `pages` (overview pages and reviews + versions), `skills` (procedures the agent loads: CRUD, ≤ 200 per space), `staleness` (one set-based SQL query: join + `GROUP BY`; work queue), `search`; every upsert merges its input over the row it locked (`*Input::merge` → the validated fields, pure); shared: `kinds` (the text enums), `urls` (domain normalization, canonical URLs), `validate` (slugs, keywords, texts, URL / list size caps), `paging` (`Page`, `Paged`), `UPSERT_ATTEMPTS`; concurrency by row locks and unique keys: [Concurrency](#concurrency) |
 | `entity/` | SeaORM entities, one per table (generated `tsv` columns are not mapped); named only by repositories, which re-export the row types (`SpaceModel`, `UserModel`, `TopicModel`, …) |
 | `repo_util.rs` | for repositories only: the raw SQL statement builder (`Sql`: numbered binds, pagination), the recursive topic subtree |
 | `mail.rs` | `Mailer` trait, SMTP (lettre) built per send from the space's decrypted settings after the egress check of its host, bilingual invitation and test texts, send in a spawned task |
@@ -99,7 +100,7 @@ are fine, and services return `AppError` / `anyhow`, never `DbErr`.
 |---|---|---|---|
 | `auth` | `auth/repo.rs` | `auth/service.rs` | `auth/routes.rs`, `auth::layer` |
 | `space` | `space/repo/` | `space/service/` | `space/routes/`, `space/cli.rs` (CLI) |
-| `domain::{tags, topics, sources, feeds, news, pages, staleness, search}` | `…/repo.rs` (`news/repo/`: + `ingest`, a feed's batch) | `…/service.rs` | `…/routes.rs` |
+| `domain::{tags, topics, sources, feeds, news, pages, skills, staleness, search}` | `…/repo.rs` (`news/repo/`: + `ingest`, a feed's batch) | `…/service.rs` | `…/routes.rs` |
 | `domain::analyses` | `analyses/repo.rs` | `analyses/service/` (`read`, `write`) | `analyses/routes.rs` |
 | `domain` (shared) | — | — | `domain::router` |
 | `cleanup` | `cleanup/repo.rs` | `cleanup/mod.rs` (purge, hourly task) | — |
@@ -178,11 +179,13 @@ tests serve it.
   constraints renamed to the `sources_*` defaults of Postgres 17), adds the fetch settings columns with their defaults
   (`created_at` of a kept row = its `updated_at`), drops `topic_source_relevance` and adds the index
   `news_space_domain (space_id, domain)` for a domain-wide refetch.
+- `m20261222_000001_mcp` (phase 5): `spaces.mcp_remove_tools` (`boolean NOT NULL DEFAULT false`) and the
+  table `skills` (below).
 - `m20261218_000001_auth_spaces` (uuid keys, `timestamptz`):
 
 | Table | Holds |
 |---|---|
-| `spaces` | `slug` (unique, DB check of the label shape), `name`; OIDC `oidc_issuer`, `oidc_client_id`, `oidc_client_secret` (encrypted); `smtp_url` (encrypted) + `smtp_from` (both or neither); `access_mode` (`invite_only` / `open` / `idp`), `default_role` (viewer / editor), `allowed_email_domains` (`text[]`) |
+| `spaces` | `slug` (unique, DB check of the label shape), `name`; `mcp_remove_tools` (phase 5: the MCP server's `remove_*` tools on); OIDC `oidc_issuer`, `oidc_client_id`, `oidc_client_secret` (encrypted); `smtp_url` (encrypted) + `smtp_from` (both or neither); `access_mode` (`invite_only` / `open` / `idp`), `default_role` (viewer / editor), `allowed_email_domains` (`text[]`) |
 | `users` | per space: `(space_id, issuer, subject)` unique = the identity; e-mail, `email_verified`, name refreshed on each login; `last_login_at` (each successful login); `role` (`NULL` = logged in, no access) |
 | `sessions` | `user_id`, `token_digest` (SHA-256 of the cookie), `created_at` (the login: `idp` mode's 24 h limit), `last_seen_at`, `expires_at` |
 | `login_states` | pending OIDC logins: `state` (key), `space_id`, nonce, PKCE verifier, `return_to`, 10-minute expiry |
@@ -213,6 +216,7 @@ tests serve it.
 | `analyses` | `slug` unique per space, texts, `status`, `supersedes_id` (`ON DELETE SET NULL`), `relevance`, `impact`, `confidence`, `tags text[]` (GIN), `keywords text[]` (≤ 30), `tsv` |
 | `analysis_topics`, `analysis_sources` (ordered by `position`), `analysis_news` | an analysis' links, cascade with it |
 | `pages` | overview pages (`kind = 'page'`, `slug` unique per topic, `title`) and reviews (`kind = 'review'`, one per topic): `position`, the **current** `summary` / `body` (so the search index covers only current versions), `version_id` (deferred FK to its version) / `version_at`, `tags text[]` (GIN; on the page, not the version), `tsv` |
+| `skills` | phase 5: `(space_id, slug)` key (the topic slug shape), `name` (1–200), `description` (1–300, one line: a DB check), `body` (≤ 200 KiB), `created_at` / `updated_at`; ≤ 200 per space (an app rule) |
 | `page_versions` | every version: `summary`, `body`, author user / token id (no FK: history outlives them) + label, `created_at` |
 
   **Search**: `fts_unaccent(text)` (IMMUTABLE wrapper over `public.unaccent`) and `fts_doc(text | text[],
@@ -235,14 +239,14 @@ that decides the write, so the decision holds until commit.
 
 **Lock order** (a transaction takes its locks in this order, each set of rows of one table in one
 statement in one global order — `ORDER BY id`, or the canonical URL for an ingest's inserts): **spaces
-row → topics → feed (its delete) → news → analyses → pages** (tags and sources stand alone: no write locks
-them together with another kind). Two rules keep a write from locking rows after others it already
+row → topics → feed (its delete) → news → analyses → pages** (tags, sources and skills stand alone: no write
+locks them together with another kind). Two rules keep a write from locking rows after others it already
 holds, the classic deadlock: a multi-row statement takes its rows in that one order, and a write whose
 row set depends on rows other writers change (the supersede edges) takes the space row instead of the
 rows. Whatever a `DELETE` cascades to (`SET NULL` / `CASCADE` over many rows, in scan order) is locked in
 id order first, or is guarded by a lock taken before it (below).
 
-**What waits on the spaces row** (`FOR NO KEY UPDATE`): topic upserts and deletes, feed and source
+**What waits on the spaces row** (`FOR NO KEY UPDATE`): topic upserts and deletes, feed, source and skill
 creates, every analysis upsert and delete, member role changes and removals (also a demotion at login),
 token and invitation creates. Writes of different records otherwise never wait for each other.
 
@@ -256,7 +260,7 @@ token and invitation creates. Writes of different records otherwise never wait f
 | writes linking topics (triage, analysis) | the topics `FOR KEY SHARE` while resolving the slugs | what the FK check takes, but before deciding: a topic delete waits for the write, or the write finds the topic gone (`422 unknown`); topic edits do not wait |
 | analysis upsert / delete | the **spaces row** `FOR NO KEY UPDATE`; then (upsert) its topics `FOR KEY SHARE`, its news `FOR NO KEY UPDATE` (gone: `422 news unknown`); no analysis row lock | which analysis rows a write touches (the record, the one it supersedes, its target, the ones superseding it — a delete nulls their `supersedes_id`) depends on the supersede edges other writers change: locked row by row, a row found later would be locked after rows held, out of order. Analysis writes of a space run one at a time, so the edges, the statuses (`held`, restore) and the cycle check hold; a news delete waits or makes it a 422 |
 | page / review write | the page `FOR NO KEY UPDATE`; a new one: the topic `FOR NO KEY UPDATE` first, then look again | versions of a page are sequential; creates of a topic take turns (key, next position); a deleted topic is a 404 |
-| feed / source upsert | the row by key `FOR NO KEY UPDATE`; a new one: the **spaces row** first, then look again and count | the caps (200 feeds, 500 sources) are exact |
+| feed / source / skill upsert | the row by key `FOR NO KEY UPDATE`; a new one: the **spaces row** first, then look again and count | the caps (200 feeds, 500 sources, 200 skills) are exact |
 | member role change / removal, a demotion at login | the **spaces row** `FOR NO KEY UPDATE` | "at least one owner" spans the members' rows; chosen over locking the owner rows: one row whatever the members, and the set of owner rows itself changes under a promotion |
 | token / invitation create | the **spaces row** `FOR NO KEY UPDATE`, then the creator's role re-read and the cap checked against it | a demotion drops the grants above the new role under the same lock: a create in flight waits for it and is refused, never left above the role |
 | feed delete | the feed `FOR UPDATE` (an ingest's inserts of it wait), its news `ORDER BY id FOR NO KEY UPDATE`, then the delete | the FK's `SET NULL (feed_id)` would update the news in scan order, against writers holding them in id order |
@@ -491,8 +495,10 @@ review, analysis and news item seeded per space) in `roles_domain.rs`.
 
 Phase 3 tests are the binary `tests/domain/` (`Ctx`: a schema, the router and a `Fixture` space; requests as
 its editor): `topics.rs` (tree CRUD, cycles, depth, delete rules), `sources.rs` (relevance per exact
-domain, the defaults without a record, list filter), `news.rs` (canonical dedup, ignore rule, triage, status changes, filters), `analyses.rs` (whole
-replace, links, supersede / restore, filters), `pages.rs` (versions, no-op writes, staleness, review, work
+domain, the defaults without a record, list filter), `news.rs` (canonical dedup, ignore rule, triage, status changes, filters), `analyses.rs` (merge
+upsert, links, supersede / restore, filters), `merge.rs` (per kind: omitted kept, `null` cleared / reset,
+`[]` emptied, required on create; the triage with `status`; no version for an unchanged page / review),
+`skills.rs` (CRUD, validation, the list without bodies, the 200 cap also under parallel creates, isolation), `pages.rs` (versions, no-op writes, staleness, review, work
 queue), `search.rs` (diacritics, snippets, filters, ranking), `tags.rs` (tag CRUD, unknown tags dropped with
 warnings on every kind, a deleted tag gone from reads with the arrays untouched), `tag_filters.rs` (`tag=` on
 news / analyses / search, keywords in full-text search, tags across spaces), `access.rs` (space isolation, viewer / token
@@ -513,7 +519,7 @@ feeds; leases vs interval change and poll-now; fairness across spaces; the worke
 records at fetch time against `site_pages.rs`: selectors, include miss, `.md` variant, its skips and
 fallbacks, headers seen by the server, fetching disabled or `ignore`), `sites_api.rs` (records, validation,
 the 500 cap, the domain-wide refetch of the exact domain, space isolation). The role table has the feed,
-refetch and sources routes. `tests/migration.rs` also rolls the domain and ingest migrations back and
+refetch and sources routes. `tests/migration.rs` also rolls the domain, ingest, sources and MCP migrations back and
 forth and checks that the sources migration keeps the phase 3 relevance rows. `src/layering/` (unit tests) checks
 the layering rule over the sources, and that `ingest::convert` stays self-contained (`layering/converter.rs`).
 

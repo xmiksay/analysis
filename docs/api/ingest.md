@@ -21,7 +21,7 @@ A space's RSS / Atom feeds (RSS 0.9x / 2.0, RSS 1.0, Atom), shared by all topics
 | Route | Min | Notes |
 |---|---|---|
 | `GET /api/feeds` | viewer | `{items: [Feed], total}`, every feed by URL, never paginated |
-| `PUT /api/feeds` | editor | `{url, title?, poll_interval_minutes?, enabled?, articles?}` — upsert by `url`: `201` creates (due at once), `200` changes **only the fields sent** (PATCH-like). A changed interval or re-enabling makes the feed due at once (a poll in progress keeps its lease). `422` on `url` (`invalid`: not http(s) / no host; `too_long`; `not_allowed`: credentials in the URL, a port other than 80 / 443 / 8080 / 8443, or an IP literal that is private / loopback / link-local … — both while `ANALYSIS__ALLOW_PRIVATE_ENDPOINTS` is off), `title` (`too_long`), `poll_interval_minutes` (`out_of_range`); `422 too_many_feeds`: a new feed beyond **200 per space** |
+| `PUT /api/feeds` | editor | `{url, title?, poll_interval_minutes?, enabled?, articles?}` — upsert by `url`: `201` creates (due at once), `200` changes **only the fields sent** (a merge, [`domain.md`](domain.md#merge-writes): `null` resets a field to its default — empty title, 60, `true`, `auto`). A changed interval or re-enabling makes the feed due at once (a poll in progress keeps its lease). `422` on `url` (`invalid`: not http(s) / no host; `too_long`; `not_allowed`: credentials in the URL, a port other than 80 / 443 / 8080 / 8443, or an IP literal that is private / loopback / link-local … — both while `ANALYSIS__ALLOW_PRIVATE_ENDPOINTS` is off), `title` (`too_long`), `poll_interval_minutes` (`out_of_range`); `422 too_many_feeds`: a new feed beyond **200 per space** |
 | `DELETE /api/feeds/{id}` | editor | `204`; its news stay, with `feed_id: null` |
 | `POST /api/feeds/{id}/poll` | editor | polls now, synchronously (also a disabled feed): `{new, duplicates, ignored, skipped, error}` — `new` inserted as `new`, `ignored` inserted as `ignored`, `duplicates` already known, `skipped` entries without a usable http(s) link or that do not fit the `news` columns, `error` the failure (`null` on success; also stored on the feed, with backoff). `200` once the feed exists and is not being polled; `409 poll_in_progress` while the worker or another poll-now polls it (the same lease) |
 
@@ -167,7 +167,7 @@ to the next fetches, stored articles stay until refetched.
 |---|---|---|
 | `GET /api/sources` | viewer | the stored records by domain, paginated (`limit` 1–200, default 50, `offset`); `relevance=` only those of one relevance |
 | `GET /api/sources/{domain}` | viewer | the record of exactly this domain, or its defaults with `configured: false`; not a domain → `404` |
-| `PUT /api/sources/{domain}` | editor | `{relevance?, include?, exclude?, try_md_variant?, user_agent?, accept_language?, fetch_articles?}` — **whole replace**: an omitted field takes its default. `201` created / `200` replaced. Selectors are trimmed, blank headers stored as `null`. `422 validation` (every failing field at once): `domain` `invalid`; `include` / `exclude` `too_many`; `include[i]` / `exclude[i]` `too_long` / `invalid_selector`; `user_agent` / `accept_language` `too_long` / `invalid`. `422 too_many_sources`: a new record beyond 500 |
+| `PUT /api/sources/{domain}` | editor | `{relevance?, include?, exclude?, try_md_variant?, user_agent?, accept_language?, fetch_articles?}` — a **merge** ([`domain.md`](domain.md#merge-writes)): an omitted field is kept (the default for a new record), `null` resets it to the default, `[]` empties a selector list; the merged record is validated. `201` created / `200` changed. Selectors are trimmed, blank headers stored as `null`. `422 validation` (every failing field at once): `domain` `invalid`; `include` / `exclude` `too_many`; `include[i]` / `exclude[i]` `too_long` / `invalid_selector`; `user_agent` / `accept_language` `too_long` / `invalid`. `422 too_many_sources`: a new record beyond 500 |
 | `DELETE /api/sources/{domain}` | editor | `204` (the domain has the defaults again) / `404` (no record, or not a domain) |
 | `POST /api/sources/{domain}/refetch` | editor | every non-ignored news item of exactly this domain becomes `pending` again (error cleared, any lease void; the old text stays until the new fetch) → `{count}`; a domain without a record too (the defaults fetch). Not a domain → `404`; `fetch_articles: false` or relevance `ignore` → `409 fetch_disabled` |
 
@@ -236,10 +236,10 @@ is kept); refetching such an item, or the domain-wide refetch → `409 fetch_dis
    `published_desc` (default) or `published_asc`, by `published_at`, else `created_at`); page with `offset`.
 3. Per item, `GET /api/news/{id}` for the article (`article_status` `pending` → retry later; `failed` → read
    the source yourself or `POST …/refetch`).
-4. Decide:
-   - relevant → `PUT /api/news/{id}/topics` `{topics: [...], tags?: [...]}` → `triaged`;
-   - noise → `PUT /api/news/{id}/status` `{status: "ignored"}`; a whole source that is noise →
-     `PUT /api/sources/{domain}` `{relevance: "ignore"}` (future items of exactly that domain arrive
-     `ignored`; a whole replace: send the record's other fields too, `GET` it first).
+4. Decide, one triage call per item (`PUT /api/news/{id}/topics`, MCP `triage_news`):
+   - relevant → `{topics: [...], tags?: [...]}` → `triaged`;
+   - noise → `{status: "ignored"}` (a mistake: `{status: "new"}` restores it, with `topics` straight to
+     `triaged`); a whole source that is noise → `PUT /api/sources/{domain}` `{relevance: "ignore"}`
+     (future items of exactly that domain arrive `ignored`; the record's other settings are kept).
 5. Write analyses citing the item (`news: [id]` in `PUT /api/analyses/{slug}`) → `analyzed`; then the stale
    pages / reviews from the work queue.

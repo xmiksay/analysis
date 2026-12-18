@@ -51,7 +51,11 @@ Everything goes through `make` (`make help` lists targets). `CARGO_BUILD_JOBS=4`
   migration may be rewritten in place only if `pg_dump --schema-only` of a migrated database stays identical,
   or the migration is not on `master` yet; a local dev database that applied the earlier version is then
   reset with `make db-reset`.
-- Every utoipa path has a unique `operation_id` (unit-tested).
+- Every utoipa path has a unique `operation_id` (unit-tested). Schema names are the bare type names: two
+  `ToSchema` types of one name silently overwrite each other (name them apart).
+- Upserts merge (`docs/api/domain.md` → Merge writes): every input field but a key is a `crate::patch::Patch`
+  with `#[serde(default)]` + `#[schema(value_type = Option<T>)]`; the service merges it over the row it
+  locked and validates the merged record. A new `*Input` goes into the OpenAPI unit test of optional fields.
 - `src/ingest/convert/` (the HTML / markdown → safe markdown converter, a crate candidate) stays self-contained:
   paths (`use` and inline, e.g. `serde_json::…`) only from `std`, `html5ever` / `markup5ever` (tokenizer,
   never the tree builder), `pulldown_cmark`, `url`, its own modules; never `crate::`

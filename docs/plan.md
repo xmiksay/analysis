@@ -82,8 +82,9 @@ calls an LLM. Automatic jobs beyond feed polling (and possibly an in-system agen
   (broken provider configuration), `space owner add <slug> --email …` (pending owner grant, 7 days: nobody
   has owner any more; `space owner list <slug>`, `space owner revoke <slug> --email …`), `space mode set <slug> --mode invite_only|open|idp [--default-role …] [--allowed-domain …]`
   (e.g. out of a misconfigured `idp` mode); `space list`, `space delete <slug> --yes`.
-- **Roles** per space: `viewer < editor < admin < owner`. viewer reads; editor writes content (topics, news,
-  analyses, overview, review, feeds, sources); admin manages members, invitations and API tokens;
+- **Roles** per space: `viewer < editor < admin < owner`. viewer reads; editor writes content (tags, topics,
+  news, analyses, overview, review, feeds, sources, skills); admin manages members, invitations, API tokens
+  and the MCP switch (`mcp_remove_tools`);
   owner can delete the space and manage its settings. A space may have **several owners**; ownership is just
   a role: an owner may raise a member up to owner, nobody sets a role above their own, admins cannot change
   or remove owners. A space always keeps at least one owner (demoting / removing the last owner, or the last
@@ -161,7 +162,19 @@ calls an LLM. Automatic jobs beyond feed polling (and possibly an in-system agen
   rewrites only the page a change concerns. A page is **stale** when an active analysis of the topic or its
   subtopics was created/updated after the page's current version.
 - **Review** — per topic, one short markdown digest of current trends, versioned, staleness as for pages.
+- **Skills** — per space, procedures the agent loads (e.g. "how to triage", "how to write an analysis"):
+  `slug` (the topic slug rules), `name`, `description` (one line, ≤ 300 chars: when to load it), `body`
+  (markdown, the analysis / page body limits), timestamps; ≤ 200 per space. No versions, no audit (not
+  needed now). Editors write them (UI / REST); over MCP the agent only lists and reads them, and the MCP
+  server's instructions point it to them.
 - All texts are **markdown**, stored raw, rendered and sanitized in the UI.
+- **Writes are merges** (phase 5): every upsert (REST `PUT`, MCP `upsert_*`, triage) changes only the fields
+  sent — an **omitted** field keeps its stored value (on create: the default; a field required on create
+  stays required only there), **`null`** clears an optional field or resets one with a default to it (a
+  field without a default — a title, a body, an analysis' relevance — answers `422 required`), **`[]`**
+  empties a list. Validation runs on the merged record, read under the row's lock in the write's
+  transaction. A page / review write whose merged summary and body equal the current version stores no
+  new version. So an agent changes one field without resending (or first reading) the whole record.
 
 ### Search
 
@@ -174,13 +187,21 @@ calls an LLM. Automatic jobs beyond feed polling (and possibly an in-system agen
 
 - **REST** `/api/...` (JSON, OpenAPI via `utoipa`; the frontend's wire types are generated from it).
 - **MCP** `/api/mcp` on a space host: `rmcp` Streamable HTTP, stateless. Read tools need `viewer`, write tools
-  `editor`. Upserts are keyed by natural keys (slugs, feed URL) so the agent never needs internal ids.
-  - read: `list_topics` (tree), `get_topic` (topic + overview page summaries + review + staleness),
-    `get_overview_page`, `list_news`, `get_news`, `list_analyses`, `get_analysis`, `search`,
-    `work_queue` (untriaged news, stale pages / reviews), `list_feeds`, `list_sources`, `get_source`
-  - write: `upsert_topic`, `remove_topic`, `triage_news`, `upsert_news`, `refetch_article`, `upsert_analysis`,
-    `remove_analysis`, `upsert_overview_page`, `remove_overview_page`, `upsert_review`,
-    `upsert_feed`, `remove_feed`, `set_source`, `remove_source`, `refetch_source_articles`
+  `editor`. Upserts are keyed by natural keys (slugs, feed URL) so the agent never needs internal ids, and
+  merge like the REST writes (omitted kept, `null` cleared, `[]` emptied). The tools call the same
+  services as the routes. The server's instructions tell the agent to list the space's skills and load the
+  one that fits the task.
+  - read: `list_skills`, `get_skill`, `list_tags`, `list_topics` (tree), `get_topic` (topic + overview page
+    summaries + review + staleness), `get_overview_page`, `list_news`, `get_news`, `list_analyses`,
+    `get_analysis`, `search`, `work_queue` (untriaged news, stale pages / reviews), `list_feeds`,
+    `list_sources`, `get_source`
+  - write: `upsert_tag`, `upsert_topic`, `triage_news` (topics, tags and / or status `ignored` / back to
+    `new` in one call), `upsert_news`, `refetch_article`, `upsert_analysis`, `upsert_overview_page`,
+    `upsert_review`, `upsert_feed`, `set_source`, `refetch_source_articles`
+  - remove (optional): `remove_tag`, `remove_topic`, `remove_analysis`, `remove_overview_page`,
+    `remove_feed`, `remove_source` — listed and allowed only when the space's **`mcp_remove_tools`** is on
+    (default **off**; admin+ sets it, people only, REST `PUT /api/space`). The system is primarily
+    append-only and deleting is mainly the user's; REST deletes do not depend on the switch.
 - **UI** (Vue 3, cs + en): read everything (topic tree, overview pages with history, review, analyses timeline,
   news with article), manage topics, feeds, news (triage, restore, refetch) and sources, members,
   invitations, API tokens (+ "connect MCP" instructions). Analyses/overview/review are written mainly by the
@@ -213,7 +234,7 @@ calls an LLM. Automatic jobs beyond feed polling (and possibly an in-system agen
 | 4 | Ingest | feeds CRUD (+ the `news.feed_id` foreign key), poller (conditional GET, GUID + canonical URL dedup, ignore rule), article fetch + markdown, refetch |
 | 4b | Sources | source relevance and the per-domain fetch settings merged into one space-global `sources` record (exact domain, topic overrides dropped, `ignore` disables fetching): CSS include/exclude selectors, `.md` URL variant, custom User-Agent/Accept-Language, disable article fetching; REST now, MCP in phase 5 |
 | 4c | Row locks | no advisory locks: row locks and `ON CONFLICT` upserts per record, the space row for the space-wide rules; one documented lock order |
-| 5 | MCP | tools above over the phase 3–4 services |
+| 5 | MCP (+ partial upserts, skills, optional remove tools) | A: merge semantics for every upsert (omitted / `null` / `[]`), skills (entity + REST), the space switch `mcp_remove_tools`, triage sets status too; B: the MCP server, tools above over the phase 3–5 services |
 | 6 | UI | all screens above, cs + en |
 | 7 | Deploy | chart + Application in `Sourcelab/deploy`, DB + Secrets in `ansible`, first release; Traefik rate-limit middleware on `/api/auth/*` |
 
