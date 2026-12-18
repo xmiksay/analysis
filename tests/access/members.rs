@@ -231,6 +231,42 @@ async fn concurrent_demotions_keep_an_owner() {
     }
 }
 
+/// The last two owners leave at the same time: under the space row's lock one
+/// leaves, the other is the last owner (409 `last_owner`).
+#[tokio::test]
+async fn concurrent_leaves_keep_an_owner() {
+    let db = TestDb::new().await;
+    let app = db.app();
+    for round in 0..5 {
+        let f = Fixture::new(&db.conn, &format!("leave{round}")).await;
+        seed::set_role(&db.conn, f.outsider.user.id, Some(Role::Owner)).await;
+        let (a, b) = tokio::join!(
+            remove(&app, &f, &f.owner.session, f.owner.user.id),
+            remove(&app, &f, &f.outsider.session, f.outsider.user.id),
+        );
+        let mut codes = [a.status, b.status];
+        codes.sort();
+        assert_eq!(
+            codes,
+            [StatusCode::NO_CONTENT, StatusCode::CONFLICT],
+            "round {round}"
+        );
+        let lost = if a.status == StatusCode::CONFLICT {
+            &a
+        } else {
+            &b
+        };
+        assert_eq!(lost.json()["code"], "last_owner");
+        let mut left = 0;
+        for id in [f.owner.user.id, f.outsider.user.id] {
+            if seed::role_of(&db.conn, id).await == Some(Role::Owner) {
+                left += 1;
+            }
+        }
+        assert_eq!(left, 1, "round {round}");
+    }
+}
+
 /// Members of one space never appear in, or get changed through, another.
 #[tokio::test]
 async fn member_routes_stay_in_their_space() {

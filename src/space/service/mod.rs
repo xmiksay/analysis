@@ -33,6 +33,16 @@ pub async fn load(db: &impl ConnectionTrait, space_id: Uuid) -> Result<SpaceMode
     repo::by_id(db, space_id).await?.ok_or(AppError::NotFound)
 }
 
+/// Locks the space row until the transaction ends (`FOR NO KEY UPDATE`, see
+/// `repo::by_id_locked`): the lock of the invariants that span rows with no
+/// row of their own to lock — at least one owner, the topic tree, the
+/// supersede graph, the per-space caps. Returns the row as of now.
+pub async fn lock(txn: &impl ConnectionTrait, space_id: Uuid) -> Result<SpaceModel, AppError> {
+    repo::by_id_locked(txn, space_id)
+        .await?
+        .ok_or(AppError::NotFound)
+}
+
 /// The caller's scope in the space of `site`, with the space row; `None` when
 /// there is no space host, no caller, no such space or no membership.
 pub async fn find_scope(

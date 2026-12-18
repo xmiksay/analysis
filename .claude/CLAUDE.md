@@ -40,7 +40,7 @@ Everything goes through `make` (`make help` lists targets). `CARGO_BUILD_JOBS=4`
   gets the space only through the `Viewer` / `Editor` / `Admin` / `Owner` extractors (`space/scope.rs`).
 - Layers (`docs/architecture.md` → Layers): only a **repository** (`repo.rs` or a `repo/` directory) touches the
   database — `crate::entity`, SeaORM query builders / `ActiveModel`, `Statement` / raw SQL, `repo_util` (SQL
-  builder, advisory locks). Elsewhere a `sea_orm::` path must be on the allowlist in `src/layering/`
+  builder), row locks (`SELECT … FOR [NO KEY] UPDATE / KEY SHARE`) and `ON CONFLICT` inserts. Elsewhere a `sea_orm::` path must be on the allowlist in `src/layering/`
   (connections, transactions, `DbErr`, the enum derives); no globs. Repos are plain data access over
   `&impl ConnectionTrait` (they work inside a transaction). A **service** holds the rules, validation, transactions and lock order, no HTTP types (MCP calls
   it). **Routes** are axum only: extractors, wire DTOs, call the service. The unit test `src/layering/` fails on

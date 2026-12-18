@@ -72,7 +72,6 @@ pub async fn create(
         &state.db,
         scope.space_id,
         scope.user_id,
-        scope.role,
         &body.email,
         body.role,
     )

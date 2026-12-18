@@ -1,8 +1,8 @@
-//! Upsert and delete of analyses, with the supersede bookkeeping. Both run in
-//! one transaction under the space's `analyses` lock, so concurrent writers
-//! cannot build a supersede cycle or miss a restore. An upsert first takes
-//! `topics` and `news` shared (see [`Lock`]): the topics and news it links
-//! cannot be deleted before it commits.
+//! Upsert and delete of analyses, with the supersede bookkeeping, each in one
+//! transaction. Locks, in the lock order: the space row (every analysis write:
+//! see [`lock_space`]), the linked topics `FOR KEY SHARE` and the linked news
+//! (they cannot be deleted before it commits); the analysis rows then need
+//! no lock of their own.
 
 use chrono::{DateTime, Utc};
 use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
@@ -15,10 +15,10 @@ use crate::domain::analyses::{
     stored_status,
 };
 use crate::domain::kinds::AnalysisStatus;
-use crate::domain::repo::{Lock, lock, lock_shared};
 use crate::domain::tags::{self, Warning};
 use crate::domain::{news, topics, validate};
 use crate::error::AppError;
+use crate::space;
 
 /// A validated source: `(url, domain, title, published_at)`.
 type Source = (String, String, String, Option<DateTime<Utc>>);
@@ -38,6 +38,31 @@ fn sources(input: &[SourceInput]) -> Result<Vec<Source>, AppError> {
             Ok((url, domain, title, s.published_at))
         })
         .collect()
+}
+
+/// Takes the space row (`FOR NO KEY UPDATE`): analysis writes of a space run
+/// one at a time. Which analysis rows a write reads or changes (the one it
+/// supersedes, its target, the ones superseding it) depends on the supersede
+/// edges, which other writers change: locking them row by row would take
+/// rows found later after rows already held, out of any global order, and
+/// two such writers could deadlock. Under this lock the edges, the statuses
+/// and the slugs cannot change before commit.
+async fn lock_space(txn: &impl ConnectionTrait, space_id: Uuid) -> Result<(), AppError> {
+    space::service::lock(txn, space_id).await.map(drop)
+}
+
+/// The analysis of `target` (422 `supersedes unknown` when missing).
+async fn find_target(
+    txn: &impl ConnectionTrait,
+    space_id: Uuid,
+    target: &str,
+) -> Result<AnalysisModel, AppError> {
+    // A malformed slug cannot exist either: unknown, like a missing one.
+    match find(txn, space_id, target).await {
+        Ok(Some(a)) => Ok(a),
+        Ok(None) | Err(AppError::NotFound) => Err(AppError::field("supersedes", "unknown")),
+        Err(e) => Err(e),
+    }
 }
 
 /// Sets `id` back to `active` if it is `superseded` and nothing holds it any
@@ -74,42 +99,33 @@ pub async fn upsert(
     }
 
     let txn = db.begin().await?;
-    lock_shared(&txn, space_id, Lock::Topics).await?;
-    lock_shared(&txn, space_id, Lock::News).await?;
-    lock(&txn, space_id, Lock::Analyses).await?;
-    let existing = find(&txn, space_id, &slug).await?;
-    let id = existing.as_ref().map_or_else(Uuid::new_v4, |a| a.id);
-    let linked = topics::service::by_slugs(&txn, space_id, "topics", &input.topics).await?;
+    lock_space(&txn, space_id).await?;
+    let linked = topics::service::for_link(&txn, space_id, "topics", &input.topics).await?;
     let (tags, warnings) = tags::service::keep(&txn, space_id, &input.tags).await?;
-    let target = match input.supersedes.as_deref() {
-        None => None,
-        Some(s) => {
-            // A malformed slug cannot exist either: unknown, like a missing one.
-            let found = match find(&txn, space_id, s).await {
-                Err(AppError::NotFound) => None,
-                other => other?,
-            };
-            let t = found.ok_or_else(|| AppError::field("supersedes", "unknown"))?;
-            let edges = repo::supersede_edges(&txn, space_id).await?;
-            if creates_cycle(&edges, id, t.id) {
-                return Err(AppError::Conflict("supersede_cycle"));
-            }
-            Some(t)
-        }
-    };
     let mut news_ids = input.news.clone();
     news_ids.sort_unstable();
     news_ids.dedup();
-    let known = news::repo::by_ids(&txn, space_id, news_ids.clone()).await?;
+    let known = news::repo::lock_ids(&txn, space_id, news_ids.clone()).await?;
     if known.len() != news_ids.len() {
         return Err(AppError::field("news", "unknown"));
+    }
+    let existing = find(&txn, space_id, &slug).await?;
+    let target = match input.supersedes.as_deref() {
+        Some(t) => Some(find_target(&txn, space_id, t).await?),
+        None => None,
+    };
+    let id = existing.as_ref().map_or_else(Uuid::new_v4, |a| a.id);
+    if let Some(t) = &target {
+        let edges = repo::supersede_edges(&txn, space_id).await?;
+        if creates_cycle(&edges, id, t.id) {
+            return Err(AppError::Conflict("supersede_cycle"));
+        }
     }
     let superseded_by_other = match &existing {
         Some(a) => repo::held(&txn, space_id, a.id).await?,
         None => false,
     };
     let status = stored_status(input.status, superseded_by_other)?;
-
     let now = Utc::now();
     let created = existing.is_none();
     let previous = existing.as_ref().and_then(|a| a.supersedes_id);
@@ -130,7 +146,12 @@ pub async fn upsert(
         created_at: now,
         updated_at: now,
     };
-    let saved = repo::save(&txn, existing, record).await?;
+    // `None` (the slug taken meanwhile) cannot happen under the space row's lock.
+    let saved = repo::save(&txn, existing, record)
+        .await?
+        .ok_or(AppError::Conflict("conflict"))?;
+    let id = saved.id;
+    let now = saved.updated_at;
     let topic_ids: Vec<Uuid> = linked.iter().map(|t| t.id).collect();
     let sources = sources
         .into_iter()
@@ -171,7 +192,7 @@ pub async fn upsert(
 /// Deletes the analysis and restores the one it superseded (see [`restore`]).
 pub async fn delete(db: &DatabaseConnection, space_id: Uuid, slug: &str) -> Result<(), AppError> {
     let txn = db.begin().await?;
-    lock(&txn, space_id, Lock::Analyses).await?;
+    lock_space(&txn, space_id).await?;
     let a = find(&txn, space_id, slug)
         .await?
         .ok_or(AppError::NotFound)?;

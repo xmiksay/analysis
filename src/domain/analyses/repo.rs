@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
-use sea_orm::sea_query::Expr;
+use sea_orm::sea_query::{Expr, OnConflict};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder,
     QuerySelect, Set,
@@ -122,13 +122,14 @@ pub async fn transition(
         .map(drop)
 }
 
-/// Inserts `a` (`existing: None`) or replaces every field of the stored
-/// `existing` but `created_at` with `a`'s.
+/// Inserts `a` (`existing: None`; unless its slug exists — `ON CONFLICT DO
+/// NOTHING`, waiting for a concurrent insert of it to end —: `None` then) or
+/// replaces every field of the stored `existing` but `created_at` with `a`'s.
 pub async fn save(
     db: &impl ConnectionTrait,
     existing: Option<AnalysisModel>,
     a: AnalysisModel,
-) -> Result<AnalysisModel, DbErr> {
+) -> Result<Option<AnalysisModel>, DbErr> {
     let created = existing.is_none();
     let mut am = match existing {
         Some(e) => e.into(),
@@ -151,11 +152,17 @@ pub async fn save(
     am.tags = Set(a.tags);
     am.keywords = Set(a.keywords);
     am.updated_at = Set(a.updated_at);
-    if created {
-        am.insert(db).await
-    } else {
-        am.update(db).await
+    if !created {
+        return am.update(db).await.map(Some);
     }
+    let on_slug = OnConflict::columns([analysis::Column::SpaceId, analysis::Column::Slug])
+        .do_nothing()
+        .to_owned();
+    let mut rows = analysis::Entity::insert(am)
+        .on_conflict(on_slug)
+        .exec_with_returning_many(db)
+        .await?;
+    Ok(rows.pop())
 }
 
 /// Replaces the analysis' topic, source and news links; `sources` in order.

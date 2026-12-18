@@ -52,8 +52,9 @@ error then: `URL not allowed` / `redirect refused …`).
    fields).
 4. Entries that still do not fit the `news` columns (title 1–500 chars, guid ≤ 1024 bytes, URLs ≤ 2048 bytes,
    no `\0`) are counted `skipped` before the single batch insert: one bad entry never fails the feed.
-   Dedup, in one transaction under the `news` lock: an entry whose `(feed, guid)` or canonical URL is
-   already stored (by any feed or manually) is a duplicate and skipped (the stored item is not changed).
+   Dedup, in one transaction: an entry whose `(feed, guid)` or canonical URL is already stored (by any feed
+   or manually, also concurrently: the insert is `ON CONFLICT DO NOTHING`) is a duplicate and skipped (the
+   stored item is not changed).
 5. Ignore rule: a domain whose [source](#sources) relevance is `ignore` (exact domain) → stored `ignored`,
    article `none` (never fetched); else `new`, the article per the feed's `articles` ([Full
    articles](#full-articles)) and the domain's [source record](#sources) (selectors on HTML content;

@@ -31,15 +31,17 @@ has every request / response shape.
 - **List sizes** in a body (`422 too_many`): `tags` ≤ 100 entries as sent (≤ 20 kept), analysis
   `keywords` ≤ 100 as sent (≤ 30 after deduplication), `topics` ≤ 100 (analyses, news triage), analysis
   `sources` ≤ 200 and `news` ≤ 200.
-- **Concurrency**: writes run in one transaction under per-space advisory locks, taken in the order
-  `topics` → `news` → `analyses` → `pages`. Writers that only *reference* topics (analysis upserts, page /
-  review writes, news triage) hold `topics` shared, topic writes / deletes hold
-  it exclusive; analysis upserts hold `news` shared against a news delete (exclusive); news status changes
-  and triage lock the news row (`SELECT … FOR UPDATE`); the multi-row news updates outside the `news` lock
-  (an analysis marking its news `analyzed`, a domain-wide refetch) lock their rows in id order. Tag upserts
-  take a `tags` lock of their own and nothing else (source upserts a `sources` lock: the per-space cap); content writers never wait for it (tag references are soft). A race the locks still lose (a row of a constraint
-  changed under the writer) answers `409 conflict`; a deadlock or serialization failure `503 busy` (retry)
-  — never `500`.
+- **Concurrency**: each write runs in one transaction; the database orders concurrent writers by row
+  locks and unique keys only ([architecture: Concurrency](../architecture.md#concurrency)): writes of
+  different records wait for each other only on the space row of a space-wide rule (topic writes,
+  feed / source creates, every analysis write, member and token / invitation changes). Upserts by natural key insert `ON CONFLICT DO NOTHING` or
+  update the row locked by key, so concurrent upserts of one key all succeed on one row (one `201`, the
+  rest `200`). Writers linking topics or news lock them first: a concurrent delete waits for them or
+  makes them a `422 … unknown`, never a dangling link. The space-wide rules — the topic tree, the
+  supersede graph, the feed / source caps — lock the space row; multi-row writes take their rows in
+  one order (id, an ingest by canonical URL), so they wait but do not deadlock. A race the locks still lose (a row of a
+  constraint changed under the writer) answers `409 conflict`; a deadlock or serialization failure `503
+  busy` (retry) — never `500`.
 - **Full-text `q`** (news, analyses, search): web search syntax (`"a phrase"`, `or`, `-word`) via
   `websearch_to_tsquery('simple', unaccent(q))`, case- and diacritics-insensitive (`zadluzenost` finds
   `zadluženost`).
@@ -94,7 +96,7 @@ A tree per space: `parent_id` (same space), max depth 8 (a root is depth 1), `ti
 | `PUT /api/topics/{slug}` | editor | `{title, description?, parent?, position?, tags?}` — a whole replace (no `parent` = root, no `description` = empty); `position` and `tags` omitted keep them (0 / none when new); answers `Topic` + `warnings`. Parent under the topic itself or its subtree → `409 topic_cycle`; deeper than 8 levels (the moved subtree counted) → `422 parent too_deep`; unknown parent → `422 parent unknown` |
 | `DELETE /api/topics/{slug}` | editor | `204`; a topic with subtopics → `409 topic_has_children`. Deletes its news / analysis links, its overview pages and review; never the news or analyses (an analysis may be left without topics until its next write) |
 
-Tree writes take a per-space lock, so concurrent moves cannot build a cycle.
+Tree writes lock the space row, so concurrent moves cannot build a cycle.
 
 ## Sources
 
@@ -152,7 +154,8 @@ space by canonical URL, a feed's items also by `(feed, guid)`.
 | `GET /api/analyses` | viewer | `topic` (incl. descendants; unknown or of another space → `422 topic unknown`), `status` (`active` default, `superseded`, `retracted`, `any`; else `400`), `tag`, `relevance` (minimum), `impact`, `since` / `until` (`updated_at`), `q`; by `updated_at` desc; items without body / sources / news, `tags` as slugs |
 | `DELETE /api/analyses/{slug}` | editor | `204`; see supersede |
 
-**Supersede** (in one transaction under a per-space lock): writing a non-retracted A with `supersedes =
+**Supersede** (in one transaction; setting `supersedes` locks the space row, every write locks the
+analysis rows it reads or changes): writing a non-retracted A with `supersedes =
 X` makes X `superseded` if it is `active` (a `retracted` X stays retracted). A **retracted** analysis
 never holds its target: when A is deleted, rewritten with another (or no) `supersedes`, or retracted
 (also when written as retracted from the start), X becomes `active` again if it is still `superseded` and

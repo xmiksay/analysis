@@ -192,6 +192,12 @@ calls an LLM. Automatic jobs beyond feed polling (and possibly an in-system agen
   SPA embedded in the binary. One binary (`analysis serve | migrate | space …`), one image.
 - Feed polling is a Tokio task inside the binary (single replica in the MVP; the poller claims due feeds with
   `FOR UPDATE SKIP LOCKED` so a second replica would not double-poll).
+- **Concurrency is the database's** (phase 4c): writers are ordered by transactional queries — row locks
+  (`SELECT … FOR [NO KEY] UPDATE / KEY SHARE`, one lock order, multi-row locks by id) and unique keys (`ON
+  CONFLICT`) —, invariants without a row of their own (caps, topic tree, supersede graph, last owner) by
+  locking the space row. No advisory locks (they serialized every write of a kind per space) and no
+  Rust-side mutexes or channels: replicas and the CLI write the same database, and only the transaction
+  makes the check and the write atomic. Migrations keep their advisory lock (DDL, not data).
 - Image `ghcr.io/xmiksay/analysis` built on tag `v*`. Deployed to k8s by Argo CD from `Sourcelab/deploy`
   (chart + Application), Postgres database and Secrets via the `ansible` repo (role per app), like invoiceapp.
 - Toolchain pinned: `rust-toolchain.toml` = CI = Dockerfile; Node from `frontend/.nvmrc`.
@@ -206,6 +212,7 @@ calls an LLM. Automatic jobs beyond feed polling (and possibly an in-system agen
 | 3 | Domain core | tags (space-global, soft references), topics (tree), source relevance, news table + manual news REST (upsert by canonical URL, ignore rule, triage, status), analyses (+ sources, tags, keywords, news links, supersede), overview pages + versions, review + versions, staleness + work queue, full-text search, REST |
 | 4 | Ingest | feeds CRUD (+ the `news.feed_id` foreign key), poller (conditional GET, GUID + canonical URL dedup, ignore rule), article fetch + markdown, refetch |
 | 4b | Sources | source relevance and the per-domain fetch settings merged into one space-global `sources` record (exact domain, topic overrides dropped, `ignore` disables fetching): CSS include/exclude selectors, `.md` URL variant, custom User-Agent/Accept-Language, disable article fetching; REST now, MCP in phase 5 |
+| 4c | Row locks | no advisory locks: row locks and `ON CONFLICT` upserts per record, the space row for the space-wide rules; one documented lock order |
 | 5 | MCP | tools above over the phase 3–4 services |
 | 6 | UI | all screens above, cs + en |
 | 7 | Deploy | chart + Application in `Sourcelab/deploy`, DB + Secrets in `ansible`, first release; Traefik rate-limit middleware on `/api/auth/*` |

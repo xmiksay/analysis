@@ -7,9 +7,9 @@ use uuid::Uuid;
 use super::repo::{self, FeedModel, FeedUpdate};
 use super::{FeedInput, INTERVAL_DEFAULT, MAX_FEEDS, TITLE_MAX, feed_url, interval};
 use crate::domain::kinds::FeedArticles;
-use crate::domain::repo::{Lock, lock};
-use crate::domain::validate;
+use crate::domain::{news, validate};
 use crate::error::AppError;
+use crate::space;
 
 pub async fn list(db: &impl ConnectionTrait, space_id: Uuid) -> Result<Vec<FeedModel>, AppError> {
     Ok(repo::list(db, space_id).await?)
@@ -27,8 +27,9 @@ pub async fn find(
 
 /// Creates the feed of `input.url` or changes the fields sent; `true` when
 /// created. A new feed, a changed interval or re-enabling makes it due now
-/// (a poll in progress keeps its lease). At most [`MAX_FEEDS`] per space
-/// (`422 too_many_feeds`), counted under the space's `feeds` lock.
+/// (a poll in progress keeps its lease). An existing feed is changed under
+/// its row lock; a new one is created under the space row's lock, which
+/// makes the count of [`MAX_FEEDS`] per space (`422 too_many_feeds`) exact.
 /// `allow_private`: `ANALYSIS__ALLOW_PRIVATE_ENDPOINTS` (the egress rule).
 pub async fn upsert(
     db: &DatabaseConnection,
@@ -45,8 +46,12 @@ pub async fn upsert(
     let poll_interval_minutes = interval(input.poll_interval_minutes)?;
     let now = Utc::now();
     let txn = db.begin().await?;
-    lock(&txn, space_id, Lock::Feeds).await?;
-    let saved = match repo::by_url(&txn, space_id, &url).await? {
+    let mut existing = repo::by_url_for_update(&txn, space_id, &url).await?;
+    if existing.is_none() {
+        space::service::lock(&txn, space_id).await?;
+        existing = repo::by_url_for_update(&txn, space_id, &url).await?;
+    }
+    let saved = match existing {
         Some(f) => {
             let rescheduled = poll_interval_minutes.is_some_and(|i| i != f.poll_interval_minutes)
                 || (input.enabled == Some(true) && !f.enabled);
@@ -90,10 +95,17 @@ pub async fn upsert(
     Ok(saved)
 }
 
-/// Deletes the feed; its news stay (without a feed).
-pub async fn delete(db: &impl ConnectionTrait, space_id: Uuid, id: Uuid) -> Result<(), AppError> {
-    if repo::delete(db, space_id, id).await? == 0 {
+/// Deletes the feed; its news stay (without a feed). The FK's `SET NULL`
+/// would update the news in scan order, against writers that lock them in id
+/// order (an analysis, a domain-wide refetch): so first the feed row (no new
+/// item of it meanwhile), then its news in id order, then the delete.
+pub async fn delete(db: &DatabaseConnection, space_id: Uuid, id: Uuid) -> Result<(), AppError> {
+    let txn = db.begin().await?;
+    if !repo::lock_for_delete(&txn, space_id, id).await? {
         return Err(AppError::NotFound);
     }
+    news::repo::lock_of_feed(&txn, space_id, id).await?;
+    repo::delete(&txn, space_id, id).await?;
+    txn.commit().await?;
     Ok(())
 }

@@ -1,6 +1,6 @@
 //! Data access of `sources`, and the domain-wide article refetch.
 
-use sea_orm::sea_query::OnConflict;
+use sea_orm::sea_query::{LockType, OnConflict};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DbErr, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder,
     QuerySelect,
@@ -55,6 +55,19 @@ pub async fn find(
     domain: &str,
 ) -> Result<Option<SourceModel>, DbErr> {
     source::Entity::find_by_id((space_id, domain.to_string()))
+        .one(db)
+        .await
+}
+
+/// The record of `domain`, its row locked (`FOR NO KEY UPDATE`) until the
+/// transaction ends.
+pub async fn find_for_update(
+    db: &impl ConnectionTrait,
+    space_id: Uuid,
+    domain: &str,
+) -> Result<Option<SourceModel>, DbErr> {
+    source::Entity::find_by_id((space_id, domain.to_string()))
+        .lock(LockType::NoKeyUpdate)
         .one(db)
         .await
 }

@@ -7,6 +7,7 @@ pub mod invitations;
 pub mod tokens;
 pub mod users;
 
+use sea_orm::sea_query::LockType;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder,
     QuerySelect, Set, Unchanged,
@@ -26,12 +27,17 @@ pub async fn by_id(db: &impl ConnectionTrait, id: Uuid) -> Result<Option<SpaceMo
     space::Entity::find_by_id(id).one(db).await
 }
 
-/// The space row, locked (`FOR UPDATE`) until the transaction ends.
+/// The space row, locked (`FOR NO KEY UPDATE`) until the transaction ends:
+/// excludes the other lockers, not the `KEY SHARE` of a foreign key check, so
+/// the space's ordinary inserts never wait for it.
 pub async fn by_id_locked(
     db: &impl ConnectionTrait,
     id: Uuid,
 ) -> Result<Option<SpaceModel>, DbErr> {
-    space::Entity::find_by_id(id).lock_exclusive().one(db).await
+    space::Entity::find_by_id(id)
+        .lock(LockType::NoKeyUpdate)
+        .one(db)
+        .await
 }
 
 pub async fn by_slug(db: &impl ConnectionTrait, slug: &str) -> Result<Option<SpaceModel>, DbErr> {

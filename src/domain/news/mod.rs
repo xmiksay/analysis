@@ -136,6 +136,24 @@ pub struct Ingested {
     pub skipped: u32,
 }
 
+impl Ingested {
+    /// Counts a batch insert: `attempted` items, of which those of `stored` (their
+    /// statuses) were inserted; a concurrent writer stored the rest first
+    /// (duplicates).
+    pub fn settle(&mut self, attempted: usize, stored: impl IntoIterator<Item = NewsStatus>) {
+        let mut kept = 0;
+        for status in stored {
+            kept += 1;
+            match status {
+                NewsStatus::Ignored => self.ignored += 1,
+                _ => self.new += 1,
+            }
+        }
+        let lost = attempted.saturating_sub(kept);
+        self.duplicates += u32::try_from(lost).unwrap_or(u32::MAX);
+    }
+}
+
 #[derive(Debug, Serialize, ToSchema)]
 pub struct NewsView {
     pub id: Uuid,
@@ -237,6 +255,22 @@ pub struct NewsSummary {
 mod tests {
     use super::*;
     use NewsStatus as S;
+
+    #[test]
+    fn settle_counts_what_was_stored() {
+        let mut done = Ingested {
+            duplicates: 2,
+            ..Ingested::default()
+        };
+        done.settle(5, [S::New, S::Ignored, S::New]);
+        let expected = Ingested {
+            new: 2,
+            duplicates: 4,
+            ignored: 1,
+            skipped: 0,
+        };
+        assert_eq!(done, expected);
+    }
 
     fn item(title: &str) -> FeedItem {
         FeedItem {

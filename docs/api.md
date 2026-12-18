@@ -178,7 +178,7 @@ The content routes (`/api/tags…`, `/api/topics…`, `/api/sources…`,
 - **Remove**: anyone may remove themself (leave); removing others needs admin+, removing an owner needs
   owner. Plus the last-owner rule.
 - **Last owner**: demoting or removing the only owner (also the owner leaving) → `409 last_owner`. Member
-  changes run in a transaction holding the space row's lock (`SELECT … FOR UPDATE`) and re-read the actor's
+  changes run in a transaction holding the space row's lock (`SELECT … FOR NO KEY UPDATE`) and re-read the actor's
   role under it, so concurrent changes cannot remove the last owner.
 - **Invitation**: role ≤ the inviter's role (owners may invite owners). Accepting binds whoever accepts it;
   an existing member keeps the higher of their role and the invitation's. At accept the inviter must still

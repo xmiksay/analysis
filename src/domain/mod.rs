@@ -11,7 +11,6 @@ pub mod kinds;
 pub mod news;
 pub mod pages;
 pub mod paging;
-pub mod repo;
 pub mod search;
 pub mod sources;
 pub mod staleness;
@@ -24,6 +23,11 @@ use axum::Router;
 use axum::routing::{get, post, put};
 
 use crate::app::AppState;
+
+/// Rounds of an upsert by natural key: `INSERT … ON CONFLICT DO NOTHING`, else
+/// update the row locked by key. Another round only when a concurrent delete
+/// removed the row between the two; after the last, `409 conflict`.
+pub(crate) const UPSERT_ATTEMPTS: usize = 3;
 
 /// The domain routes (under `/api`, behind the auth layer).
 pub fn router() -> Router<AppState> {

@@ -1,6 +1,7 @@
 //! Data access of `pages` (overview pages and reviews) and `page_versions`.
 
 use chrono::{DateTime, Utc};
+use sea_orm::sea_query::LockType;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, PaginatorTrait,
     QueryFilter, QueryOrder, QuerySelect, Set,
@@ -23,6 +24,29 @@ pub async fn find(
     kind: PageKind,
     slug: Option<&str>,
 ) -> Result<Option<PageModel>, DbErr> {
+    of_kind(space_id, topic_id, kind, slug).one(db).await
+}
+
+/// [`find`], the row locked (`FOR NO KEY UPDATE`) until the transaction ends.
+pub async fn find_for_update(
+    db: &impl ConnectionTrait,
+    space_id: Uuid,
+    topic_id: Uuid,
+    kind: PageKind,
+    slug: Option<&str>,
+) -> Result<Option<PageModel>, DbErr> {
+    of_kind(space_id, topic_id, kind, slug)
+        .lock(LockType::NoKeyUpdate)
+        .one(db)
+        .await
+}
+
+fn of_kind(
+    space_id: Uuid,
+    topic_id: Uuid,
+    kind: PageKind,
+    slug: Option<&str>,
+) -> sea_orm::Select<page::Entity> {
     let mut q = page::Entity::find()
         .filter(page::Column::SpaceId.eq(space_id))
         .filter(page::Column::TopicId.eq(topic_id))
@@ -30,7 +54,7 @@ pub async fn find(
     if let Some(slug) = slug {
         q = q.filter(page::Column::Slug.eq(slug));
     }
-    q.one(db).await
+    q
 }
 
 /// Every page and the review of the topic, by position, then slug.

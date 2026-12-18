@@ -31,13 +31,12 @@ async fn upsert(
     target: Target,
     w: Write,
 ) -> Result<(StatusCode, Json<Saved<PageView>>), AppError> {
-    let (t, p, created, warnings) = service::write(&state.db, scope, topic, target, w).await?;
+    let (item, created, warnings) = service::write(&state.db, scope, topic, target, w).await?;
     let status = if created {
         StatusCode::CREATED
     } else {
         StatusCode::OK
     };
-    let item = service::view(&state.db, &t, p).await?;
     Ok((status, Json(Saved { item, warnings })))
 }
 

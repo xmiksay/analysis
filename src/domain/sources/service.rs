@@ -11,8 +11,8 @@ use super::repo::{self, SourceModel};
 use super::{MAX_SOURCES, SiteRules, Sites, SourceInput, SourceView, domain, validate};
 use crate::domain::kinds::SourceRelevance;
 use crate::domain::paging::{Page, Paged};
-use crate::domain::repo::{Lock, lock};
 use crate::error::AppError;
+use crate::space;
 
 /// One page of the stored records by domain (of one `relevance`, when given).
 pub async fn list(
@@ -41,8 +41,9 @@ pub async fn get(
 }
 
 /// Creates or replaces the record of a normalized `domain`; `true` when
-/// created. At most [`MAX_SOURCES`] per space (`422 too_many_sources`),
-/// counted under the space's `sources` lock.
+/// created. An existing record is replaced under its row lock; a new one is
+/// created under the space row's lock, which makes the count of
+/// [`MAX_SOURCES`] per space (`422 too_many_sources`) exact.
 pub async fn put(
     db: &DatabaseConnection,
     space_id: Uuid,
@@ -52,8 +53,11 @@ pub async fn put(
     let v = validate(&input)?;
     let now = Utc::now();
     let txn = db.begin().await?;
-    lock(&txn, space_id, Lock::Sources).await?;
-    let existing = repo::find(&txn, space_id, domain).await?;
+    let mut existing = repo::find_for_update(&txn, space_id, domain).await?;
+    if existing.is_none() {
+        space::service::lock(&txn, space_id).await?;
+        existing = repo::find_for_update(&txn, space_id, domain).await?;
+    }
     if existing.is_none() && repo::count(&txn, space_id).await? >= MAX_SOURCES {
         return Err(AppError::Unprocessable("too_many_sources"));
     }

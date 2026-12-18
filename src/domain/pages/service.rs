@@ -9,7 +9,6 @@ use super::repo::{self, Current, PageModel, PageUpdate, VersionModel};
 use super::{PageView, Target, VersionSummary, VersionView, Write, author};
 use crate::domain::kinds::PageKind;
 use crate::domain::paging::{Page, Paged};
-use crate::domain::repo::{Lock, lock, lock_shared};
 use crate::domain::tags::{self, Warning};
 use crate::domain::topics::repo::TopicModel;
 use crate::domain::{staleness, topics, validate};
@@ -23,14 +22,45 @@ pub async fn find(
     topic_id: Uuid,
     target: &Target,
 ) -> Result<Option<PageModel>, AppError> {
-    let found = match target {
-        Target::Page(slug) => {
-            let slug = validate::path_slug(slug)?;
-            repo::find(db, space_id, topic_id, PageKind::Page, Some(slug)).await?
-        }
-        Target::Review => repo::find(db, space_id, topic_id, PageKind::Review, None).await?,
-    };
-    Ok(found)
+    let (kind, slug) = key(target)?;
+    Ok(repo::find(db, space_id, topic_id, kind, slug).await?)
+}
+
+/// [`find`] with the row locked until the transaction ends.
+async fn find_for_update(
+    txn: &impl ConnectionTrait,
+    space_id: Uuid,
+    topic_id: Uuid,
+    target: &Target,
+) -> Result<Option<PageModel>, AppError> {
+    let (kind, slug) = key(target)?;
+    Ok(repo::find_for_update(txn, space_id, topic_id, kind, slug).await?)
+}
+
+fn key(target: &Target) -> Result<(PageKind, Option<&str>), AppError> {
+    Ok(match target {
+        Target::Page(slug) => (PageKind::Page, Some(validate::path_slug(slug)?)),
+        Target::Review => (PageKind::Review, None),
+    })
+}
+
+/// The page of `target`, its row locked. A new one is created under the
+/// topic row's lock (`FOR NO KEY UPDATE`): page creates of a topic take
+/// turns, so the key and the next position are decided once; a topic deleted
+/// meanwhile is a 404, as an unknown one.
+async fn lock_page(
+    txn: &impl ConnectionTrait,
+    space_id: Uuid,
+    t: &TopicModel,
+    target: &Target,
+) -> Result<Option<PageModel>, AppError> {
+    if let Some(p) = find_for_update(txn, space_id, t.id, target).await? {
+        return Ok(Some(p));
+    }
+    topics::repo::lock_for_pages(txn, space_id, t.id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    find_for_update(txn, space_id, t.id, target).await
 }
 
 /// The topic and its page, or 404.
@@ -52,9 +82,12 @@ pub async fn view(
     t: &TopicModel,
     p: PageModel,
 ) -> Result<PageView, AppError> {
+    // The deferred foreign key keeps a page's current version while the page
+    // exists: a missing one means the page (or its topic) was deleted since it
+    // was read.
     let v = repo::version(db, p.space_id, None, p.version_id)
         .await?
-        .ok_or_else(|| anyhow::anyhow!("page {} without its current version", p.id))?;
+        .ok_or(AppError::NotFound)?;
     let target = (p.kind == PageKind::Page).then_some(p.id);
     let (stale, newer_analyses) = staleness::service::of(db, p.space_id, t.id, target).await?;
     Ok(PageView {
@@ -133,24 +166,25 @@ async fn actor(
 }
 
 /// Writes a page / review; a new version only when summary or body changed
-/// (tags live on the page, not the version). Returns the topic, the page,
-/// whether the page was created and the warnings for the dropped tags.
+/// (tags live on the page, not the version). Concurrent writes of one page
+/// take turns on its row (see [`lock_page`]): versions stay sequential. Returns the page's
+/// view, whether the page was created and the warnings for the dropped tags. The
+/// view is read before the commit: a topic delete waiting on the topic row would
+/// otherwise cascade the page away before it is read.
 pub async fn write(
     db: &DatabaseConnection,
     scope: &SpaceScope,
     topic_slug: &str,
     target: Target,
     w: Write,
-) -> Result<(TopicModel, PageModel, bool, Vec<Warning>), AppError> {
+) -> Result<(PageView, bool, Vec<Warning>), AppError> {
     let space_id = scope.space_id;
     if let Target::Page(slug) = &target {
         validate::slug("slug", slug)?;
     }
     let txn = db.begin().await?;
-    lock_shared(&txn, space_id, Lock::Topics).await?;
-    lock(&txn, space_id, Lock::Pages).await?;
     let t = topics::service::find(&txn, space_id, topic_slug).await?;
-    let existing = find(&txn, space_id, t.id, &target).await?;
+    let existing = lock_page(&txn, space_id, &t, &target).await?;
     let (tags, warnings) = tags::service::keep_some(&txn, space_id, w.tags.as_deref()).await?;
     let now = Utc::now();
     let unchanged = existing
@@ -224,22 +258,20 @@ pub async fn write(
         };
         repo::insert_version(&txn, version).await?;
     }
+    let item = view(&txn, &t, saved).await?;
     txn.commit().await?;
-    Ok((t, saved, created, warnings))
+    Ok((item, created, warnings))
 }
 
-/// Deletes an overview page with its versions, under the `pages` lock (a
-/// concurrent write of it cannot add a version to a deleted page).
+/// Deletes an overview page with its versions; a concurrent write of it holds
+/// the row (the delete waits) or finds it gone (and creates it anew).
 pub async fn delete(
     db: &DatabaseConnection,
     space_id: Uuid,
     topic_slug: &str,
     slug: &str,
 ) -> Result<(), AppError> {
-    let txn = db.begin().await?;
-    lock(&txn, space_id, Lock::Pages).await?;
-    let (_, p) = get(&txn, space_id, topic_slug, &Target::Page(slug.to_string())).await?;
-    repo::delete(&txn, p.id).await?;
-    txn.commit().await?;
+    let (_, p) = get(db, space_id, topic_slug, &Target::Page(slug.to_string())).await?;
+    repo::delete(db, p.id).await?;
     Ok(())
 }
