@@ -1,6 +1,7 @@
 //! Data access of `topics`.
 
 use chrono::{DateTime, Utc};
+use sea_orm::sea_query::LockType;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder,
     QuerySelect, Set,
@@ -59,6 +60,38 @@ pub async fn by_slugs(
         .filter(topic::Column::SpaceId.eq(space_id))
         .filter(topic::Column::Slug.is_in(slugs.iter().map(String::as_str)))
         .all(db)
+        .await
+}
+
+/// [`by_slugs`], each row locked `FOR KEY SHARE` (in id order) until the
+/// transaction ends: what a foreign key check takes, but before the write
+/// decides, so a topic delete waits for the linking write — or the write
+/// finds the topic gone. Topic updates do not wait.
+pub async fn by_slugs_key_share(
+    db: &impl ConnectionTrait,
+    space_id: Uuid,
+    slugs: &[String],
+) -> Result<Vec<TopicModel>, DbErr> {
+    topic::Entity::find()
+        .filter(topic::Column::SpaceId.eq(space_id))
+        .filter(topic::Column::Slug.is_in(slugs.iter().map(String::as_str)))
+        .order_by_asc(topic::Column::Id)
+        .lock(LockType::KeyShare)
+        .all(db)
+        .await
+}
+
+/// The topic `id`, its row locked `FOR NO KEY UPDATE` until the transaction
+/// ends (a page create: one at a time per topic); `None` when it is gone.
+pub async fn lock_for_pages(
+    db: &impl ConnectionTrait,
+    space_id: Uuid,
+    id: Uuid,
+) -> Result<Option<TopicModel>, DbErr> {
+    topic::Entity::find_by_id(id)
+        .filter(topic::Column::SpaceId.eq(space_id))
+        .lock(LockType::NoKeyUpdate)
+        .one(db)
         .await
 }
 

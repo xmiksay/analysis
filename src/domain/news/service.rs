@@ -2,7 +2,7 @@
 //! items), feed ingest, triage, status changes, article refetch, delete, the
 //! view and the filtered list.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use chrono::Utc;
 use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
@@ -15,9 +15,8 @@ use super::{
 };
 use crate::domain::kinds::{ArticleSource, ArticleStatus, NewsStatus, SourceRelevance};
 use crate::domain::paging::{Page, Paged};
-use crate::domain::repo::{Lock, lock, lock_shared};
 use crate::domain::tags::{self, Warning};
-use crate::domain::{sources, topics, validate};
+use crate::domain::{UPSERT_ATTEMPTS, sources, topics, validate};
 use crate::error::AppError;
 
 pub async fn find(
@@ -55,66 +54,68 @@ pub async fn upsert(
         return Err(AppError::field("article_markdown", "too_long"));
     }
     let txn = db.begin().await?;
-    lock(&txn, space_id, Lock::News).await?;
     let (tags, warnings) = tags::service::keep_some(&txn, space_id, input.tags.as_deref()).await?;
-    let existing = repo::by_canonical_url(&txn, space_id, &canonical).await?;
-    let now = Utc::now();
-    let created = existing.is_none();
-    let saved = match existing {
-        Some(n) => {
-            let update = NewsUpdate {
-                url,
-                title,
-                summary,
-                published_at: input.published_at,
-                guid: input.guid,
-                article_markdown: input.article_markdown,
-                tags,
-                now,
-            };
-            repo::update(&txn, n, update).await?
-        }
-        None => {
-            let status = match sources::service::relevance(&txn, space_id, &domain).await? {
-                SourceRelevance::Ignore => NewsStatus::Ignored,
-                _ => NewsStatus::New,
-            };
-            let article_status = if input.article_markdown.is_some() {
-                ArticleStatus::Ok
-            } else {
-                ArticleStatus::None
-            };
-            let n = NewsModel {
-                id: Uuid::new_v4(),
-                space_id,
-                feed_id: None,
-                guid: input.guid,
-                url,
-                canonical_url: canonical,
-                domain,
-                title,
-                summary,
-                published_at: input.published_at,
-                status,
-                article_markdown: input.article_markdown,
-                article_status,
-                article_error: None,
-                article_lease_until: None,
-                article_source: None,
-                tags: tags.unwrap_or_default(),
-                created_at: now,
-                updated_at: now,
-            };
-            repo::insert(&txn, n).await?
-        }
+    let status = match sources::service::relevance(&txn, space_id, &domain).await? {
+        SourceRelevance::Ignore => NewsStatus::Ignored,
+        _ => NewsStatus::New,
     };
-    txn.commit().await?;
-    Ok((saved, created, warnings))
+    let article_status = if input.article_markdown.is_some() {
+        ArticleStatus::Ok
+    } else {
+        ArticleStatus::None
+    };
+    for _ in 0..UPSERT_ATTEMPTS {
+        let now = Utc::now();
+        let n = NewsModel {
+            id: Uuid::new_v4(),
+            space_id,
+            feed_id: None,
+            guid: input.guid.clone(),
+            url: url.clone(),
+            canonical_url: canonical.clone(),
+            domain: domain.clone(),
+            title: title.clone(),
+            summary: summary.clone(),
+            published_at: input.published_at,
+            status,
+            article_markdown: input.article_markdown.clone(),
+            article_status,
+            article_error: None,
+            article_lease_until: None,
+            article_source: None,
+            tags: tags.clone().unwrap_or_default(),
+            created_at: now,
+            updated_at: now,
+        };
+        if let Some(saved) = repo::insert_new(&txn, n).await? {
+            txn.commit().await?;
+            return Ok((saved, true, warnings));
+        }
+        let Some(existing) = repo::by_canonical_url_for_update(&txn, space_id, &canonical).await?
+        else {
+            continue;
+        };
+        let update = NewsUpdate {
+            url,
+            title,
+            summary,
+            published_at: input.published_at,
+            guid: input.guid,
+            article_markdown: input.article_markdown,
+            tags,
+            now,
+        };
+        let saved = repo::update(&txn, existing, update).await?;
+        txn.commit().await?;
+        return Ok((saved, false, warnings));
+    }
+    Err(AppError::Conflict("conflict"))
 }
 
-/// Inserts the feed's new items (one transaction under the `news` lock, a few
-/// set-based statements): an item known by `(feed, guid)` or by canonical URL
-/// — stored, or earlier in this batch — is a duplicate and skipped; a domain
+/// Inserts the feed's new items (one transaction, a few set-based
+/// statements): an item known by `(feed, guid)` or by canonical URL —
+/// stored, or earlier in this batch, or stored concurrently meanwhile (the
+/// insert's `ON CONFLICT DO NOTHING`) — is a duplicate and skipped; a domain
 /// whose source is `ignore` is stored `ignored` without an article, every
 /// other item `new` with its [`FeedArticle`] (`ok` from the feed, `pending`
 /// or `none`). An item that does not fit the columns is skipped, so it cannot
@@ -133,7 +134,6 @@ pub async fn ingest(
         return Ok(done);
     }
     let txn = db.begin().await?;
-    lock(&txn, space_id, Lock::News).await?;
     let guids = items.iter().filter_map(|i| i.guid.clone()).collect();
     let mut guids = repo::known_guids(&txn, space_id, feed_id, guids).await?;
     let urls = items.iter().map(|i| i.canonical_url.clone()).collect();
@@ -160,10 +160,8 @@ pub async fn ingest(
             }
         };
         let (status, article) = if ignore {
-            done.ignored += 1;
             (NewsStatus::Ignored, FeedArticle::None)
         } else {
-            done.new += 1;
             (NewsStatus::New, item.article)
         };
         let (article_status, article_markdown, article_source, article_error) = match article {
@@ -199,8 +197,11 @@ pub async fn ingest(
         };
         rows.push(n);
     }
-    repo::insert_many(&txn, rows).await?;
+    let attempted: Vec<(Uuid, NewsStatus)> = rows.iter().map(|n| (n.id, n.status)).collect();
+    let inserted: HashSet<Uuid> = repo::insert_many(&txn, rows).await?.into_iter().collect();
     txn.commit().await?;
+    let stored = attempted.iter().filter(|(id, _)| inserted.contains(id));
+    done.settle(attempted.len(), stored.map(|&(_, status)| status));
     Ok(done)
 }
 
@@ -252,9 +253,9 @@ pub async fn set_topics(
 ) -> Result<(NewsModel, Vec<Warning>), AppError> {
     validate::at_most("topics", slugs, validate::TOPICS_MAX)?;
     let txn = db.begin().await?;
-    lock_shared(&txn, space_id, Lock::Topics).await?;
+    // Lock order: topics before news.
+    let linked = topics::service::for_link(&txn, space_id, "topics", slugs).await?;
     let n = find_for_update(&txn, space_id, id).await?;
-    let linked = topics::service::by_slugs(&txn, space_id, "topics", slugs).await?;
     let (tags, warnings) = tags::service::keep_some(&txn, space_id, tags).await?;
     let ids: Vec<Uuid> = linked.iter().map(|t| t.id).collect();
     repo::replace_topics(&txn, space_id, n.id, &ids).await?;
@@ -279,15 +280,13 @@ pub async fn set_status(
     Ok(saved)
 }
 
-/// Deletes the item with its links, under the `news` lock: an analysis write
-/// (which holds it shared) never links an item deleted under its feet.
+/// Deletes the item with its links. An analysis write linking it holds its
+/// row locked (`news::repo::lock_ids`): the delete waits for it, or the write
+/// finds the item gone.
 pub async fn delete(db: &DatabaseConnection, space_id: Uuid, id: Uuid) -> Result<(), AppError> {
-    let txn = db.begin().await?;
-    lock(&txn, space_id, Lock::News).await?;
-    if repo::delete(&txn, space_id, id).await? == 0 {
+    if repo::delete(db, space_id, id).await? == 0 {
         return Err(AppError::NotFound);
     }
-    txn.commit().await?;
     Ok(())
 }
 

@@ -10,7 +10,7 @@ use uuid::Uuid;
 use super::repo::{self, TagModel};
 use super::soft::{Lookup, TagRef, Warning, normalize, split};
 use super::{DEFAULT_COLOR, DESCRIPTION_MAX_BYTES, NAME_MAX, SLUG_MAX, Tag, TagInput, color};
-use crate::domain::repo::{Lock, lock};
+use crate::domain::UPSERT_ATTEMPTS;
 use crate::error::AppError;
 use crate::space::slug;
 
@@ -37,39 +37,41 @@ pub async fn upsert(
         return Err(AppError::field("description", "too_long"));
     }
     let color = input.color.as_deref().map(color).transpose()?;
+    let description = description.to_string();
     let txn = db.begin().await?;
-    lock(&txn, space_id, Lock::Tags).await?;
-    let existing = repo::find(&txn, space_id, slug).await?;
-    let now = Utc::now();
-    let created = existing.is_none();
-    let saved = match existing {
-        Some(t) => repo::update(&txn, t, name, description.to_string(), color, now).await?,
-        None => {
-            let t = TagModel {
-                space_id,
-                slug: slug.to_string(),
-                name,
-                description: description.to_string(),
-                color: color.unwrap_or_else(|| DEFAULT_COLOR.into()),
-                created_at: now,
-                updated_at: now,
-            };
-            repo::insert(&txn, t).await?
-        }
-    };
-    txn.commit().await?;
-    Ok((saved, created))
+    for _ in 0..UPSERT_ATTEMPTS {
+        let now = Utc::now();
+        let new = TagModel {
+            space_id,
+            slug: slug.to_string(),
+            name: name.clone(),
+            description: description.clone(),
+            color: color.clone().unwrap_or_else(|| DEFAULT_COLOR.into()),
+            created_at: now,
+            updated_at: now,
+        };
+        let saved = match repo::insert_new(&txn, new).await? {
+            Some(t) => (t, true),
+            None => match repo::find_for_update(&txn, space_id, slug).await? {
+                Some(t) => {
+                    let t = repo::update(&txn, t, name, description, color, now).await?;
+                    (t, false)
+                }
+                None => continue,
+            },
+        };
+        txn.commit().await?;
+        return Ok(saved);
+    }
+    Err(AppError::Conflict("conflict"))
 }
 
 /// Deletes the tag; the arrays naming it stay as they are (reads skip it).
 pub async fn delete(db: &DatabaseConnection, space_id: Uuid, slug: &str) -> Result<(), AppError> {
     slug::shape(slug, 1, SLUG_MAX).map_err(|_| AppError::NotFound)?;
-    let txn = db.begin().await?;
-    lock(&txn, space_id, Lock::Tags).await?;
-    if repo::delete(&txn, space_id, slug).await? == 0 {
+    if repo::delete(db, space_id, slug).await? == 0 {
         return Err(AppError::NotFound);
     }
-    txn.commit().await?;
     Ok(())
 }
 

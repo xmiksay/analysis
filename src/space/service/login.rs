@@ -35,7 +35,7 @@ pub async fn on_login(
         return Ok(user);
     };
     if role < user.role {
-        members::lock_space(txn, space.id).await?;
+        crate::space::service::lock(txn, space.id).await?;
         members::drop_grants(txn, space.id, user.id, role).await?;
         if role.is_none() {
             auth::end_sessions_of_user(txn, user.id).await?;

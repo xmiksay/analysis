@@ -1,4 +1,4 @@
-//! Concurrent writers: the row and advisory locks keep the status rules and
+//! Concurrent writers: the row locks and unique keys keep the status rules and
 //! the links consistent, and a lost race is a 4xx, never a 500.
 
 use axum::http::StatusCode;
@@ -115,7 +115,7 @@ async fn upserting_and_deleting_a_tag_race_cleanly() {
             c.delete(&path),
             c.put(&path, json!({"name": "Second"})),
         );
-        // The tag lock orders them: an upsert updates the tag before the delete
+        // The row lock orders them: an upsert updates the tag before the delete
         // or creates it again after; the row never vanishes under an update.
         assert_eq!(delete.status, StatusCode::NO_CONTENT, "{}", delete.text());
         for res in [&update, &again] {

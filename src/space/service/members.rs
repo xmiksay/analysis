@@ -13,23 +13,13 @@ use uuid::Uuid;
 
 use crate::error::AppError;
 use crate::space::access;
-use crate::space::repo::{self, SpaceModel, UserModel, invitations, tokens, users};
+use crate::space::repo::{UserModel, invitations, tokens, users};
 use crate::space::role::{self, Role};
-
-/// Locks the space row for the rest of the transaction: member changes of one space serialize.
-pub(crate) async fn lock_space(
-    txn: &impl ConnectionTrait,
-    space_id: Uuid,
-) -> Result<SpaceModel, AppError> {
-    repo::by_id_locked(txn, space_id)
-        .await?
-        .ok_or(AppError::NotFound)
-}
 
 /// Locks the space row and returns `user_id`'s role as of now (it may have
 /// changed since the extractor read it); refuses in `idp` mode.
 async fn lock(txn: &impl ConnectionTrait, space_id: Uuid, user_id: Uuid) -> Result<Role, AppError> {
-    access::check_managed_here(lock_space(txn, space_id).await?.access_mode)?;
+    access::check_managed_here(super::lock(txn, space_id).await?.access_mode)?;
     target(txn, space_id, user_id)
         .await?
         .role

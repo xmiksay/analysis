@@ -1,11 +1,9 @@
 //! Helpers for the repositories only: a raw SQL statement builder for what
 //! SeaORM's builder cannot express (recursive topic subtrees, full-text search,
-//! dynamic filters), pagination of such a statement, and transaction-scoped
-//! advisory locks.
+//! dynamic filters) and pagination of such a statement.
 
 use anyhow::Context as _;
 use sea_orm::{ConnectionTrait, DbBackend, FromQueryResult, Statement, Value};
-use uuid::Uuid;
 
 /// A statement built piece by piece; [`Sql::bind`] numbers the parameters.
 #[derive(Clone, Debug, Default)]
@@ -73,29 +71,6 @@ pub fn subtree(space: &str, topic: &str) -> String {
          UNION ALL SELECT t.id FROM topics t JOIN sub ON t.parent_id = sub.id \
          WHERE t.space_id = {space}) SELECT id FROM sub)"
     )
-}
-
-/// `pg_advisory_xact_lock` (`shared`: `…_shared`) on `hashtext('analysis:{what}:{space_id}')`,
-/// held until the transaction ends.
-pub async fn xact_lock(
-    db: &impl ConnectionTrait,
-    space_id: Uuid,
-    what: &str,
-    shared: bool,
-) -> anyhow::Result<()> {
-    let function = if shared {
-        "pg_advisory_xact_lock_shared"
-    } else {
-        "pg_advisory_xact_lock"
-    };
-    db.execute(Statement::from_sql_and_values(
-        DbBackend::Postgres,
-        format!("SELECT {function}(hashtext($1))"),
-        [format!("analysis:{what}:{space_id}").into()],
-    ))
-    .await
-    .context("take the content lock")?;
-    Ok(())
 }
 
 #[cfg(test)]

@@ -9,10 +9,10 @@ use super::repo::{self, TopicModel, TopicUpdate};
 use super::tree::Tree;
 use super::{PageSummary, ReviewState, Topic, TopicDetail, TopicInput, views};
 use crate::domain::kinds::PageKind;
-use crate::domain::repo::{Lock, lock};
 use crate::domain::tags::{self, Warning};
 use crate::domain::{pages, staleness, validate};
 use crate::error::AppError;
+use crate::space;
 
 /// Every topic of the space, ordered by position, then title.
 pub async fn all(db: &impl ConnectionTrait, space_id: Uuid) -> Result<Vec<TopicModel>, AppError> {
@@ -39,7 +39,27 @@ pub async fn by_slugs(
     field: &str,
     slugs: &[String],
 ) -> Result<Vec<TopicModel>, AppError> {
-    let found = repo::by_slugs(db, space_id, slugs).await?;
+    named(repo::by_slugs(db, space_id, slugs).await?, field, slugs)
+}
+
+/// [`by_slugs`] for a write linking them: their rows stay locked `FOR KEY
+/// SHARE` until it ends (see `repo::by_slugs_key_share`), so a concurrent
+/// topic delete either waits for it or makes it a 422 `unknown`.
+pub async fn for_link(
+    txn: &impl ConnectionTrait,
+    space_id: Uuid,
+    field: &str,
+    slugs: &[String],
+) -> Result<Vec<TopicModel>, AppError> {
+    let found = repo::by_slugs_key_share(txn, space_id, slugs).await?;
+    named(found, field, slugs)
+}
+
+fn named(
+    found: Vec<TopicModel>,
+    field: &str,
+    slugs: &[String],
+) -> Result<Vec<TopicModel>, AppError> {
     let mut out: Vec<TopicModel> = Vec::new();
     for s in slugs {
         let t = found
@@ -71,7 +91,8 @@ pub async fn view(db: &impl ConnectionTrait, t: &TopicModel) -> Result<Topic, Ap
 }
 
 /// Creates or replaces the topic `slug`; `true` when it was created, and the
-/// warnings for the dropped tags.
+/// warnings for the dropped tags. Under the space row's lock: the tree rules
+/// (no cycle, a parent that exists) span rows.
 pub async fn upsert(
     db: &DatabaseConnection,
     space_id: Uuid,
@@ -86,7 +107,7 @@ pub async fn upsert(
         validate::DESCRIPTION_MAX,
     )?;
     let txn = db.begin().await?;
-    lock(&txn, space_id, Lock::Topics).await?;
+    space::service::lock(&txn, space_id).await?;
     let topics = all(&txn, space_id).await?;
     let existing = topics.iter().find(|t| t.slug == slug).cloned();
     let parent_id = match input.parent.as_deref() {
@@ -137,10 +158,12 @@ pub async fn upsert(
     Ok((saved, created, warnings))
 }
 
-/// Deletes a topic without subtopics (409 `topic_has_children` otherwise).
+/// Deletes a topic without subtopics (409 `topic_has_children` otherwise),
+/// under the space row's lock (a subtopic created meanwhile cannot slip in).
+/// Waits for the writes linking it (`for_link`); its links cascade.
 pub async fn delete(db: &DatabaseConnection, space_id: Uuid, slug: &str) -> Result<(), AppError> {
     let txn = db.begin().await?;
-    lock(&txn, space_id, Lock::Topics).await?;
+    space::service::lock(&txn, space_id).await?;
     let t = find(&txn, space_id, slug).await?;
     if repo::has_children(&txn, space_id, t.id).await? {
         return Err(AppError::Conflict("topic_has_children"));

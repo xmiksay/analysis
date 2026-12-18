@@ -10,6 +10,7 @@ mod controls;
 mod news;
 mod pages;
 mod races;
+mod row_locks;
 mod search;
 mod sources;
 mod tag_filters;

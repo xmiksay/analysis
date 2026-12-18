@@ -1,9 +1,10 @@
 //! Data access of `tags`, and the SQL that resolves stored tag arrays.
 
 use chrono::{DateTime, Utc};
+use sea_orm::sea_query::{LockType, OnConflict};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder,
-    Set,
+    QuerySelect, Set,
 };
 use uuid::Uuid;
 
@@ -31,6 +32,18 @@ pub async fn find(
         .await
 }
 
+/// The tag, its row locked (`FOR NO KEY UPDATE`) until the transaction ends.
+pub async fn find_for_update(
+    db: &impl ConnectionTrait,
+    space_id: Uuid,
+    slug: &str,
+) -> Result<Option<TagModel>, DbErr> {
+    tag::Entity::find_by_id((space_id, slug.to_string()))
+        .lock(LockType::NoKeyUpdate)
+        .one(db)
+        .await
+}
+
 /// The tags of the space, only those among `slugs` when given (unordered).
 pub async fn among(
     db: &impl ConnectionTrait,
@@ -44,8 +57,10 @@ pub async fn among(
     q.all(db).await
 }
 
-pub async fn insert(db: &impl ConnectionTrait, t: TagModel) -> Result<TagModel, DbErr> {
-    tag::ActiveModel {
+/// Inserts `t` unless its slug exists (`ON CONFLICT DO NOTHING`, waiting for
+/// a concurrent insert of it to end): `None` then.
+pub async fn insert_new(db: &impl ConnectionTrait, t: TagModel) -> Result<Option<TagModel>, DbErr> {
+    let am = tag::ActiveModel {
         space_id: Set(t.space_id),
         slug: Set(t.slug),
         name: Set(t.name),
@@ -53,9 +68,16 @@ pub async fn insert(db: &impl ConnectionTrait, t: TagModel) -> Result<TagModel, 
         color: Set(t.color),
         created_at: Set(t.created_at),
         updated_at: Set(t.updated_at),
-    }
-    .insert(db)
-    .await
+    };
+    let mut rows = tag::Entity::insert(am)
+        .on_conflict(
+            OnConflict::columns([tag::Column::SpaceId, tag::Column::Slug])
+                .do_nothing()
+                .to_owned(),
+        )
+        .exec_with_returning_many(db)
+        .await?;
+    Ok(rows.pop())
 }
 
 /// Replaces the name and description of `t` (and its color when given).

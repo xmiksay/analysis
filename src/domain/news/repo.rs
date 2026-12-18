@@ -3,9 +3,10 @@
 use std::collections::HashSet;
 
 use chrono::{DateTime, Utc};
+use sea_orm::sea_query::{LockType, OnConflict};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, FromQueryResult,
-    QueryFilter, QuerySelect, Set,
+    QueryFilter, QueryOrder, QuerySelect, Set,
 };
 use uuid::Uuid;
 
@@ -29,7 +30,7 @@ pub async fn find(
         .await
 }
 
-/// The item, its row locked (`FOR UPDATE`) until the transaction ends.
+/// The item, its row locked (`FOR NO KEY UPDATE`) until the transaction ends.
 pub async fn find_for_update(
     db: &impl ConnectionTrait,
     space_id: Uuid,
@@ -37,12 +38,13 @@ pub async fn find_for_update(
 ) -> Result<Option<NewsModel>, DbErr> {
     news::Entity::find_by_id(id)
         .filter(news::Column::SpaceId.eq(space_id))
-        .lock_exclusive()
+        .lock(LockType::NoKeyUpdate)
         .one(db)
         .await
 }
 
-pub async fn by_canonical_url(
+/// The item of the canonical URL, its row locked (`FOR NO KEY UPDATE`).
+pub async fn by_canonical_url_for_update(
     db: &impl ConnectionTrait,
     space_id: Uuid,
     canonical_url: &str,
@@ -50,7 +52,27 @@ pub async fn by_canonical_url(
     news::Entity::find()
         .filter(news::Column::SpaceId.eq(space_id))
         .filter(news::Column::CanonicalUrl.eq(canonical_url))
+        .lock(LockType::NoKeyUpdate)
         .one(db)
+        .await
+}
+
+/// Locks the items `ids` of the space (`FOR NO KEY UPDATE`, in id order, as
+/// every multi-row news lock); the ids still there.
+pub async fn lock_ids(
+    db: &impl ConnectionTrait,
+    space_id: Uuid,
+    ids: Vec<Uuid>,
+) -> Result<Vec<Uuid>, DbErr> {
+    news::Entity::find()
+        .select_only()
+        .column(news::Column::Id)
+        .filter(news::Column::SpaceId.eq(space_id))
+        .filter(news::Column::Id.is_in(ids))
+        .order_by_asc(news::Column::Id)
+        .lock(LockType::NoKeyUpdate)
+        .into_tuple()
+        .all(db)
         .await
 }
 
@@ -90,32 +112,38 @@ pub async fn known_canonical_urls(
     Ok(rows.into_iter().collect())
 }
 
-/// The items `ids` of the space.
-pub async fn by_ids(
+/// Inserts `n` unless its canonical URL exists in the space (`ON CONFLICT
+/// DO NOTHING`, waiting for a concurrent insert of it to end): `None` then.
+pub async fn insert_new(
     db: &impl ConnectionTrait,
-    space_id: Uuid,
-    ids: Vec<Uuid>,
-) -> Result<Vec<NewsModel>, DbErr> {
-    news::Entity::find()
-        .filter(news::Column::SpaceId.eq(space_id))
-        .filter(news::Column::Id.is_in(ids))
-        .all(db)
-        .await
+    n: NewsModel,
+) -> Result<Option<NewsModel>, DbErr> {
+    let mut rows = news::Entity::insert(active(n))
+        .on_conflict(
+            OnConflict::columns([news::Column::SpaceId, news::Column::CanonicalUrl])
+                .do_nothing()
+                .to_owned(),
+        )
+        .exec_with_returning_many(db)
+        .await?;
+    Ok(rows.pop())
 }
 
-pub async fn insert(db: &impl ConnectionTrait, n: NewsModel) -> Result<NewsModel, DbErr> {
-    active(n).insert(db).await
-}
-
-/// Inserts `items` in one statement (≤ 500 feed items: far below the bind limit).
-pub async fn insert_many(db: &impl ConnectionTrait, items: Vec<NewsModel>) -> Result<(), DbErr> {
+/// Inserts `items` in one statement (≤ 500 feed items: far below the bind
+/// limit), skipping any that a unique key already holds (`ON CONFLICT DO
+/// NOTHING`: the canonical URL, the feed's guid — a concurrent writer may
+/// have stored one since the caller looked); the ids inserted.
+pub async fn insert_many(
+    db: &impl ConnectionTrait,
+    items: Vec<NewsModel>,
+) -> Result<Vec<Uuid>, DbErr> {
     if items.is_empty() {
-        return Ok(());
+        return Ok(Vec::new());
     }
     news::Entity::insert_many(items.into_iter().map(active))
-        .exec_without_returning(db)
+        .on_conflict(OnConflict::new().do_nothing().to_owned())
+        .exec_with_returning_keys(db)
         .await
-        .map(drop)
 }
 
 fn active(n: NewsModel) -> news::ActiveModel {

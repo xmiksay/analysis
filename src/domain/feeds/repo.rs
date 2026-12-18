@@ -1,9 +1,10 @@
 //! Data access of `feeds` (the workers' claims: `ingest::repo`).
 
 use chrono::{DateTime, Utc};
+use sea_orm::sea_query::LockType;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, PaginatorTrait,
-    QueryFilter, QueryOrder, Set,
+    QueryFilter, QueryOrder, QuerySelect, Set,
 };
 use uuid::Uuid;
 
@@ -32,7 +33,9 @@ pub async fn find(
         .await
 }
 
-pub async fn by_url(
+/// The feed of `url`, its row locked (`FOR NO KEY UPDATE`) until the
+/// transaction ends.
+pub async fn by_url_for_update(
     db: &impl ConnectionTrait,
     space_id: Uuid,
     url: &str,
@@ -40,6 +43,7 @@ pub async fn by_url(
     feed::Entity::find()
         .filter(feed::Column::SpaceId.eq(space_id))
         .filter(feed::Column::Url.eq(url))
+        .lock(LockType::NoKeyUpdate)
         .one(db)
         .await
 }
