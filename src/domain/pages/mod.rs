@@ -29,6 +29,7 @@ pub enum Target {
 
 /// A partial write: an omitted field is kept (see [`Patch`]).
 #[derive(Clone, Debug, Default, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct PageInput {
     /// ≤ 200 characters; required for a new page (`null`: 422 `required`).
     #[serde(default)]
@@ -57,6 +58,7 @@ pub struct PageInput {
 
 /// A partial write of the review, as [`PageInput`].
 #[derive(Clone, Debug, Default, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ReviewInput {
     /// `null`: empty.
     #[serde(default)]

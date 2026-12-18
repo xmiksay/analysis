@@ -30,6 +30,7 @@ pub const DEFAULT_COLOR: &str = "#64748b";
 
 /// A partial write: an omitted field is kept (see [`Patch`]).
 #[derive(Clone, Debug, Default, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct TagInput {
     /// 1–80 characters; required for a new tag (`null`: 422 `required`).
     #[serde(default)]

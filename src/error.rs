@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 use axum::Json;
-use axum::http::StatusCode;
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use sea_orm::DbErr;
 use serde::Serialize;
@@ -153,20 +153,35 @@ impl From<anyhow::Error> for AppError {
     }
 }
 
-impl IntoResponse for AppError {
-    fn into_response(self) -> Response {
+impl AppError {
+    /// The client's view of the error (REST body, MCP tool error); a 5xx's
+    /// cause is logged here and never leaves the server.
+    pub fn into_body(self) -> ErrorBody {
         match &self {
             Self::Internal(e) => tracing::error!(error = ?e, "internal error"),
             Self::Unavailable(e) => tracing::warn!(error = %format!("{e:#}"), "unavailable"),
             Self::Busy(e) => tracing::warn!(error = %format!("{e:#}"), "busy"),
             _ => {}
         }
-        let (status, code) = (self.status(), self.code());
+        let code = self.code();
         let fields = match self {
             Self::Validation(fields) => Some(fields),
             _ => None,
         };
-        (status, Json(ErrorBody { code, fields })).into_response()
+        ErrorBody { code, fields }
+    }
+}
+
+impl IntoResponse for AppError {
+    fn into_response(self) -> Response {
+        let status = self.status();
+        let mut res = (status, Json(self.into_body())).into_response();
+        // RFC 9110: a 401 names the scheme (MCP clients read it to ask for a token).
+        if status == StatusCode::UNAUTHORIZED {
+            res.headers_mut()
+                .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
+        }
+        res
     }
 }
 
@@ -206,6 +221,8 @@ mod tests {
 
     #[tokio::test]
     async fn auth_errors_map_to_401_and_403() {
+        let res = AppError::Unauthenticated.into_response();
+        assert_eq!(res.headers()[header::WWW_AUTHENTICATE], "Bearer");
         let (status, json) = body(AppError::Unauthenticated).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);
         assert_eq!(json, serde_json::json!({"code": "unauthenticated"}));

@@ -1,0 +1,291 @@
+//! The tools: name, who may call them, a short description, key arguments and
+//! the REST operation whose inputs / response they share (`schema.rs`).
+
+use crate::space::role::Role;
+
+/// Who sees and may call a tool.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Access {
+    /// viewer+
+    Read,
+    /// editor+
+    Write,
+    /// editor+, only while the space's `mcp_remove_tools` is on.
+    Remove,
+}
+
+impl Access {
+    pub fn allows(self, role: Role, remove_tools: bool) -> bool {
+        match self {
+            Self::Read => role >= Role::Viewer,
+            Self::Write => role >= Role::Editor,
+            Self::Remove => role >= Role::Editor && remove_tools,
+        }
+    }
+}
+
+pub struct ToolDef {
+    pub name: &'static str,
+    pub access: Access,
+    pub description: &'static str,
+    /// Required string arguments that name the record (REST: path segments).
+    pub keys: &'static [(&'static str, &'static str)],
+    /// The REST operation (`operationId`): its query parameters / body fields
+    /// are the other arguments, its `200` body the result.
+    pub op: Option<&'static str>,
+}
+
+const SLUG: (&str, &str) = ("slug", "Slug");
+const TOPIC: (&str, &str) = ("topic", "Topic slug");
+const PAGE: (&str, &str) = ("slug", "Overview page slug");
+const NEWS_ID: (&str, &str) = ("id", "News id (UUID)");
+const DOMAIN: (&str, &str) = ("domain", "Exact domain, e.g. `www.example.com`");
+const FEED_URL: (&str, &str) = ("url", "Feed URL");
+
+const fn tool(
+    name: &'static str,
+    access: Access,
+    description: &'static str,
+    keys: &'static [(&'static str, &'static str)],
+    op: Option<&'static str>,
+) -> ToolDef {
+    ToolDef {
+        name,
+        access,
+        description,
+        keys,
+        op,
+    }
+}
+
+use Access::{Read, Remove, Write};
+
+/// Writes merge: omitted fields keep their value, `null` clears (or resets to
+/// the default), `[]` empties a list.
+pub static TOOLS: &[ToolDef] = &[
+    // Read
+    tool(
+        "list_skills",
+        Read,
+        "Stored procedures for this space (no bodies). Load the one that fits the task with get_skill.",
+        &[],
+        Some("list_skills"),
+    ),
+    tool(
+        "get_skill",
+        Read,
+        "A skill with its markdown body.",
+        &[SLUG],
+        Some("get_skill"),
+    ),
+    tool(
+        "list_tags",
+        Read,
+        "All tags; each description says when to use the tag.",
+        &[],
+        Some("list_tags"),
+    ),
+    tool(
+        "list_topics",
+        Read,
+        "The whole topic tree as a flat list (`parent_id` links it).",
+        &[],
+        Some("list_topics"),
+    ),
+    tool(
+        "get_topic",
+        Read,
+        "A topic with its overview page summaries, review and their staleness.",
+        &[SLUG],
+        Some("get_topic"),
+    ),
+    tool(
+        "get_overview_page",
+        Read,
+        "An overview page's current version and staleness.",
+        &[TOPIC, PAGE],
+        Some("get_overview_page"),
+    ),
+    tool(
+        "list_news",
+        Read,
+        "News items, newest first, filtered (limit 1–200, default 50).",
+        &[],
+        Some("list_news"),
+    ),
+    tool(
+        "get_news",
+        Read,
+        "A news item with its article, topics and analyses.",
+        &[NEWS_ID],
+        Some("get_news"),
+    ),
+    tool(
+        "list_analyses",
+        Read,
+        "Analyses, newest update first (default status active; limit 1–200, default 50).",
+        &[],
+        Some("list_analyses"),
+    ),
+    tool(
+        "get_analysis",
+        Read,
+        "An analysis with topics, cited sources, news and supersede links.",
+        &[SLUG],
+        Some("get_analysis"),
+    ),
+    tool(
+        "search",
+        Read,
+        "Full-text search over analyses, news and overview pages (limit 1–50, default 20).",
+        &[],
+        Some("search"),
+    ),
+    tool(
+        "work_queue",
+        Read,
+        "What needs work: untriaged news, stale overview pages and reviews.",
+        &[],
+        Some("work_queue"),
+    ),
+    tool(
+        "list_feeds",
+        Read,
+        "All RSS / Atom feeds with poll state.",
+        &[],
+        Some("list_feeds"),
+    ),
+    tool(
+        "list_sources",
+        Read,
+        "Stored source records (relevance, fetch settings) by domain (limit 1–200, default 50).",
+        &[],
+        Some("list_sources"),
+    ),
+    tool(
+        "get_source",
+        Read,
+        "The source record of exactly this domain, or its defaults (`configured: false`).",
+        &[DOMAIN],
+        Some("get_source"),
+    ),
+    // Write
+    tool(
+        "upsert_tag",
+        Write,
+        "Create or update a tag (merge). `name` is required for a new tag.",
+        &[SLUG],
+        Some("upsert_tag"),
+    ),
+    tool(
+        "upsert_topic",
+        Write,
+        "Create or update a topic (merge). `title` is required for a new topic.",
+        &[SLUG],
+        Some("upsert_topic"),
+    ),
+    tool(
+        "triage_news",
+        Write,
+        "Set a news item's topics, tags and/or status (`ignored`, or `new` to restore); omitted fields kept. Linking topics marks a new item triaged.",
+        &[NEWS_ID],
+        Some("triage_news"),
+    ),
+    tool(
+        "upsert_news",
+        Write,
+        "Insert or update a news item keyed by its canonical URL (merge).",
+        &[],
+        Some("upsert_news"),
+    ),
+    tool(
+        "refetch_article",
+        Write,
+        "Queue the news item's article for fetching again.",
+        &[NEWS_ID],
+        Some("refetch_article"),
+    ),
+    tool(
+        "upsert_analysis",
+        Write,
+        "Create or update an analysis (merge, link sets included). A new one needs title, body, relevance, impact, confidence, topics.",
+        &[SLUG],
+        Some("upsert_analysis"),
+    ),
+    tool(
+        "upsert_overview_page",
+        Write,
+        "Create or update a topic's overview page (merge); a changed summary or body stores a new version.",
+        &[TOPIC, PAGE],
+        Some("upsert_overview_page"),
+    ),
+    tool(
+        "upsert_review",
+        Write,
+        "Create or update a topic's review digest (merge); a changed summary or body stores a new version.",
+        &[TOPIC],
+        Some("upsert_review"),
+    ),
+    tool(
+        "upsert_feed",
+        Write,
+        "Create or update a feed keyed by URL (merge). A new feed is polled at once.",
+        &[],
+        Some("upsert_feed"),
+    ),
+    tool(
+        "set_source",
+        Write,
+        "Set a domain's relevance and fetch settings (merge; `null` resets a field to its default).",
+        &[DOMAIN],
+        Some("put_source"),
+    ),
+    tool(
+        "refetch_source_articles",
+        Write,
+        "Queue the articles of every non-ignored news item of exactly this domain for fetching again.",
+        &[DOMAIN],
+        Some("refetch_source_articles"),
+    ),
+    // Remove
+    tool("remove_tag", Remove, "Delete a tag.", &[SLUG], None),
+    tool(
+        "remove_topic",
+        Remove,
+        "Delete a topic (no children) with its overview pages and review; linked news / analyses stay.",
+        &[SLUG],
+        None,
+    ),
+    tool(
+        "remove_analysis",
+        Remove,
+        "Delete an analysis.",
+        &[SLUG],
+        None,
+    ),
+    tool(
+        "remove_overview_page",
+        Remove,
+        "Delete an overview page with its versions.",
+        &[TOPIC, PAGE],
+        None,
+    ),
+    tool(
+        "remove_feed",
+        Remove,
+        "Delete a feed; its news stay.",
+        &[FEED_URL],
+        None,
+    ),
+    tool(
+        "remove_source",
+        Remove,
+        "Delete a domain's source record (back to the defaults).",
+        &[DOMAIN],
+        None,
+    ),
+];
+
+pub fn find(name: &str) -> Option<&'static ToolDef> {
+    TOOLS.iter().find(|t| t.name == name)
+}

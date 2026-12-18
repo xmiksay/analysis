@@ -15,6 +15,7 @@ pub mod ingest;
 #[cfg(test)]
 mod layering;
 pub mod mail;
+pub mod mcp;
 pub mod migration;
 pub mod openapi;
 pub mod patch;

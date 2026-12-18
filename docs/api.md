@@ -8,6 +8,7 @@ configuration: [`architecture.md`](architecture.md).
 |---|---|
 | this page | hosts, authentication, errors, the space / member / invitation / token routes, role rules |
 | [`api/domain.md`](api/domain.md) | the content of a space: merge writes, tags, topics, sources (relevance), news, analyses, overview pages, reviews, skills, staleness and the work queue, search |
+| [`api/mcp.md`](api/mcp.md) | the MCP server `/api/mcp`: auth, tools per role, the remove switch, results and errors, connecting Claude Code |
 | [`api/ingest.md`](api/ingest.md) | feeds, poll now, the full-article fetcher and refetch, sources (relevance + per-site selectors, `.md` variant, headers), the agent's triage workflow |
 
 ## Hosts
@@ -112,15 +113,15 @@ With the flag, plain-http issuers are allowed on loopback only.
 
 | Status | `code` | When |
 |---|---|---|
-| 400 | `bad_request` | body is not the expected JSON; a query string value does not parse |
-| 401 | `unauthenticated` | no valid session / token where one is needed |
+| 400 | `bad_request` | body is not the expected JSON (a wrong type, a missing key); a query string value does not parse |
+| 401 | `unauthenticated` | no valid session / token where one is needed (with `WWW-Authenticate: Bearer`) |
 | 403 | `forbidden` | role too low, a role rule, or a failed CSRF check |
 | 404 | `not_found` | unknown host or route; also **a space the caller is not a member of** — identical to a space that does not exist |
 | 409 | `last_owner` | the change would leave the space without an owner |
 | 409 | `managed_by_idp` | member / invitation change in a space whose roles come from the IdP (`idp` mode) |
 | 409 | `topic_cycle`, `topic_has_children`, `supersede_cycle`, `news_analyzed`, `news_not_ignored`, `news_ignored` | content rules, see [`api/domain.md`](api/domain.md) |
 | 409 | `conflict` | a concurrent write changed a row the request depends on (a constraint it would now break); retry after re-reading |
-| 422 | `validation` | `fields: {field: reason}` (`required`, `too_long`, `invalid`, `mismatch`, `owner_not_allowed`; content routes add more, see [`api/domain.md`](api/domain.md)) |
+| 422 | `validation` | `fields: {field: reason}` (`required`, `too_long`, `invalid`, `mismatch`, `owner_not_allowed`; `unknown`: a body field the input does not have, on the content writes and `PUT /api/space`; content routes add more, see [`api/domain.md`](api/domain.md)) |
 | 422 | `too_many_feeds`, `too_many_sources`, `too_many_skills` | a new record beyond the space's cap (200 feeds, 500 sources, 200 skills) |
 | 422 | `oidc_discovery_failed` | the new issuer did not answer OIDC discovery as itself (cause logged) |
 | 422 | `smtp_not_configured`, `smtp_failed`, `no_email` | test mail: no SMTP; delivery or settings failed, or the SMTP host was refused (cause logged); the caller has no e-mail verified by the provider |

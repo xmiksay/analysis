@@ -1,0 +1,116 @@
+# MCP server
+
+The agent's interface: an [MCP](https://modelcontextprotocol.io) server over the same services and rules as
+the REST API. Module: `src/mcp/` ([`../architecture.md`](../architecture.md)).
+
+## Endpoint
+
+`POST /api/mcp` on a **space host** (`https://{slug}.{base}/api/mcp`): MCP Streamable HTTP (`rmcp`),
+**stateless** — no `Mcp-Session-Id`, every request stands alone, answers are `application/json` (the
+client must send `Accept: application/json, text/event-stream` and `Content-Type: application/json`).
+`GET` (an SSE stream) and `DELETE` (session end) answer `405`. Bodies up to 2 MiB.
+
+## Auth
+
+The request passes the same host classification and authentication as every `/api` route
+([`../api.md`](../api.md#authentication)):
+
+- **API token** (the intended credential): `Authorization: Bearer an_…`, valid only on its own space host;
+  the tools act with the token's role (`viewer`, `editor` or `admin`).
+- **Session cookie** of the space (a browser), with the CSRF `Origin` check of any cookie-authenticated
+  `POST`.
+
+| Case | Answer |
+|---|---|
+| no credential; malformed, unknown, revoked token, or a token of another space | `401 {"code":"unauthenticated"}`, `WWW-Authenticate: Bearer` |
+| base host, unknown host, a session of a non-member | `404 {"code":"not_found"}` |
+| a member (any role) | the MCP protocol |
+
+The caller's role and the space's `mcp_remove_tools` switch are read once per request.
+
+## Tools
+
+`tools/list` returns only the tools the caller may call; a tool it does not list — unknown, above the
+caller's role, or a remove tool while the switch is off — is refused alike with JSON-RPC `-32602 tool
+not found`.
+
+Arguments are natural keys plus the fields of the REST operation's query string or body: same names,
+validation, limits and defaults (lists: `limit` 1–200, default 50, `offset`; `search`: 1–50, default
+20). Writes **merge** ([`domain.md`](domain.md#merge-writes)): an omitted field keeps its value, `null`
+clears it (or resets it to its default), `[]` empties a list. The input schema of each tool is built from
+the OpenAPI document; its output schema is the REST operation's `200` body.
+
+| Tool | Role | Keys | What (REST equivalent) |
+|---|---|---|---|
+| `list_skills` | viewer | | skills without bodies (`GET /api/skills`) |
+| `get_skill` | viewer | `slug` | a skill with its body |
+| `list_tags` | viewer | | every tag |
+| `list_topics` | viewer | | the topic tree, flat |
+| `get_topic` | viewer | `slug` | topic + overview page summaries + review + staleness |
+| `get_overview_page` | viewer | `topic`, `slug` | current version + staleness |
+| `list_news` | viewer | | filters `status`, `topic`, `tag`, `since`, `until`, `q`, `sort` |
+| `get_news` | viewer | `id` | with article, topics, analyses |
+| `list_analyses` | viewer | | filters `topic`, `status`, `tag`, `relevance`, `impact`, `since`, `until`, `q` |
+| `get_analysis` | viewer | `slug` | with topics, sources, news, supersede links |
+| `search` | viewer | | full-text over analyses, news, overview pages |
+| `work_queue` | viewer | | untriaged news, stale pages / reviews |
+| `list_feeds` | viewer | | every feed with its poll state |
+| `list_sources` | viewer | | source records (`relevance` filter) |
+| `get_source` | viewer | `domain` | the record or its defaults |
+| `upsert_tag` | editor | `slug` | `PUT /api/tags/{slug}` |
+| `upsert_topic` | editor | `slug` | `PUT /api/topics/{slug}` |
+| `triage_news` | editor | `id` | topics, tags and / or status (`ignored`, `new` = restore): `PUT /api/news/{id}/topics` |
+| `upsert_news` | editor | (`url` in the body) | `PUT /api/news` |
+| `refetch_article` | editor | `id` | `POST /api/news/{id}/refetch` |
+| `upsert_analysis` | editor | `slug` | `PUT /api/analyses/{slug}` |
+| `upsert_overview_page` | editor | `topic`, `slug` | `PUT /api/topics/{topic}/overview/{slug}` |
+| `upsert_review` | editor | `topic` | `PUT /api/topics/{topic}/review` |
+| `upsert_feed` | editor | (`url` in the body) | `PUT /api/feeds` |
+| `set_source` | editor | `domain` | `PUT /api/sources/{domain}` |
+| `refetch_source_articles` | editor | `domain` | `POST /api/sources/{domain}/refetch` |
+| `remove_tag` | editor + switch | `slug` | `DELETE /api/tags/{slug}` |
+| `remove_topic` | editor + switch | `slug` | `DELETE /api/topics/{slug}` |
+| `remove_analysis` | editor + switch | `slug` | `DELETE /api/analyses/{slug}` |
+| `remove_overview_page` | editor + switch | `topic`, `slug` | `DELETE /api/topics/{topic}/overview/{slug}` |
+| `remove_feed` | editor + switch | `url` | the feed of that URL (`DELETE /api/feeds/{id}`) |
+| `remove_source` | editor + switch | `domain` | `DELETE /api/sources/{domain}` |
+
+Tool annotations: read tools `readOnlyHint`, writes non-destructive, removes `destructiveHint` +
+`idempotentHint`; none is open-world.
+
+### The remove switch
+
+The `remove_*` tools exist only while the space's `mcp_remove_tools` is on (default **off**). Only a person
+with admin+ switches it (`PUT /api/space`, never an API token): an agent cannot enable its own deletes.
+REST deletes do not depend on it.
+
+### Skills
+
+The space's procedures for the agent (how to triage, how to write an analysis, …) are stored as skills,
+written by editors over REST / UI. The server's `instructions` (in `initialize`) say what the system is,
+that it never runs an LLM, that writes merge, and to start with `list_skills` and load the relevant one
+with `get_skill`.
+
+## Results and errors
+
+- **Success**: `structuredContent` is exactly the REST response DTO (with `warnings` where REST has them,
+  e.g. unknown tags dropped), and one text content with the same JSON, compact. A remove answers
+  `{"removed": true}`.
+- **Domain error** (what REST answers with 4xx / 5xx): a tool result with `isError: true`, the REST error
+  body (`{"code": …, "fields"?: …}`) as `structuredContent` and as text. Internal causes never leave the
+  server (`{"code":"internal"}`).
+- **Unknown argument**: `isError`, `{"code":"validation","fields":{"<name>":"unknown"}}` — as REST's `422`
+  for an unknown body field.
+- **Protocol error** (JSON-RPC): an unknown or hidden tool, a missing or non-string key, an argument of
+  the wrong type → `-32602`.
+
+## Connecting
+
+Claude Code (create an API token on the space's Tokens page, role `editor` for writing):
+
+```sh
+claude mcp add --transport http analysis https://{slug}.analysis.sourcelab.cz/api/mcp \
+  --header "Authorization: Bearer an_…"
+```
+
+claude.ai custom connectors need OAuth on the MCP server; that is a later phase.

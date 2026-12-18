@@ -22,6 +22,7 @@ use crate::space::service;
 
 /// A partial write of the space: an omitted field is kept.
 #[derive(Debug, Default, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct SpaceInput {
     /// 1–100 characters (`null`: 422 `required`).
     #[serde(default)]

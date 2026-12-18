@@ -33,6 +33,18 @@ pub async fn find(
         .await
 }
 
+pub async fn by_url(
+    db: &impl ConnectionTrait,
+    space_id: Uuid,
+    url: &str,
+) -> Result<Option<FeedModel>, DbErr> {
+    feed::Entity::find()
+        .filter(feed::Column::SpaceId.eq(space_id))
+        .filter(feed::Column::Url.eq(url))
+        .one(db)
+        .await
+}
+
 /// The feed of `url`, its row locked (`FOR NO KEY UPDATE`) until the
 /// transaction ends.
 pub async fn by_url_for_update(

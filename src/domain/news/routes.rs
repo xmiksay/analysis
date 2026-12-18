@@ -16,6 +16,7 @@ use crate::extract::{self, Body, Params};
 use crate::space::scope::{Editor, Viewer};
 
 #[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct SetStatus {
     /// `ignored`, or `new` to restore an ignored item.
     pub status: NewsStatus,

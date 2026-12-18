@@ -25,6 +25,7 @@ pub const MAX_SKILLS: u64 = 200;
 
 /// A partial write: an omitted field is kept (see [`Patch`]).
 #[derive(Clone, Debug, Default, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct SkillInput {
     /// ≤ 200 characters; required for a new skill (`null`: 422 `required`).
     #[serde(default)]

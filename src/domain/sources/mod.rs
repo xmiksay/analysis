@@ -42,6 +42,7 @@ pub fn domain(raw: &str) -> Result<String, AppError> {
 /// A partial write: an omitted field is kept (the default for a new record),
 /// `null` resets it to the default (see [`Patch`]).
 #[derive(Clone, Debug, Default, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct SourceInput {
     /// Credibility of the source (default `normal`); `ignore` also disables
     /// article fetching.

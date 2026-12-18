@@ -8,7 +8,8 @@ backend, Vue 3 SPA embedded in the binary. The system never calls an LLM.
 - Architecture and module layout: [`docs/architecture.md`](../docs/architecture.md).
 - HTTP routes, access model, role rules: [`docs/api.md`](../docs/api.md); the content routes (tags, topics, news,
   analyses, overview, search): [`docs/api/domain.md`](../docs/api/domain.md); feeds, article fetching, sources (relevance + fetch settings), triage:
-  [`docs/api/ingest.md`](../docs/api/ingest.md).
+  [`docs/api/ingest.md`](../docs/api/ingest.md); the MCP server (`/api/mcp`, tools, connecting Claude Code):
+  [`docs/api/mcp.md`](../docs/api/mcp.md).
 
 ## Commands
 
@@ -43,8 +44,8 @@ Everything goes through `make` (`make help` lists targets). `CARGO_BUILD_JOBS=4`
   database — `crate::entity`, SeaORM query builders / `ActiveModel`, `Statement` / raw SQL, `repo_util` (SQL
   builder), row locks (`SELECT … FOR [NO KEY] UPDATE / KEY SHARE`) and `ON CONFLICT` inserts. Elsewhere a `sea_orm::` path must be on the allowlist in `src/layering/`
   (connections, transactions, `DbErr`, the enum derives); no globs. Repos are plain data access over
-  `&impl ConnectionTrait` (they work inside a transaction). A **service** holds the rules, validation, transactions and lock order, no HTTP types (MCP calls
-  it). **Routes** are axum only: extractors, wire DTOs, call the service. The unit test `src/layering/` fails on
+  `&impl ConnectionTrait` (they work inside a transaction). A **service** holds the rules, validation, transactions and lock order, no HTTP types. **Routes** are axum only: extractors, wire DTOs, call the service. The **MCP** tools
+  (`src/mcp/`, a route layer) call the REST handlers with extractors built from the tool arguments. The unit test `src/layering/` fails on
   a violation. Migrations use the sea-orm-migration schema builder; raw SQL only for what it cannot express,
   each with a one-line why.
 - Migrations are append-only once released (a `v*` tag, or deployed anywhere). Before the first release a

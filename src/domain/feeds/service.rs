@@ -24,6 +24,19 @@ pub async fn find(
         .ok_or(AppError::NotFound)
 }
 
+/// The feed of `raw` (normalized like an upsert's URL; MCP keys feeds by URL), or 404.
+pub async fn find_by_url(
+    db: &impl ConnectionTrait,
+    space_id: Uuid,
+    raw: &str,
+    allow_private: bool,
+) -> Result<FeedModel, AppError> {
+    let url = feed_url(raw, allow_private)?;
+    repo::by_url(db, space_id, &url)
+        .await?
+        .ok_or(AppError::NotFound)
+}
+
 /// Creates the feed of `input.url` or changes the fields sent (merged over
 /// the stored feed); `true` when created. A new feed, a changed interval or
 /// re-enabling makes it due now (a poll in progress keeps its lease). An

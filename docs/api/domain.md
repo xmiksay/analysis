@@ -57,7 +57,7 @@ ingest's `too_many_feeds` / `too_many_sources`); `503 busy`. New `validation` re
 
 Every upsert — `PUT` of tags, topics, news, triage, analyses, overview pages, reviews, skills, feeds
 ([`ingest.md`](ingest.md)), sources and the space itself ([`../api.md`](../api.md)) — and the MCP tools over
-the same services change only what the body sends:
+the same handlers ([`mcp.md`](mcp.md)) change only what the body sends:
 
 | Sent | Effect |
 |---|---|
@@ -69,7 +69,8 @@ the same services change only what the body sends:
 The service reads the current row under its lock, merges, then validates the **merged** record (so an
 update never needs to resend a required field, and a create without one answers `422 required`, not 400),
 all in the write's transaction. A body without any field (`{}`) is valid: on an existing record it changes
-nothing but `updated_at`. Unknown body fields are ignored.
+nothing but `updated_at`. A body field the input does not have → `422 validation` with
+`fields: {"<name>": "unknown"}` (also inside an analysis' `sources[i]`; and as a tool error over MCP).
 
 | Record | Field: `null` means |
 |---|---|

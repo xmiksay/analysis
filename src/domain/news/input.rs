@@ -14,6 +14,7 @@ use crate::patch::Patch;
 
 /// A partial write keyed by `url`: an omitted field is kept (see [`Patch`]).
 #[derive(Clone, Debug, Default, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct NewsInput {
     /// The key: the item of this URL's canonical form.
     pub url: String,
@@ -99,6 +100,7 @@ impl NewsInput {
 
 /// Triage of one item: an omitted field is kept (see [`Patch`]).
 #[derive(Clone, Debug, Default, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct TriageInput {
     /// Topic slugs (≤ 100), replacing the links (`null` / `[]`: none). A
     /// `new` item linked to a topic becomes `triaged`.

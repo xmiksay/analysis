@@ -28,6 +28,7 @@ pub const MAX_FEEDS: u64 = 200;
 
 /// A partial write keyed by `url`: an omitted field is kept (see [`Patch`]).
 #[derive(Clone, Debug, Default, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct FeedInput {
     /// http(s) feed URL, the key of the upsert (≤ 2048 bytes).
     pub url: String,

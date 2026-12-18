@@ -32,6 +32,7 @@ pub const SOURCE_TITLE_MAX: usize = 500;
 /// A source an analysis cites. (Named apart from the `sources` records:
 /// OpenAPI schemas are keyed by the type name alone.)
 #[derive(Clone, Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct CitedSourceInput {
     pub url: String,
     #[serde(default)]
@@ -42,6 +43,7 @@ pub struct CitedSourceInput {
 
 /// A partial write: an omitted field or link set is kept (see [`Patch`]).
 #[derive(Clone, Debug, Default, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct AnalysisInput {
     /// ≤ 200 characters; required for a new analysis (`null`: 422 `required`).
     #[serde(default)]

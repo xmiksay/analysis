@@ -82,6 +82,12 @@ async fn mcp_remove_tools_is_off_by_default_and_merged() {
     );
     let empty = put(json!({})).send(&app).await;
     assert_eq!(empty.status, StatusCode::OK, "nothing to change");
+    let unknown = put(json!({"nope": 1})).send(&app).await;
+    assert_eq!(unknown.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        unknown.json(),
+        json!({"code": "validation", "fields": {"nope": "unknown"}})
+    );
 
     // An editor (and any API token) cannot switch it.
     let editor = req(Method::PUT, &f.host(), "/api/space")
