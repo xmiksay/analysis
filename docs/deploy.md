@@ -11,18 +11,27 @@ public image `ghcr.io/xmiksay/analysis` (no pull Secret):
 | Argo CD Application / Helm release | `analysis` | `analysis-test` |
 | Database (role = database) | `analysis`, NAS backup | `analysis_test`, no backup (disposable) |
 | Secret / ConfigMap | `analysis-env` / `analysis` | `analysis-test-env` / `analysis-test` |
-| Wildcard certificate (acme_dns, DNS-01) | `wildcard-analysis.sourcelab.cz` | `wildcard-analysis.sc-l.eu` |
+| Base host certificate | `analysis.sourcelab.cz` (cert-manager, HTTP-01) | `wildcard-sc-l.eu` (acme_dns, existing) |
+| Space certificate | `{slug}.analysis.sourcelab.cz` (cert-manager, HTTP-01) | `{slug}.analysis.sc-l.eu` (cert-manager, HTTP-01) |
 | DNS zone | sourcelab.cz | sc-l.eu (web4u) |
+
+Certificates are issued per host over HTTP-01 for now: DNS-01 needs a `_acme-challenge` CNAME in the zones
+at web4u, which cannot be edited at the moment. DNS needs no change: the zone wildcards already point
+`analysis.<zone>` and `{slug}.analysis.<zone>` at the ingress. A space host gets its certificate only once
+its slug is listed in the deploy repo ([A space](#a-space)); the switch to one DNS-01 wildcard later:
+[DNS-01 wildcard](#dns-01-wildcard-later).
 
 Where each piece lives:
 
 - **Sourcelab/deploy**: chart `analysis` (Deployment `Recreate`, one replica — `serve` migrates at start;
-  Service; Ingresses for the base host and the space wildcard; the Traefik `RateLimit` middleware on
-  `/api/auth/*`: average 10 per minute, burst 20, per client IP) and the two Applications with their
-  Image Updater annotations.
+  Service; an Ingress for the base host and, per slug in the Application's `spaces`, one for `/` and one
+  for `/api/auth` of `{slug}.<host>`; the Traefik `RateLimit` middleware on `/api/auth/*`: average 10 per
+  minute, burst 20, per client IP) and the two Applications (`apps/sites/analysis.yaml`) with their Image
+  Updater annotations.
 - **Sourcelab/ansible**: the Postgres roles + databases in `inventory/group_vars/pg` (`make dbhosts`; NAS
   dump only for prod); role `analysis` (`make services SERVICE=analysis`): per release the Secret
-  `<release>-env` and ConfigMap `<release>`; role `acme_dns`: the two wildcard certificates.
+  `<release>-env` and ConfigMap `<release>`; role `acme_dns`: `wildcard-sc-l.eu` in `sites` (test's base
+  host).
 
 The Secret / ConfigMap keys ([`architecture.md`](architecture.md) → Configuration has every variable):
 
@@ -50,43 +59,35 @@ migration connection queue there.
 
 ## First deploy
 
-The steps 1–9 are those of the [Sourcelab/ansible README](https://git.sc-l.eu/Sourcelab/ansible) (section
-`analysis`, First install), in the same order and with the same targets; steps 1–7 run in Sourcelab/ansible.
+The steps 1–7 are those of the [Sourcelab/ansible README](https://git.sc-l.eu/Sourcelab/ansible) (section
+`analysis`, First install), in the same order and with the same targets; steps 1–5 run in Sourcelab/ansible.
+No DNS step (see above).
 
 1. `make pg-password-new ROLE=analysis` and `make pg-password-new ROLE=analysis_test`.
 2. `make analysis-secret-key ENV=prod` and `make analysis-secret-key ENV=test` (refuses to replace an
    existing key).
 3. `make dbhosts` — the roles and databases of `inventory/group_vars/pg` on the db server.
-4. **DNS** — records of their own (once `_acme-challenge.analysis` exists, a zone wildcard `*.sourcelab.cz` /
-   `*.sc-l.eu` no longer covers the names below it):
-   - sourcelab.cz: A + AAAA `analysis` and `*.analysis` → the ingress node; CNAME `_acme-challenge.analysis` →
-     the acme-dns account's fulldomain `<uuid>.acme.mmik.cz.`
-   - sc-l.eu (web4u): the same three records for `analysis.sc-l.eu`.
-
-   The CNAME target is the shared acme-dns account's (the one `_acme-challenge.invoiceapp.cz` points to);
-   `make acme-dns-register` prints it for a new account — see the ansible `docs/public-buckets.md` (acme-dns).
-5. `make services SERVICE=acme-dns` — Certificates `sites/wildcard-analysis.sourcelab.cz` and
-   `sites/wildcard-analysis.sc-l.eu` (DNS-01; needs the CNAMEs from step 4).
-6. `make services SERVICE=analysis` — Secrets and ConfigMaps; no Deployment yet, nothing to roll. The first
-   run after Argo has created the Deployments (step 9) adds the `checksum/settings` annotation: one rolling
+4. `make services SERVICE=analysis` — Secrets and ConfigMaps; no Deployment yet, nothing to roll. The first
+   run after Argo has created the Deployments (step 7) adds the `checksum/settings` annotation: one rolling
    restart per instance.
-7. `make argocd-github-hooks` — GHCR package pushes of xmiksay/analysis → Image Updater.
-8. **Release** (prod only): with `Cargo.toml`'s version `0.1.0` on master, tag and push `v0.1.0` here. The
+5. `make argocd-github-hooks` — GHCR package pushes of xmiksay/analysis → Image Updater.
+6. **Release** (prod only): with `Cargo.toml`'s version `0.1.0` on master, tag and push `v0.1.0` here. The
    `Docker` workflow runs the CI gate, checks that the tag equals the crate version, is on master and `:0.1.0` is not in GHCR yet, then
    publishes `ghcr.io/xmiksay/analysis:0.1.0` and `:latest`. The test instance needs no tag: any green push
    to master publishes `:master` and `:master-<YYYYMMDDHHmmss>`.
-9. **Deploy**: merge Sourcelab/deploy `feat/analysis` (chart `analysis`, the Applications `analysis` and
+7. **Deploy**: merge Sourcelab/deploy `feat/analysis` (chart `analysis`, the Applications `analysis` and
    `analysis-test`, their ImageUpdaters, the project); Argo CD syncs, Image Updater pins the newest allowed
-   tag. The pod migrates the empty database at start (`kubectl -n sites logs deploy/analysis` shows
+   tag, cert-manager issues the prod base host's certificate (about a minute). The pod migrates the empty database at start (`kubectl -n sites logs deploy/analysis` shows
    `Applying migration …`).
-10. **Verify** (per instance; `analysis.sc-l.eu` for test):
-    ```sh
-    curl -fsS https://analysis.sourcelab.cz/api/live     # 200, process up
-    curl -fsS https://analysis.sourcelab.cz/api/health   # 200, database reachable
-    ```
-    then create the first space (below), open it and log in; check that the certificate of a space host is the
-    wildcard (`curl -vI https://<slug>.analysis.sourcelab.cz 2>&1 | grep subject`) and that about the 21st
-    request in quick succession to `https://<slug>.analysis.sourcelab.cz/api/auth/login` answers `429`.
+8. **Verify** (per instance; `analysis.sc-l.eu` for test):
+   ```sh
+   curl -fsS https://analysis.sourcelab.cz/api/live     # 200, process up
+   curl -fsS https://analysis.sourcelab.cz/api/health   # 200, database reachable
+   ```
+   then create the first space (below), open it and log in; check that the certificate of the space host is
+   its own Let's Encrypt one (`curl -vI https://<slug>.analysis.sourcelab.cz 2>&1 | grep subject` names
+   `<slug>.analysis.sourcelab.cz`) and that about the 21st request in quick succession to
+   `https://<slug>.analysis.sourcelab.cz/api/auth/login` answers `429`.
 
 ## A space
 
@@ -110,6 +111,12 @@ unset SECRET
 ```
 
 (`deploy/analysis-test` for the test instance.)
+
+Then make the host reachable: add the slug to `spaces` of its Application (`analysis` or `analysis-test`) in
+Sourcelab/deploy `apps/sites/analysis.yaml` and merge. Argo CD renders the space's Ingresses and cert-manager
+issues `{slug}.<host>` over HTTP-01; the space is reachable once that certificate is issued, about a minute
+after the sync (`kubectl -n sites get certificate <slug>.<host>` shows `Ready`). The chart refuses a slug the
+app would not accept. Until then the host answers with Traefik's default certificate and 404.
 
 `<issuer>` exactly as the provider's `/.well-known/openid-configuration` names it; the command checks that
 document first. It prints the space URL. The first login whose ID token carries the owner e-mail
@@ -157,3 +164,19 @@ $K analysis space delete <slug> --yes                 # irreversible: the space 
 `analysis migrate` (`$K analysis migrate`) applies pending migrations and exits; concurrent runs wait on the
 schema's advisory lock, at most 5 minutes (`lock_timeout`), then fail with "another migration run of this schema
 holds it".
+
+## DNS-01 wildcard (later)
+
+Once the zones at web4u can be edited again, one wildcard certificate per instance replaces the per-host ones,
+and a new space then needs only the CLI:
+
+1. DNS, per zone (sourcelab.cz, sc-l.eu): A + AAAA `analysis` and `*.analysis` → the ingress node as records
+   of their own, and CNAME `_acme-challenge.analysis` → the shared acme-dns account's `<uuid>.acme.mmik.cz.`
+   (the target of `_acme-challenge.invoiceapp.cz`). The own A/AAAA records come first: once a name below
+   `analysis` exists, the zone wildcard no longer covers `analysis` and `*.analysis`.
+2. Sourcelab/ansible: the two entries back into `roles/acme_dns/defaults/main.yml` (the comment there),
+   `make services SERVICE=acme-dns` — Certificates `sites/wildcard-analysis.sourcelab.cz` and
+   `sites/wildcard-analysis.sc-l.eu` (apex + `*.`).
+3. Sourcelab/deploy, per Application in `apps/sites/analysis.yaml`: `wildcardSecret: wildcard-<host>`,
+   `spaces: []` and no `baseSecret` (`charts/analysis/values.yaml`); merge. The per-slug Ingresses (and their
+   Certificates) are pruned; delete the leftover `<slug>.<host>` Secrets by hand.

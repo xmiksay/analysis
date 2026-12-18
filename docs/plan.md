@@ -268,9 +268,13 @@ calls an LLM. Automatic jobs beyond feed polling (and possibly an in-system agen
   - Per instance (ansible role `analysis`): database (`analysis` / `analysis_test`, NAS backup), Secret
     `<release>-env` (`ANALYSIS__DATABASE_URL` through PgBouncer
     `postgres.services.svc.cluster.local:5432`, `ANALYSIS__SECRET_KEY`), ConfigMap `<release>`
-    (`ANALYSIS__PUBLIC_URL`, `RUST_LOG`); `ANALYSIS__ALLOW_PRIVATE_ENDPOINTS` unset. Space hosts on a DNS-01
-    wildcard certificate from acme_dns. Traefik rate limit on `/api/auth/*`: 10/min average, burst 20, per
-    client IP.
+    (`ANALYSIS__PUBLIC_URL`, `RUST_LOG`); `ANALYSIS__ALLOW_PRIVATE_ENDPOINTS` unset.
+  - **Certificates per host over HTTP-01** (the web4u zones can't take DNS-01's `_acme-challenge` CNAMEs
+    for now): prod base host and every space host by cert-manager, test's base host on the existing
+    `wildcard-sc-l.eu`; a space's slug goes into `spaces` of its Application in Sourcelab/deploy, and the
+    space is reachable once its certificate is issued. A DNS-01 wildcard per instance (acme_dns, apex) replaces
+    them once DNS access returns ([`deploy.md`](deploy.md) → DNS-01 wildcard).
+  - Traefik rate limit on `/api/auth/*`: 10/min average, burst 20, per client IP.
 - Toolchain pinned: `rust-toolchain.toml` = CI = Dockerfile; Node from `frontend/.nvmrc`.
 - Default branch `master`; one PR per phase, the next phase starts after the previous one is merged.
 
