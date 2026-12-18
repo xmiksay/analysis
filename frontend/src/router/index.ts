@@ -10,6 +10,10 @@ declare module "vue-router" {
   }
 }
 
+/** Write routes are the editors'. */
+const editRoutes = (routes: RouteRecordRaw[]): RouteRecordRaw[] =>
+  routes.map((r) => ({ ...r, meta: { ...r.meta, minRole: "editor" } }) as RouteRecordRaw);
+
 const notFound: RouteRecordRaw = { path: "/:pathMatch(.*)*", name: "not-found", component: NotFoundView };
 
 const baseRoutes: RouteRecordRaw[] = [
@@ -18,7 +22,67 @@ const baseRoutes: RouteRecordRaw[] = [
 ];
 
 const spaceRoutes: RouteRecordRaw[] = [
-  { path: "/", redirect: { name: "members" } },
+  { path: "/", name: "dashboard", component: () => import("@/views/DashboardView.vue") },
+  // Reading routes: exactly the record link paths of docs/api/domain.md → Links.
+  { path: "/news", name: "news", component: () => import("@/views/news/NewsListView.vue") },
+  { path: "/news/:id", name: "news-item", component: () => import("@/views/news/NewsView.vue"), props: true },
+  { path: "/analyses", name: "analyses", component: () => import("@/views/analyses/AnalysesView.vue") },
+  {
+    path: "/analyses/:slug",
+    name: "analysis",
+    component: () => import("@/views/analyses/AnalysisView.vue"),
+    props: true,
+  },
+  { path: "/topics/:slug", name: "topic", component: () => import("@/views/topics/TopicView.vue"), props: true },
+  {
+    path: "/topics/:slug/overview/:page",
+    name: "overview-page",
+    component: () => import("@/views/topics/PageView.vue"),
+    props: true,
+  },
+  { path: "/topics/:slug/review", name: "review", component: () => import("@/views/topics/PageView.vue"), props: true },
+  { path: "/feeds", name: "feeds", component: () => import("@/views/feeds/FeedsView.vue") },
+  { path: "/sources", name: "sources", component: () => import("@/views/sources/SourcesView.vue") },
+  { path: "/sources/:domain", name: "source", component: () => import("@/views/sources/SourceView.vue"), props: true },
+  { path: "/search", name: "search", component: () => import("@/views/SearchView.vue") },
+  { path: "/tags", name: "tags", component: () => import("@/views/tags/TagsView.vue") },
+  { path: "/skills", name: "skills", component: () => import("@/views/skills/SkillsView.vue") },
+  { path: "/skills/:slug", name: "skill", component: () => import("@/views/skills/SkillView.vue"), props: true },
+  // Editing: create routes live under /new, so no slug (`new` is a valid one) can shadow them.
+  ...editRoutes([
+    { path: "/new/topic", name: "topic-new", component: () => import("@/views/topics/TopicForm.vue") },
+    { path: "/topics/:slug/edit", name: "topic-edit", component: () => import("@/views/topics/TopicForm.vue"), props: true },
+    { path: "/topics/:slug/new-page", name: "page-new", component: () => import("@/views/topics/PageForm.vue"), props: true },
+    {
+      path: "/topics/:slug/overview/:page/edit",
+      name: "page-edit",
+      component: () => import("@/views/topics/PageForm.vue"),
+      props: true,
+    },
+    {
+      path: "/topics/:slug/review/edit",
+      name: "review-edit",
+      component: () => import("@/views/topics/PageForm.vue"),
+      props: (route) => ({ slug: route.params.slug, review: true }),
+    },
+    { path: "/new/analysis", name: "analysis-new", component: () => import("@/views/analyses/AnalysisForm.vue") },
+    {
+      path: "/analyses/:slug/edit",
+      name: "analysis-edit",
+      component: () => import("@/views/analyses/AnalysisForm.vue"),
+      props: true,
+    },
+    { path: "/new/news", name: "news-new", component: () => import("@/views/news/NewsForm.vue") },
+    { path: "/news/:id/edit", name: "news-edit", component: () => import("@/views/news/NewsForm.vue"), props: true },
+    {
+      path: "/sources/:domain/edit",
+      name: "source-edit",
+      component: () => import("@/views/sources/SourceForm.vue"),
+      props: true,
+    },
+    { path: "/new/skill", name: "skill-new", component: () => import("@/views/skills/SkillForm.vue") },
+    { path: "/skills/:slug/edit", name: "skill-edit", component: () => import("@/views/skills/SkillForm.vue"), props: true },
+  ]),
   // Open to non-members too: accepting is how they become one.
   { path: "/invite/:token", name: "invite", component: () => import("@/views/space/InviteView.vue"), props: true },
   { path: "/members", name: "members", component: () => import("@/views/space/MembersView.vue") },

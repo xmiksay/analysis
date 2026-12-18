@@ -97,6 +97,7 @@ pub async fn upsert(db: &impl ConnectionTrait, row: SourceModel) -> Result<(), D
                     Column::UserAgent,
                     Column::AcceptLanguage,
                     Column::FetchArticles,
+                    Column::Images,
                     Column::UpdatedAt,
                 ])
                 .to_owned(),

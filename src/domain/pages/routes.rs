@@ -80,7 +80,8 @@ async fn show_version(
     params(("slug" = String, Path), ("page" = String, Path)), request_body = PageInput,
     responses(
         (status = 200, description = "Updated the fields sent (omitted: kept): a new version \
-            when summary or body changed; `warnings` names each dropped unknown tag (editor+)",
+            when summary or body changed; `warnings` names each dropped unknown tag and each \
+            internal link that does not resolve (`link_unknown`) (editor+)",
             body = Saved<PageView>),
         (status = 201, description = "Created with its first version", body = Saved<PageView>),
         (status = 422, description = "`validation` (`slug`, `title` / `body` (`required` for a \
@@ -168,7 +169,8 @@ pub async fn page_version(
     params(("slug" = String, Path)), request_body = ReviewInput,
     responses(
         (status = 200, description = "Updated the fields sent (omitted: kept): a new version \
-            when summary or body changed; `warnings` names each dropped unknown tag (editor+)",
+            when summary or body changed; `warnings` names each dropped unknown tag and each \
+            internal link that does not resolve (`link_unknown`) (editor+)",
             body = Saved<PageView>),
         (status = 201, description = "Created with its first version", body = Saved<PageView>),
         (status = 422, description = "`validation` (`summary`, `body` (`required` for the \

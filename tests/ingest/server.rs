@@ -16,7 +16,7 @@ use axum::routing::get;
 use flate2::Compression;
 use flate2::write::GzEncoder;
 
-use crate::{pages, site_pages};
+use crate::{media_pages, pages, site_pages};
 
 const MIB: usize = 1024 * 1024;
 
@@ -84,6 +84,7 @@ impl Server {
             .route("/heavy", get(pages::heavy))
             .route("/content", get(pages::content))
             .merge(site_pages::routes())
+            .merge(media_pages::routes())
             .with_state(st);
         tokio::spawn(async move { axum::serve(listener, app).await });
         Self {

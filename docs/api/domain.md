@@ -20,7 +20,8 @@ has every request / response shape.
   clears it (or resets it to its default), `[]` empties a list. They answer `201` when they created the
   row, `200` when they changed it. The writes that
   carry `tags` (topic, news, triage, analysis, page and review upserts) answer the record plus `warnings:
-  [{field, code, value}]` — empty when nothing was dropped (see [Tags](#tags)).
+  [{field, code, value}]` — empty when nothing was dropped (see [Tags](#tags)) and every internal link
+  resolves (`link_unknown`, see [Links](#links)).
 - **Lists**: `limit` (1–200, default 50; else `422 limit out_of_range`) and `offset`; the answer is
   `{items, total}` (`total` = all matches). Exceptions: `GET /api/topics` returns the whole tree;
   `GET /api/search` takes `limit` 1–50 (default 20).
@@ -134,7 +135,7 @@ A tree per space: `parent_id` (same space), max depth 8 (a root is depth 1), `ti
 | Route | Min | Notes |
 |---|---|---|
 | `GET /api/topics` | viewer | `{items: [Topic], total}`, the whole tree as a flat list by `position`, then `title`; each has `id`, `parent_id`, `parent` (slug) and `tags` (objects) |
-| `GET /api/topics/{slug}` | viewer | `{topic, children: [slug], pages: [{slug, title, summary, position, tags, updated_at, stale, newer_analyses}], review: {exists, summary, tags, updated_at, stale, newer_analyses}}` |
+| `GET /api/topics/{slug}` | viewer | `{topic, children: [slug], pages: [{slug, title, summary, position, tags, updated_at, stale, newer_analyses}], review: {exists, summary, tags, updated_at, stale, newer_analyses}, backlinks, backlinks_total}` (the links to `/topics/{slug}` itself, [Links](#links)) |
 | `PUT /api/topics/{slug}` | editor | `{title?, description?, parent?, position?, tags?}` — a merge (`title` required for a new topic; `parent: null` moves it to the root; a new topic: root, position 0, no tags); answers `Topic` + `warnings`. Parent under the topic itself or its subtree → `409 topic_cycle`; deeper than 8 levels (the moved subtree counted) → `422 parent too_deep`; unknown parent → `422 parent unknown` |
 | `DELETE /api/topics/{slug}` | editor | `204`; a topic with subtopics → `409 topic_has_children`. Deletes its news / analysis links, its overview pages and review; never the news or analyses (an analysis may be left without topics until its next write) |
 
@@ -165,9 +166,9 @@ space by canonical URL, a feed's items also by `(feed, guid)`.
 
 | Route | Min | Notes |
 |---|---|---|
-| `PUT /api/news` | editor | `{url, title?, summary?, published_at?, guid?, article_markdown?, tags?}` — upsert by canonical URL, a merge (`title` required for a new item); answers `NewsView` + `warnings`. A **new** item whose (exact) domain's source is `ignore` is stored as `ignored`. An update keeps the status; an article sets `article_status` `ok` and `article_source` `null`, `article_markdown: null` removes it (`none`; a new item without one: `none`) |
-| `GET /api/news` | viewer | `status`, `topic` (incl. descendants; unknown — also a topic of another space — → `422 topic unknown`), `tag`, `since` / `until` (on `published_at`, else `created_at`, inclusive), `q`, `sort` (`published_desc` default: newest first; `published_asc`: oldest first, for triage); items without the article, with `topics` and `tags` (slugs) |
-| `GET /api/news/{id}` | viewer | everything, + `tags` (objects), `topics` and `analyses` (slugs) |
+| `PUT /api/news` | editor | `{url, title?, summary?, published_at?, guid?, article_markdown?, tags?}` — upsert by canonical URL, a merge (`title` required for a new item); answers `NewsView` + `warnings`. A sent article's web images are proxied or made links by the domain's source `images` ([`ingest.md`](ingest.md#article-images)). A **new** item whose (exact) domain's source is `ignore` is stored as `ignored`. An update keeps the status; an article sets `article_status` `ok` and `article_source` `null`, `article_markdown: null` removes it (`none`; a new item without one: `none`) |
+| `GET /api/news` | viewer | `status`, `topic` (incl. descendants; unknown — also a topic of another space — → `422 topic unknown`), `tag`, `feed` (a feed id: its items; unknown — also another space's feed — → `422 feed unknown`, not a UUID → `400`), `domain` (exactly this source domain, normalized like a source's — `www.`, case and a trailing dot do not matter, subdomains are other sources; not a domain → `422 domain invalid`), `since` / `until` (on `published_at`, else `created_at`, inclusive), `q`, `sort` (`published_desc` default: newest first; `published_asc`: oldest first, for triage); items without the article, with `topics` and `tags` (slugs) |
+| `GET /api/news/{id}` | viewer | everything, + `tags` (objects), `topics` and `analyses` (slugs), `backlinks`, `backlinks_total`, `linked_news` ([Links](#links)) |
 | `DELETE /api/news/{id}` | editor | `204`, with its links |
 | `PUT /api/news/{id}/topics` | editor | the **triage**: `{topics?: [slug], tags?: [slug], status?}` in one transaction — `topics` (≤ 100) replaces the links, `tags` the tags (each only when sent), `status` (`ignored`, or `new` = restore) is applied by the rules of `…/status` below (`409 news_analyzed` / `news_not_ignored`, `422 status invalid`) against the links after this write (a restore with topics lands on `triaged`). Without `status`, sent non-empty `topics` make a `new` item `triaged` (other statuses stay, also one an analysis linked meanwhile). A refused status changes nothing. Answers `NewsView` + `warnings` |
 | `POST /api/news/{id}/refetch` | editor | article `pending` again (fetched by the article worker); `ignored` item → `409 news_ignored`; its source disables fetching (`fetch_articles: false` or `ignore`) → `409 fetch_disabled` ([`ingest.md`](ingest.md)) |
@@ -192,7 +193,7 @@ space by canonical URL, a feed's items also by `(feed, guid)`.
 | Route | Min | Notes |
 |---|---|---|
 | `PUT /api/analyses/{slug}` | editor | a merge: the fields and link sets sent are replaced, the others kept ([Merge writes](#merge-writes)); `created_at` kept, `updated_at` = now; answers `AnalysisView` + `warnings` |
-| `GET /api/analyses/{slug}` | viewer | + `tags` (objects), `keywords`, `supersedes`, `superseded_by` (slugs), `topics` (slugs, alphabetical), `news` (`{id, title, url}`), and per source `relevance` — the space-level relevance of its exact domain (`normal` without a source record) |
+| `GET /api/analyses/{slug}` | viewer | + `tags` (objects), `keywords`, `supersedes`, `superseded_by` (slugs), `topics` (slugs, alphabetical), `news` (`{id, title, url}`), per source `relevance` — the space-level relevance of its exact domain (`normal` without a source record) —, `backlinks`, `backlinks_total`, `linked_news` ([Links](#links)) |
 | `GET /api/analyses` | viewer | `topic` (incl. descendants; unknown or of another space → `422 topic unknown`), `status` (`active` default, `superseded`, `retracted`, `any`; else `400`), `tag`, `relevance` (minimum), `impact`, `since` / `until` (`updated_at`), `q`; by `updated_at` desc; items without body / sources / news, `tags` as slugs |
 | `DELETE /api/analyses/{slug}` | editor | `204`; see supersede |
 
@@ -212,8 +213,8 @@ Per topic: free **pages** (unique slug per topic, `title`, `position`, `summary`
 a new **version** with its author (`{user_id, token_id, label}`: the user's name / e-mail or `API token
 {name}`, kept when the user / token is gone); an unchanged write (also one that omits both) stores no version and only updates the
 title / position / tags. A page is `PageView`: `{topic, kind: page|review, slug, title, position, summary,
-body, version_id, version_at, author, tags, stale, newer_analyses, created_at}`; a write answers it +
-`warnings`.
+body, version_id, version_at, author, tags, stale, newer_analyses, backlinks, backlinks_total, linked_news,
+created_at}` ([Links](#links)); a write answers it + `warnings`.
 
 | Route | Min | Notes |
 |---|---|---|
@@ -225,6 +226,52 @@ body, version_id, version_at, author, tags, stale, newer_analyses, created_at}`;
 | `PUT /api/topics/{slug}/review` | editor | `{summary?, body?, tags?}`, a merge (`body` required for the first write) |
 | `GET /api/topics/{slug}/review` | viewer | `404` until the first write (the topic's `review.exists` says so too) |
 | `GET /api/topics/{slug}/review/versions`, `…/versions/{id}` | viewer | as for pages |
+
+## Links
+
+Records link each other with ordinary markdown links whose destination is a **relative UI path** (the SPA
+routes are exactly these):
+
+| Path | Target | Key |
+|---|---|---|
+| `/analyses/{slug}` | analysis | `slug` |
+| `/news/{id}` | news item | the id (lowercase, hyphenated) |
+| `/topics/{slug}` | topic | `slug` |
+| `/topics/{slug}/overview/{page}` | overview page | `{slug}/{page}` |
+| `/topics/{slug}/review` | review | the topic `slug` |
+
+- A `#fragment` is allowed and ignored, so are one trailing `/` and the case of the fixed segments
+  (`/Analyses/a/`, `/topics/t/Review`), as the SPA router matches them; slugs and ids are as in the table.
+  Only markdown links count (inline, reference, autolinks `<…>`):
+  not images, code spans / blocks, raw HTML or bare URLs. A `?query` makes the path a view, not a record
+  link; any other path (`/api/media/…`, `/analyses`) and relative paths without the leading `/` are not
+  checked. Absolute URLs to the app's own host are external URLs.
+- **Sources**: the `summary` and `body` of analyses, overview pages and reviews, the `summary` and
+  `article_markdown` of news (manual and fetched articles; feed content and fetched articles never link a
+  record — the converter makes every link absolute —, but a fetched article replaces the links of the text
+  it replaces). Each write of such a record that changes those texts replaces its stored links with those
+  of its current texts (in the write's transaction); only the current version counts. Deleting the record
+  deletes its links. At most the first **1000** distinct record links (and 1000 external URLs, 1000
+  malformed paths) of each text count; later ones are ignored.
+- **Warnings**: analysis, overview page, review and news upserts (`PUT`) answer `{"field": "body" |
+  "summary" | "article_markdown", "code": "link_unknown", "value": "<path>"}` for each distinct link of a
+  text whose target does not exist in the space at write time (the canonical path), and for each record path
+  of the wrong shape (`/analyses/Bad`, `/news/42`, `/topics/a/overview`: as written, without the fragment;
+  never stored). The write still succeeds and the link stays in the text. The article fetcher stores links
+  without warnings.
+- **Targets are keys, not foreign keys**: a link to a record that does not exist yet (or was deleted) is
+  kept and resolves once a record of that key exists; keys never change (slugs are immutable).
+- **`backlinks`** (`GET` of an analysis, news item, topic, overview page, review — and the upsert answers
+  of those that have them): `[{kind: analysis | overview_page | review | news, key, title}]`, the records
+  of the space whose current text links here (the record itself excluded), by kind, then title, then key, at
+  most 100; `backlinks_total` counts them all. `key` as in the table above (an overview page
+  `{topic}/{page}`, a review its topic slug); a review's `title` is its topic's. A topic's backlinks are
+  links to `/topics/{slug}` only, not to its pages or review.
+- **`linked_news`** (analysis, overview page, review, news): `[{url, id, title}]` — the external http(s)
+  URLs of the record's texts whose [canonical form](#news) is the canonical URL of a stored news item of
+  the space (a news item never lists itself); `url` as written (each distinct one once, in text order, so
+  `www.x.cz/a` and `x.cz/a` may both map to one item). Computed on read, not stored: the first 200 distinct
+  canonical URLs are looked up, in one query.
 
 ## Skills
 

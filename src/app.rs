@@ -20,7 +20,7 @@ use crate::host::Hosts;
 use crate::ingest::Fetcher;
 use crate::mail::Mailer;
 use crate::space::routes::{self as space_routes, invitations, members, settings, tokens};
-use crate::{auth, domain, health, mcp, openapi, spa};
+use crate::{auth, domain, health, mcp, media, openapi, spa};
 
 /// Log filter when `RUST_LOG` is unset: one INFO line per request
 /// (`tower_http`), migrations and the app's own events.
@@ -39,6 +39,8 @@ pub struct AppState {
     pub allow_private_endpoints: bool,
     /// The egress-guarded HTTP client of feeds and articles (poll now).
     pub fetcher: Fetcher,
+    /// The image proxy's fetch slots (`/api/media`).
+    pub media_slots: Arc<media::slots::Slots>,
     /// Tests: delivers the mail of every space that has SMTP configured instead of SMTP.
     pub mail_override: Option<Arc<dyn Mailer>>,
 }
@@ -57,6 +59,7 @@ impl AppState {
             oidc: Arc::new(Clients::default()),
             allow_private_endpoints,
             fetcher: Fetcher::new(allow_private_endpoints)?,
+            media_slots: Arc::default(),
             mail_override: None,
         })
     }
@@ -102,6 +105,7 @@ pub fn router(state: AppState) -> Router {
         .route("/tokens", get(tokens::list).post(tokens::create))
         .route("/tokens/{id}", axum::routing::delete(tokens::revoke))
         .merge(domain::router())
+        .route("/media/{key}", get(media::routes::get))
         .route("/mcp", any(mcp::serve))
         .route_layer(middleware::from_fn_with_state(state.clone(), auth::layer));
 
@@ -136,14 +140,19 @@ pub fn router(state: AppState) -> Router {
         .with_state(state)
 }
 
-/// Anti-framing (clickjacking) and sniffing protection on every response, the SPA included.
+/// The CSP of every response without its own: no framing, and images only
+/// from the app itself (the article image proxy) — a third-party image in a
+/// text, whatever slipped past the rewrite, is never loaded.
+pub const CSP: &str = "frame-ancestors 'none'; img-src 'self' data:";
+
+/// Anti-framing (clickjacking) and sniffing protection on every response, the SPA included
+/// (a CSP a route set itself stays: it must keep `frame-ancestors 'none'`, unit-tested).
 async fn harden(mut res: Response) -> Response {
     let h = res.headers_mut();
     h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
-    h.insert(
-        header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static("frame-ancestors 'none'"),
-    );
+    // A route's own policy (`media`: a stricter one) is kept.
+    h.entry(header::CONTENT_SECURITY_POLICY)
+        .or_insert(HeaderValue::from_static(CSP));
     h.insert(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
@@ -192,7 +201,16 @@ fn log_path(path: &str) -> std::borrow::Cow<'_, str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_api, log_path};
+    use super::{CSP, is_api, log_path};
+
+    #[test]
+    fn every_policy_forbids_framing() {
+        // `harden` keeps a route's own policy: each must carry it too.
+        for csp in [CSP, crate::media::routes::CSP] {
+            let directives: Vec<&str> = csp.split(';').map(str::trim).collect();
+            assert!(directives.contains(&"frame-ancestors 'none'"), "{csp}");
+        }
+    }
 
     #[test]
     fn invitation_tokens_are_not_logged() {

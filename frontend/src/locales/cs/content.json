@@ -1,0 +1,10 @@
+{
+  "original": "originál",
+  "backlinks": "Odkazuje sem ({n})",
+  "moreBacklinks": "…a dalších {n}",
+  "summary": "Shrnutí",
+  "updated": "upraveno {at}",
+  "stale": "zastaralé · novějších analýz: {n}",
+  "staleInfo": "Novějších analýz od této verze: {n}.",
+  "newerAnalyses": "novějších analýz: {n}"
+}

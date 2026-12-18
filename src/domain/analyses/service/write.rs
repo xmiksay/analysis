@@ -14,7 +14,8 @@ use crate::domain::analyses::{
     AnalysisInput, CitedSourceInput, NEWS_MAX, SOURCE_TITLE_MAX, SOURCES_MAX, creates_cycle,
     stored_status,
 };
-use crate::domain::kinds::AnalysisStatus;
+use crate::domain::kinds::{AnalysisStatus, LinkFrom};
+use crate::domain::links::{self, Source as LinkSource};
 use crate::domain::tags::{self, Warning};
 use crate::domain::{news, topics, validate};
 use crate::error::AppError;
@@ -98,7 +99,7 @@ async fn supersedes(
 
 /// Creates the analysis `slug` or changes the fields and link sets sent
 /// (merged over the stored record, omitted ones kept); `true` when it was
-/// created, and the warnings for the dropped tags.
+/// created, and the warnings (dropped tags, links that do not resolve).
 pub async fn upsert(
     db: &DatabaseConnection,
     space_id: Uuid,
@@ -169,6 +170,7 @@ pub async fn upsert(
     let now = Utc::now();
     let created = existing.is_none();
     let previous = cur.and_then(|a| a.supersedes_id);
+    let texts_changed = cur.is_none_or(|a| a.summary != fields.summary || a.body != fields.body);
     let record = AnalysisModel {
         id,
         space_id,
@@ -230,6 +232,15 @@ pub async fn upsert(
     if let Some(prev) = previous.filter(|p| Some(*p) != target.as_ref().map(|t| t.id)) {
         restore(&txn, space_id, prev).await?;
     }
+    // Last in the lock order: the record's link rows.
+    let from = LinkSource {
+        kind: LinkFrom::Analysis,
+        id,
+    };
+    let texts = [("summary", saved.summary.as_str()), ("body", &saved.body)];
+    let mut warnings = warnings;
+    let found = links::service::replace(&txn, space_id, from, &texts, texts_changed).await?;
+    warnings.extend(found);
     txn.commit().await?;
     Ok((saved, created, warnings))
 }

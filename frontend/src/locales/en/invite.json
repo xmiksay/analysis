@@ -1,0 +1,10 @@
+{
+  "title": "Invitation",
+  "loginFirst": "Log in to accept the invitation.",
+  "prompt": "You have been invited to a space.",
+  "signedInAs": "Signed in as {email}",
+  "accept": "Accept invitation",
+  "joined": "You joined {space} as {role}.",
+  "open": "Open {space}",
+  "invalid": "This invitation is unknown, already used, expired or no longer valid."
+}

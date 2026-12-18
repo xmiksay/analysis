@@ -1,0 +1,17 @@
+{
+  "open": "Triage",
+  "topics": "Topics",
+  "ignored": "Ignored",
+  "ignoredHint": "Noise: the item leaves triage. Uncheck to restore an ignored item.",
+  "analyzedHint": "An analyzed item cannot be ignored.",
+  "selectAll": "Select all loaded",
+  "selected": "Selected: {n}",
+  "select": "Select {title}",
+  "addTopics": "Add topics",
+  "addTopicsApply": "Add to {n} selected",
+  "ignore": "Ignore",
+  "restore": "Restore",
+  "progress": "Working… {finished} / {total}",
+  "summary": "Changed: {done}, unchanged: {unchanged}, failed: {failed}.",
+  "outOfFilter": "No longer matches the filter."
+}

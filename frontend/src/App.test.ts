@@ -5,7 +5,8 @@ import { useContextStore } from "@/stores/context";
 const navNames = async (role: Parameters<typeof spaceCtx>[0]) => {
   mockApi({ "GET /api/members": { body: [] } });
   const { wrapper } = await mountApp("/members", spaceCtx(role));
-  return wrapper.findAll("[data-test=nav] a").map((a) => a.text());
+  const texts = (selector: string) => wrapper.findAll(selector).map((a) => a.text());
+  return { sections: texts("[data-test=nav] > a"), space: texts("[data-test=space-menu] a") };
 };
 
 describe("App", () => {
@@ -27,9 +28,10 @@ describe("App", () => {
   });
 
   it("limits the space nav to what the role allows", async () => {
-    expect(await navNames("viewer")).toEqual(["Members"]);
-    expect(await navNames("editor")).toEqual(["Members"]);
-    expect(await navNames("admin")).toEqual(["Members", "Invitations", "API tokens", "Settings"]);
+    const sections = ["Dashboard", "News", "Analyses", "Feeds", "Sources", "Search", "Tags", "Skills"];
+    expect(await navNames("viewer")).toEqual({ sections, space: ["Members"] });
+    expect(await navNames("editor")).toEqual({ sections, space: ["Members"] });
+    expect(await navNames("admin")).toEqual({ sections, space: ["Members", "Invitations", "API tokens", "Settings"] });
   });
 
   it("shows no-access to a non-member, whatever the route", async () => {

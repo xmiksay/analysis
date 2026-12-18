@@ -1,13 +1,14 @@
 //! The content of a space: tags, topics, sources, feeds, news, analyses,
-//! overview pages and reviews, skills, staleness and search. Each module has a `repo` (the only
-//! data access), a `service` (rules, transactions, locks: functions over a
-//! connection and a space id, so the MCP tools of phase 5 call the same code)
-//! and thin `routes`. Reads need `viewer`, writes `editor`; API tokens act with
-//! their role.
+//! overview pages and reviews, the links between them, skills, staleness and
+//! search. Each module has a `repo` (the only data access), a `service`
+//! (rules, transactions, locks: functions over a connection and a space id, so
+//! the MCP tools of phase 5 call the same code) and thin `routes`. Reads need
+//! `viewer`, writes `editor`; API tokens act with their role.
 
 pub mod analyses;
 pub mod feeds;
 pub mod kinds;
+pub mod links;
 pub mod news;
 pub mod pages;
 pub mod paging;

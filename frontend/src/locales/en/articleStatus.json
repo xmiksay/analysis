@@ -1,0 +1,6 @@
+{
+  "pending": "article pending",
+  "ok": "article",
+  "failed": "article failed",
+  "none": "no article"
+}

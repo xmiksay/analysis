@@ -6,6 +6,7 @@ import { baseOrigin } from "@/host";
 import { goTo } from "@/navigate";
 import { useContextStore } from "@/stores/context";
 import { useSpaceStore } from "@/stores/space";
+import McpSettings from "./McpSettings.vue";
 
 const { t } = useI18n();
 const context = useContextStore();
@@ -38,6 +39,8 @@ async function submitDelete() {
       <p v-if="rename.message.value" class="error">{{ rename.message.value }}</p>
       <p v-else-if="renamed" class="text-sm text-emerald-700 dark:text-emerald-400">{{ t("common.saved") }}</p>
     </form>
+
+    <McpSettings />
 
     <form
       v-if="context.role === 'owner'"

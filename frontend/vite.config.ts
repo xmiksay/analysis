@@ -36,6 +36,8 @@ export default defineConfig({
   build: {
     outDir: "dist",
     emptyOutDir: true,
+    // The tiptap editor is one ~500 kB chunk, loaded only when an edit form opens (MarkdownEditor's dynamic import).
+    chunkSizeWarningLimit: 600,
   },
   test: {
     environment: "jsdom",

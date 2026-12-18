@@ -148,6 +148,12 @@ calls an LLM. Automatic jobs beyond feed polling (and possibly an in-system agen
     custom headers, fetched. Selectors apply to fetched HTML, HTML feed content gets the exclude ones only;
     never to markdown answers or summaries; looked up when an article is fetched, so a change applies to later fetches. A domain-wide
     refetch queues the articles of every non-ignored item of exactly that domain.
+  - `images` (phase 6) — what becomes of the images of the site's articles (fetched, feed content, or
+    written via `PUT /api/news`), applied when the article is stored: `proxy` (default) registers each image
+    URL (`media` table, ≤ 100 an article; a feed poll whose new items carry more than 1000 is refused and
+    the feed disabled: `too_many_images`) and points it to `/api/media/{key}`, fetched on demand through the
+    egress guard (raster formats only, by magic bytes; nothing stored); `link` makes them plain links.
+    Only registered URLs are fetched: no open proxy. A later `store` value pre-stores them in S3 (below).
 - **Analysis** — ADR-like markdown record, unique `slug` per space; upsert / get / remove.
   - `status`: `active | superseded | retracted`; `supersedes` (another analysis) — writing an analysis that
     supersedes X sets X to `superseded`.
@@ -168,6 +174,14 @@ calls an LLM. Automatic jobs beyond feed polling (and possibly an in-system agen
   needed now). Editors write them (UI / REST); over MCP the agent only lists and reads them, and the MCP
   server's instructions point it to them.
 - All texts are **markdown**, stored raw, rendered and sanitized in the UI.
+- **Links between records** (phase 6) — markdown links with relative UI paths (`/analyses/{slug}`,
+  `/news/{id}`, `/topics/{slug}`, `/topics/{slug}/overview/{page}`, `/topics/{slug}/review`) are the
+  internal links. Each write of an analysis, overview page, review or news item (summary, article: manual
+  or fetched; feed content never links a record) that changes its texts replaces its rows in a `links` table, which stores the target by **key**, not by foreign
+  key: a link to a missing record is kept, the write answers a `link_unknown` warning (it still succeeds),
+  and the link resolves once the record exists. Deleting a source record deletes its rows (cascade). Detail
+  reads add **backlinks** (the records whose current text links there) and map the external URLs of the
+  texts to stored news by canonical URL (`linked_news`, computed on read, not stored).
 - **Writes are merges** (phase 5): every upsert (REST `PUT`, MCP `upsert_*`, triage) changes only the fields
   sent — an **omitted** field keeps its stored value (on create: the default; a field required on create
   stays required only there), **`null`** clears an optional field or resets one with a default to it (a
@@ -208,7 +222,20 @@ calls an LLM. Automatic jobs beyond feed polling (and possibly an in-system agen
 - **UI** (Vue 3, cs + en): read everything (topic tree, overview pages with history, review, analyses timeline,
   news with article), manage topics, feeds, news (triage, restore, refetch) and sources, members,
   invitations, API tokens (+ "connect MCP" instructions). Analyses/overview/review are written mainly by the
-  agent, but the same upsert / remove operations are available in the UI.
+  agent, but the same upsert / remove operations are available in the UI. Phase 6 decisions:
+  - Layout: the topic tree as a sidebar + top navigation sections. Home is a **dashboard**: work queue,
+    recent analyses, recent news, feed errors.
+  - Markdown editing: **tiptap** WYSIWYG (default) + raw + preview tabs; the content keeps to a small
+    markdown subset, so tiptap's reformatting is acceptable.
+  - Reading: **markdown-it**, raw HTML off, link allow-list (http, https, mailto, relative), no math. Images
+    in **articles** go through `/api/media/{key}` (registered at ingest by the source's `images`); images
+    in every other text render as links.
+  - Overview page / review history: the version list + a line diff against the previous version.
+  - News list: filters in the URL query (`status`, `topic`, `feed`, `domain`, `tag`, `q`) + "load more"
+    (offset); inline and bulk triage (client-side, one request per item; `GET /api/news` gained the
+    `feed` and `domain` filters for it).
+  - Topic move / reorder via a form (parent select + up / down).
+  - An article `pending` on the open detail is polled every 3 s, up to ~2 min.
 
 ### Stack, delivery
 
@@ -269,6 +296,16 @@ Agreed direction, to be detailed before the phase starts:
   JS-only article itself over MCP (it reads the page and writes `article_markdown`).
 - Not part of phases 1–7.
 
+### Later: media
+
+Agreed direction, to be detailed before the phase starts:
+
+- **PDF articles**: upload / download of a PDF as a news item's article.
+- **Images pre-stored in S3**: the `store` value of a source's `images` setting — an article's images are
+  fetched once at ingest and served from S3 (instead of on demand through `/api/media/{key}`), with a safe
+  mechanism (format and size checks, quotas, cleanup) still to be designed.
+- Not part of phases 1–7.
+
 ### Later: share & export
 
 Agreed direction, to be detailed before the phase starts:
@@ -286,4 +323,15 @@ Agreed direction, to be detailed before the phase starts:
   further download while the share is valid.
 - When a share expires or is revoked, a cleanup job deletes the share, its snapshot and its generated
   documents in S3; documents no longer referenced by any valid share can be purged.
+- Not part of phases 1–7.
+
+### Later: topic relations
+
+Agreed direction, to be detailed before the phase starts:
+
+- The topic tree stays: one **primary parent** per topic (`parent_id`), which drives listings, filters and
+  staleness of the ancestors.
+- Other connections between topics (e.g. NVIDIA under Stocks and related to AI) come as separate **typed
+  relations** between topics, possibly of several types; whether a relation type propagates listings or
+  staleness is decided per type when the phase is grilled.
 - Not part of phases 1–7.

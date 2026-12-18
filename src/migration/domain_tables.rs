@@ -7,8 +7,8 @@
 use sea_orm_migration::prelude::*;
 
 use super::ddl::{
-    bytes_at_most, chars_between, lowercase, matches, one_of, scoped_fk, space_fk, stamp, text,
-    text_array, uuid,
+    bytes_at_most, cascade, chars_between, lowercase, matches, one_of, scoped_fk, space_fk, stamp,
+    text, text_array, uuid,
 };
 use super::domain_idens::*;
 
@@ -50,10 +50,6 @@ fn domain<C: IntoIden + Copy + 'static>(col: C) -> ColumnDef {
 /// `UNIQUE (space_id, id)`: the target of every scoped foreign key.
 fn scoped_key<S: IntoIden, I: IntoIden>(space_id: S, id: I) -> IndexCreateStatement {
     Index::create().unique().col(space_id).col(id).take()
-}
-
-fn cascade(mut fk: ForeignKeyCreateStatement) -> ForeignKeyCreateStatement {
-    fk.on_delete(ForeignKeyAction::Cascade).take()
 }
 
 /// A link table `(space_id, a, b)`, keyed `(a, b)`, cascading from both sides.

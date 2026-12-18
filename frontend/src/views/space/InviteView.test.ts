@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { flushPromises } from "@vue/test-utils";
-import { calls, mockApi, mountApp, spaceCtx } from "@/test/helpers";
+import { mockApi, pageCalls, mountApp, spaceCtx } from "@/test/helpers";
 
 const ACCEPTED = {
   space: { slug: "acme", name: "Acme", managed_by_idp: false, mcp_remove_tools: false, mcp_output_schemas: false },
@@ -28,7 +28,7 @@ describe("invite accept on the space host", () => {
     expect(wrapper.find("[data-test=signed-in-as]").text()).toBe("Signed in as me@example.com");
     await wrapper.find("[data-test=accept]").trigger("click");
     await flushPromises();
-    expect(calls(fn)).toEqual(["POST /api/invitations/tok123/accept", "GET /api/context"]);
+    expect(pageCalls(fn)).toEqual(["POST /api/invitations/tok123/accept", "GET /api/context"]);
     const done = wrapper.find("[data-test=accepted]");
     expect(done.text()).toContain("You joined Acme as editor.");
     expect(done.find("a").attributes("href")).toBe("/");

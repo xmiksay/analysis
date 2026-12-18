@@ -1,0 +1,10 @@
+{
+  "none": "No tags yet.",
+  "new": "New tag",
+  "edit": "Edit tag {name}",
+  "name": "Name",
+  "color": "Color",
+  "description": "Description",
+  "descriptionHint": "Markdown: tells the agent when to use the tag.",
+  "confirmDelete": "Delete the tag {name}? Records keep it and show it again if the tag is re-created."
+}

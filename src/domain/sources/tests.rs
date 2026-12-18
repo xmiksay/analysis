@@ -136,6 +136,10 @@ fn an_unconfigured_domain_has_the_defaults() {
     let i: SourceInput = serde_json::from_str("{}").expect("empty input");
     let new = i.merge(None);
     assert_eq!((new.relevance, new.fetch_articles), (d.relevance, true));
+    assert_eq!(
+        (v.images, new.images),
+        (SourceImages::Proxy, SourceImages::Proxy)
+    );
 }
 
 #[test]
@@ -146,6 +150,7 @@ fn a_write_merges_over_the_stored_record() {
         user_agent: Some("UA".into()),
         fetch_articles: false,
         try_md_variant: true,
+        images: SourceImages::Link,
         ..SourceSettings::default()
     };
     let parse = |j: &str| serde_json::from_str::<SourceInput>(j).expect(j);
@@ -159,7 +164,7 @@ fn a_write_merges_over_the_stored_record() {
         stored
     );
     let json = r#"{"relevance": null, "include": [], "user_agent": null,
-                   "fetch_articles": null, "try_md_variant": null}"#;
+                   "fetch_articles": null, "try_md_variant": null, "images": null}"#;
     assert_eq!(parse(json).merge(Some(stored)), SourceSettings::default());
 }
 
@@ -176,6 +181,7 @@ fn stored_rows_become_rules() {
         user_agent: Some("UA".into()),
         accept_language: None,
         fetch_articles: false,
+        images: SourceImages::Link,
         created_at: now,
         updated_at: now,
     };
@@ -186,4 +192,5 @@ fn stored_rows_become_rules() {
     assert!(r.try_md_variant && !r.fetches());
     assert_eq!(r.relevance, SourceRelevance::High);
     assert_eq!(r.user_agent.as_deref(), Some("UA"));
+    assert_eq!(r.images, SourceImages::Link);
 }

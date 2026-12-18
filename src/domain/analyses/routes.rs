@@ -19,7 +19,8 @@ use crate::space::scope::{Editor, Viewer};
     responses(
         (status = 200, description = "Updated the fields and link sets sent (omitted: kept, \
             `null`: cleared); `created_at` kept; `warnings` \
-            names each dropped unknown tag (editor+)", body = Saved<AnalysisView>),
+            names each dropped unknown tag and each internal link that does not resolve \
+            (`link_unknown`) (editor+)", body = Saved<AnalysisView>),
         (status = 201, description = "Created", body = Saved<AnalysisView>),
         (status = 409, description = "`supersede_cycle`", body = ErrorBody),
         (status = 422, description = "`validation` (`slug`; `title` / `body` / `relevance` / \
@@ -51,7 +52,7 @@ pub async fn put(
     operation_id = "get_analysis",
     get, path = "/api/analyses/{slug}", tag = "analyses", params(("slug" = String, Path)),
     responses((status = 200, description = "With topics, sources (+ the relevance of their \
-        domain), news and supersede links (viewer+)", body = AnalysisView))
+        domain), news, supersede links, backlinks and linked news (viewer+)", body = AnalysisView))
 )]
 pub async fn get(
     State(state): State<AppState>,

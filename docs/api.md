@@ -9,7 +9,7 @@ configuration: [`architecture.md`](architecture.md).
 | this page | hosts, authentication, errors, the space / member / invitation / token routes, role rules |
 | [`api/domain.md`](api/domain.md) | the content of a space: merge writes, tags, topics, sources (relevance), news, analyses, overview pages, reviews, skills, staleness and the work queue, search |
 | [`api/mcp.md`](api/mcp.md) | the MCP server `/api/mcp`: auth, tools per role, the remove switch, results and errors, connecting Claude Code |
-| [`api/ingest.md`](api/ingest.md) | feeds, poll now, the full-article fetcher and refetch, sources (relevance + per-site selectors, `.md` variant, headers), the agent's triage workflow |
+| [`api/ingest.md`](api/ingest.md) | feeds, poll now, the full-article fetcher and refetch, article images and the image proxy `GET /api/media/{key}`, sources (relevance + per-site selectors, `.md` variant, headers, images), the agent's triage workflow |
 
 ## Hosts
 
@@ -54,7 +54,9 @@ is `http://{slug}.analysis.localhost:5173`.
   must carry `Origin` equal to the request's own space origin (scheme + host + port), else `403 forbidden`.
   Bearer requests skip the check (no ambient credential).
 - Every response (API and SPA) carries `X-Frame-Options: DENY`, `Content-Security-Policy: frame-ancestors
-  'none'`, `X-Content-Type-Options: nosniff` and `Referrer-Policy: same-origin`.
+  'none'; img-src 'self' data:` (images only from the app itself — the article image proxy —: a third-party
+  image in a text is never loaded; `/api/media` sets a stricter policy of its own), `X-Content-Type-Options:
+  nosniff` and `Referrer-Policy: same-origin`.
 
 ### Login (OIDC authorization code + PKCE, on the space host)
 
@@ -125,6 +127,7 @@ With the flag, plain-http issuers are allowed on loopback only.
 | 422 | `too_many_feeds`, `too_many_sources`, `too_many_skills` | a new record beyond the space's cap (200 feeds, 500 sources, 200 skills) |
 | 422 | `oidc_discovery_failed` | the new issuer did not answer OIDC discovery as itself (cause logged) |
 | 422 | `smtp_not_configured`, `smtp_failed`, `no_email` | test mail: no SMTP; delivery or settings failed, or the SMTP host was refused (cause logged); the caller has no e-mail verified by the provider |
+| 502 | `media_unavailable` | `GET /api/media/{key}`: the image's server failed, timed out, was refused by the egress rule, answered over 5 MiB or not a raster image (cause logged, never sent) |
 | 503 | `unavailable` | the database is down; a provider's discovery failed at login; a space's stored secret cannot be decrypted (`ANALYSIS__SECRET_KEY` lost or changed: ERROR log naming the space and field, never the value — re-enter the secret, see Recovery in `architecture.md`) |
 | 503 | `busy` | a transient database conflict (deadlock, serialization failure) between concurrent writes; retry |
 

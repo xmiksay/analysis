@@ -55,7 +55,10 @@ async function errorOf(res: Response): Promise<ApiError> {
   return new ApiError(res.status, `http_${res.status}`);
 }
 
-async function request(url: string, init: RequestInit): Promise<unknown> {
+/** The response status with its JSON body (`undefined` for a 204). */
+export type Sent<T> = { status: number; body: T };
+
+async function request(url: string, init: RequestInit): Promise<Sent<unknown>> {
   // `new Headers` accepts every HeadersInit shape (object, Headers, [k, v][]); a spread would not.
   const headers = new Headers(init.headers);
   if (!headers.has("Accept")) headers.set("Accept", "application/json");
@@ -67,22 +70,61 @@ async function request(url: string, init: RequestInit): Promise<unknown> {
     throw new ApiError(0, "network");
   }
   if (!res.ok) throw await errorOf(res);
-  return res.status === 204 ? undefined : res.json();
+  return { status: res.status, body: res.status === 204 ? undefined : await res.json() };
 }
 
-/** `GET` a documented path; the result type follows the path. */
-export async function get<P extends keyof paths>(path: P, init?: RequestInit): Promise<JsonOk<Op<P, "get">>> {
-  return (await request(path, { ...init, method: "GET" })) as JsonOk<Op<P, "get">>;
+/** The query parameters an operation documents. */
+type QueryOf<Op> = Op extends { parameters: { query?: infer Q } } ? Q : never;
+
+type GetOptions<P extends keyof paths> = ([ParamNames<P>] extends [never]
+  ? { params?: undefined }
+  : { params: Record<ParamNames<P>, string> }) & {
+  /** Empty strings and `undefined` are left out of the URL. */
+  query?: QueryOf<Op<P, "get">>;
+} & Omit<RequestInit, "method" | "body">;
+
+type GetArgs<P extends keyof paths> =
+  Record<string, never> extends GetOptions<P> ? [options?: GetOptions<P>] : [options: GetOptions<P>];
+
+function fillPath(path: string, params: Record<string, string> = {}): string {
+  return path.replace(/\{(\w+)\}/g, (_, name: string) => encodeURIComponent(params[name] ?? ""));
+}
+
+function withQuery(url: string, query: object | undefined): string {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(query ?? {})) {
+    if (value !== undefined && value !== null && value !== "") search.append(key, String(value));
+  }
+  const qs = search.toString();
+  return qs ? `${url}?${qs}` : url;
+}
+
+/** `GET` a documented path; `params` fill its `{placeholders}`, `query` its query string; the result type follows the path. */
+export async function get<P extends keyof paths>(path: P, ...[options]: GetArgs<P>): Promise<JsonOk<Op<P, "get">>> {
+  const { params, query, ...init } = (options ?? {}) as GetOptions<P>;
+  const url = withQuery(fillPath(path, params as Record<string, string> | undefined), query);
+  return (await request(url, { ...init, method: "GET" })).body as JsonOk<Op<P, "get">>;
+}
+
+/**
+ * `send` with the response status: an upsert answers `201` when it created the record, `200` when it merged into
+ * an existing one.
+ */
+export async function sendStatus<P extends keyof paths, M extends MethodsOf<P>>(
+  method: M,
+  path: P,
+  ...[options]: SendArgs<P, M>
+): Promise<Sent<JsonOk<Op<P, M>>>> {
+  const url = fillPath(path, options?.params);
+  const body = options?.body === undefined ? undefined : JSON.stringify(options.body);
+  return (await request(url, { method: method.toUpperCase(), body })) as Sent<JsonOk<Op<P, M>>>;
 }
 
 /** `POST`/`PUT`/`DELETE` a documented path; `params` fill its `{placeholders}`, `body` is sent as JSON. */
 export async function send<P extends keyof paths, M extends MethodsOf<P>>(
   method: M,
   path: P,
-  ...[options]: SendArgs<P, M>
+  ...args: SendArgs<P, M>
 ): Promise<JsonOk<Op<P, M>>> {
-  const params: Record<string, string> = options?.params ?? {};
-  const url = path.replace(/\{(\w+)\}/g, (_, name: string) => encodeURIComponent(params[name] ?? ""));
-  const body = options?.body === undefined ? undefined : JSON.stringify(options.body);
-  return (await request(url, { method: method.toUpperCase(), body })) as JsonOk<Op<P, M>>;
+  return (await sendStatus(method, path, ...args)).body;
 }

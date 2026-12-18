@@ -75,6 +75,7 @@ use utoipa::OpenApi;
         crate::domain::skills::routes::delete,
         crate::domain::staleness::routes::get_work_queue,
         crate::domain::search::routes::get_search,
+        crate::media::routes::get,
     ),
     components(schemas(crate::error::ErrorBody))
 )]

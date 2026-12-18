@@ -1,0 +1,10 @@
+{
+  "original": "original",
+  "backlinks": "Linked from ({n})",
+  "moreBacklinks": "…and {n} more",
+  "summary": "Summary",
+  "updated": "updated {at}",
+  "stale": "stale · newer analyses: {n}",
+  "staleInfo": "Newer analyses since this version: {n}.",
+  "newerAnalyses": "newer analyses: {n}"
+}

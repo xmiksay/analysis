@@ -6,11 +6,15 @@
 #[path = "../common/mod.rs"]
 mod common;
 
+mod article_links;
 mod articles;
 mod claims;
 mod content;
 mod controls;
 mod feeds;
+mod media;
+mod media_limits;
+mod media_pages;
 mod pages;
 mod poll;
 mod server;

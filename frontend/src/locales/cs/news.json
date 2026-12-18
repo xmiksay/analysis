@@ -1,0 +1,17 @@
+{
+  "none": "Žádné zprávy.",
+  "byDomain": "Zprávy z této domény",
+  "byFeed": "Zprávy zdroje {feed}",
+  "article": "Článek",
+  "polling": "Článek se stahuje…",
+  "noArticle": "Bez článku.",
+  "new": "Nová zpráva",
+  "edit": "Úprava: {title}",
+  "url": "URL",
+  "urlHint": "Klíč zprávy: zpráva se stejnou URL (bez www, utm_* …) se místo toho upraví.",
+  "publishedAt": "Publikováno",
+  "articleHint": "Celý článek v markdownu; prázdný = zpráva bez článku.",
+  "refetch": "Stáhnout článek znovu",
+  "confirmDelete": "Smazat zprávu {title}?",
+  "sourceSettings": "Nastavení zdroje"
+}

@@ -1,0 +1,141 @@
+import MarkdownIt, { type Token } from "markdown-it";
+import type { LinkedNews } from "@/api/types";
+
+/**
+ * Stored markdown is safe by construction at ingest, but the renderer is the last line (docs/api/ingest.md →
+ * Rendering stored markdown): raw HTML off, links restricted, no math. markdown-it's default preset brings GFM
+ * tables and strikethrough.
+ */
+const md = new MarkdownIt({ html: false, linkify: true, typographer: false });
+
+/** A path of this app (`/…`), never a protocol-relative URL (`//host`, or `/\host`, which browsers read alike). */
+export function isAppPath(url: string): boolean {
+  return url.startsWith("/") && !/^\/[/\\]/.test(url);
+}
+
+/** An app path the SPA router owns: everything but the API (`/api/media/…` is a real resource). */
+export function isRouterPath(url: string): boolean {
+  return isAppPath(url) && !/^\/api(?:[/?#]|$)/i.test(url);
+}
+
+/** The link allow-list: http(s), mailto and app paths. A link failing it stays plain text. */
+export function isAllowedUrl(url: string): boolean {
+  return /^(?:https?:|mailto:)/i.test(url) || isAppPath(url);
+}
+
+md.validateLink = isAllowedUrl;
+
+const isExternal = (href: string) => /^https?:/i.test(href);
+/** Only the app's own image proxy can be shown as an image (the CSP refuses any other source anyway). */
+const isMedia = (src: string) => src.startsWith("/api/media/");
+
+export interface RenderOptions {
+  /** External URLs of the text that are stored news items: they link to the item, the original beside it. */
+  linkedNews?: readonly LinkedNews[];
+  /** Label of the link to the original URL of such a news item. */
+  originalLabel?: string;
+  /** Show `/api/media/…` images as images (a news article's text); elsewhere every image is a link. */
+  images?: boolean;
+}
+
+/** What a link's closing tag needs: the external icon, the original URL of a linked news item. */
+type LinkMeta = { external: boolean; original?: string };
+
+interface Ctx {
+  news: Map<string, string>;
+  originalLabel: string;
+  images: boolean;
+}
+
+const EXT_ICON = '<span class="md-ext" aria-hidden="true">↗</span>';
+const EXT_REL = "noopener noreferrer nofollow";
+
+/** Sets the link attributes of `href` on `tok` and returns what its closing tag needs. */
+function decorateLink(tok: Token, href: string, ctx: Ctx): LinkMeta {
+  const newsId = ctx.news.get(href);
+  if (newsId) {
+    tok.attrSet("href", `/news/${newsId}`);
+    tok.attrSet("data-internal", "");
+    return { external: false, original: href };
+  }
+  tok.attrSet("href", href);
+  if (isRouterPath(href)) {
+    tok.attrSet("data-internal", "");
+    return { external: false };
+  }
+  if (isExternal(href)) {
+    tok.attrSet("target", "_blank");
+    tok.attrSet("rel", EXT_REL);
+    return { external: true };
+  }
+  return { external: false };
+}
+
+function decorate(tokens: Token[], ctx: Ctx): void {
+  for (const block of tokens) {
+    const open: Token[] = [];
+    for (const tok of block.children ?? []) {
+      if (tok.type === "link_open") {
+        tok.meta = decorateLink(tok, String(tok.attrGet("href") ?? ""), ctx);
+        open.push(tok);
+      } else if (tok.type === "link_close") {
+        tok.meta = open.pop()?.meta ?? null;
+      } else if (tok.type === "image") {
+        const src = String(tok.attrGet("src") ?? "");
+        if (ctx.images && isMedia(src)) {
+          tok.attrSet("loading", "lazy");
+          tok.attrSet("referrerpolicy", "no-referrer");
+        } else if (open.length) {
+          // Inside a link an image link would nest <a> elements: only its alt text stays.
+          tok.type = "image_text";
+          tok.attrs = null;
+        } else {
+          // Any other image is a link labelled by its alt text.
+          tok.type = "image_link";
+          tok.attrs = null;
+          tok.meta = decorateLink(tok, src, ctx);
+        }
+      }
+    }
+  }
+}
+
+function closing(meta: LinkMeta | null, ctx: Ctx): string {
+  const icon = meta?.external ? EXT_ICON : "";
+  const original = meta?.original
+    ? ` <a href="${md.utils.escapeHtml(meta.original)}" target="_blank" rel="${EXT_REL}" class="md-original">` +
+      `${md.utils.escapeHtml(ctx.originalLabel)}${EXT_ICON}</a>`
+    : "";
+  return `${icon}</a>${original}`;
+}
+
+const ctxOf = (env: unknown) => (env as { ctx: Ctx }).ctx;
+
+md.renderer.rules.link_close = (tokens, idx, _opts, env) => closing(tokens[idx]?.meta as LinkMeta | null, ctxOf(env));
+
+md.renderer.rules.image_link = (tokens, idx, opts, env, self) => {
+  const tok = tokens[idx]!;
+  const alt = self.renderInlineAsText(tok.children ?? [], opts, env) || String(tok.attrGet("href"));
+  return `<a${self.renderAttrs(tok)}>${md.utils.escapeHtml(alt)}${closing(tok.meta as LinkMeta, ctxOf(env))}`;
+};
+
+md.renderer.rules.image_text = (tokens, idx, opts, env, self) =>
+  md.utils.escapeHtml(self.renderInlineAsText(tokens[idx]!.children ?? [], opts, env));
+
+/** Markdown → HTML for `v-html`. */
+export function renderMarkdown(source: string, options: RenderOptions = {}): string {
+  const news = new Map<string, string>();
+  for (const n of options.linkedNews ?? []) {
+    news.set(n.url, n.id);
+    news.set(md.normalizeLink(n.url), n.id);
+  }
+  const env = { ctx: { news, originalLabel: options.originalLabel ?? "original", images: options.images ?? false } };
+  const tokens = md.parse(source, env);
+  decorate(tokens, env.ctx);
+  return md.renderer.render(tokens, md.options, env);
+}
+
+/** A search snippet: markdown shown as text, the server's `<b>…</b>` match marks kept as `<mark>`. */
+export function snippetHtml(snippet: string): string {
+  return md.utils.escapeHtml(snippet).replace(/&lt;b&gt;/g, "<mark>").replace(/&lt;\/b&gt;/g, "</mark>");
+}

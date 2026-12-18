@@ -1,0 +1,10 @@
+{
+  "new": "New skill",
+  "edit": "Edit skill {name}",
+  "intro": "Procedures the agent loads over MCP (how to triage, how to write an analysis, …).",
+  "none": "No skills yet.",
+  "name": "Name",
+  "description": "Description",
+  "descriptionHint": "One line: when the agent should load it ({n}/{max}).",
+  "confirmDelete": "Delete the skill {name}?"
+}

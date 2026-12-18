@@ -291,6 +291,8 @@ pub struct Filter<'a> {
     pub status: Option<NewsStatus>,
     pub topic: Option<Uuid>,
     pub tag: Option<String>,
+    pub feed: Option<Uuid>,
+    pub domain: Option<String>,
     pub since: Option<DateTime<Utc>>,
     pub until: Option<DateTime<Utc>>,
     pub text: Option<&'a str>,
@@ -322,6 +324,12 @@ pub async fn list(
     }
     if let Some(t) = f.tag {
         cond += &format!(" AND n.tags @> ARRAY[{}]::text[]", q.bind(t));
+    }
+    if let Some(feed) = f.feed {
+        cond += &format!(" AND n.feed_id = {}", q.bind(feed));
+    }
+    if let Some(domain) = f.domain {
+        cond += &format!(" AND n.domain = {}", q.bind(domain));
     }
     if let Some(since) = f.since {
         cond += &format!(

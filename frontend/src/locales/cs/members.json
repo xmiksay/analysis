@@ -1,0 +1,11 @@
+{
+  "member": "Člen",
+  "role": "Role",
+  "joined": "Členem od",
+  "remove": "Odebrat",
+  "leave": "Opustit prostor",
+  "confirmRemove": "Odebrat {who} z prostoru?",
+  "confirmLeave": "Opravdu chcete tento prostor opustit?",
+  "unverified": "neověřeno",
+  "unverifiedHint": "Poskytovatel identity tuto e-mailovou adresu neověřil."
+}

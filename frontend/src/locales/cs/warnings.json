@@ -1,0 +1,12 @@
+{
+  "title": "Uloženo s upozorněními",
+  "unknown_tag": "{field}: neznámý štítek {value} byl vynechán.",
+  "link_unknown": "{field}: odkaz {value} (zatím) nevede na žádný záznam.",
+  "fields": {
+    "tags": "Štítky",
+    "body": "Text",
+    "summary": "Shrnutí",
+    "article_markdown": "Článek"
+  },
+  "existed": "Záznam už existoval (mezitím ho někdo vytvořil): vaše hodnoty byly sloučeny do něj."
+}

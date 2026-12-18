@@ -1,0 +1,5 @@
+{
+  "title": "No access",
+  "loggedOut": "This space does not exist or you have no access to it. Log in to open it.",
+  "signedIn": "You are signed in as {email} but have no access to this space. Ask an admin for an invitation."
+}

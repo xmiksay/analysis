@@ -19,6 +19,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::domain::kinds::{ArticleSource, ArticleStatus, NewsStatus};
+use crate::domain::links::LinkInfo;
 use crate::domain::tags::TagRef;
 use crate::domain::validate;
 use crate::error::AppError;
@@ -26,6 +27,10 @@ use crate::error::AppError;
 pub const TITLE_MAX: usize = 500;
 /// Manual articles (bytes); the request body limit (2 MB) applies first.
 pub const ARTICLE_MAX_BYTES: usize = 1024 * 1024;
+/// Distinct image URLs a feed poll's new items may register: a feed carrying
+/// more is refused and disabled (`too_many_images`, `ingest::poll`). Also
+/// keeps their `media` insert one statement within the bind limit.
+pub const BATCH_IMAGES_MAX: usize = 1000;
 
 /// A feed entry ready for insert (validated by the feed parser).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -117,6 +122,9 @@ pub struct Ingested {
     pub ignored: u32,
     /// Not inserted: the item does not fit the columns ([`FeedItem::storable`]).
     pub skipped: u32,
+    /// Nothing inserted: the new items would register more than
+    /// [`BATCH_IMAGES_MAX`] image URLs.
+    pub too_many_images: bool,
 }
 
 impl Ingested {
@@ -161,6 +169,8 @@ pub struct NewsView {
     pub topics: Vec<String>,
     /// Slugs of the analyses that link it.
     pub analyses: Vec<String>,
+    #[serde(flatten)]
+    pub links: LinkInfo,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -201,6 +211,11 @@ pub struct NewsQuery {
     pub topic: Option<String>,
     /// Tag slug (it must exist in the space).
     pub tag: Option<String>,
+    /// Feed id: the items of that feed (it must exist in the space).
+    pub feed: Option<Uuid>,
+    /// Source domain, an exact match (normalized like a source's: lowercase,
+    /// no leading `www.`); subdomains are other sources.
+    pub domain: Option<String>,
     /// `published_at` (else `created_at`) ≥ since.
     pub since: Option<DateTime<Utc>>,
     /// `published_at` (else `created_at`) ≤ until.
@@ -251,6 +266,7 @@ mod tests {
             duplicates: 4,
             ignored: 1,
             skipped: 0,
+            too_many_images: false,
         };
         assert_eq!(done, expected);
     }

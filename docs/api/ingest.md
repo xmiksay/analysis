@@ -16,7 +16,7 @@ A space's RSS / Atom feeds (RSS 0.9x / 2.0, RSS 1.0, Atom), shared by all topics
 | `enabled` | default `true`; a disabled feed is never polled by the worker (poll now still works) |
 | `articles` | where the full articles come from (see [Full articles](#full-articles)): `auto` (default), `feed`, `fetch` |
 | `last_polled_at`, `next_poll_at` | the last attempt and the next due time |
-| `last_error`, `last_error_at`, `consecutive_failures` | the last failure (a short fixed text, e.g. `HTTP 500`, `timed out`, `response larger than 5 MiB`, `not a valid RSS / Atom feed`, `address not allowed`, `processing timed out`); cleared by a success |
+| `last_error`, `last_error_at`, `consecutive_failures` | the last failure (a short fixed text, e.g. `HTTP 500`, `timed out`, `response larger than 5 MiB`, `not a valid RSS / Atom feed`, `address not allowed`, `processing timed out`; `too_many_images` also disables the feed, [What a poll does](#what-a-poll-does)); cleared by a success |
 
 | Route | Min | Notes |
 |---|---|---|
@@ -59,7 +59,11 @@ error then: `URL not allowed` / `redirect refused …`).
    article `none` (never fetched); else `new`, the article per the feed's `articles` ([Full
    articles](#full-articles)) and the domain's [source record](#sources) (selectors on HTML content;
    fetching disabled → `none` instead of a fetch).
-   Tags: none.
+   Tags: none. Images of feed content follow the source's `images` ([Article images](#article-images)):
+   when the new items would register more than **1000** distinct image URLs in all, the poll stores nothing,
+   records `last_error` `too_many_images` and **disables the feed** (`enabled: false`, no backoff: it is not
+   polled until re-enabled; poll-now answers the same `error`). Image URLs are only registered, never
+   fetched at ingest.
 6. Success: validators stored (`ETag`, `Last-Modified`), `last_polled_at`, `next_poll_at = now + interval`,
    the error cleared, `consecutive_failures = 0`. Failure: `last_error`, `last_error_at`,
    `consecutive_failures + 1`, `next_poll_at = now + min(interval × 2^failures, 24 h)`. Both computed in the
@@ -82,7 +86,7 @@ The same for summaries, feed content and fetched articles (HTML, markdown or pla
 | `hr` | `---` |
 | `ul` / `ol` / `li` | `- ` / `1. ` items, nested up to 8 levels (deeper items flattened) |
 | `a href` | `[text](url)` — `http` / `https` / `mailto` only, relative URLs resolved against the page; else the text alone |
-| `img src alt` | `![alt](url)` — `http` / `https` only; else the alt text |
+| `img src alt` | `![alt](url)` — `http` / `https` only; else the alt text; in an article then handled as in [Article images](#article-images) |
 | `strong` / `b`, `em` / `i` | `**…**`, `*…*` |
 | `code` | `` `…` `` (a longer backtick run when the code contains backticks) |
 | `pre` | a fenced code block (fence longer than any backtick run inside), content verbatim |
@@ -102,6 +106,38 @@ limit and closes what is open (a link cut short is dropped).
 render it with raw HTML disabled, links / images restricted to `http` / `https` / `mailto` and no math
 extension (`$` stays text). Both layers
 are required: the ingest is one parser's view of hostile input, the renderer is the last line.
+
+### Article images
+
+When an article is stored — fetched, from a feed's content, or written via `PUT /api/news`
+(`article_markdown`) — each of its absolute `http(s)` images follows the `images` setting of the
+[source](#sources) of the news item's exact domain (looked up at that moment, like the fetch settings):
+
+- `proxy` (default): the URL is registered in the space (table `media`, one row per URL, `ON CONFLICT DO
+  NOTHING`, in the transaction that stores the article) under a **key** — the first 16 hex digits of
+  SHA-256(url) plus the path's extension when it is `png` / `jpg` / `jpeg` / `gif` / `webp` / `avif`
+  (`3fa9c0d1e2b4a5f6.png`) — and the image becomes `![alt](/api/media/{key})` (the alt text as plain text,
+  ≤ 100 characters; the title dropped). At most **100 images an article**; further images and URLs over
+  2048 bytes become plain links.
+- `link`: every such image becomes a plain link `[alt](url)` (its `!` dropped); nothing is registered.
+  Images in its alt text, and an image made a link inside a link (`[![a](x)](y)`), become their alt text
+  (a link cannot hold a link, and an image inside one would still be shown).
+
+Raw HTML is first read as the renderer (raw HTML disabled) reads it: as text, with the markdown in and
+around it parsed — so its `<` are stored as `&lt;` (shown the same) and an image inside an HTML block or
+attribute is handled like any other.
+
+Relative, `data:` and other images are left as they are (the converter already dropped them from fetched
+and feed articles); so are `/api/media/…` images, so sending a stored article back registers nothing new.
+A manual article over 1 MiB after the rewrite → `422 article_markdown too_long` (converted articles leave
+room for it). Summaries and the other texts (analyses, overview pages, reviews, skills) are never
+rewritten: clients show their images as links. Rows are never deleted (an image URL is shared by articles
+and costs one row; deleting news keeps them); `GET /api/media/{key}` serves registered keys whatever the
+source's current setting.
+
+| Route | Min | Notes |
+|---|---|---|
+| `GET /api/media/{key}` | viewer (API tokens too) | the image registered as `key` **in the caller's space** (unknown → `404`), fetched now — nothing is stored or cached server-side. The egress-guarded fetch client: the egress rule and its ports (also for every redirect, at most 5), no cookies, no `Referer`, `User-Agent: analysis-feed/<version>`, 10 s in all (waiting at most 2 s for a fetch slot included: 8 per process, at most 4 of them for one space, so a slow upstream ties up only its own space's), at most 5 MiB (streamed; more → refused). Served only when its **magic bytes** show PNG, JPEG, GIF, WebP or AVIF (the upstream `Content-Type` is ignored; SVG and anything else is refused), with that type as `Content-Type`, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox; default-src 'none'; frame-ancestors 'none'`, `Cache-Control: private, max-age=86400`, `Content-Disposition: inline`. Any upstream failure (no slot free, refused URL or redirect, status, timeout, too large, not a raster image) → `502 media_unavailable` with `Cache-Control: no-store`, the cause only logged (without the URL) |
 
 ## Full articles
 
@@ -160,6 +196,7 @@ to the next fetches, stored articles stay until refetched.
 | `user_agent` | ≤ 200 printable ASCII; replaces `analysis-feed/<version>` on article requests |
 | `accept_language` | ≤ 100, an `Accept-Language` value (`cs, en;q=0.8`); sent with article requests |
 | `fetch_articles` | default `true`; `false`: articles of the site are never fetched |
+| `images` | default `proxy`: article images served through `/api/media/{key}`; `link`: plain links ([Article images](#article-images)); a later `store` value will pre-store them (S3) |
 | `configured` | read only: `false` for a domain without a record (every field the default) |
 | `created_at`, `updated_at` | `null` without a record |
 
@@ -167,7 +204,7 @@ to the next fetches, stored articles stay until refetched.
 |---|---|---|
 | `GET /api/sources` | viewer | the stored records by domain, paginated (`limit` 1–200, default 50, `offset`); `relevance=` only those of one relevance |
 | `GET /api/sources/{domain}` | viewer | the record of exactly this domain, or its defaults with `configured: false`; not a domain → `404` |
-| `PUT /api/sources/{domain}` | editor | `{relevance?, include?, exclude?, try_md_variant?, user_agent?, accept_language?, fetch_articles?}` — a **merge** ([`domain.md`](domain.md#merge-writes)): an omitted field is kept (the default for a new record), `null` resets it to the default, `[]` empties a selector list; the merged record is validated. `201` created / `200` changed. Selectors are trimmed, blank headers stored as `null`. `422 validation` (every failing field at once): `domain` `invalid`; `include` / `exclude` `too_many`; `include[i]` / `exclude[i]` `too_long` / `invalid_selector`; `user_agent` / `accept_language` `too_long` / `invalid`. `422 too_many_sources`: a new record beyond 500 |
+| `PUT /api/sources/{domain}` | editor | `{relevance?, include?, exclude?, try_md_variant?, user_agent?, accept_language?, fetch_articles?, images?}` — a **merge** ([`domain.md`](domain.md#merge-writes)): an omitted field is kept (the default for a new record), `null` resets it to the default, `[]` empties a selector list; the merged record is validated. `201` created / `200` changed. Selectors are trimmed, blank headers stored as `null`. `422 validation` (every failing field at once): `domain` `invalid`; `include` / `exclude` `too_many`; `include[i]` / `exclude[i]` `too_long` / `invalid_selector`; `user_agent` / `accept_language` `too_long` / `invalid`. `422 too_many_sources`: a new record beyond 500 |
 | `DELETE /api/sources/{domain}` | editor | `204` (the domain has the defaults again) / `404` (no record, or not a domain) |
 | `POST /api/sources/{domain}/refetch` | editor | every non-ignored news item of exactly this domain becomes `pending` again (error cleared, any lease void; the old text stays until the new fetch) → `{count}`; a domain without a record too (the defaults fetch). Not a domain → `404`; `fetch_articles: false` or relevance `ignore` → `409 fetch_disabled` |
 

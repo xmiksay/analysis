@@ -1,9 +1,23 @@
 import { createI18n } from "vue-i18n";
-import cs from "@/locales/cs.json";
-import en from "@/locales/en.json";
 
 export const LOCALES = ["cs", "en"] as const;
 export type Locale = (typeof LOCALES)[number];
+
+export type Messages = { [key: string]: string | Messages };
+
+/** `locales/{locale}/{namespace}.json`: one file per top-level namespace, merged into one tree per locale. */
+const files = import.meta.glob<Messages>("../locales/*/*.json", { eager: true, import: "default" });
+
+export function mergeLocales(found: Record<string, Messages>): Record<string, Messages> {
+  const out: Record<string, Messages> = {};
+  for (const [path, tree] of Object.entries(found)) {
+    const [, locale, ns] = /\/([^/]+)\/([^/]+)\.json$/.exec(path) ?? [];
+    if (locale && ns) (out[locale] ??= {})[ns] = tree;
+  }
+  return out;
+}
+
+export const messages = mergeLocales(files) as Record<Locale, Messages>;
 
 const STORAGE_KEY = "analysis.locale";
 
@@ -32,7 +46,7 @@ export const i18n = createI18n({
   legacy: false,
   locale: detectLocale(readStored(), navigator.languages ?? []),
   fallbackLocale: "en",
-  messages: { cs, en },
+  messages,
 });
 
 export function setLocale(locale: Locale): void {

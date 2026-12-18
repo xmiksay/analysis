@@ -18,10 +18,15 @@ use analysis::space::scope::{ActorId, SpaceScope};
 
 pub struct Targets {
     pub news: String,
+    /// A registered image whose host refuses connections (502 when allowed).
+    pub media: String,
     pub feed: String,
     pub version: String,
     pub review_version: String,
 }
+
+/// Nothing listens on port 1: the proxy answers 502 at once.
+const IMAGE: &str = "http://127.0.0.1:1/i.png";
 
 pub async fn targets(db: &DatabaseConnection, f: &Fixture) -> Targets {
     let space = f.space.id;
@@ -77,6 +82,7 @@ pub async fn targets(db: &DatabaseConnection, f: &Fixture) -> Targets {
         news::NewsInput {
             url: "https://hn.cz/1".into(),
             title: Patch::Value("N".into()),
+            article_markdown: Patch::Value(format!("![i]({IMAGE})")),
             ..news::NewsInput::default()
         },
     )
@@ -108,6 +114,7 @@ pub async fn targets(db: &DatabaseConnection, f: &Fixture) -> Targets {
     .expect("analysis");
     Targets {
         news: n.id.to_string(),
+        media: analysis::media::key(&url::Url::parse(IMAGE).expect("url")),
         feed: feed.id.to_string(),
         version: page.version_id.to_string(),
         review_version: review.version_id.to_string(),
@@ -323,5 +330,11 @@ pub fn routes() -> Vec<Route> {
         ),
         read("/api/work-queue", |_| "/api/work-queue".into()),
         read("/api/search", |_| "/api/search?q=body".into()),
+        Route {
+            allowed: S::BAD_GATEWAY,
+            ..read("/api/media/{key}", |t| {
+                format!("/api/media/{}", t.domain.media)
+            })
+        },
     ]
 }

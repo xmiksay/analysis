@@ -28,7 +28,7 @@ pub struct SetStatus {
     responses(
         (status = 200, description = "Updated the item of the same canonical URL: the fields \
             sent (omitted: kept, `null`: cleared); `warnings` names each dropped unknown tag \
-            (editor+)", body = Saved<NewsView>),
+            and each internal link that does not resolve (`link_unknown`) (editor+)", body = Saved<NewsView>),
         (status = 201, description = "Created (`ignored` when the space ignores its domain)",
             body = Saved<NewsView>),
         (status = 422, description = "`validation` (`url` = `invalid` / `too_long` (> 2048 \
@@ -57,8 +57,8 @@ pub async fn put(
     get, path = "/api/news", tag = "news", params(NewsQuery),
     responses(
         (status = 200, description = "Newest first (viewer+)", body = Paged<NewsSummary>),
-        (status = 422, description = "`validation` (`limit`, `topic` / `tag` = `unknown`)",
-            body = ErrorBody),
+        (status = 422, description = "`validation` (`limit`, `topic` / `tag` / `feed` = \
+            `unknown`, `domain` = `invalid`)", body = ErrorBody),
     )
 )]
 pub async fn list(

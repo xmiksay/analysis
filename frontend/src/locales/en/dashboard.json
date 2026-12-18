@@ -1,0 +1,15 @@
+{
+  "workQueue": "Work queue",
+  "newNews": "Untriaged news: {n}",
+  "stale": "Stale overview pages and reviews",
+  "staleReview": "{topic} / review",
+  "missing": "not written yet",
+  "noStale": "Everything is up to date.",
+  "feedErrors": "Feed errors",
+  "failures": "failures in a row: {n}",
+  "noFeedErrors": "All feeds work.",
+  "recentAnalyses": "Recent analyses",
+  "allAnalyses": "All analyses",
+  "recentNews": "Recent news",
+  "allNews": "All news"
+}

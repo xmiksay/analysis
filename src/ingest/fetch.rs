@@ -43,6 +43,8 @@ pub const ARTICLE_SLOTS: usize = 4;
 pub enum Target {
     Feed,
     Article,
+    /// An image for the `/api/media` proxy.
+    Media,
 }
 
 impl Target {
@@ -58,6 +60,7 @@ impl Target {
             }
             // Content negotiation: a site may answer with markdown for agents.
             Self::Article => "text/markdown, text/html;q=0.9, application/xhtml+xml;q=0.9",
+            Self::Media => "image/avif, image/webp, image/png, image/jpeg, image/gif",
         }
     }
 }
@@ -68,6 +71,8 @@ impl Target {
 pub struct Timeouts {
     pub feed: Duration,
     pub article: Duration,
+    /// The whole `/api/media` request, waiting for its slots included.
+    pub media: Duration,
     pub processing: Duration,
 }
 
@@ -76,6 +81,7 @@ impl Default for Timeouts {
         Self {
             feed: Duration::from_secs(20),
             article: Duration::from_secs(15),
+            media: Duration::from_secs(10),
             processing: Duration::from_secs(10),
         }
     }
@@ -201,6 +207,9 @@ impl Fetcher {
         let mut builder = reqwest::Client::builder()
             .redirect(policy)
             .no_proxy()
+            // No cookie store (reqwest's `cookies` feature is off); no `Referer`
+            // on redirects either: a URL never leaks to the next host.
+            .referer(false)
             .user_agent(USER_AGENT)
             .connect_timeout(CONNECT_TIMEOUT);
         if !allow_private {
@@ -253,6 +262,7 @@ impl Fetcher {
         let timeout = match target {
             Target::Feed => self.timeouts.feed,
             Target::Article => self.timeouts.article,
+            Target::Media => self.timeouts.media,
         };
         let mut req = self
             .client

@@ -1,0 +1,6 @@
+{
+  "new": "Nová stránka v tématu {topic}",
+  "edit": "Upravit stránku {title}",
+  "confirmDelete": "Smazat stránku {title} se všemi jejími verzemi?",
+  "versionHint": "Uložení změněného shrnutí nebo textu vytvoří novou verzi."
+}

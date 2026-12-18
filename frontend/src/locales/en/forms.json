@@ -1,0 +1,12 @@
+{
+  "slug": "Slug",
+  "slugHint": "Lowercase letters, digits and hyphens; it cannot be changed later.",
+  "title": "Title",
+  "tags": "Tags",
+  "body": "Text",
+  "unsaved": "You have unsaved changes. Leave anyway?",
+  "unsavedMark": "Unsaved changes",
+  "moveUp": "Move up",
+  "moveDown": "Move down",
+  "remove": "Remove"
+}

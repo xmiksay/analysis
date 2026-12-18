@@ -19,6 +19,7 @@ use uuid::Uuid;
 use crate::domain::kinds::{
     AnalysisRelevance, AnalysisStatus, Confidence, Impact, SourceRelevance,
 };
+use crate::domain::links::LinkInfo;
 use crate::domain::tags::TagRef;
 use crate::domain::validate;
 use crate::error::AppError;
@@ -202,6 +203,8 @@ pub struct AnalysisView {
     pub topics: Vec<String>,
     pub sources: Vec<CitedSource>,
     pub news: Vec<NewsRef>,
+    #[serde(flatten)]
+    pub links: LinkInfo,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }

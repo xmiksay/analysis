@@ -30,19 +30,26 @@ export function spaceCtx(role: Role | null, { loggedIn = true, managedByIdp = fa
 
 export type Reply = { status?: number; body?: unknown };
 
+/** Requests the layout makes on every member page: the sidebar's topic tree. */
+export const LAYOUT_CALLS = ["GET /api/topics"];
+
 /**
- * Stubs `fetch` with replies keyed by `"METHOD /path"`; anything else is a 404.
- * A function reply gets the parsed JSON body of the request.
+ * Stubs `fetch` with replies keyed by `"METHOD /path?query"`, else by `"METHOD /path"`; anything else is a 404.
+ * The sidebar's topic tree answers empty unless a reply is given. A function reply gets the parsed JSON body; it
+ * may answer with a promise (a request held open, e.g. to act while it is in flight).
  */
-export function mockApi(replies: Record<string, Reply | ((body: unknown) => Reply)>) {
+export function mockApi(replies: Record<string, Reply | ((body: unknown) => Reply | Promise<Reply>)>) {
+  const all: typeof replies = { "GET /api/topics": { body: { items: [], total: 0 } }, ...replies };
   const fn = vi.fn((url: string, init?: RequestInit) => {
     const key = `${init?.method ?? "GET"} ${url}`;
-    const entry = replies[key];
+    const entry = all[key] ?? all[key.split("?")[0]!];
     const body: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
     const reply = typeof entry === "function" ? entry(body) : (entry ?? { status: 404, body: { code: "not_found" } });
-    const status = reply.status ?? 200;
-    const payload = status === 204 ? null : JSON.stringify(reply.body ?? null);
-    return Promise.resolve(new Response(payload, { status, headers: { "Content-Type": "application/json" } }));
+    return Promise.resolve(reply).then((r) => {
+      const status = r.status ?? 200;
+      const payload = status === 204 ? null : JSON.stringify(r.body ?? null);
+      return new Response(payload, { status, headers: { "Content-Type": "application/json" } });
+    });
   });
   vi.stubGlobal("fetch", fn);
   return fn;
@@ -53,15 +60,20 @@ export function calls(fn: ReturnType<typeof mockApi>): string[] {
   return fn.mock.calls.map(([url, init]) => `${init?.method ?? "GET"} ${url}`);
 }
 
-/** Mounts the whole app at `path` with the given boot context (English). */
-export async function mountApp(path: string, ctx: Context) {
+/** `calls` without the layout's own requests. */
+export function pageCalls(fn: ReturnType<typeof mockApi>): string[] {
+  return calls(fn).filter((c) => !LAYOUT_CALLS.includes(c));
+}
+
+/** Mounts the whole app at `path` with the given boot context (English); `attach` for focus tests (unmount after). */
+export async function mountApp(path: string, ctx: Context, { attach = false } = {}) {
   setLocale("en");
   const pinia = createPinia();
   setActivePinia(pinia);
   useContextStore(pinia).ctx = ctx;
   const router = createAppRouter(createMemoryHistory(), ctx.kind);
   await router.push(path);
-  const wrapper = mount(App, { global: { plugins: [pinia, router, i18n] } });
+  const wrapper = mount(App, { global: { plugins: [pinia, router, i18n] }, attachTo: attach ? document.body : undefined });
   await flushPromises();
   return { wrapper, router };
 }

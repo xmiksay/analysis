@@ -7,7 +7,8 @@ use uuid::Uuid;
 
 use super::repo::{self, Current, PageModel, PageUpdate, VersionModel};
 use super::{PageView, Target, VersionSummary, VersionView, Write, author, merge_texts};
-use crate::domain::kinds::PageKind;
+use crate::domain::kinds::{LinkFrom, LinkTo, PageKind};
+use crate::domain::links::{self, Source, Target as LinkTarget};
 use crate::domain::paging::{Page, Paged};
 use crate::domain::tags::{self, Warning};
 use crate::domain::topics::repo::TopicModel;
@@ -36,6 +37,13 @@ async fn find_for_update(
 ) -> Result<Option<PageModel>, AppError> {
     let (kind, slug) = key(target)?;
     Ok(repo::find_for_update(txn, space_id, topic_id, kind, slug).await?)
+}
+
+fn link_kind(kind: PageKind) -> LinkFrom {
+    match kind {
+        PageKind::Page => LinkFrom::OverviewPage,
+        PageKind::Review => LinkFrom::Review,
+    }
 }
 
 fn key(target: &Target) -> Result<(PageKind, Option<&str>), AppError> {
@@ -91,6 +99,18 @@ pub async fn view(
         .ok_or(AppError::NotFound)?;
     let target = (p.kind == PageKind::Page).then_some(p.id);
     let (stale, newer_analyses) = staleness::service::of(db, p.space_id, t.id, target).await?;
+    let me = Source {
+        kind: link_kind(p.kind),
+        id: p.id,
+    };
+    let linked = match (&p.kind, &p.slug) {
+        (PageKind::Page, Some(slug)) => {
+            LinkTarget::new(LinkTo::OverviewPage, format!("{}/{slug}", t.slug))
+        }
+        _ => LinkTarget::new(LinkTo::Review, t.slug.clone()),
+    };
+    let texts = [p.summary.as_str(), &p.body];
+    let links = links::service::info(db, p.space_id, &linked, me, &texts).await?;
     Ok(PageView {
         topic: t.slug.clone(),
         kind: p.kind,
@@ -105,6 +125,7 @@ pub async fn view(
         tags: tags::service::refs(db, p.space_id, &p.tags).await?,
         stale,
         newer_analyses,
+        links,
         created_at: p.created_at,
     })
 }
@@ -171,7 +192,8 @@ async fn actor(
 /// from the current version (tags, title and position live on the page, not
 /// the version). Concurrent writes of one page
 /// take turns on its row (see [`lock_page`]): versions stay sequential. Returns the page's
-/// view, whether the page was created and the warnings for the dropped tags. The
+/// view, whether the page was created and the warnings (dropped tags, links
+/// that do not resolve). The
 /// view is read before the commit: a topic delete waiting on the topic row would
 /// otherwise cascade the page away before it is read.
 pub async fn write(
@@ -266,6 +288,14 @@ pub async fn write(
         };
         repo::insert_version(&txn, version).await?;
     }
+    let from = Source {
+        kind: link_kind(kind),
+        id: page_id,
+    };
+    let texts = [("summary", saved.summary.as_str()), ("body", &saved.body)];
+    let mut warnings = warnings;
+    let changed = !unchanged;
+    warnings.extend(links::service::replace(&txn, space_id, from, &texts, changed).await?);
     let item = view(&txn, &t, saved).await?;
     txn.commit().await?;
     Ok((item, created, warnings))

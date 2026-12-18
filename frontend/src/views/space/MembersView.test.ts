@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { flushPromises } from "@vue/test-utils";
 import type { MemberInfo, Role } from "@/api/types";
 import { goTo } from "@/navigate";
-import { ME, calls, mockApi, mountApp, spaceCtx } from "@/test/helpers";
+import { ME, calls, mockApi, pageCalls, mountApp, spaceCtx } from "@/test/helpers";
 
 vi.mock("@/navigate", () => ({ goTo: vi.fn() }));
 
@@ -113,6 +113,6 @@ describe("members", () => {
     vi.stubGlobal("confirm", () => false);
     const { row, fn } = await mountAs("admin");
     await row("u-ed").find("[data-test=remove]").trigger("click");
-    expect(calls(fn)).toEqual(["GET /api/members"]);
+    expect(pageCalls(fn)).toEqual(["GET /api/members"]);
   });
 });

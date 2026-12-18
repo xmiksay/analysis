@@ -29,6 +29,9 @@ pub struct TagRef {
 pub enum WarningCode {
     /// The tag does not exist in the space (it was dropped).
     UnknownTag,
+    /// An internal link whose target does not exist in the space (yet), or
+    /// a record path of the wrong shape; the link is kept in the text.
+    LinkUnknown,
 }
 
 /// Something a successful write ignored.
@@ -47,14 +50,24 @@ impl Warning {
             value: value.into(),
         }
     }
+
+    /// A link of text `field` to `path`, which does not resolve.
+    pub fn link_unknown(field: &str, path: &str) -> Self {
+        Self {
+            field: field.into(),
+            code: WarningCode::LinkUnknown,
+            value: path.into(),
+        }
+    }
 }
 
-/// The response of a write carrying tags: the record and what was dropped.
+/// The response of a write carrying tags or links: the record, what was
+/// dropped and the links that do not resolve.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct Saved<T> {
     #[serde(flatten)]
     pub item: T,
-    /// Empty when nothing was dropped.
+    /// Empty when nothing was dropped and every internal link resolves.
     pub warnings: Vec<Warning>,
 }
 

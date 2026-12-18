@@ -1,0 +1,12 @@
+{
+  "slug": "Slug",
+  "slugHint": "Malá písmena, číslice a pomlčky; později ho nelze změnit.",
+  "title": "Název",
+  "tags": "Štítky",
+  "body": "Text",
+  "unsaved": "Máte neuložené změny. Opravdu odejít?",
+  "unsavedMark": "Neuložené změny",
+  "moveUp": "Posunout nahoru",
+  "moveDown": "Posunout dolů",
+  "remove": "Odebrat"
+}

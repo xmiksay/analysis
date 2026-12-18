@@ -5,7 +5,8 @@ use uuid::Uuid;
 
 use crate::domain::analyses::repo::{self, AnalysisModel, Filter};
 use crate::domain::analyses::{AnalysesQuery, AnalysisSummary, AnalysisView, CitedSource};
-use crate::domain::kinds::SourceRelevance;
+use crate::domain::kinds::{LinkFrom, LinkTo, SourceRelevance};
+use crate::domain::links::{self, Source, Target};
 use crate::domain::paging::{Page, Paged};
 use crate::domain::{sources, tags, topics};
 use crate::error::AppError;
@@ -68,6 +69,13 @@ pub async fn view(db: &impl ConnectionTrait, a: AnalysisModel) -> Result<Analysi
         None => None,
     };
     let superseded_by = repo::superseded_by(db, space_id, a.id).await?;
+    let me = Source {
+        kind: LinkFrom::Analysis,
+        id: a.id,
+    };
+    let target = Target::new(LinkTo::Analysis, a.slug.clone());
+    let texts = [a.summary.as_str(), &a.body];
+    let links = links::service::info(db, space_id, &target, me, &texts).await?;
     Ok(AnalysisView {
         slug: a.slug,
         title: a.title,
@@ -84,6 +92,7 @@ pub async fn view(db: &impl ConnectionTrait, a: AnalysisModel) -> Result<Analysi
         topics: linked.into_iter().map(|t| t.slug).collect(),
         sources,
         news,
+        links,
         created_at: a.created_at,
         updated_at: a.updated_at,
     })

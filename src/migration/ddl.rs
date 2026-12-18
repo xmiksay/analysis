@@ -101,6 +101,11 @@ pub fn scoped_fk<C: IntoIden, T: IntoIden + 'static>(
         .take()
 }
 
+/// `fk … ON DELETE CASCADE`.
+pub fn cascade(mut fk: ForeignKeyCreateStatement) -> ForeignKeyCreateStatement {
+    fk.on_delete(ForeignKeyAction::Cascade).take()
+}
+
 /// A named index on `table`; the caller adds the columns.
 pub fn index<T: IntoIden + 'static>(name: &str, table: T) -> IndexCreateStatement {
     Index::create().name(name).table(table).take()

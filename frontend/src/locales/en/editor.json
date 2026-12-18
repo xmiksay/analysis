@@ -1,0 +1,30 @@
+{
+  "toolbar": "Formatting",
+  "heading": "Block type",
+  "paragraph": "Paragraph",
+  "headingLevel": "Heading {level}",
+  "bold": "Bold",
+  "italic": "Italic",
+  "code": "Code",
+  "bulletList": "Bullet list",
+  "orderedList": "Numbered list",
+  "taskList": "Task list",
+  "blockquote": "Quote",
+  "codeBlock": "Code block",
+  "link": "Link",
+  "linkPrompt": "Link target (https://…, mailto:… or an app path such as /analyses/slug); empty removes the link:",
+  "linkInvalid": "Only http(s), mailto and app paths starting with a single / are allowed.",
+  "table": "Table",
+  "addRow": "+ row",
+  "addColumn": "+ column",
+  "deleteTable": "Delete table",
+  "undo": "Undo",
+  "redo": "Redo",
+  "empty": "Nothing to preview.",
+  "tabs": {
+    "wysiwyg": "Editor",
+    "raw": "Markdown",
+    "preview": "Preview"
+  },
+  "image": "Image"
+}

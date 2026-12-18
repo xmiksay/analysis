@@ -1,9 +1,10 @@
 //! Fetching the full article of `pending` news: claim (lease), look up the
 //! source record of the item's domain, fetch through the egress-guarded
 //! client (the `.md` variant first when set; HTML or markdown), the page
-//! converted to safe markdown (HTML reduced by the settings' selectors).
+//! converted to safe markdown (HTML reduced by the settings' selectors), its
+//! images handled by the settings' `images` (registered with the article).
 
-use sea_orm::{ConnectionTrait, DatabaseConnection};
+use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
 use url::Url;
 
 use super::convert::{Filter, Format};
@@ -11,9 +12,11 @@ use super::fetch::{self, Body, Conditional, Fetched, Fetcher, Headers, Target};
 use super::repo::{self, ArticleClaim, Outcome, Stored};
 use super::{ARTICLE_LEASE, Slot, drain, markdown, off_runtime};
 use crate::domain::kinds::ArticleSource;
+use crate::domain::news;
 use crate::domain::sources::{SiteRules, service as sources};
 use crate::domain::validate;
 use crate::error::AppError;
+use crate::media;
 
 pub const UNSUPPORTED: &str = "unsupported content type";
 
@@ -145,7 +148,9 @@ pub async fn fetch_markdown(
 /// Fetches one claimed article (the caller holds the article `slot`) under
 /// the source record of now (fetching disabled or an `ignore` source: no
 /// article), and stores the result; `false` when
-/// the claim was lost meanwhile (refetched, written manually, deleted).
+/// the claim was lost meanwhile (refetched, written manually, deleted). The
+/// article's images follow the record's `images` (`media::rewrite`) and are
+/// registered, its links replaced, in the transaction that stores it.
 pub async fn process(
     db: &DatabaseConnection,
     fetcher: &Fetcher,
@@ -153,18 +158,29 @@ pub async fn process(
     slot: &Slot,
 ) -> Result<bool, AppError> {
     let rules = sources::rules(db, claim.space_id, &claim.domain).await?;
+    let mut refs = Vec::new();
     let outcome = if !rules.fetches() {
         Outcome::Disabled
     } else {
         match fetch_markdown(fetcher, &claim.url, &rules, slot).await {
-            Ok(stored) => Outcome::Fetched(stored),
+            Ok(mut stored) => {
+                (stored.markdown, refs) = media::rewrite(&stored.markdown, rules.images);
+                Outcome::Fetched(stored)
+            }
             Err(error) => {
                 tracing::debug!(news = %claim.id, %error, "article fetch failed");
                 Outcome::Failed(error)
             }
         }
     };
-    Ok(repo::store_article(db, claim, outcome).await?)
+    let txn = db.begin().await?;
+    let stored = repo::store_article(&txn, claim, outcome).await?;
+    if stored {
+        news::service::relink_id(&txn, claim.space_id, claim.id).await?;
+        media::service::register(&txn, claim.space_id, &refs).await?;
+    }
+    txn.commit().await?;
+    Ok(stored)
 }
 
 /// Fetches pending articles, one per free article slot (process-wide, so a

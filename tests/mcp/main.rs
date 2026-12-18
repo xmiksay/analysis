@@ -5,6 +5,7 @@
 mod common;
 
 mod access;
+mod links;
 mod tools;
 
 use axum::Router;
