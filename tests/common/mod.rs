@@ -126,6 +126,15 @@ pub struct TestDb {
 impl TestDb {
     /// A fresh schema with every migration applied.
     pub async fn new() -> Self {
+        let db = Self::empty().await;
+        migration::up_locked(db.connect_options())
+            .await
+            .expect("apply migrations");
+        db
+    }
+
+    /// A fresh schema without any migration applied.
+    pub async fn empty() -> Self {
         let base_url = test_database_url();
         let schema = unique_schema();
 
@@ -139,11 +148,7 @@ impl TestDb {
             .expect("create test schema");
         admin.close().await.expect("close admin connection");
 
-        let opts = Self::options(&base_url, &schema);
-        migration::up_locked(opts.clone())
-            .await
-            .expect("apply migrations");
-        let conn = Database::connect(opts)
+        let conn = Database::connect(Self::options(&base_url, &schema))
             .await
             .expect("connect to the test schema");
 

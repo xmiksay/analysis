@@ -2,14 +2,16 @@ name: CI
 
 on:
   pull_request:
-  push:
-    branches: [master]
-  # The release workflow (docker.yml) runs this gate before building an image.
+  # docker.yml runs this gate on every master push and `v*` tag before publishing an image
+  # (no `push` trigger here: master would run the gate twice).
   workflow_call:
 
+# A PR's new push cancels its running run. Called from docker.yml (event `push`) a run is never
+# cancelled: docker.yml's own group already serializes master / tag runs, and a cancelled gate would
+# skip that run's image.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -18,6 +20,8 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_BUILD_JOBS: 4
 
+# Actions are pinned to full commit SHAs (tag in the trailing comment) so a moved or compromised tag
+# cannot change what runs here.
 jobs:
   gate:
     runs-on: ubuntu-latest
@@ -38,17 +42,17 @@ jobs:
     env:
       TEST_DATABASE_URL: postgres://analysis:analysis@localhost:5432/analysis_test
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Must equal rust-toolchain.toml's channel and the Dockerfile's rust image: bump together.
-      - uses: dtolnay/rust-toolchain@master
+      - uses: dtolnay/rust-toolchain@e2a55d2ffb04f378e9626c28d38b36d230d1e12f # master @ 2026-10-09
         with:
           toolchain: 1.100.1
           components: rustfmt, clippy
       # Rust: rust-toolchain.toml = this toolchain = Dockerfile; Node: frontend/.nvmrc = Dockerfile.
       - name: Toolchain pins agree
         run: make pins-check
-      - uses: Swatinem/rust-cache@v2
-      - uses: actions/setup-node@v4
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: frontend/.nvmrc
           cache: npm
@@ -56,3 +60,19 @@ jobs:
       - run: make frontend-install
       - run: make lint
       - run: make test
+
+  # Build only (no push), so a broken Dockerfile fails the PR instead of the master image build.
+  # Pull requests only: called from docker.yml, its `image` job builds the same Dockerfile anyway.
+  docker:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

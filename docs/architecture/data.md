@@ -9,13 +9,19 @@ concurrent writers are ordered.
   tag, or deployed anywhere). Before the first release a migration may be rewritten in place only if
   `pg_dump --schema-only` of a migrated database stays identical, or the migration is not on `master` yet; a
   local dev database that applied the earlier version is then reset with `make db-reset`.
-- `migration::up_locked` runs them on a dedicated connection holding the session advisory lock
-  `hashtext('analysis:migrate:' || current_schema())`, so concurrently starting replicas and migrate jobs
-  wait for each other instead of racing. The key is per schema: parallel test schemas do not serialize.
-  Closing the connection releases the lock, also after a failed migration.
+- `migration::up_locked` runs every pending migration in **one transaction** that first takes the
+  transaction advisory lock `pg_advisory_xact_lock(hashtext('analysis:migrate:' || current_schema()))`, so
+  concurrently starting replicas and migrate jobs wait for each other instead of racing; the waiter then
+  finds nothing pending. `SET LOCAL lock_timeout = 5min` (`migration::LOCK_TIMEOUT`) bounds every lock wait of
+  the run, this one included: a run stuck behind another fails instead of hanging. The key is per schema: parallel test schemas do not serialize. Commit or rollback
+  releases the lock — no session state, so it works through PgBouncer in transaction pooling (production).
+  A failure rolls back every migration of the run together with its `seaql_migrations` rows; a migration
+  therefore must not use what cannot run in a transaction (`CREATE INDEX CONCURRENTLY`, a new enum value
+  used in the same run, `VACUUM`).
 - `m20261217_000001_unaccent`: `CREATE EXTENSION unaccent` in schema `public` (a trusted extension: the
   database owner may create it). Pinned to `public` so phase 3 can call `public.unaccent` whatever the
-  `search_path`; created under an advisory lock because parallel test schemas share one database. Its
+  `search_path`; created under a transaction advisory lock (held until the run commits) because parallel
+  test schemas share one database. Its
   `down()` is a no-op: the extension is shared by every schema of the database.
 - Migrations are written with the schema builder (`Table::create`, `ColumnDef` with checks and defaults,
   composite `ForeignKey`s, `Index::create` incl. GIN, partial and expression indexes, generated `tsv` columns

@@ -2,7 +2,9 @@ mod common;
 
 use std::time::Duration;
 
-use analysis::migration::{self, Migrator, MigratorTrait};
+use analysis::migration::{
+    self, DbErr, MigrationName, MigrationTrait, Migrator, MigratorTrait, SchemaManager, async_trait,
+};
 use common::TestDb;
 use sea_orm::{ConnectionTrait, Statement};
 
@@ -62,6 +64,23 @@ async fn migrations_wait_for_the_schema_lock() {
         .expect("migrations");
 }
 
+/// A run waits for the lock at most its lock timeout, then fails naming it.
+#[tokio::test]
+async fn a_held_lock_times_out() {
+    let db = TestDb::new().await;
+    let _holder = hold_migration_lock(&db).await;
+    let err = tokio::time::timeout(
+        Duration::from_secs(10),
+        migration::up_locked_with::<Migrator>(db.connect_options(), Duration::from_millis(200)),
+    )
+    .await
+    .expect("the lock wait is bounded")
+    .expect_err("the lock stays held");
+    let msg = format!("{err:#}");
+    assert!(msg.contains("another migration run"), "{msg}");
+    assert!(msg.contains("lock timeout"), "{msg}");
+}
+
 #[tokio::test]
 async fn other_schemas_do_not_wait() {
     let (a, b) = (TestDb::new().await, TestDb::new().await);
@@ -73,6 +92,85 @@ async fn other_schemas_do_not_wait() {
     .await
     .expect("another schema's lock must not block")
     .expect("migrations");
+}
+
+/// Two runs racing on a fresh schema both succeed: the second waits for the
+/// first's transaction, then finds nothing pending.
+#[tokio::test]
+async fn concurrent_runs_apply_each_migration_once() {
+    let db = TestDb::empty().await;
+    let (a, b) = tokio::join!(
+        migration::up_locked(db.connect_options()),
+        migration::up_locked(db.connect_options()),
+    );
+    a.expect("first run");
+    b.expect("second run");
+    let row = db
+        .conn
+        .query_one(Statement::from_string(
+            db.conn.get_database_backend(),
+            "SELECT count(*) AS n, count(DISTINCT version) AS d FROM seaql_migrations",
+        ))
+        .await
+        .expect("query")
+        .expect("row");
+    let n: i64 = row.try_get("", "n").expect("count");
+    let d: i64 = row.try_get("", "d").expect("distinct");
+    let all = i64::try_from(Migrator::migrations().len()).expect("small");
+    assert_eq!((n, d), (all, all));
+}
+
+struct Fail;
+
+impl MigrationName for Fail {
+    fn name(&self) -> &str {
+        "m29991231_000001_fail"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for Fail {
+    async fn up(&self, _: &SchemaManager) -> Result<(), DbErr> {
+        Err(DbErr::Migration("injected failure".into()))
+    }
+}
+
+/// Every real migration, then one that fails.
+struct Broken;
+
+#[async_trait::async_trait]
+impl MigratorTrait for Broken {
+    fn migrations() -> Vec<Box<dyn MigrationTrait>> {
+        let mut all = Migrator::migrations();
+        all.push(Box::new(Fail));
+        all
+    }
+}
+
+/// A run is one transaction: when its last migration fails, the earlier ones
+/// and every `seaql_migrations` row (the table too) roll back with it.
+#[tokio::test]
+async fn a_failed_run_leaves_no_trace() {
+    let db = TestDb::empty().await;
+    let err = migration::up_locked_with::<Broken>(db.connect_options(), migration::LOCK_TIMEOUT)
+        .await
+        .expect_err("the injected migration fails");
+    assert!(format!("{err:#}").contains("injected failure"), "{err:#}");
+    let row = db
+        .conn
+        .query_one(Statement::from_string(
+            db.conn.get_database_backend(),
+            "SELECT count(*) AS n FROM pg_class c JOIN pg_namespace s ON s.oid = c.relnamespace \
+             WHERE s.nspname = current_schema()",
+        ))
+        .await
+        .expect("query")
+        .expect("row");
+    assert_eq!(row.try_get::<i64>("", "n").expect("count"), 0);
+
+    migration::up_locked(db.connect_options())
+        .await
+        .expect("the real migrations still apply");
 }
 
 /// The domain, ingest, sources, MCP, media and links migrations' `down()` undo

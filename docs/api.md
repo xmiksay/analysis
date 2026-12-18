@@ -92,7 +92,8 @@ is `http://{slug}.analysis.localhost:5173`.
    WARN (a provider's `error` text escaped and cut to 100 chars). Success and failure both clear
    `analysis_login`.
 
-Rate limiting of `/api/auth/*` is a deployment concern (Traefik middleware, phase 7).
+Rate limiting of `/api/auth/*` is a deployment concern: a Traefik middleware, 10 per minute per client IP,
+burst 20 ([`deploy.md`](deploy.md)).
 
 ### Owner-controlled endpoints (SSRF)
 

@@ -7,7 +7,7 @@ UI; it never calls an LLM.
 
 Rust (Axum, SeaORM, PostgreSQL 17) with the Vue 3 SPA embedded in the binary. Scope and phases:
 [`docs/plan.md`](docs/plan.md); module layout, env vars and tests: [`docs/architecture.md`](docs/architecture.md);
-HTTP routes and the access model: [`docs/api.md`](docs/api.md).
+HTTP routes and the access model: [`docs/api.md`](docs/api.md); deployment: [`docs/deploy.md`](docs/deploy.md).
 
 Status: phase 6 (UI) complete — spaces on subdomains (created by the CLI), each autonomous: its own OIDC
 provider, SMTP, users and access policy (invite only / open / roles from the IdP); sessions, members and
@@ -107,6 +107,13 @@ and the access policy are per space (CLI, settings UI); `ANALYSIS__SECRET_KEY` e
 internal addresses (it exists for a local IdP on `localhost`). `serve` also runs the feed poller and the
 article fetcher (outbound http(s) to the feeds' and articles' hosts).
 
-The image (`ghcr.io/xmiksay/analysis`, built on tags `v*` after the CI gate passes) runs `analysis serve` on
-port 3000 as a non-root user. `analysis migrate` applies migrations and exits; concurrent runs wait on an
-advisory lock. Probes: liveness `GET /api/live`, readiness `GET /api/health` (pings the database).
+The image `ghcr.io/xmiksay/analysis` is built after the CI gate passes: `X.Y.Z` (+ `latest`) from a tag
+`vX.Y.Z`, `master` + `master-<YYYYMMDDHHmmss>` from every push to master (never `latest`). It runs
+`analysis serve` on port 3000 as a non-root user. `serve` and `analysis migrate` apply all pending
+migrations in one transaction (a failure rolls all of them back); concurrent runs wait on a transaction
+advisory lock, so PgBouncer in transaction pooling is fine. Probes: liveness `GET /api/live`, readiness
+`GET /api/health` (pings the database).
+
+Production (`https://analysis.sourcelab.cz`, release tags) and the test instance
+(`https://analysis.sc-l.eu`, every green master build): [`docs/deploy.md`](docs/deploy.md) — the runbook
+for the first deploy, a space, upgrades, rollback and recovery.

@@ -5,8 +5,10 @@
 //! [`Migrator::migrations`]. Migrations are append-only — never edit one that
 //! has been merged.
 
+use std::time::Duration;
+
 use anyhow::Context;
-use sea_orm::{ConnectOptions, Database};
+use sea_orm::{ConnectOptions, Database, DatabaseConnection, TransactionTrait};
 pub use sea_orm_migration::prelude::*;
 
 mod ddl;
@@ -39,28 +41,79 @@ impl MigratorTrait for Migrator {
     }
 }
 
-/// Session advisory lock key, one per schema: replicas and `analysis migrate`
-/// jobs on the same schema serialize, while parallel test schemas don't wait
-/// on each other.
-const LOCK: &str = "SELECT pg_advisory_lock(hashtext('analysis:migrate:' || current_schema()))";
+/// Transaction advisory lock key, one per schema: replicas and `analysis
+/// migrate` jobs on the same schema serialize, while parallel test schemas
+/// don't wait on each other. Transaction-scoped, not session-scoped: through
+/// PgBouncer in transaction pooling a session lock would stay on whichever
+/// server connection took it, long after this process is gone.
+const LOCK: &str =
+    "SELECT pg_advisory_xact_lock(hashtext('analysis:migrate:' || current_schema()))";
 
-/// Applies every pending migration while holding [`LOCK`], so concurrently
-/// starting replicas never run the same migration twice. `opts` is the server's
-/// (or a test schema's) connect options; a dedicated one-connection pool keeps
-/// the lock and the migrations on one session.
-pub async fn up_locked(mut opts: ConnectOptions) -> anyhow::Result<()> {
+/// How long a run waits for [`LOCK`] (and for any other lock in its
+/// transaction) before it fails, instead of hanging a starting replica forever
+/// behind a stuck migration run.
+pub const LOCK_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+
+/// Applies every pending migration of [`Migrator`] (see [`up_locked_with`]).
+pub async fn up_locked(opts: ConnectOptions) -> anyhow::Result<()> {
+    up_locked_with::<Migrator>(opts, LOCK_TIMEOUT).await
+}
+
+/// Applies every pending migration of `M` in one transaction that first takes
+/// [`LOCK`]: concurrently starting replicas never run the same migration twice,
+/// and a failure rolls back every migration of the run together with its
+/// `seaql_migrations` rows. `opts` is the server's (or a test schema's) connect
+/// options; a one-connection pool is enough for one transaction. Every lock
+/// wait of the run, [`LOCK`] included, is bounded by `lock_timeout`.
+pub async fn up_locked_with<M: MigratorTrait>(
+    mut opts: ConnectOptions,
+    lock_timeout: Duration,
+) -> anyhow::Result<()> {
     opts.max_connections(1).min_connections(1);
     let conn = Database::connect(opts)
         .await
         .context("connect for migrations")?;
-    let result = async {
-        conn.execute_unprepared(LOCK)
-            .await
-            .context("take the migration lock")?;
-        Migrator::up(&conn, None).await.context("apply migrations")
-    }
-    .await;
-    // Ending the session releases the lock, also when a migration failed.
+    let result = run_in_transaction::<M>(&conn, lock_timeout).await;
     let closed = conn.close().await.context("close the migration connection");
     result.and(closed)
+}
+
+async fn run_in_transaction<M: MigratorTrait>(
+    conn: &DatabaseConnection,
+    lock_timeout: Duration,
+) -> anyhow::Result<()> {
+    let txn = conn
+        .begin()
+        .await
+        .context("begin the migration transaction")?;
+    let applied = async {
+        // `SET LOCAL` ends with the transaction, so it is safe through PgBouncer;
+        // advisory lock waits honour lock_timeout like any other lock wait.
+        txn.execute_unprepared(&format!(
+            "SET LOCAL lock_timeout = {}",
+            lock_timeout.as_millis()
+        ))
+        .await
+        .context("set the migration lock timeout")?;
+        txn.execute_unprepared(LOCK).await.with_context(|| {
+            format!(
+                "take the migration lock (another migration run of this schema \
+                 holds it; gave up after {}s)",
+                lock_timeout.as_secs_f32()
+            )
+        })?;
+        // On a transaction, sea-orm-migration nests its own one as a savepoint,
+        // so the migrations and their bookkeeping commit or roll back with ours.
+        M::up(&txn, None).await.context("apply migrations")
+    }
+    .await;
+    match applied {
+        Ok(()) => txn.commit().await.context("commit the migrations"),
+        Err(e) => {
+            if let Err(rb) = txn.rollback().await {
+                tracing::warn!(error = %rb, "rolling back the failed migrations");
+            }
+            Err(e)
+        }
+    }
 }

@@ -1,15 +1,29 @@
 name: Docker
 
+# Two images from one workflow, each after the full CI gate (a red build is never published):
+# - tag `vX.Y.Z` → `X.Y.Z` (+ `latest` unless a prerelease): the production instance;
+# - push to master → `master` and the immutable, sortable `master-<YYYYMMDDHHmmss>` (commit time,
+#   UTC) + `sha-<short>`: the test instance, whose Image Updater takes the newest `master-…`.
+# ci.yml does not run on master pushes itself: its gate runs here (once, not twice).
 on:
   push:
+    branches: [master]
     tags: ["v*"]
+
+# One run per ref at a time, so images publish in push order. Never cancelled: at most one run waits,
+# and a newer push supersedes that pending one, so not every master push gets an image.
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
-  packages: write
 
+env:
+  IMAGE: ghcr.io/xmiksay/analysis
+
+# Actions are pinned to full commit SHAs (tag in the trailing comment), as in ci.yml.
 jobs:
-  # The full CI gate: a red build is never released.
   gate:
     uses: ./.github/workflows/ci.yml
     permissions:
@@ -17,24 +31,99 @@ jobs:
 
   image:
     needs: gate
+    if: github.repository == 'xmiksay/analysis'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     steps:
-      - uses: actions/checkout@v5
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      # A release image is what production runs, so it must be a versioned build of reviewed code that
+      # was never published before: the tag must match Cargo.toml, point into master's history, and name
+      # a version not yet in GHCR (`:X.Y.Z` is immutable by convention).
+      - name: Check release tag
+        if: github.ref_type == 'tag'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          crate=$(sed -n '/^\[package\]/,/^\[/s/^version *= *"\(.*\)"/\1/p' Cargo.toml)
+          version=${GITHUB_REF_NAME#v}
+          if [ -z "$crate" ] || [ "$version" != "$crate" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match the version '$crate' in Cargo.toml"
+            exit 1
+          fi
+
+          git fetch --no-tags origin +refs/heads/master:refs/remotes/origin/master
+          if ! git merge-base --is-ancestor HEAD origin/master; then
+            echo "::error::tag $GITHUB_REF_NAME points at a commit that is not on master"
+            exit 1
+          fi
+
+          # Decide by status code: GHCR's error texts cannot tell a missing tag from a denied lookup.
+          # Credentials go through stdin, not argv.
+          repo=${IMAGE#ghcr.io/}
+          token=$(printf 'user = "%s:%s"\n' "$GITHUB_ACTOR" "$GH_TOKEN" |
+            curl -fsS --config - "https://ghcr.io/token?service=ghcr.io&scope=repository:$repo:pull,push" |
+            jq -r .token)
+          echo "::add-mask::$token"
+          accept='application/vnd.oci.image.index.v1+json,application/vnd.oci.image.manifest.v1+json,application/vnd.docker.distribution.manifest.list.v2+json,application/vnd.docker.distribution.manifest.v2+json'
+          status=$(printf 'header = "Authorization: Bearer %s"\n' "$token" |
+            curl -sS --config - -o /dev/null -w '%{http_code}' --head -H "Accept: $accept" \
+              "https://ghcr.io/v2/$repo/manifests/$version")
+          case "$status" in
+            404) ;;
+            200) echo "::error::$IMAGE:$version already exists; release a new version instead of re-tagging"; exit 1 ;;
+            *) echo "::error::registry lookup of $IMAGE:$version returned HTTP $status"; exit 1 ;;
+          esac
+
+      # The test instance's Image Updater takes the newest master-<YYYYMMDDHHmmss>, compared as strings.
+      # The commit time (UTC), not the run time: a re-run of an older commit republishes its own, older
+      # tag instead of rolling test back. Compared against the previous master tip (`before`), whose
+      # image is the one published last, not just HEAD^: a push may carry several commits.
+      - name: Master build timestamp
+        id: ts
+        if: github.ref == 'refs/heads/master'
+        shell: bash
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          ts() { TZ=UTC git show -s --format=%cd --date=format-local:%Y%m%d%H%M%S "$1"; }
+          now=$(ts HEAD)
+          prev=
+          if [[ -n "$BEFORE" && ! "$BEFORE" =~ ^0+$ ]] && git cat-file -e "$BEFORE^{commit}" 2> /dev/null; then
+            prev=$BEFORE
+          elif git rev-parse -q --verify 'HEAD^' > /dev/null; then
+            prev='HEAD^'
+          fi
+          if [ -n "$prev" ] && [[ "$(ts "$prev")" > "$now" ]]; then
+            echo "::error::commit time $now is older than that of $prev ($(ts "$prev")): master-$now would sort before the previous build"
+            exit 1
+          fi
+          echo "ts=$now" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
-          images: ghcr.io/${{ github.repository }}
-          # `latest` only for a release tag: a prerelease (v1.2.0-rc.1) gets its version tag only.
-          flavor: latest=auto
+          images: ${{ env.IMAGE }}
+          # `latest` explicitly: only a release tag, never a prerelease (v1.2.0-rc.1) or a master build.
+          flavor: latest=false
           tags: |
             type=semver,pattern={{version}}
-      - uses: docker/build-push-action@v6
+            type=raw,value=latest,enable=${{ github.ref_type == 'tag' && !contains(github.ref_name, '-') }}
+            type=raw,value=master,enable=${{ github.ref == 'refs/heads/master' }}
+            type=raw,value=master-${{ steps.ts.outputs.ts }},enable=${{ github.ref == 'refs/heads/master' }}
+            type=sha,prefix=sha-,format=short,enable=${{ github.ref == 'refs/heads/master' }}
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           push: true
@@ -42,3 +131,6 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+          # A release is a clean build that never reuses layers written by other runs (master's
+          # included), which a compromised action or dependency could have poisoned.
+          no-cache: ${{ github.ref_type == 'tag' }}

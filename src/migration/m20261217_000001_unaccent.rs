@@ -19,7 +19,7 @@ impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         // Concurrent `CREATE EXTENSION IF NOT EXISTS` (parallel test schemas in
         // one database) race on pg_extension's unique index; the advisory lock
-        // serializes them for the duration of this one statement's transaction.
+        // serializes them until the migration run's transaction ends.
         manager
             .get_connection()
             .execute_unprepared(
