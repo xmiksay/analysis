@@ -6,28 +6,38 @@ import TopicCheckboxes from "@/components/form/TopicCheckboxes.vue";
 import { asApiError, errorMessage } from "@/composables/useAction";
 import { runBulk, type BulkSummary } from "@/forms/bulk";
 import { useNewsStore } from "@/stores/news";
-import { bulkBody, type BulkAction } from "./triage";
+import { bulkBody, sameSet, type BulkAction } from "./triage";
 
 /**
  * Bulk triage of the selected loaded items, client-side: one triage write per item, at most 4 at a time, with
- * progress, a summary and each failure's reason. Failed items stay selected for another try.
+ * progress, a summary and each failure's reason. Failed items stay selected for another try. `running` tells the
+ * list to hold its filters while a run is on; the summary stays shown even when the list is empty.
  */
 const props = defineProps<{ items: readonly NewsSummary[] }>();
 const selected = defineModel<string[]>({ required: true });
+const running = defineModel<boolean>("running", { default: false });
 const i18n = useI18n();
 const { t } = i18n;
 const store = useNewsStore();
 
 const topics = ref<string[]>([]);
-const running = ref(false);
 const progress = ref({ finished: 0, total: 0 });
 const summary = ref<BulkSummary<NewsSummary> | null>(null);
 
 const chosen = computed(() => props.items.filter((n) => selected.value.includes(n.id)));
-const allSelected = computed(() => props.items.length > 0 && chosen.value.length === props.items.length);
+/** "Select all loaded" skips the rows a triage here took out of the filter. */
+const selectable = computed(() => props.items.filter((n) => !store.outOfFilter.has(n.id)));
+const allSelected = computed(() => selectable.value.length > 0 && selectable.value.every((n) => selected.value.includes(n.id)));
+const topicsDisabled = computed(() => !chosen.value.length || running.value);
 
 function toggleAll() {
-  selected.value = allSelected.value ? [] : props.items.map((n) => n.id);
+  selected.value = allSelected.value ? [] : selectable.value.map((n) => n.id);
+}
+
+/** A disabled `<details>` must not open by click or keyboard (Enter / Space fire a click on its summary); closing stays. */
+function guardToggle(event: Event) {
+  const details = (event.currentTarget as HTMLElement).parentElement as HTMLDetailsElement | null;
+  if (topicsDisabled.value && !details?.open) event.preventDefault();
 }
 
 async function apply(action: BulkAction) {
@@ -48,7 +58,8 @@ async function apply(action: BulkAction) {
   );
   summary.value = result;
   selected.value = result.failed.map((f) => f.item.id);
-  if (action.kind === "addTopics" && !result.failed.length) topics.value = [];
+  // Only the applied choice is cleared: topics picked after the run started are kept.
+  if (action.kind === "addTopics" && !result.failed.length && sameSet(topics.value, action.topics)) topics.value = [];
   running.value = false;
 }
 
@@ -56,19 +67,27 @@ const reason = (error: unknown) => errorMessage(asApiError(error), i18n);
 </script>
 
 <template>
-  <div class="space-y-2 rounded border border-slate-200 p-3 text-sm dark:border-slate-800" data-test="bulk">
+  <div v-if="items.length || running || summary" class="space-y-2 rounded border border-slate-200 p-3 text-sm dark:border-slate-800" data-test="bulk">
     <div class="flex flex-wrap items-center gap-3">
       <label class="flex items-center gap-2">
-        <input type="checkbox" :checked="allSelected" :disabled="!items.length || running" data-test="select-all" @change="toggleAll" />
+        <input type="checkbox" :checked="allSelected" :disabled="!selectable.length || running" data-test="select-all" @change="toggleAll" />
         {{ t("triage.selectAll") }}
       </label>
       <span class="text-slate-500" data-test="selected">{{ t("triage.selected", { n: chosen.length }) }}</span>
       <details class="relative" data-test="bulk-topics">
-        <summary class="btn cursor-pointer list-none" :class="{ 'pointer-events-none opacity-50': !chosen.length || running }">
+        <summary
+          class="btn cursor-pointer list-none"
+          :class="{ 'cursor-not-allowed opacity-50': topicsDisabled }"
+          :aria-disabled="topicsDisabled ? 'true' : undefined"
+          data-test="bulk-topics-toggle"
+          @click="guardToggle"
+        >
           {{ t("triage.addTopics") }}
         </summary>
         <div class="absolute z-10 mt-1 w-72 space-y-2 rounded border border-slate-200 bg-white p-2 shadow dark:border-slate-700 dark:bg-slate-900">
-          <TopicCheckboxes v-model="topics" />
+          <fieldset :disabled="running">
+            <TopicCheckboxes v-model="topics" />
+          </fieldset>
           <button
             type="button"
             class="btn-primary"

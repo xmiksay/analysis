@@ -2,8 +2,10 @@ import { defineStore } from "pinia";
 import { ref } from "vue";
 import { get, send, sendStatus } from "@/api/client";
 import type { NewsInput, NewsQuery, NewsSaved, NewsSummary, NewsView, TriageInput } from "@/api/types";
+import { matchesFilter, topicScope } from "@/content/newsMatch";
 import type { Patch } from "@/forms/patch";
 import { latestOnly, pagedList } from "./paged";
+import { useTopicsStore } from "./topics";
 
 /** A full item as a list row (tag objects → slugs, no article). */
 export function toSummary(v: NewsView): NewsSummary {
@@ -17,6 +19,20 @@ export const useNewsStore = defineStore("news", () => {
   const list = pagedList((query: NewsQuery) => get("/api/news", { query }), (n) => n.id);
   const detail = ref<NewsView | null>(null);
   const latest = latestOnly();
+  const topics = useTopicsStore();
+  /** The filter of the loaded list. */
+  let query: NewsQuery = {};
+  /**
+   * Loaded rows a write here took out of the filter (e.g. triaged under `status=new`): they stay in place, marked,
+   * and the total stays the server's until the next load.
+   */
+  const outOfFilter = ref(new Set<string>());
+
+  function load(q: NewsQuery): Promise<void> {
+    query = q;
+    outOfFilter.value = new Set();
+    return list.load(q);
+  }
 
   /** Also the polling refresh: the shown item stays until the new answer replaces it. */
   async function loadDetail(id: string): Promise<void> {
@@ -27,7 +43,13 @@ export const useNewsStore = defineStore("news", () => {
   /** A written item replaces its loaded list row (in place: scroll and loaded pages stay) and the open detail. */
   function apply(view: NewsView): void {
     if (list.items.value.some((n) => n.id === view.id)) {
-      list.items.value = list.items.value.map((n) => (n.id === view.id ? toSummary(view) : n));
+      const row = toSummary(view);
+      list.items.value = list.items.value.map((n) => (n.id === view.id ? row : n));
+      const scope = query.topic ? topicScope(topics.topics, query.topic) : null;
+      const out = new Set(outOfFilter.value);
+      if (matchesFilter(row, query, scope)) out.delete(row.id);
+      else out.add(row.id);
+      outOfFilter.value = out;
     }
     if (detail.value?.id === view.id) detail.value = view;
   }
@@ -58,5 +80,5 @@ export const useNewsStore = defineStore("news", () => {
     if (detail.value?.id === id) detail.value = null;
   }
 
-  return { ...list, detail, loadDetail, triage, save, refetch, remove };
+  return { ...list, load, outOfFilter, detail, loadDetail, triage, save, refetch, remove };
 });

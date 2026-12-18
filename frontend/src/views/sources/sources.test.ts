@@ -130,6 +130,25 @@ describe("source form", () => {
     expect(wrapper.find("[data-test=save-notice]").exists()).toBe(false);
   });
 
+  it("moves a typed domain to the edit route of its normalized name", async () => {
+    const fn = mockApi({ "GET /api/sources/WWW.x.cz": { body: source("x.cz") }, "GET /api/sources/x.cz": { body: source("x.cz") } });
+    const { wrapper, router } = await mountApp("/sources/WWW.x.cz/edit", spaceCtx("editor"));
+    await arrive(router, "/sources/x.cz/edit");
+    expect(calls(fn)).toContain("GET /api/sources/x.cz");
+    expect(wrapper.find("[data-test=source-form] h1").text()).toContain("x.cz");
+  });
+
+  it("labels a native control with <label for>, a composite group with plain text", async () => {
+    mockApi({ "GET /api/sources/x.cz": { body: source("x.cz") } });
+    const { wrapper } = await mountApp("/sources/x.cz/edit", spaceCtx("editor"));
+    const ua = wrapper.find("[data-test=field-user_agent] > label");
+    expect(ua.attributes("for")).toBe(wrapper.find("[data-test=user-agent]").attributes("id"));
+    for (const name of ["images", "fetching", "include"]) {
+      expect(wrapper.find(`[data-test=field-${name}] > label[for]`).exists(), name).toBe(false);
+      expect(wrapper.find(`[data-test=field-${name}] > [data-test=field-label]`).exists(), name).toBe(true);
+    }
+  });
+
   it("shows the server's errors next to the selector rows they name", async () => {
     mockApi({
       "GET /api/sources/x.cz": { body: source("x.cz", { include: ["main", "article"] }) },
@@ -145,6 +164,9 @@ describe("source form", () => {
     await wrapper.find("[data-test=selectors-exclude] [data-test=selector-add]").trigger("click");
     await submit(wrapper, "source-form");
     expect(include.find("[data-test=selector-2] [data-test=selector-error]").text()).toContain("Not a supported selector");
+    const row = include.find("[data-test=selector-2]");
+    expect(row.find("[data-test=selector]").attributes("aria-describedby")).toBe(row.find("[data-test=selector-error]").attributes("id"));
+    expect(include.find("[data-test=selector-0] [data-test=selector]").attributes("aria-describedby")).toBeUndefined();
     expect(include.find("[data-test=selector-0] [data-test=selector-error]").exists()).toBe(false);
     expect(wrapper.find("[data-test=selectors-exclude] [data-test=selector-0] [data-test=selector-error]").text()).toBe("The value is too long.");
     expect(fieldError(wrapper, "user_agent")).toBe("Use printable ASCII characters only.");

@@ -20,9 +20,11 @@ const f = useEditForm<FeedModel>();
 
 const creating = computed(() => !props.feed);
 
+// Keyed by the id: a reload of the list (another feed polled) hands in a new object of the same feed, which
+// must not reset unsaved edits; the edit stays a diff against the feed as it was when the form opened.
 watch(
-  () => props.feed,
-  (feed) => f.start(feed ? toModel(feed) : newFeed()),
+  () => props.feed?.id,
+  () => f.start(props.feed ? toModel(props.feed) : newFeed()),
   { immediate: true },
 );
 

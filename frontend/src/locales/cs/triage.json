@@ -12,5 +12,6 @@
   "ignore": "Ignorovat",
   "restore": "Obnovit",
   "progress": "Zpracovávám… {finished} / {total}",
-  "summary": "Změněno: {done}, beze změny: {unchanged}, chyby: {failed}."
+  "summary": "Změněno: {done}, beze změny: {unchanged}, chyby: {failed}.",
+  "outOfFilter": "Už neodpovídá filtru."
 }

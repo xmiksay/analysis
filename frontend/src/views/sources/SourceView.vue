@@ -36,7 +36,7 @@ async function open(domain: string): Promise<void> {
   queued.value = null;
   if (!(await load.run(() => store.loadDetail(domain)))) return;
   const normalized = store.detail?.domain;
-  if (normalized && normalized !== domain && domain === props.domain) await router.replace(`/sources/${normalized}`);
+  if (normalized && normalized !== domain && domain === props.domain) await router.replace({ name: "source", params: { domain: normalized } });
 }
 
 watch(() => props.domain, (domain) => void open(domain), { immediate: true });

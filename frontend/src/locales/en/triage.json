@@ -12,5 +12,6 @@
   "ignore": "Ignore",
   "restore": "Restore",
   "progress": "Working… {finished} / {total}",
-  "summary": "Changed: {done}, unchanged: {unchanged}, failed: {failed}."
+  "summary": "Changed: {done}, unchanged: {unchanged}, failed: {failed}.",
+  "outOfFilter": "No longer matches the filter."
 }

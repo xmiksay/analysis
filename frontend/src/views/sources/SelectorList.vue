@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useId } from "vue";
 import { useI18n } from "vue-i18n";
 import { MAX_SELECTORS } from "./model";
 
@@ -6,6 +7,7 @@ import { MAX_SELECTORS } from "./model";
 const model = defineModel<string[]>({ required: true });
 defineProps<{ name: "include" | "exclude"; errors: Record<string, string> }>();
 const { t } = useI18n();
+const id = useId();
 
 function add() {
   model.value = [...model.value, ""];
@@ -29,12 +31,13 @@ function setAt(i: number, value: string) {
             maxlength="200"
             :aria-label="t('sources.selector', { n: i + 1 })"
             :aria-invalid="errors[`${name}[${i}]`] ? 'true' : undefined"
+            :aria-describedby="errors[`${name}[${i}]`] ? `${id}-error-${i}` : undefined"
             data-test="selector"
             @input="setAt(i, ($event.target as HTMLInputElement).value)"
           />
           <button type="button" class="btn-danger px-2" :aria-label="t('forms.remove')" data-test="selector-remove" @click="removeAt(i)">×</button>
         </div>
-        <p v-if="errors[`${name}[${i}]`]" class="error" role="alert" data-test="selector-error">{{ errors[`${name}[${i}]`] }}</p>
+        <p v-if="errors[`${name}[${i}]`]" :id="`${id}-error-${i}`" class="error" role="alert" data-test="selector-error">{{ errors[`${name}[${i}]`] }}</p>
       </li>
     </ol>
     <p v-if="errors[name]" class="error" role="alert" data-test="selectors-error">{{ errors[name] }}</p>

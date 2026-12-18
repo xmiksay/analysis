@@ -91,6 +91,27 @@ describe("feeds page", () => {
     expect(wrapper.find("[data-test=form-error]").text()).toBe("The space already has the maximum of 200 feeds.");
   });
 
+  it("keeps unsaved edits when another feed's poll reloads the list", async () => {
+    let reloaded = false;
+    const fn = mockApi({
+      "GET /api/feeds": () => ({ body: page([feed("f1"), feed("f2", { last_polled_at: reloaded ? "2026-12-03T12:00:00Z" : null })]) }),
+      "POST /api/feeds/f2/poll": () => {
+        reloaded = true;
+        return { body: { new: 1, duplicates: 0, ignored: 0, skipped: 0, error: null } };
+      },
+      "PUT /api/feeds": { body: feed("f1", { title: "Renamed" }) },
+    });
+    const { wrapper } = await mountApp("/feeds", spaceCtx("editor"));
+    await wrapper.find("[data-test=feed-f1] [data-test=edit]").trigger("click");
+    await wrapper.find("[data-test=feed-form] [data-test=title]").setValue("Renamed");
+    await wrapper.find("[data-test=feed-f2] [data-test=poll]").trigger("click");
+    await flushPromises();
+    expect(calls(fn).filter((c) => c === "GET /api/feeds")).toHaveLength(2);
+    expect((wrapper.find("[data-test=feed-form] [data-test=title]").element as HTMLInputElement).value).toBe("Renamed");
+    await submit(wrapper, "feed-form");
+    expect(lastPut(fn)).toEqual({ url: "https://x.cz/f1.xml", title: "Renamed" });
+  });
+
   it("polls now, shows the result and reloads the feeds", async () => {
     const fn = mockApi({
       "GET /api/feeds": { body: page([feed("f1")]) },

@@ -28,6 +28,8 @@ const canEdit = computed(() => context.can("editor"));
 const selected = ref<string[]>([]);
 /** The item whose triage form is open. */
 const triaging = ref<string | null>(null);
+/** A bulk run is on: the filters, the selection and the inline triage wait for it. */
+const bulkRunning = ref(false);
 
 const fields = computed<FilterField[]>(() => [
   { key: "q", label: t("filters.q") },
@@ -58,17 +60,21 @@ onMounted(() => feeds.load().catch(() => undefined));
       <span class="text-sm text-slate-500" data-test="total">{{ t("common.total", { n: store.total }) }}</span>
       <RouterLink v-if="canEdit" to="/new/news" class="btn ml-auto" data-test="new-news">{{ t("news.new") }}</RouterLink>
     </header>
-    <FilterBar :fields="fields" :model-value="filters" @update:model-value="apply" />
-    <BulkTriage v-if="canEdit && store.items.length" v-model="selected" :items="store.items" />
+    <FilterBar :fields="fields" :model-value="filters" :disabled="bulkRunning" @update:model-value="apply" />
+    <BulkTriage v-if="canEdit" v-model="selected" v-model:running="bulkRunning" :items="store.items" />
     <p v-if="load.message.value" data-test="error" class="error">{{ load.message.value }}</p>
     <ul v-else class="divide-y divide-slate-200 dark:divide-slate-800">
       <li v-for="n in store.items" :key="n.id" class="space-y-2 py-3" :data-test="`row-${n.id}`">
-        <div class="flex items-start gap-3">
+        <p v-if="store.outOfFilter.has(n.id)" class="text-xs text-amber-700 dark:text-amber-400" data-test="out-of-filter">
+          {{ t("triage.outOfFilter") }}
+        </p>
+        <div class="flex items-start gap-3" :class="{ 'opacity-50': store.outOfFilter.has(n.id) }">
           <input
             v-if="canEdit"
             type="checkbox"
             class="mt-1.5"
             :checked="selected.includes(n.id)"
+            :disabled="bulkRunning"
             :aria-label="t('triage.select', { title: n.title })"
             data-test="select"
             @change="toggle(n.id, ($event.target as HTMLInputElement).checked)"
@@ -79,6 +85,7 @@ onMounted(() => feeds.load().catch(() => undefined));
             type="button"
             class="btn"
             :aria-expanded="triaging === n.id"
+            :disabled="bulkRunning"
             data-test="triage"
             @click="triaging = triaging === n.id ? null : n.id"
           >

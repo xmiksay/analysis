@@ -12,7 +12,7 @@ export const triageModel = (s: TriageState): TriageModel => ({
   ignored: s.status === "ignored",
 });
 
-const sameSet = (a: readonly string[], b: readonly string[]) => {
+export const sameSet = (a: readonly string[], b: readonly string[]) => {
   const set = new Set(a);
   return set.size === new Set(b).size && b.every((x) => set.has(x));
 };
@@ -39,6 +39,8 @@ export type BulkAction = { kind: "addTopics"; topics: readonly string[] } | { ki
 export function bulkBody(item: TriageState, action: BulkAction): TriageInput | null {
   switch (action.kind) {
     case "addTopics": {
+      // The loaded row's topics, as the endpoint only replaces the whole list: a change made since the row loaded
+      // is overwritten. A server-side "add topics" would remove the race; until then this is the only way.
       const added = action.topics.filter((t) => !item.topics.includes(t));
       return added.length ? { topics: [...item.topics, ...added] } : null;
     }

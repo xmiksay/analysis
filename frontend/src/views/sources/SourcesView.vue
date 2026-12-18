@@ -28,7 +28,7 @@ const fields = computed<FilterField[]>(() => [
 
 function open() {
   const d = domain.value.trim().toLowerCase();
-  if (d) void router.push(`/sources/${d}`);
+  if (d) void router.push({ name: "source", params: { domain: d } });
 }
 
 onFilters((f) => void load.run(() => store.load(f as SourcesQuery)));

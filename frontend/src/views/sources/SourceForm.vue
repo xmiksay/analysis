@@ -32,7 +32,12 @@ async function init(): Promise<void> {
   await store.loadDetail(domain);
   const detail = store.detail;
   // Another record was opened meanwhile: its own init fills the form.
-  if (domain !== props.domain || detail?.domain !== domain) return;
+  if (domain !== props.domain || !detail) return;
+  // A typed domain (`www.`, case, IDN) is edited under its normalized name, the one the API answers with.
+  if (detail.domain !== domain) {
+    await router.replace({ name: "source-edit", params: { domain: detail.domain } });
+    return;
+  }
   configured.value = detail.configured;
   resets.clear();
   f.start(toModel(detail));

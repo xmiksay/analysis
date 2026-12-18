@@ -150,6 +150,96 @@ describe("bulk triage", () => {
   });
 });
 
+describe("triage against changes made meanwhile", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("diffs an open form against the item as it opened: a change made meanwhile is not sent back", async () => {
+    const n1 = newsSummary("n1", { topics: ["a"] });
+    const fn = mockApi({ ...TREE, [LIST]: { body: page([n1]) }, "PUT /api/news/n1/topics": (body) => triaged(n1, body as object) });
+    const { wrapper } = await mountApp("/news", spaceCtx("editor"));
+    await wrapper.find("[data-test=row-n1] [data-test=triage]").trigger("click");
+    // Another write (here a bulk add) changes the item's topics while the form is open.
+    await wrapper.find("[data-test=row-n1] [data-test=select]").setValue(true);
+    await wrapper.find("[data-test=bulk-topics] [data-test=topic-check-b]").setValue(true);
+    await wrapper.find("[data-test=bulk-add-topics]").trigger("click");
+    await flushPromises();
+    expect(sentBodies(fn)).toEqual({ "/api/news/n1/topics": { topics: ["a", "b"] } });
+    await wrapper.find("[data-test=triage-ignored]").setValue(true);
+    await wrapper.find("[data-test=triage-form]").trigger("submit");
+    await flushPromises();
+    expect(sentBodies(fn)).toEqual({ "/api/news/n1/topics": { status: "ignored" } });
+  });
+
+  it("holds the filters, the selection and the topic choice while a bulk run is on; the summary outlives the list", async () => {
+    const n1 = newsSummary("n1");
+    let release: (() => void) | undefined;
+    const fn = mockApi({
+      ...TREE,
+      [LIST]: { body: page([n1]) },
+      "GET /api/news?status=analyzed&sort=published_desc&offset=0&limit=50": { body: page([]) },
+      "PUT /api/news/n1/topics": (body) => new Promise<Reply>((resolve) => (release = () => resolve(triaged(n1, body as object)))),
+    });
+    const { wrapper, router } = await mountApp("/news", spaceCtx("editor"));
+    await wrapper.find("[data-test=select]").setValue(true);
+    await wrapper.find("[data-test=bulk-ignore]").trigger("click");
+    await flushPromises();
+    expect(wrapper.find("[data-test=bulk-progress]").exists()).toBe(true);
+    expect(wrapper.find("[data-test=filters] fieldset").attributes("disabled")).toBeDefined();
+    expect(wrapper.find("[data-test=bulk-topics] fieldset").attributes("disabled")).toBeDefined();
+    expect(wrapper.find("[data-test=select]").attributes("disabled")).toBeDefined();
+    await wrapper.find("[data-test=filter-status]").setValue("analyzed");
+    await wrapper.find("[data-test=filters]").trigger("submit");
+    await flushPromises();
+    expect(router.currentRoute.value.query).toEqual({});
+    expect(calls(fn).filter((c) => c.includes("status=analyzed"))).toEqual([]);
+    release!();
+    await flushPromises();
+    expect(wrapper.find("[data-test=filters] fieldset").attributes("disabled")).toBeUndefined();
+    await wrapper.find("[data-test=filter-status]").setValue("analyzed");
+    await flushPromises();
+    expect(router.currentRoute.value.query).toMatchObject({ status: "analyzed" });
+    expect(wrapper.find("[data-test=row-n1]").exists()).toBe(false);
+    expect(wrapper.find("[data-test=bulk-summary]").text()).toContain("Changed: 1, unchanged: 0, failed: 0.");
+  });
+
+  it("keeps the disabled topic menu shut, by keyboard too", async () => {
+    mockApi({ ...TREE, [LIST]: { body: page([newsSummary("n1")]) } });
+    const { wrapper } = await mountApp("/news", spaceCtx("editor"));
+    const toggle = wrapper.find("[data-test=bulk-topics-toggle]");
+    const click = () => {
+      const event = new MouseEvent("click", { bubbles: true, cancelable: true });
+      toggle.element.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    expect(toggle.attributes("aria-disabled")).toBe("true");
+    expect(click()).toBe(true);
+    await wrapper.find("[data-test=select]").setValue(true);
+    expect(toggle.attributes("aria-disabled")).toBeUndefined();
+    expect(click()).toBe(false);
+  });
+
+  it("marks a row a triage took out of the filter, keeps the total and skips it in select all", async () => {
+    const n1 = newsSummary("n1");
+    mockApi({
+      ...TREE,
+      "GET /api/news?status=new&offset=0&limit=50": { body: { items: [n1, newsSummary("n2")], total: 7 } },
+      "PUT /api/news/n1/topics": (body) => triaged(n1, body as object),
+    });
+    const { wrapper } = await mountApp("/news?status=new", spaceCtx("editor"));
+    expect(wrapper.find("[data-test=out-of-filter]").exists()).toBe(false);
+    await wrapper.find("[data-test=row-n1] [data-test=triage]").trigger("click");
+    await wrapper.find("[data-test=triage-form] [data-test=topic-check-a]").setValue(true);
+    await wrapper.find("[data-test=triage-form]").trigger("submit");
+    await flushPromises();
+    expect(wrapper.find("[data-test=row-n1] [data-test=out-of-filter]").text()).toBe("No longer matches the filter.");
+    expect(wrapper.find("[data-test=row-n2] [data-test=out-of-filter]").exists()).toBe(false);
+    expect(wrapper.find("[data-test=total]").text()).toBe("Total: 7");
+    await wrapper.find("[data-test=select-all]").setValue(true);
+    expect(wrapper.find("[data-test=selected]").text()).toBe("Selected: 1");
+    expect((wrapper.find("[data-test=row-n2] [data-test=select]").element as HTMLInputElement).checked).toBe(true);
+  });
+});
+
 describe("news item actions", () => {
   afterEach(() => vi.unstubAllGlobals());
 

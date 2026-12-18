@@ -20,15 +20,24 @@ const store = useNewsStore();
 const notice = useNoticeStore();
 const form = useForm();
 
+const snapshot = (item: TriageState): TriageState => ({ ...item, topics: [...item.topics], tags: [...item.tags] });
+/**
+ * The item as it was when the form opened: the write is diffed against it, not against the live row, so a change
+ * made meanwhile by someone else (a bulk run, an MCP triage, the polled detail) is never sent back over.
+ */
+const original = ref<TriageState>(snapshot(props.item));
 const model = ref<TriageModel>(triageModel(props.item));
 // Only another item resets the form: the open detail is re-read while its article is polled.
 watch(
   () => props.item.id,
-  () => (model.value = triageModel(props.item)),
+  () => {
+    original.value = snapshot(props.item);
+    model.value = triageModel(props.item);
+  },
 );
 
 async function submit() {
-  const body = triageBody(props.item, model.value);
+  const body = triageBody(original.value, model.value);
   if (isEmptyPatch(body)) return emit("done");
   const saved = await form.run(async () => {
     const result = await store.triage(props.item.id, body);
