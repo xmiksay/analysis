@@ -173,6 +173,14 @@ calls an LLM. Automatic jobs beyond feed polling (and possibly an in-system agen
   needed now). Editors write them (UI / REST); over MCP the agent only lists and reads them, and the MCP
   server's instructions point it to them.
 - All texts are **markdown**, stored raw, rendered and sanitized in the UI.
+- **Links between records** (phase 6) — markdown links with relative UI paths (`/analyses/{slug}`,
+  `/news/{id}`, `/topics/{slug}`, `/topics/{slug}/overview/{page}`, `/topics/{slug}/review`) are the
+  internal links. Each write of an analysis, overview page, review or news item (summary, article: manual,
+  feed or fetched) replaces its rows in a `links` table, which stores the target by **key**, not by foreign
+  key: a link to a missing record is kept, the write answers a `link_unknown` warning (it still succeeds),
+  and the link resolves once the record exists. Deleting a source record deletes its rows (cascade). Detail
+  reads add **backlinks** (the records whose current text links there) and map the external URLs of the
+  texts to stored news by canonical URL (`linked_news`, computed on read, not stored).
 - **Writes are merges** (phase 5): every upsert (REST `PUT`, MCP `upsert_*`, triage) changes only the fields
   sent — an **omitted** field keeps its stored value (on create: the default; a field required on create
   stays required only there), **`null`** clears an optional field or resets one with a default to it (a

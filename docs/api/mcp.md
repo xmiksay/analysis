@@ -48,12 +48,12 @@ the OpenAPI document; its output schema is the REST operation's `200` body, list
 | `get_skill` | viewer | `slug` | a skill with its body |
 | `list_tags` | viewer | | every tag |
 | `list_topics` | viewer | | the topic tree, flat |
-| `get_topic` | viewer | `slug` | topic + overview page summaries + review + staleness |
-| `get_overview_page` | viewer | `topic`, `slug` | current version + staleness |
+| `get_topic` | viewer | `slug` | topic + overview page summaries + review + staleness + backlinks |
+| `get_overview_page` | viewer | `topic`, `slug` | current version + staleness + backlinks, linked news |
 | `list_news` | viewer | | filters `status`, `topic`, `tag`, `feed`, `domain`, `since`, `until`, `q`, `sort` |
-| `get_news` | viewer | `id` | with article, topics, analyses |
+| `get_news` | viewer | `id` | with article, topics, analyses, backlinks, linked news |
 | `list_analyses` | viewer | | filters `topic`, `status`, `tag`, `relevance`, `impact`, `since`, `until`, `q` |
-| `get_analysis` | viewer | `slug` | with topics, sources, news, supersede links |
+| `get_analysis` | viewer | `slug` | with topics, sources, news, supersede links, backlinks, linked news |
 | `search` | viewer | | full-text over analyses, news, overview pages |
 | `work_queue` | viewer | | untriaged news, stale pages / reviews |
 | `list_feeds` | viewer | | every feed with its poll state |
@@ -99,13 +99,13 @@ not validate results saves half. Results are the same either way (`structuredCon
 
 The space's procedures for the agent (how to triage, how to write an analysis, …) are stored as skills,
 written by editors over REST / UI. The server's `instructions` (in `initialize`) say what the system is,
-that it never runs an LLM, that writes merge, and to start with `list_skills` and load the relevant one
-with `get_skill`.
+that it never runs an LLM, that writes merge, to start with `list_skills` and load the relevant one
+with `get_skill`, and to link records in markdown by their relative paths ([`domain.md`](domain.md#links)).
 
 ## Results and errors
 
 - **Success**: `structuredContent` is exactly the REST response DTO (with `warnings` where REST has them,
-  e.g. unknown tags dropped), and one text content with the same JSON, compact. A remove answers
+  e.g. unknown tags dropped, links that do not resolve), and one text content with the same JSON, compact. A remove answers
   `{"removed": true}`.
 - **Domain error** (what REST answers with 4xx / 5xx): a tool result with `isError: true`, the REST error
   body (`{"code": …, "fields"?: …}`) as `structuredContent` and as text. Internal causes never leave the

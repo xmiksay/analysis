@@ -77,6 +77,16 @@ text_enum! {
 }
 
 text_enum! {
+    /// The record whose markdown holds an internal link (`links.from_kind`).
+    LinkFrom { Analysis, OverviewPage, Review, News }
+}
+
+text_enum! {
+    /// What an internal link points at (`links.to_kind`).
+    LinkTo { Analysis, News, Topic, OverviewPage, Review }
+}
+
+text_enum! {
     /// What a search hit is.
     SearchKind { Analysis, News, Overview }
 }

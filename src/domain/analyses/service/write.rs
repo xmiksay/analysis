@@ -14,7 +14,8 @@ use crate::domain::analyses::{
     AnalysisInput, CitedSourceInput, NEWS_MAX, SOURCE_TITLE_MAX, SOURCES_MAX, creates_cycle,
     stored_status,
 };
-use crate::domain::kinds::AnalysisStatus;
+use crate::domain::kinds::{AnalysisStatus, LinkFrom};
+use crate::domain::links::{self, Source as LinkSource};
 use crate::domain::tags::{self, Warning};
 use crate::domain::{news, topics, validate};
 use crate::error::AppError;
@@ -98,7 +99,7 @@ async fn supersedes(
 
 /// Creates the analysis `slug` or changes the fields and link sets sent
 /// (merged over the stored record, omitted ones kept); `true` when it was
-/// created, and the warnings for the dropped tags.
+/// created, and the warnings (dropped tags, links that do not resolve).
 pub async fn upsert(
     db: &DatabaseConnection,
     space_id: Uuid,
@@ -214,6 +215,13 @@ pub async fn upsert(
         news_ids: news_ids.as_deref(),
     };
     repo::replace_links(&txn, space_id, id, links).await?;
+    let from = LinkSource {
+        kind: LinkFrom::Analysis,
+        id,
+    };
+    let texts = [("summary", saved.summary.as_str()), ("body", &saved.body)];
+    let mut warnings = warnings;
+    warnings.extend(links::service::replace(&txn, space_id, from, &texts).await?);
     if let Some(ids) = news_ids.filter(|n| !n.is_empty()) {
         news::repo::mark_analyzed(&txn, space_id, ids, Utc::now()).await?;
     }

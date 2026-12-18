@@ -8,6 +8,7 @@ mod access;
 mod analyses;
 mod controls;
 mod deadlocks;
+mod links;
 mod merge;
 mod news;
 mod pages;

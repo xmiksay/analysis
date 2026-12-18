@@ -35,6 +35,9 @@ concurrent writers are ordered.
   `boolean NOT NULL DEFAULT false`) and the table `skills` (below).
 - `m20261223_000001_media` (phase 6): the table `media` (below) and `sources.images` (`link | proxy`,
   default `proxy`).
+- `m20261224_000001_links` (phase 6): the table `links` (below), its index `links_target (space_id,
+  to_kind, to_key)` (backlinks) and the partial indexes `links_analysis` / `links_page` / `links_news`
+  (`(space_id, x_id) WHERE x_id IS NOT NULL`: the cascades' lookups).
 - `m20261218_000001_auth_spaces` (uuid keys, `timestamptz`):
 
 | Table | Holds |
@@ -72,6 +75,7 @@ concurrent writers are ordered.
 | `pages` | overview pages (`kind = 'page'`, `slug` unique per topic, `title`) and reviews (`kind = 'review'`, one per topic): `position`, the **current** `summary` / `body` (so the search index covers only current versions), `version_id` (deferred FK to its version) / `version_at`, `tags text[]` (GIN; on the page, not the version), `tsv` |
 | `skills` | phase 5: `(space_id, slug)` key (the topic slug shape), `name` (1–200), `description` (1–300, one line: a DB check), `body` (≤ 200 KiB), `created_at` / `updated_at`; ≤ 200 per space (an app rule) |
 | `media` | phase 6: the article images served by `/api/media/{key}`: `id`, `key` (16 hex digits + an image extension, DB check; unique per space), `url` (≤ 2048 bytes; unique per space), `created_at`. Registered with the article that shows it, never deleted with news (rows are shared by URL, nothing but the URL is stored) |
+| `links` | phase 6: the internal links of the records' markdown ([`../api/domain.md`](../api/domain.md#links)): `(space_id, from_kind, from_id, to_kind, to_key)` key; `from_kind` `analysis \| overview_page \| review \| news` + `from_id` (the row), `to_kind` `analysis \| news \| topic \| overview_page \| review` + `to_key` (1–161 chars: a slug, a news id, `{topic}/{page}`). The target is a key, **no foreign key** (resolved at read time; a missing target stays). The source cascades: the stored generated columns `analysis_id`, `page_id` (pages and reviews), `news_id` are `from_id` for their kind only (else `NULL`, which a foreign key does not check), each a scoped FK `ON DELETE CASCADE` — every delete of a source (also a topic delete's pages, the space delete) takes its rows along, with no code per delete path |
 | `page_versions` | every version: `summary`, `body`, author user / token id (no FK: history outlives them) + label, `created_at` |
 
   **Search**: `fts_unaccent(text)` (IMMUTABLE wrapper over `public.unaccent`) and `fts_doc(text | text[],
@@ -94,8 +98,8 @@ that decides the write, so the decision holds until commit.
 
 **Lock order** (a transaction takes its locks in this order, each set of rows of one table in one
 statement in one global order — `ORDER BY id`, or the canonical URL for an ingest's inserts): **spaces
-row → topics → feed (its delete) → news → analyses → pages** (tags, sources and skills stand alone: no write
-locks them together with another kind). Two rules keep a write from locking rows after others it already
+row → topics → feed (its delete) → news → analyses → pages → links** (a record's link rows, after the
+record; tags, sources and skills stand alone: no write locks them together with another kind). Two rules keep a write from locking rows after others it already
 holds, the classic deadlock: a multi-row statement takes its rows in that one order, and a write whose
 row set depends on rows other writers change (the supersede edges) takes the space row instead of the
 rows. Whatever a `DELETE` cascades to (`SET NULL` / `CASCADE` over many rows, in scan order) is locked in
@@ -122,6 +126,7 @@ token and invitation creates. Writes of different records otherwise never wait f
 | feed delete | the feed `FOR UPDATE` (an ingest's inserts of it wait), its news `ORDER BY id FOR NO KEY UPDATE`, then the delete | the FK's `SET NULL (feed_id)` would update the news in scan order, against writers holding them in id order |
 | domain-wide refetch, an analysis marking news `analyzed` | the news rows `ORDER BY id FOR NO KEY UPDATE` | multi-row updates in id order |
 | feed / article claims | `FOR UPDATE SKIP LOCKED` + leases (Ingest) | |
+| a record's links (analysis, page / review, news write; feed ingest; a fetched article stored) | none of their own: `DELETE` of the record's rows, then one `INSERT … SELECT unnest(…)`, after the record's row was written in the same transaction | the record's own lock (the space row for analyses, the page row, the news row's update or insert) orders the writers of one record's links; nothing else locks link rows. Last in the lock order: link rows are written after the record they belong to |
 
 `FOR NO KEY UPDATE` on the spaces row excludes the other lockers of the space row but not the `KEY SHARE`
 of the foreign key checks: ordinary inserts of the space never wait for it.
@@ -130,7 +135,8 @@ of the foreign key checks: ordinary inserts of the space never wait for it.
 must not be taken in scan order against writers that lock those rows in id order. The feed delete
 locks its news first (table above). The others need nothing more: a topic delete holds the spaces row,
 and its writers lock the topic first (`KEY SHARE` of a link, a new page) or hold one page only; a news
-delete cascades to link rows whose writers lock the item first; an analysis delete holds the spaces
+delete cascades to link rows whose writers lock the item first (also its `links` rows: their writers hold
+the record's row; a topic delete's pages cascade to theirs the same way); an analysis delete holds the spaces
 row like every analysis write; a member removal drops the member's tokens and invitations before the
 row (the `SET NULL (created_by)` finds none). The space delete (CLI only, `space delete <slug> --yes`)
 cascades to everything and is not ordered against live writers: run it on a space no one uses.

@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::domain::links::Backlink;
 use crate::domain::tags::{Lookup, TagRef};
 use crate::patch::Patch;
 use repo::TopicModel;
@@ -117,4 +118,9 @@ pub struct TopicDetail {
     /// Overview pages by position.
     pub pages: Vec<PageSummary>,
     pub review: ReviewState,
+    /// The records whose current text links to `/topics/{slug}` (not to its
+    /// pages or review): by kind, title, key; at most 100.
+    pub backlinks: Vec<Backlink>,
+    /// Every such record.
+    pub backlinks_total: u64,
 }

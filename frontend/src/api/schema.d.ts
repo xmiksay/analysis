@@ -865,7 +865,7 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
-        AnalysisView: {
+        AnalysisView: components["schemas"]["LinkInfo"] & {
             body: string;
             confidence: components["schemas"]["Confidence"];
             /** Format: date-time */
@@ -907,6 +907,17 @@ export interface components {
             token_id?: string | null;
             /** Format: uuid */
             user_id?: string | null;
+        };
+        /** @description A record whose current text links to the one shown. */
+        Backlink: {
+            /**
+             * @description Analysis slug, news id, `{topic}/{page}` of an overview page, the
+             *     topic slug of a review.
+             */
+            key: string;
+            kind: components["schemas"]["LinkFrom"];
+            /** @description The record's title (a review: its topic's title). */
+            title: string;
         };
         /** @description A source an analysis cites, with its domain's relevance. */
         CitedSource: {
@@ -1060,6 +1071,40 @@ export interface components {
             id: string;
             role: components["schemas"]["Role"];
         };
+        /**
+         * @description The record whose markdown holds an internal link (`links.from_kind`).
+         * @enum {string}
+         */
+        LinkFrom: "analysis" | "overview_page" | "review" | "news";
+        /** @description The link fields of a record's detail view. */
+        LinkInfo: {
+            /**
+             * @description The records whose current text links here: by kind, title, key; at
+             *     most 100.
+             */
+            backlinks: components["schemas"]["Backlink"][];
+            /**
+             * Format: int64
+             * @description Every such record.
+             */
+            backlinks_total: number;
+            /**
+             * @description External URLs of the texts that are stored news (not this item), in
+             *     text order.
+             */
+            linked_news: components["schemas"]["LinkedNews"][];
+        };
+        /**
+         * @description An external URL of the record's texts that is a stored news item (by
+         *     canonical URL).
+         */
+        LinkedNews: {
+            /** Format: uuid */
+            id: string;
+            title: string;
+            /** @description The URL as written in the text. */
+            url: string;
+        };
         MemberInfo: {
             email?: string | null;
             /** @description The provider vouched for `email` (else it is only what the user typed there). */
@@ -1128,7 +1173,7 @@ export interface components {
             updated_at: string;
             url: string;
         };
-        NewsView: {
+        NewsView: components["schemas"]["LinkInfo"] & {
             /** @description Slugs of the analyses that link it. */
             analyses: string[];
             article_error?: string | null;
@@ -1209,7 +1254,7 @@ export interface components {
              */
             updated_at: string;
         };
-        PageView: {
+        PageView: components["schemas"]["LinkInfo"] & {
             author: components["schemas"]["Author"];
             body: string;
             /** Format: date-time */
@@ -1482,8 +1527,11 @@ export interface components {
          * @enum {string}
          */
         Role: "viewer" | "editor" | "admin" | "owner";
-        /** @description The response of a write carrying tags: the record and what was dropped. */
-        Saved_AnalysisView: {
+        /**
+         * @description The response of a write carrying tags or links: the record, what was
+         *     dropped and the links that do not resolve.
+         */
+        Saved_AnalysisView: (components["schemas"]["LinkInfo"] & {
             body: string;
             confidence: components["schemas"]["Confidence"];
             /** Format: date-time */
@@ -1506,12 +1554,15 @@ export interface components {
             topics: string[];
             /** Format: date-time */
             updated_at: string;
-        } & {
-            /** @description Empty when nothing was dropped. */
+        }) & {
+            /** @description Empty when nothing was dropped and every internal link resolves. */
             warnings: components["schemas"]["Warning"][];
         };
-        /** @description The response of a write carrying tags: the record and what was dropped. */
-        Saved_NewsView: {
+        /**
+         * @description The response of a write carrying tags or links: the record, what was
+         *     dropped and the links that do not resolve.
+         */
+        Saved_NewsView: (components["schemas"]["LinkInfo"] & {
             /** @description Slugs of the analyses that link it. */
             analyses: string[];
             article_error?: string | null;
@@ -1539,12 +1590,15 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
             url: string;
-        } & {
-            /** @description Empty when nothing was dropped. */
+        }) & {
+            /** @description Empty when nothing was dropped and every internal link resolves. */
             warnings: components["schemas"]["Warning"][];
         };
-        /** @description The response of a write carrying tags: the record and what was dropped. */
-        Saved_PageView: {
+        /**
+         * @description The response of a write carrying tags or links: the record, what was
+         *     dropped and the links that do not resolve.
+         */
+        Saved_PageView: (components["schemas"]["LinkInfo"] & {
             author: components["schemas"]["Author"];
             body: string;
             /** Format: date-time */
@@ -1566,11 +1620,14 @@ export interface components {
             version_at: string;
             /** Format: uuid */
             version_id: string;
-        } & {
-            /** @description Empty when nothing was dropped. */
+        }) & {
+            /** @description Empty when nothing was dropped and every internal link resolves. */
             warnings: components["schemas"]["Warning"][];
         };
-        /** @description The response of a write carrying tags: the record and what was dropped. */
+        /**
+         * @description The response of a write carrying tags or links: the record, what was
+         *     dropped and the links that do not resolve.
+         */
         Saved_Topic: {
             /** Format: date-time */
             created_at: string;
@@ -1590,7 +1647,7 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         } & {
-            /** @description Empty when nothing was dropped. */
+            /** @description Empty when nothing was dropped and every internal link resolves. */
             warnings: components["schemas"]["Warning"][];
         };
         SearchHit: {
@@ -1852,6 +1909,16 @@ export interface components {
             updated_at: string;
         };
         TopicDetail: {
+            /**
+             * @description The records whose current text links to `/topics/{slug}` (not to its
+             *     pages or review): by kind, title, key; at most 100.
+             */
+            backlinks: components["schemas"]["Backlink"][];
+            /**
+             * Format: int64
+             * @description Every such record.
+             */
+            backlinks_total: number;
             /** @description Slugs of the direct subtopics. */
             children: string[];
             /** @description Overview pages by position. */
@@ -1924,7 +1991,7 @@ export interface components {
             value: string;
         };
         /** @enum {string} */
-        WarningCode: "unknown_tag";
+        WarningCode: "unknown_tag" | "link_unknown";
         WorkQueue: {
             /**
              * Format: int64
@@ -2002,7 +2069,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description With topics, sources (+ the relevance of their domain), news and supersede links (viewer+) */
+            /** @description With topics, sources (+ the relevance of their domain), news, supersede links, backlinks and linked news (viewer+) */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2028,7 +2095,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Updated the fields and link sets sent (omitted: kept, `null`: cleared); `created_at` kept; `warnings` names each dropped unknown tag (editor+) */
+            /** @description Updated the fields and link sets sent (omitted: kept, `null`: cleared); `created_at` kept; `warnings` names each dropped unknown tag and each internal link that does not resolve (`link_unknown`) (editor+) */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2755,7 +2822,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Updated the item of the same canonical URL: the fields sent (omitted: kept, `null`: cleared); `warnings` names each dropped unknown tag (editor+) */
+            /** @description Updated the item of the same canonical URL: the fields sent (omitted: kept, `null`: cleared); `warnings` names each dropped unknown tag and each internal link that does not resolve (`link_unknown`) (editor+) */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -3922,7 +3989,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Updated the fields sent (omitted: kept): a new version when summary or body changed; `warnings` names each dropped unknown tag (editor+) */
+            /** @description Updated the fields sent (omitted: kept): a new version when summary or body changed; `warnings` names each dropped unknown tag and each internal link that does not resolve (`link_unknown`) (editor+) */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -4060,7 +4127,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Updated the fields sent (omitted: kept): a new version when summary or body changed; `warnings` names each dropped unknown tag (editor+) */
+            /** @description Updated the fields sent (omitted: kept): a new version when summary or body changed; `warnings` names each dropped unknown tag and each internal link that does not resolve (`link_unknown`) (editor+) */
             200: {
                 headers: {
                     [name: string]: unknown;

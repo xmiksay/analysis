@@ -12,6 +12,7 @@ use super::fetch::{self, Body, Conditional, Fetched, Fetcher, Headers, Target};
 use super::repo::{self, ArticleClaim, Outcome, Stored};
 use super::{ARTICLE_LEASE, Slot, drain, markdown, off_runtime};
 use crate::domain::kinds::ArticleSource;
+use crate::domain::news;
 use crate::domain::sources::{SiteRules, service as sources};
 use crate::domain::validate;
 use crate::error::AppError;
@@ -149,7 +150,7 @@ pub async fn fetch_markdown(
 /// article), and stores the result; `false` when
 /// the claim was lost meanwhile (refetched, written manually, deleted). The
 /// article's images follow the record's `images` (`media::rewrite`) and are
-/// registered in the transaction that stores it.
+/// registered, its links replaced, in the transaction that stores it.
 pub async fn process(
     db: &DatabaseConnection,
     fetcher: &Fetcher,
@@ -176,6 +177,7 @@ pub async fn process(
     let stored = repo::store_article(&txn, claim, outcome).await?;
     if stored {
         media::service::register(&txn, claim.space_id, &refs).await?;
+        news::service::relink_id(&txn, claim.space_id, claim.id).await?;
     }
     txn.commit().await?;
     Ok(stored)

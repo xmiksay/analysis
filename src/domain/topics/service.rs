@@ -8,7 +8,8 @@ use uuid::Uuid;
 use super::repo::{self, TopicModel, TopicUpdate};
 use super::tree::Tree;
 use super::{PageSummary, ReviewState, Topic, TopicDetail, TopicInput, views};
-use crate::domain::kinds::PageKind;
+use crate::domain::kinds::{LinkTo, PageKind};
+use crate::domain::links::{self, Target};
 use crate::domain::tags::{self, Warning};
 use crate::domain::{pages, staleness, validate};
 use crate::error::AppError;
@@ -182,7 +183,8 @@ pub async fn delete(db: &DatabaseConnection, space_id: Uuid, slug: &str) -> Resu
     Ok(())
 }
 
-/// The topic with its subtopics, overview page summaries and review, with staleness.
+/// The topic with its subtopics, overview page summaries and review, with
+/// staleness, and the records linking to the topic itself.
 pub async fn detail(
     db: &impl ConnectionTrait,
     space_id: Uuid,
@@ -237,10 +239,15 @@ pub async fn detail(
     let topic = views(std::slice::from_ref(&t), &all, &tags)
         .pop()
         .ok_or_else(|| anyhow::anyhow!("topic view"))?;
+    let target = Target::new(LinkTo::Topic, t.slug.clone());
+    let (backlinks, backlinks_total) =
+        links::service::backlinks(db, space_id, &target, None).await?;
     Ok(TopicDetail {
         topic,
         children,
         pages,
         review,
+        backlinks,
+        backlinks_total,
     })
 }

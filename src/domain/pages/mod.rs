@@ -13,6 +13,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::domain::kinds::PageKind;
+use crate::domain::links::LinkInfo;
 use crate::domain::tags::TagRef;
 use crate::domain::validate;
 use crate::error::AppError;
@@ -100,6 +101,8 @@ pub struct PageView {
     pub tags: Vec<TagRef>,
     pub stale: bool,
     pub newer_analyses: i64,
+    #[serde(flatten)]
+    pub links: LinkInfo,
     pub created_at: DateTime<Utc>,
 }
 

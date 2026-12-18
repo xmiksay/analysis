@@ -1,8 +1,10 @@
 //! News reads and writes: upsert by canonical URL (the ignore rule for new
 //! items), feed ingest, triage, status changes, article refetch, delete, the
-//! view and the filtered list.
+//! view and the filtered list; a feed's batch: [`ingest`].
 
-use std::collections::{HashMap, HashSet};
+mod ingest;
+
+pub use ingest::ingest;
 
 use chrono::Utc;
 use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
@@ -10,10 +12,11 @@ use uuid::Uuid;
 
 use super::repo::{self, Filter, NewsModel, NewsUpdate};
 use super::{
-    ARTICLE_MAX_BYTES, FeedArticle, FeedItem, Ingested, NewsInput, NewsQuery, NewsSort,
-    NewsSummary, NewsView, TriageInput, next_status,
+    ARTICLE_MAX_BYTES, NewsInput, NewsQuery, NewsSort, NewsSummary, NewsView, TriageInput,
+    next_status,
 };
-use crate::domain::kinds::{ArticleSource, ArticleStatus, NewsStatus, SourceRelevance};
+use crate::domain::kinds::{ArticleStatus, LinkFrom, LinkTo, NewsStatus, SourceRelevance};
+use crate::domain::links::{self, Source, Target};
 use crate::domain::paging::{Page, Paged};
 use crate::domain::tags::{self, Warning};
 use crate::domain::{UPSERT_ATTEMPTS, feeds, sources, topics, validate};
@@ -33,7 +36,7 @@ pub async fn find(
 
 /// Creates the item of the URL's canonical form or changes the fields sent
 /// (merged over the row locked by key); `true` when created, and the warnings
-/// for the dropped tags. A sent article's images follow the domain's source
+/// (dropped tags, links that do not resolve). A sent article's images follow the domain's source
 /// (`images`) and are registered with it.
 pub async fn upsert(
     db: &DatabaseConnection,
@@ -58,6 +61,8 @@ pub async fn upsert(
             };
             let saved = repo::update(&txn, n, update).await?;
             media::service::register(&txn, space_id, &refs).await?;
+            let mut warnings = warnings;
+            warnings.extend(relink(&txn, &saved).await?);
             txn.commit().await?;
             return Ok((saved, false, warnings));
         }
@@ -97,11 +102,42 @@ pub async fn upsert(
         // `None`: inserted concurrently meanwhile; the next round updates it.
         if let Some(saved) = repo::insert_new(&txn, n).await? {
             media::service::register(&txn, space_id, &refs).await?;
+            let mut warnings = warnings;
+            warnings.extend(relink(&txn, &saved).await?);
             txn.commit().await?;
             return Ok((saved, true, warnings));
         }
     }
     Err(AppError::Conflict("conflict"))
+}
+
+/// Replaces the item's links by those of its summary and article (after its
+/// row was written: the row lock orders concurrent writers); the warnings
+/// for those that do not resolve.
+pub async fn relink(txn: &impl ConnectionTrait, n: &NewsModel) -> Result<Vec<Warning>, AppError> {
+    let from = Source {
+        kind: LinkFrom::News,
+        id: n.id,
+    };
+    let mut texts = vec![("summary", n.summary.as_str())];
+    texts.extend(
+        n.article_markdown
+            .as_deref()
+            .map(|a| ("article_markdown", a)),
+    );
+    links::service::replace(txn, n.space_id, from, &texts).await
+}
+
+/// [`relink`] of the item `id` (the article worker's store, which wrote it).
+pub async fn relink_id(
+    txn: &impl ConnectionTrait,
+    space_id: Uuid,
+    id: Uuid,
+) -> Result<(), AppError> {
+    if let Some(n) = repo::find(txn, space_id, id).await? {
+        relink(txn, &n).await?;
+    }
+    Ok(())
 }
 
 /// A sent article (`Patch::Value`) with its images as the domain's source
@@ -122,112 +158,6 @@ async fn article_images(
     }
     *md = rewritten;
     Ok(refs)
-}
-
-/// Inserts the feed's new items (one transaction, a few set-based
-/// statements): an item known by `(feed, guid)` or by canonical URL —
-/// stored, or earlier in this batch, or stored concurrently meanwhile (the
-/// insert's `ON CONFLICT DO NOTHING`) — is a duplicate and skipped; a domain
-/// whose source is `ignore` is stored `ignored` without an article, every
-/// other item `new` with its [`FeedArticle`] (`ok` from the feed, `pending`
-/// or `none`; a feed's content with its images as the source says, registered
-/// for the items stored). An item that does not fit the columns is skipped,
-/// so it cannot fail the batch.
-pub async fn ingest(
-    db: &DatabaseConnection,
-    space_id: Uuid,
-    feed_id: Uuid,
-    items: Vec<FeedItem>,
-) -> Result<Ingested, AppError> {
-    let mut done = Ingested::default();
-    // Before the lookups too: they bind every guid / URL.
-    let (items, unfit): (Vec<_>, Vec<_>) = items.into_iter().partition(FeedItem::storable);
-    done.skipped = u32::try_from(unfit.len()).unwrap_or(u32::MAX);
-    if items.is_empty() {
-        return Ok(done);
-    }
-    let txn = db.begin().await?;
-    let guids = items.iter().filter_map(|i| i.guid.clone()).collect();
-    let mut guids = repo::known_guids(&txn, space_id, feed_id, guids).await?;
-    let urls = items.iter().map(|i| i.canonical_url.clone()).collect();
-    let mut urls = repo::known_canonical_urls(&txn, space_id, urls).await?;
-    let mut settings: HashMap<String, sources::SourceSettings> = HashMap::new();
-    let mut images: Vec<(Uuid, Vec<MediaRef>)> = Vec::new();
-    let mut rows = Vec::new();
-    let now = Utc::now();
-    for item in items {
-        if item.guid.as_ref().is_some_and(|g| guids.contains(g))
-            || urls.contains(&item.canonical_url)
-        {
-            done.duplicates += 1;
-            continue;
-        }
-        guids.extend(item.guid.clone());
-        urls.insert(item.canonical_url.clone());
-        let site = match settings.get(&item.domain) {
-            Some(s) => s.clone(),
-            None => {
-                let s = sources::service::settings(&txn, space_id, &item.domain).await?;
-                settings.insert(item.domain.clone(), s.clone());
-                s
-            }
-        };
-        let ignore = site.relevance == SourceRelevance::Ignore;
-        let id = Uuid::new_v4();
-        let (status, article) = if ignore {
-            (NewsStatus::Ignored, FeedArticle::None)
-        } else {
-            (NewsStatus::New, item.article)
-        };
-        let (article_status, article_markdown, article_source, article_error) = match article {
-            FeedArticle::Content(md) => (
-                ArticleStatus::Ok,
-                Some({
-                    let (md, refs) = media::rewrite(&md, site.images);
-                    images.push((id, refs));
-                    md
-                }),
-                Some(ArticleSource::Feed),
-                item.article_note.map(str::to_string),
-            ),
-            FeedArticle::Fetch => (ArticleStatus::Pending, None, None, None),
-            FeedArticle::None => (ArticleStatus::None, None, None, None),
-        };
-        let n = NewsModel {
-            id,
-            space_id,
-            feed_id: Some(feed_id),
-            guid: item.guid,
-            url: item.url,
-            canonical_url: item.canonical_url,
-            domain: item.domain,
-            title: item.title,
-            summary: item.summary,
-            published_at: Some(item.published_at),
-            status,
-            article_markdown,
-            article_status,
-            article_error,
-            article_lease_until: None,
-            article_source,
-            tags: Vec::new(),
-            created_at: now,
-            updated_at: now,
-        };
-        rows.push(n);
-    }
-    let attempted: Vec<(Uuid, NewsStatus)> = rows.iter().map(|n| (n.id, n.status)).collect();
-    let inserted: HashSet<Uuid> = repo::insert_many(&txn, rows).await?.into_iter().collect();
-    let refs: Vec<MediaRef> = images
-        .into_iter()
-        .filter(|(id, _)| inserted.contains(id))
-        .flat_map(|(_, refs)| refs)
-        .collect();
-    media::service::register(&txn, space_id, &refs).await?;
-    txn.commit().await?;
-    let stored = attempted.iter().filter(|(id, _)| inserted.contains(id));
-    done.settle(attempted.len(), stored.map(|&(_, status)| status));
-    Ok(done)
 }
 
 /// Queues the item's article for a new fetch (`pending`, any previous lease
@@ -325,6 +255,14 @@ pub async fn delete(db: &DatabaseConnection, space_id: Uuid, id: Uuid) -> Result
 
 pub async fn view(db: &impl ConnectionTrait, n: NewsModel) -> Result<NewsView, AppError> {
     let (topics, analyses) = repo::links(db, n.space_id, n.id).await?;
+    let me = Source {
+        kind: LinkFrom::News,
+        id: n.id,
+    };
+    let target = Target::new(LinkTo::News, n.id.to_string());
+    let mut texts = vec![n.summary.as_str()];
+    texts.extend(n.article_markdown.as_deref());
+    let links = links::service::info(db, n.space_id, &target, me, &texts).await?;
     Ok(NewsView {
         id: n.id,
         feed_id: n.feed_id,
@@ -343,6 +281,7 @@ pub async fn view(db: &impl ConnectionTrait, n: NewsModel) -> Result<NewsView, A
         tags: tags::service::refs(db, n.space_id, &n.tags).await?,
         topics,
         analyses,
+        links,
         created_at: n.created_at,
         updated_at: n.updated_at,
     })

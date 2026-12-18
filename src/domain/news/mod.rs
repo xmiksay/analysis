@@ -19,6 +19,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::domain::kinds::{ArticleSource, ArticleStatus, NewsStatus};
+use crate::domain::links::LinkInfo;
 use crate::domain::tags::TagRef;
 use crate::domain::validate;
 use crate::error::AppError;
@@ -161,6 +162,8 @@ pub struct NewsView {
     pub topics: Vec<String>,
     /// Slugs of the analyses that link it.
     pub analyses: Vec<String>,
+    #[serde(flatten)]
+    pub links: LinkInfo,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
