@@ -1,6 +1,6 @@
 import { defineStore } from "pinia";
 import { ref } from "vue";
-import { get, send } from "@/api/client";
+import { get, send, sendStatus } from "@/api/client";
 import type { PageInput, PageView, ReviewInput, VersionSummary, VersionView } from "@/api/types";
 import type { Patch } from "@/forms/patch";
 import { latestOnly, pagedList } from "./paged";
@@ -65,14 +65,14 @@ export const usePagesStore = defineStore("pages", () => {
     return v;
   }
 
-  /** Upserts an overview page (`page` set) or the review; the answer is the new current version. */
+  /** Upserts an overview page (`page` set) or the review; the answer is the new current version (`created`: 201). */
   async function save(r: PageRef, body: Patch<PageInput> | Patch<ReviewInput>) {
-    const saved = r.page
-      ? await send("put", "/api/topics/{slug}/overview/{page}", { params: { slug: r.topic, page: r.page }, body })
-      : await send("put", "/api/topics/{slug}/review", { params: { slug: r.topic }, body: body as Patch<ReviewInput> });
+    const { status, body: saved } = r.page
+      ? await sendStatus("put", "/api/topics/{slug}/overview/{page}", { params: { slug: r.topic, page: r.page }, body })
+      : await sendStatus("put", "/api/topics/{slug}/review", { params: { slug: r.topic }, body: body as Patch<ReviewInput> });
     const { warnings: _, ...view } = saved;
     current.value = view;
-    return saved;
+    return { saved, created: status === 201 };
   }
 
   /** Only the page's position (no new version: summary and body are not sent). */

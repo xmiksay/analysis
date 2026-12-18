@@ -1,0 +1,49 @@
+{
+  "name": "Space name",
+  "deleteTitle": "Delete space",
+  "deleteWarning": "Deletes the space with everything in it, for good. Type its slug {slug} to confirm.",
+  "delete": "Delete space",
+  "tabs": {
+    "general": "General",
+    "auth": "Authentication",
+    "email": "E-mail",
+    "access": "Access"
+  },
+  "unchanged": "unchanged",
+  "oidc": {
+    "issuer": "Issuer",
+    "clientId": "Client ID",
+    "clientSecret": "Client secret",
+    "redirectUri": "Redirect URI",
+    "redirectHint": "Register this redirect URI at your identity provider.",
+    "issuerWarning": "Changing the issuer: users who logged in through the current provider will no longer be able to log in (their memberships stay), and their sessions end now, yours too."
+  },
+  "smtp": {
+    "set": "An SMTP server is set.",
+    "notSet": "No SMTP server is set: invitations are not sent by e-mail.",
+    "url": "SMTP URL",
+    "urlHint": "For example smtps://user:password{'@'}smtp.example.com:465. Left empty, the stored URL stays.",
+    "from": "Sender (From)",
+    "test": "Send test e-mail",
+    "testSent": "Test e-mail sent to your address.",
+    "remove": "Remove SMTP server",
+    "confirmRemove": "Remove the SMTP server settings?",
+    "removed": "SMTP server removed."
+  },
+  "access": {
+    "mode": "Access mode",
+    "modes": {
+      "invite_only": "Invitation only",
+      "open": "Open",
+      "idp": "Identity provider"
+    },
+    "explain": {
+      "invite_only": "Only invited people get access.",
+      "open": "Anyone who can log in through the identity provider gets the default role; with domains listed, only verified e-mails of those domains.",
+      "idp": "Roles come from the ID token's roles claim (viewer, editor, admin, owner) on every login; members and invitations cannot be managed here; sessions last at most 24 hours. With oauth.cz, create app roles named viewer/editor/admin/owner, assign them to users and enable id_token_roles=assigned on the client."
+    },
+    "defaultRole": "Default role",
+    "domains": "Allowed e-mail domains",
+    "domainsHint": "One domain per line; empty = any e-mail."
+  }
+}

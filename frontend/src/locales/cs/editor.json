@@ -1,0 +1,30 @@
+{
+  "toolbar": "Formátování",
+  "heading": "Typ bloku",
+  "paragraph": "Odstavec",
+  "headingLevel": "Nadpis {level}",
+  "bold": "Tučně",
+  "italic": "Kurzíva",
+  "code": "Kód",
+  "bulletList": "Odrážky",
+  "orderedList": "Číslovaný seznam",
+  "taskList": "Seznam úkolů",
+  "blockquote": "Citace",
+  "codeBlock": "Blok kódu",
+  "link": "Odkaz",
+  "linkPrompt": "Cíl odkazu (https://…, mailto:… nebo cesta v aplikaci, např. /analyses/slug); prázdný odkaz odstraní:",
+  "linkInvalid": "Povolené jsou jen http(s), mailto a cesty v aplikaci začínající jedním /.",
+  "table": "Tabulka",
+  "addRow": "+ řádek",
+  "addColumn": "+ sloupec",
+  "deleteTable": "Smazat tabulku",
+  "undo": "Zpět",
+  "redo": "Znovu",
+  "empty": "Není co zobrazit.",
+  "tabs": {
+    "wysiwyg": "Editor",
+    "raw": "Markdown",
+    "preview": "Náhled"
+  },
+  "image": "Obrázek"
+}

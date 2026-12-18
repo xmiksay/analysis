@@ -90,6 +90,7 @@ function link() {
         class="btn px-2"
         :class="{ 'bg-slate-200 dark:bg-slate-700': editor.isActive('link') }"
         :title="t('editor.link')"
+        :aria-pressed="editor.isActive('link')"
         data-test="tb-link"
         @click="link"
       >

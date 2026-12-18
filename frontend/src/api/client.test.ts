@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError, get, send } from "./client";
+import { ApiError, get, send, sendStatus } from "./client";
 
 function mockFetch(impl: () => Promise<Response>) {
   const fn = vi.fn(impl);
@@ -78,6 +78,16 @@ describe("api client mutations", () => {
     expect(init.method).toBe("POST");
     expect(init.body).toBe(JSON.stringify({ name: "ci", role: "editor" }));
     expect(sentHeaders(fn).get("Content-Type")).toBe("application/json");
+  });
+
+  it("tells a 201 from a 200 with sendStatus", async () => {
+    mockFetch(() => json(201, { slug: "x" }));
+    await expect(sendStatus("put", "/api/tags/{slug}", { params: { slug: "x" }, body: {} })).resolves.toEqual({
+      status: 201,
+      body: { slug: "x" },
+    });
+    mockFetch(() => json(200, { slug: "x" }));
+    expect((await sendStatus("put", "/api/tags/{slug}", { params: { slug: "x" }, body: {} })).status).toBe(200);
   });
 
   it("fills and encodes path placeholders", async () => {

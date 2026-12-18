@@ -1,0 +1,8 @@
+{
+  "email": "E-mail",
+  "create": "Pozvat",
+  "linkOnce": "Odkaz pozvánky (zobrazí se jen teď, pošlete ho pozvanému):",
+  "pending": "Čekající pozvánky",
+  "none": "Žádné čekající pozvánky.",
+  "expires": "vyprší {at}"
+}

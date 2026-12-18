@@ -1,0 +1,9 @@
+{
+  "title": "Version history",
+  "current": "current",
+  "version": "version of {at}",
+  "diff": "Changes",
+  "rendered": "Text",
+  "againstPrevious": "Changes against the previous version.",
+  "first": "The first version: everything is new."
+}

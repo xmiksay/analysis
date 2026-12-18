@@ -1,0 +1,8 @@
+{
+  "email": "E-mail",
+  "create": "Invite",
+  "linkOnce": "Invitation link (shown only now, send it to the invitee):",
+  "pending": "Pending invitations",
+  "none": "No pending invitations.",
+  "expires": "expires {at}"
+}

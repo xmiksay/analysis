@@ -2,7 +2,7 @@
 import { computed, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
-import { ApiError } from "@/api/client";
+import { ApiError, get } from "@/api/client";
 import type { Topic, TopicInput } from "@/api/types";
 import LoadState from "@/components/content/LoadState.vue";
 import MarkdownEditor from "@/components/editor/MarkdownEditor.vue";
@@ -13,8 +13,8 @@ import TagSelect from "@/components/form/TagSelect.vue";
 import { useAction } from "@/composables/useAction";
 import { useEditForm } from "@/composables/useEditForm";
 import { topicPath } from "@/content/links";
-import { buildPatch } from "@/forms/patch";
-import { assertNewSlug, slugify } from "@/forms/slug";
+import { buildPatch, isEmptyPatch } from "@/forms/patch";
+import { assertNewSlug, found, slugify } from "@/forms/slug";
 import { useNoticeStore } from "@/stores/notice";
 import { useTopicsStore } from "@/stores/topics";
 
@@ -51,9 +51,12 @@ watch(
 );
 
 async function init(): Promise<void> {
+  const slug = props.slug;
   await store.load();
-  if (props.slug) {
-    const topic = store.bySlug.get(props.slug);
+  // Another record was opened meanwhile: its own init fills the form.
+  if (slug !== props.slug) return;
+  if (slug) {
+    const topic = store.bySlug.get(slug);
     if (!topic) throw new ApiError(404, "not_found");
     f.start(toModel(topic));
   } else {
@@ -70,9 +73,13 @@ function submit() {
   void f.submit(
     async (m, o) => {
       slug = props.slug ?? m.slug.trim();
-      if (creating.value) await assertNewSlug(slug, (s) => store.bySlug.has(s));
-      const saved = await store.save(slug, buildPatch(creating.value ? null : toInput(o), toInput(m)));
-      notice.show(topicPath(slug), saved.warnings);
+      const isNew = creating.value;
+      const body = buildPatch(isNew ? null : toInput(o), toInput(m));
+      if (!isNew && isEmptyPatch(body)) return;
+      // The cached tree may be stale (a topic created in another tab): ask the server.
+      if (isNew) await assertNewSlug(slug, (s) => found(() => get("/api/topics/{slug}", { params: { slug: s } })));
+      const { saved, created } = await store.save(slug, body);
+      notice.show(topicPath(slug), saved.warnings, isNew && !created);
     },
     () => router.push(topicPath(slug)),
   );
@@ -81,24 +88,31 @@ function submit() {
 
 <template>
   <LoadState :action="load" :ready="!!f.model.value">
-    <form v-if="f.model.value" class="space-y-4" data-test="topic-form" novalidate @submit.prevent="submit">
-      <h1 class="text-2xl font-bold">{{ creating ? t("topics.new") : t("topics.edit", { title: f.original.value?.title }) }}</h1>
-      <Field v-if="creating" :label="t('forms.slug')" :hint="t('forms.slugHint')" :error="f.fieldError('slug')" name="slug">
-        <input v-model.trim="f.model.value.slug" class="input max-w-sm font-mono" data-test="slug" @input="touchSlug" />
-      </Field>
-      <Field :label="t('forms.title')" :error="f.fieldError('title')" name="title">
-        <input v-model="f.model.value.title" class="input" maxlength="200" data-test="title" />
-      </Field>
-      <Field :label="t('topics.parentField')" :error="f.fieldError('parent')" name="parent">
-        <ParentSelect v-model="f.model.value.parent" :self="slug" class="max-w-md" />
-      </Field>
-      <Field :label="t('forms.tags')" :error="f.fieldError('tags')" name="tags">
-        <TagSelect v-model="f.model.value.tags" />
-      </Field>
-      <Field :label="t('topics.description')" :error="f.fieldError('description')" name="description">
-        <MarkdownEditor v-model="f.model.value.description" :label="t('topics.description')" :invalid="!!f.fieldError('description')" />
-      </Field>
-      <FormActions :busy="f.busy.value" :message="f.formMessage.value" :cancel-to="cancelTo" :dirty="f.dirty.value" />
+    <form v-if="f.model.value" data-test="topic-form" novalidate @submit.prevent="submit">
+      <fieldset class="space-y-4" :disabled="f.busy.value">
+        <h1 class="text-2xl font-bold">{{ creating ? t("topics.new") : t("topics.edit", { title: f.original.value?.title }) }}</h1>
+        <Field v-if="creating" v-slot="{ control }" :label="t('forms.slug')" :hint="t('forms.slugHint')" :error="f.fieldError('slug')" name="slug">
+          <input v-bind="control" v-model.trim="f.model.value.slug" class="input max-w-sm font-mono" data-test="slug" @input="touchSlug" />
+        </Field>
+        <Field v-slot="{ control }" :label="t('forms.title')" :error="f.fieldError('title')" name="title">
+          <input v-bind="control" v-model="f.model.value.title" class="input" maxlength="200" data-test="title" />
+        </Field>
+        <Field v-slot="{ control }" :label="t('topics.parentField')" :error="f.fieldError('parent')" name="parent">
+          <ParentSelect v-bind="control" v-model="f.model.value.parent" :self="slug" class="max-w-md" />
+        </Field>
+        <Field :label="t('forms.tags')" :error="f.fieldError('tags')" name="tags">
+          <TagSelect v-model="f.model.value.tags" />
+        </Field>
+        <Field :label="t('topics.description')" :error="f.fieldError('description')" name="description">
+          <MarkdownEditor
+            v-model="f.model.value.description"
+            :label="t('topics.description')"
+            :invalid="!!f.fieldError('description')"
+            :disabled="f.busy.value"
+          />
+        </Field>
+        <FormActions :busy="f.busy.value" :message="f.formMessage.value" :cancel-to="cancelTo" :dirty="f.dirty.value" />
+      </fieldset>
     </form>
   </LoadState>
 </template>

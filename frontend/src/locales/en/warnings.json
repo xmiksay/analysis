@@ -1,0 +1,12 @@
+{
+  "title": "Saved with warnings",
+  "unknown_tag": "{field}: the unknown tag {value} was dropped.",
+  "link_unknown": "{field}: the link {value} points to no record (yet).",
+  "fields": {
+    "tags": "Tags",
+    "body": "Text",
+    "summary": "Summary",
+    "article_markdown": "Article"
+  },
+  "existed": "The record already existed (someone created it meanwhile): your values were merged into it."
+}

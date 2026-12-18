@@ -1,0 +1,17 @@
+{
+  "copy": "Copy",
+  "copied": "Copied",
+  "revoke": "Revoke",
+  "done": "Done",
+  "save": "Save",
+  "saved": "Saved.",
+  "loading": "Loading…",
+  "total": "Total: {n}",
+  "loadMore": "Load more",
+  "refresh": "Refresh",
+  "close": "Close",
+  "cancel": "Cancel",
+  "confirm": "Confirm",
+  "edit": "Edit",
+  "delete": "Delete"
+}

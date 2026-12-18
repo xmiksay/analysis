@@ -1,0 +1,11 @@
+{
+  "member": "Member",
+  "role": "Role",
+  "joined": "Joined",
+  "remove": "Remove",
+  "leave": "Leave space",
+  "confirmRemove": "Remove {who} from the space?",
+  "confirmLeave": "Really leave this space?",
+  "unverified": "unverified",
+  "unverifiedHint": "The identity provider has not verified this e-mail address."
+}

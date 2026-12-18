@@ -1,0 +1,6 @@
+{
+  "new": "New overview page in {topic}",
+  "edit": "Edit page {title}",
+  "confirmDelete": "Delete the page {title} with all its versions?",
+  "versionHint": "Saving a changed summary or text stores a new version."
+}

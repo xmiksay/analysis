@@ -5,7 +5,7 @@ import EditorToolbar from "./EditorToolbar.vue";
 import { editorExtensions } from "./extensions";
 
 /** The tiptap editor (its own chunk: loaded only when a form opens the WYSIWYG tab). */
-const props = defineProps<{ modelValue: string; label?: string }>();
+const props = defineProps<{ modelValue: string; label?: string; disabled?: boolean }>();
 const emit = defineEmits<{ "update:modelValue": [value: string] }>();
 
 /** The markdown last emitted: echoes of our own updates must not reset the document (and the cursor). */
@@ -15,6 +15,7 @@ const editor = useEditor({
   extensions: editorExtensions(),
   content: props.modelValue,
   contentType: "markdown",
+  editable: !props.disabled,
   editorProps: {
     attributes: {
       class: "markdown prose prose-slate max-w-none dark:prose-invert min-h-48 p-3 focus:outline-none",
@@ -38,6 +39,11 @@ watch(
     last = value;
     editor.value.commands.setContent(value, { contentType: "markdown", emitUpdate: false });
   },
+);
+
+watch(
+  () => props.disabled,
+  (disabled) => editor.value?.setEditable(!disabled, false),
 );
 
 defineExpose({ editor });

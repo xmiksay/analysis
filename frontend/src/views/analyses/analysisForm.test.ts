@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { flushPromises } from "@vue/test-utils";
 import { calls, mockApi, mountApp, spaceCtx } from "@/test/helpers";
 import { analysisView, page, tag, topic } from "@/test/content";
 import { arrive, confirmIn, fieldError, setMarkdown, submit } from "@/test/forms";
@@ -91,7 +92,9 @@ describe("analysis form", () => {
     });
     const { wrapper, router } = await mountApp("/analyses/a/edit", spaceCtx("editor"));
     expect(wrapper.find("[data-test=slug]").exists()).toBe(false);
-    expect(wrapper.find<HTMLSelectElement>("[data-test=status]").element.value).toBe("active");
+    // The system's status is shown, not offered (an omitted status keeps it).
+    expect(wrapper.find("[data-test=status]").exists()).toBe(false);
+    expect(wrapper.find("[data-test=status-superseded]").text()).toBe("superseded");
     expect(wrapper.find(`[data-test=news-${NEWS_ID}]`).text()).toContain("The news");
 
     await wrapper.find("[data-test=topic-check-t]").setValue(false);
@@ -125,6 +128,43 @@ describe("analysis form", () => {
     await arrive(router, "/analyses/a");
     expect(wrapper.find("[data-test=status]").text()).toBe("retracted");
     expect(wrapper.find("[data-test=save-notice]").text()).toContain("the unknown tag gone was dropped");
+  });
+
+  it("treats keyword spacing as no change: not dirty, nothing sent", async () => {
+    const fn = mockApi({
+      "GET /api/topics": { body: TOPICS },
+      "GET /api/tags": { body: TAGS },
+      "GET /api/analyses/a": { body: analysisView("a", { topics: ["t"], keywords: ["a", "b"] }) },
+    });
+    const { wrapper, router } = await mountApp("/analyses/a/edit", spaceCtx("editor"));
+    await wrapper.find("[data-test=keywords]").setValue("a,b");
+    expect(wrapper.find("[data-test=dirty]").exists()).toBe(false);
+    await submit(wrapper, "analysis-form");
+    await arrive(router, "/analyses/a");
+    expect(calls(fn).filter((c) => c.startsWith("PUT"))).toEqual([]);
+  });
+
+  it("ignores a stale load when another analysis was opened meanwhile", async () => {
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const api = mockApi({
+      "GET /api/topics": { body: TOPICS },
+      "GET /api/tags": { body: TAGS },
+      "GET /api/analyses/a": { body: analysisView("a", { title: "A" }) },
+      "GET /api/analyses/b": { body: analysisView("b", { title: "B" }) },
+    });
+    // The first analysis answers only after the second one is open and edited.
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+      url === "/api/analyses/a" ? gate.then(() => api(url, init)) : api(url, init),
+    );
+    const { wrapper, router } = await mountApp("/analyses/a/edit", spaceCtx("editor"));
+    await router.push("/analyses/b/edit");
+    await flushPromises();
+    await wrapper.find("[data-test=field-title] input").setValue("B edited");
+    release();
+    await flushPromises();
+    expect(wrapper.find<HTMLInputElement>("[data-test=field-title] input").element.value).toBe("B edited");
+    expect(wrapper.find("[data-test=error]").exists()).toBe(false);
   });
 
   it("deletes an analysis after confirming", async () => {

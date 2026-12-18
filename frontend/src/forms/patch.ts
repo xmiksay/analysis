@@ -37,9 +37,9 @@ export function buildPatch<T extends object>(original: T | null, edited: T): Pat
   return out;
 }
 
-/** Whether the form differs from what it started with. */
-export function isDirty<T extends object>(original: T, edited: T): boolean {
-  return !sameValue(original, edited);
+/** An update that changes nothing: no request is made (a write would still bump `updated_at` / a version). */
+export function isEmptyPatch(patch: object): boolean {
+  return Object.keys(patch).length === 0;
 }
 
 /** Comma / newline separated words → a list (trimmed, blanks dropped). */

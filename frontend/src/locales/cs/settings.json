@@ -1,0 +1,49 @@
+{
+  "name": "Název prostoru",
+  "deleteTitle": "Smazat prostor",
+  "deleteWarning": "Trvale smaže prostor se vším, co obsahuje. Pro potvrzení napište jeho slug {slug}.",
+  "delete": "Smazat prostor",
+  "tabs": {
+    "general": "Obecné",
+    "auth": "Přihlašování",
+    "email": "E-mail",
+    "access": "Přístup"
+  },
+  "unchanged": "beze změny",
+  "oidc": {
+    "issuer": "Vydavatel (issuer)",
+    "clientId": "ID klienta",
+    "clientSecret": "Tajný klíč klienta",
+    "redirectUri": "Přesměrovací URI",
+    "redirectHint": "Tuto přesměrovací URI zaregistrujte u svého poskytovatele identity.",
+    "issuerWarning": "Měníte vydavatele: uživatelé přihlášení přes současného poskytovatele se už nebudou moci přihlásit (jejich členství zůstane) a jejich přihlášení hned skončí, i to vaše."
+  },
+  "smtp": {
+    "set": "SMTP server je nastaven.",
+    "notSet": "SMTP server není nastaven: pozvánky se e-mailem neposílají.",
+    "url": "SMTP URL",
+    "urlHint": "Například smtps://uzivatel:heslo{'@'}smtp.example.com:465. Když pole necháte prázdné, uložená URL zůstane.",
+    "from": "Odesílatel (From)",
+    "test": "Poslat zkušební e-mail",
+    "testSent": "Zkušební e-mail byl odeslán na vaši adresu.",
+    "remove": "Odebrat SMTP server",
+    "confirmRemove": "Odebrat nastavení SMTP serveru?",
+    "removed": "SMTP server byl odebrán."
+  },
+  "access": {
+    "mode": "Režim přístupu",
+    "modes": {
+      "invite_only": "Jen na pozvánku",
+      "open": "Otevřený",
+      "idp": "Poskytovatel identity"
+    },
+    "explain": {
+      "invite_only": "Přístup dostanou jen pozvaní.",
+      "open": "Kdokoli, kdo se přihlásí přes poskytovatele identity, dostane výchozí roli; pokud vyplníte domény, jen s ověřeným e-mailem z těchto domén.",
+      "idp": "Role se při každém přihlášení přebírají z nároku roles v ID tokenu (viewer, editor, admin, owner); členy ani pozvánky tu spravovat nelze; přihlášení platí nejvýše 24 hodin. U oauth.cz vytvořte aplikační role viewer/editor/admin/owner, přiřaďte je uživatelům a u klienta zapněte id_token_roles=assigned."
+    },
+    "defaultRole": "Výchozí role",
+    "domains": "Povolené e-mailové domény",
+    "domainsHint": "Jedna doména na řádek; prázdné = jakýkoli e-mail."
+  }
+}

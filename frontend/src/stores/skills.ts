@@ -1,6 +1,6 @@
 import { defineStore } from "pinia";
 import { ref } from "vue";
-import { get, send } from "@/api/client";
+import { get, send, sendStatus } from "@/api/client";
 import type { Skill, SkillInput, SkillSummary } from "@/api/types";
 import type { Patch } from "@/forms/patch";
 import { latestOnly } from "./paged";
@@ -23,10 +23,11 @@ export const useSkillsStore = defineStore("skills", () => {
     await latest(get("/api/skills/{slug}", { params: { slug } }), (s) => (detail.value = s));
   }
 
-  async function save(slug: string, body: Patch<SkillInput>): Promise<Skill> {
-    const skill = await send("put", "/api/skills/{slug}", { params: { slug }, body });
+  /** `created`: the upsert answered 201. */
+  async function save(slug: string, body: Patch<SkillInput>): Promise<{ saved: Skill; created: boolean }> {
+    const { status, body: skill } = await sendStatus("put", "/api/skills/{slug}", { params: { slug }, body });
     detail.value = skill;
-    return skill;
+    return { saved: skill, created: status === 201 };
   }
 
   async function remove(slug: string): Promise<void> {

@@ -1,0 +1,8 @@
+{
+  "none": "Žádné zprávy.",
+  "byDomain": "Zprávy z této domény",
+  "byFeed": "Zprávy zdroje {feed}",
+  "article": "Článek",
+  "polling": "Článek se stahuje…",
+  "noArticle": "Bez článku."
+}

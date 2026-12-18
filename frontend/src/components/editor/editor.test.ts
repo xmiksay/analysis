@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Editor } from "@tiptap/core";
+import { Editor, type JSONContent } from "@tiptap/core";
 import { flushPromises, mount } from "@vue/test-utils";
 import { createPinia } from "pinia";
 import { createMemoryHistory } from "vue-router";
@@ -14,6 +14,8 @@ import WysiwygEditor from "./WysiwygEditor.vue";
 const SAMPLE = `# Title
 
 Some **bold** and *italic* text with \`code\`, a [link](https://x.cz/a) and an [app link](/analyses/a).
+
+An image ![a chart](/media/c.png) and ![](https://x.cz/p.png "Q3 *plan*"), and &lt;tag&gt; as text.
 
 ## Lists
 
@@ -56,6 +58,7 @@ describe("markdown conversion", () => {
     expect(types).toEqual([
       "heading",
       "paragraph",
+      "paragraph",
       "heading",
       "bulletList",
       "orderedList",
@@ -64,6 +67,24 @@ describe("markdown conversion", () => {
       "table",
       "taskList",
     ]);
+  });
+
+  it("keeps images with their alt text, target and title", () => {
+    const para: JSONContent | undefined = headless('![alt *x*](/i.png "T") ![](<a b.png>)').getJSON().content?.[0];
+    expect(para?.content?.filter((n) => n.type === "image").map((n) => n.attrs)).toEqual([
+      { src: "/i.png", alt: "alt *x*", title: "T" },
+      { src: "a b.png", alt: "", title: null },
+    ]);
+    expect(headless('![alt *x*](/i.png "T") ![](<a b.png>)').getMarkdown()).toBe('![alt *x*](/i.png "T") ![](<a b.png>)');
+  });
+
+  it("keeps HTML-like text as literal text, never as markup", () => {
+    const ed = headless("<div>x</div> and <b>y</b>\n\n<section>\nblock\n</section>");
+    expect(ed.getText()).toContain("<div>x</div> and <b>y</b>");
+    expect(ed.getText()).toContain("<section>");
+    expect(ed.getJSON().content?.[0]?.content?.some((n) => n.marks?.length)).toBe(false);
+    // Written back escaped, which the reader shows as the same literal text.
+    expect(ed.getMarkdown()).toContain("&lt;div&gt;x&lt;/div&gt; and &lt;b&gt;y&lt;/b&gt;");
   });
 
   it("refuses to set a link off the allow-list", () => {

@@ -1,0 +1,15 @@
+{
+  "any": "vše",
+  "apply": "Filtrovat",
+  "clear": "Zrušit filtry",
+  "q": "Text",
+  "status": "Stav",
+  "topic": "Téma",
+  "tag": "Štítek",
+  "feed": "Zdroj RSS",
+  "domain": "Doména",
+  "sort": "Řazení",
+  "minRelevance": "Relevance aspoň",
+  "impact": "Dopad",
+  "kind": "Druh"
+}

@@ -3,7 +3,9 @@ import { TaskItem, TaskList } from "@tiptap/extension-list";
 import { TableKit } from "@tiptap/extension-table";
 import { Markdown } from "@tiptap/markdown";
 import StarterKit from "@tiptap/starter-kit";
+import { Marked, type marked } from "marked";
 import { isAllowedUrl } from "@/markdown/render";
+import { MarkdownImage } from "./image";
 
 /** A link target the editor accepts: the reading renderer's allow-list (http(s), mailto, app paths). */
 export function isEditorLink(url: string): boolean {
@@ -12,9 +14,20 @@ export function isEditorLink(url: string): boolean {
 }
 
 /**
- * The editor's schema: the small markdown subset the texts keep to (docs/plan.md → UI). No images (texts link
- * them), no underline (markdown has none). Links obey the reading renderer's allow-list, so the editor never
- * stores a link the reader would drop.
+ * The parser of the editor's markdown, its own instance (tiptap would otherwise configure the global one). Raw
+ * HTML is no markup here, as in the reading renderer (`html: false`): without its block / inline HTML rules,
+ * `<div>` or `<b>` stays literal text instead of being parsed into the schema or dropped.
+ */
+function markdownParser(): typeof marked {
+  const parser = new Marked({ tokenizer: { html: () => undefined, tag: () => undefined } });
+  // The option is typed as the global `marked`; tiptap uses only what an instance has too (Lexer, defaults, use).
+  return parser as unknown as typeof marked;
+}
+
+/**
+ * The editor's schema: the small markdown subset the texts keep to (docs/plan.md → UI), and images as
+ * round-tripping chips (no picker: texts link them). No underline (markdown has none). Links obey the reading
+ * renderer's allow-list, so the editor never stores a link the reader would drop.
  */
 export function editorExtensions(): AnyExtension[] {
   return [
@@ -31,6 +44,7 @@ export function editorExtensions(): AnyExtension[] {
     TableKit.configure({ table: { resizable: false } }),
     TaskList,
     TaskItem.configure({ nested: true }),
-    Markdown,
+    MarkdownImage,
+    Markdown.configure({ marked: markdownParser() }),
   ];
 }

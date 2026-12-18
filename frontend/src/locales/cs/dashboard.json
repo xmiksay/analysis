@@ -1,0 +1,15 @@
+{
+  "workQueue": "Fronta práce",
+  "newNews": "Neroztříděné zprávy: {n}",
+  "stale": "Zastaralé přehledové stránky a shrnutí",
+  "staleReview": "{topic} / shrnutí",
+  "missing": "zatím nenapsáno",
+  "noStale": "Vše je aktuální.",
+  "feedErrors": "Chyby zdrojů RSS",
+  "failures": "neúspěchů za sebou: {n}",
+  "noFeedErrors": "Všechny zdroje fungují.",
+  "recentAnalyses": "Nejnovější analýzy",
+  "allAnalyses": "Všechny analýzy",
+  "recentNews": "Nejnovější zprávy",
+  "allNews": "Všechny zprávy"
+}

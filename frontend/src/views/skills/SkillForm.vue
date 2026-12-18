@@ -10,8 +10,9 @@ import Field from "@/components/form/Field.vue";
 import FormActions from "@/components/form/FormActions.vue";
 import { useAction } from "@/composables/useAction";
 import { useEditForm } from "@/composables/useEditForm";
-import { buildPatch } from "@/forms/patch";
+import { buildPatch, isEmptyPatch } from "@/forms/patch";
 import { assertNewSlug, found, slugify } from "@/forms/slug";
+import { useNoticeStore } from "@/stores/notice";
 import { useSkillsStore } from "@/stores/skills";
 
 /** Creates a skill (no `slug`) or edits one. */
@@ -19,6 +20,7 @@ const props = defineProps<{ slug?: string }>();
 const { t } = useI18n();
 const router = useRouter();
 const store = useSkillsStore();
+const notice = useNoticeStore();
 const load = useAction();
 const f = useEditForm<Model>();
 
@@ -41,9 +43,13 @@ watch(
 );
 
 async function init(): Promise<void> {
-  if (props.slug) {
-    await store.loadDetail(props.slug);
-    f.start(toModel(store.detail!));
+  const slug = props.slug;
+  if (slug) {
+    await store.loadDetail(slug);
+    const detail = store.detail;
+    // Another record was opened meanwhile: its own init fills the form.
+    if (slug !== props.slug || detail?.slug !== slug) return;
+    f.start(toModel(detail));
   } else {
     f.start({ slug: "", name: "", description: "", body: "" });
   }
@@ -57,8 +63,12 @@ function submit() {
   void f.submit(
     async (m, o) => {
       slug = props.slug ?? m.slug.trim();
-      if (creating.value) await assertNewSlug(slug, (s) => found(() => get("/api/skills/{slug}", { params: { slug: s } })));
-      await store.save(slug, buildPatch(creating.value ? null : toInput(o), toInput(m)));
+      const isNew = creating.value;
+      const body = buildPatch(isNew ? null : toInput(o), toInput(m));
+      if (!isNew && isEmptyPatch(body)) return;
+      if (isNew) await assertNewSlug(slug, (s) => found(() => get("/api/skills/{slug}", { params: { slug: s } })));
+      const { created } = await store.save(slug, body);
+      notice.show(path(slug), [], isNew && !created);
     },
     () => router.push(path(slug)),
   );
@@ -67,26 +77,29 @@ function submit() {
 
 <template>
   <LoadState :action="load" :ready="!!f.model.value">
-    <form v-if="f.model.value" class="space-y-4" data-test="skill-form" novalidate @submit.prevent="submit">
-      <h1 class="text-2xl font-bold">{{ creating ? t("skills.new") : t("skills.edit", { name: f.original.value?.name }) }}</h1>
-      <Field v-if="creating" :label="t('forms.slug')" :hint="t('forms.slugHint')" :error="f.fieldError('slug')" name="slug">
-        <input v-model.trim="f.model.value.slug" class="input max-w-sm font-mono" data-test="slug" @input="touchSlug" />
-      </Field>
-      <Field :label="t('skills.name')" :error="f.fieldError('name')" name="name">
-        <input v-model="f.model.value.name" class="input" maxlength="200" data-test="name" />
-      </Field>
-      <Field
-        :label="t('skills.description')"
-        :hint="t('skills.descriptionHint', { n: f.model.value.description.length, max: DESCRIPTION_MAX })"
-        :error="f.fieldError('description')"
-        name="description"
-      >
-        <input v-model="f.model.value.description" class="input" :maxlength="DESCRIPTION_MAX" data-test="description" />
-      </Field>
-      <Field :label="t('forms.body')" :error="f.fieldError('body')" name="body">
-        <MarkdownEditor v-model="f.model.value.body" :label="t('forms.body')" :invalid="!!f.fieldError('body')" />
-      </Field>
-      <FormActions :busy="f.busy.value" :message="f.formMessage.value" :cancel-to="cancelTo" :dirty="f.dirty.value" />
+    <form v-if="f.model.value" data-test="skill-form" novalidate @submit.prevent="submit">
+      <fieldset class="space-y-4" :disabled="f.busy.value">
+        <h1 class="text-2xl font-bold">{{ creating ? t("skills.new") : t("skills.edit", { name: f.original.value?.name }) }}</h1>
+        <Field v-if="creating" v-slot="{ control }" :label="t('forms.slug')" :hint="t('forms.slugHint')" :error="f.fieldError('slug')" name="slug">
+          <input v-bind="control" v-model.trim="f.model.value.slug" class="input max-w-sm font-mono" data-test="slug" @input="touchSlug" />
+        </Field>
+        <Field v-slot="{ control }" :label="t('skills.name')" :error="f.fieldError('name')" name="name">
+          <input v-bind="control" v-model="f.model.value.name" class="input" maxlength="200" data-test="name" />
+        </Field>
+        <Field
+          v-slot="{ control }"
+          :label="t('skills.description')"
+          :hint="t('skills.descriptionHint', { n: f.model.value.description.length, max: DESCRIPTION_MAX })"
+          :error="f.fieldError('description')"
+          name="description"
+        >
+          <input v-bind="control" v-model="f.model.value.description" class="input" :maxlength="DESCRIPTION_MAX" data-test="description" />
+        </Field>
+        <Field :label="t('forms.body')" :error="f.fieldError('body')" name="body">
+          <MarkdownEditor v-model="f.model.value.body" :label="t('forms.body')" :invalid="!!f.fieldError('body')" :disabled="f.busy.value" />
+        </Field>
+        <FormActions :busy="f.busy.value" :message="f.formMessage.value" :cancel-to="cancelTo" :dirty="f.dirty.value" />
+      </fieldset>
     </form>
   </LoadState>
 </template>

@@ -47,6 +47,30 @@ describe("tags page", () => {
     expect(fieldError(wrapper, "name")).toBe("The value is too long.");
   });
 
+  it("asks before cancelling a changed tag, and saves nothing unchanged", async () => {
+    const fn = mockApi({ "GET /api/tags": { body: TAGS } });
+    const { wrapper } = await mountApp("/tags", spaceCtx("editor"));
+    await wrapper.find("[data-test=tag-eu] [data-test=edit]").trigger("click");
+    await submit(wrapper, "tag-form");
+    expect(calls(fn).filter((c) => c.startsWith("PUT"))).toEqual([]);
+    expect(wrapper.find("[data-test=tag-form]").exists()).toBe(false);
+
+    await wrapper.find("[data-test=tag-eu] [data-test=edit]").trigger("click");
+    await wrapper.find("[data-test=cancel]").trigger("click");
+    expect(wrapper.find("[data-test=tag-form]").exists()).toBe(false);
+
+    await wrapper.find("[data-test=tag-eu] [data-test=edit]").trigger("click");
+    await wrapper.find("[data-test=name]").setValue("Europe");
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal("confirm", confirm);
+    await wrapper.find("[data-test=cancel]").trigger("click");
+    expect(confirm).toHaveBeenCalledWith("You have unsaved changes. Leave anyway?");
+    expect(wrapper.find("[data-test=tag-form]").exists()).toBe(true);
+    confirm.mockReturnValue(true);
+    await wrapper.find("[data-test=cancel]").trigger("click");
+    expect(wrapper.find("[data-test=tag-form]").exists()).toBe(false);
+  });
+
   it("deletes a tag after confirming", async () => {
     const fn = mockApi({ "GET /api/tags": { body: TAGS }, "DELETE /api/tags/usa": { status: 204 } });
     const { wrapper } = await mountApp("/tags", spaceCtx("editor"));

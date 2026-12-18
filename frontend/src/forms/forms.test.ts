@@ -4,7 +4,7 @@ import { flattenTree, buildTree, siblingsOf, subtreeSlugs } from "@/content/tree
 import { analysisView, topic } from "@/test/content";
 import { newAnalysis, newsIdOf, toInput, toModel } from "@/views/analyses/model";
 import { moveStep } from "./order";
-import { buildPatch, isDirty, sameValue, splitList } from "./patch";
+import { buildPatch, isEmptyPatch, sameValue, splitList } from "./patch";
 import { assertNewSlug, slugify } from "./slug";
 
 describe("buildPatch", () => {
@@ -35,8 +35,13 @@ describe("buildPatch", () => {
   it("compares nested values structurally, blank as equal to null", () => {
     expect(sameValue([{ url: "u", title: null }], [{ url: "u", title: "" }])).toBe(true);
     expect(sameValue([{ url: "u" }], [{ url: "v" }])).toBe(false);
-    expect(isDirty(stored, { ...stored })).toBe(false);
-    expect(isDirty(stored, { ...stored, tags: [] })).toBe(true);
+    expect(sameValue(stored, { ...stored })).toBe(true);
+    expect(sameValue(stored, { ...stored, tags: [] })).toBe(false);
+  });
+
+  it("tells an update that changes nothing", () => {
+    expect(isEmptyPatch(buildPatch(stored, { ...stored, summary: "s" }))).toBe(true);
+    expect(isEmptyPatch(buildPatch(stored, { ...stored, summary: "" }))).toBe(false);
   });
 
   it("splits keyword text", () => {

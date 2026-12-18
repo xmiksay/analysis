@@ -19,7 +19,9 @@ describe("topic form", () => {
       "GET /api/topics": { body: TOPICS },
       "GET /api/tags": { body: TAGS },
       "PUT /api/topics/my-topic": put,
-      "GET /api/topics/my-topic": { body: topicDetail("my-topic") },
+      // Free before the write (a fresh GET, not the cached tree), the new topic after it.
+      "GET /api/topics/my-topic": () =>
+        put.mock.calls.length ? { body: topicDetail("my-topic") } : { status: 404, body: { code: "not_found" } },
     });
     const { wrapper, router } = await mountApp("/new/topic?parent=t", spaceCtx("editor"));
     expect(wrapper.find<HTMLSelectElement>("[data-test=parent]").element.value).toBe("t");
@@ -37,7 +39,7 @@ describe("topic form", () => {
   });
 
   it("refuses a slug that is taken instead of merging into that topic", async () => {
-    const fn = mockApi({ "GET /api/topics": { body: TOPICS }, "GET /api/tags": { body: TAGS } });
+    const fn = mockApi({ "GET /api/topics": { body: TOPICS }, "GET /api/tags": { body: TAGS }, "GET /api/topics/u": { body: topicDetail("u") } });
     const { wrapper } = await mountApp("/new/topic", spaceCtx("editor"));
     await wrapper.find("[data-test=field-title] input").setValue("U");
     await submit(wrapper, "topic-form");

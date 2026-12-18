@@ -1,0 +1,114 @@
+{
+  "boot": "The application could not load. Check your connection and reload the page.",
+  "generic": "Something went wrong. Please try again.",
+  "network": "The server is unreachable.",
+  "unauthenticated": "You are not logged in.",
+  "forbidden": "You are not allowed to do that.",
+  "not_found": "Not found.",
+  "last_owner": "The space must keep at least one owner.",
+  "validation": "Check the entered values.",
+  "bad_request": "Invalid request.",
+  "fields": {
+    "slug": {
+      "mismatch": "The slug does not match.",
+      "taken": "This slug is already used.",
+      "required": "Enter a slug.",
+      "invalid_chars": "Only lowercase letters, digits and hyphens.",
+      "too_short": "The slug is too short.",
+      "edge_hyphen": "The slug cannot start or end with a hyphen.",
+      "too_long": "The slug is too long."
+    },
+    "email": {
+      "invalid": "Enter a valid e-mail address."
+    },
+    "role": {
+      "owner_not_allowed": "A token cannot have the owner role."
+    },
+    "issuer": {
+      "invalid": "Enter a valid issuer URL."
+    },
+    "client_id": {
+      "invalid": "Enter a valid client ID."
+    },
+    "client_secret": {
+      "invalid": "Enter a valid client secret."
+    },
+    "url": {
+      "invalid": "Enter a valid SMTP URL (smtp:// or smtps://)."
+    },
+    "from": {
+      "invalid": "Enter a valid sender address."
+    },
+    "default_role": {
+      "invalid": "The default role can only be viewer or editor."
+    },
+    "allowed_email_domains": {
+      "invalid": "Enter valid domain names, one per line.",
+      "too_long": "Too many domains or a domain is too long."
+    },
+    "topic": {
+      "unknown": "Unknown topic."
+    },
+    "tag": {
+      "unknown": "Unknown tag."
+    },
+    "feed": {
+      "unknown": "Unknown feed."
+    },
+    "domain": {
+      "invalid": "Enter a valid domain name."
+    },
+    "q": {
+      "required": "Enter a text to search."
+    },
+    "limit": {
+      "out_of_range": "The page size is out of range."
+    },
+    "parent": {
+      "unknown": "Unknown parent topic.",
+      "too_deep": "The topic tree would be deeper than 8 levels."
+    },
+    "topics": {
+      "required": "Pick at least one topic.",
+      "unknown": "An unknown topic is selected."
+    },
+    "supersedes": {
+      "unknown": "No analysis has this slug.",
+      "self": "An analysis cannot supersede itself."
+    },
+    "news": {
+      "unknown": "A linked news item does not exist."
+    },
+    "color": {
+      "invalid": "Pick a color as #rrggbb."
+    },
+    "body": {
+      "required": "Write the text."
+    }
+  },
+  "reasons": {
+    "required": "Fill in the required field.",
+    "too_long": "The value is too long.",
+    "invalid": "The value is invalid.",
+    "unknown": "Unknown value.",
+    "too_many": "Too many entries.",
+    "too_short": "The value is too short.",
+    "out_of_range": "The value is out of range.",
+    "self": "It cannot refer to itself.",
+    "too_deep": "Nested too deep.",
+    "invalid_chars": "The value has characters that are not allowed.",
+    "edge_hyphen": "The value cannot start or end with a hyphen.",
+    "taken": "This value is already used."
+  },
+  "managed_by_idp": "Roles are managed by the identity provider.",
+  "oidc_discovery_failed": "The identity provider did not answer discovery at this issuer.",
+  "smtp_failed": "The e-mail could not be sent through the SMTP server.",
+  "smtp_not_configured": "No SMTP server is set.",
+  "no_email": "Your account has no e-mail address verified by the identity provider.",
+  "topic_has_children": "The topic has subtopics: move or delete them first.",
+  "topic_cycle": "A topic cannot be moved under itself or its subtopics.",
+  "supersede_cycle": "The analyses would supersede each other in a loop.",
+  "conflict": "Someone else changed this at the same time. Reload and try again.",
+  "busy": "The server is busy. Please try again.",
+  "too_many_skills": "The space already has the maximum number of skills."
+}

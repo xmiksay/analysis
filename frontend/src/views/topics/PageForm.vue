@@ -12,7 +12,7 @@ import TagSelect from "@/components/form/TagSelect.vue";
 import { useAction } from "@/composables/useAction";
 import { useEditForm } from "@/composables/useEditForm";
 import { pagePath, topicPath } from "@/content/links";
-import { buildPatch } from "@/forms/patch";
+import { buildPatch, isEmptyPatch } from "@/forms/patch";
 import { assertNewSlug, found, slugify } from "@/forms/slug";
 import { useNoticeStore } from "@/stores/notice";
 import { usePagesStore } from "@/stores/pages";
@@ -60,28 +60,39 @@ watch(
   },
 );
 
+const key = () => `${props.slug}/${props.review ? "" : (props.page ?? "+")}`;
+
 async function init(): Promise<void> {
+  const opened = key();
+  // Another record was opened meanwhile: its own init fills the form.
+  const fresh = () => key() === opened;
   topics.load().catch(() => undefined);
   const r = props.review ? { topic: props.slug, page: null } : props.page ? { topic: props.slug, page: props.page } : null;
   if (!r) {
     // A new page: the topic must exist.
     await topics.loadDetail(props.slug);
-    creating.value = true;
-    f.start({ ...EMPTY });
+    if (fresh()) startNew();
     return;
   }
   try {
     await store.load(r);
   } catch (e) {
-    if (!(props.review && e instanceof ApiError && e.status === 404)) throw e;
+    if (!(r.page === null && e instanceof ApiError && e.status === 404)) throw e;
     // No review yet: the topic must exist for the first one.
     await topics.loadDetail(props.slug);
-    creating.value = true;
-    f.start({ ...EMPTY });
+    if (fresh()) startNew();
     return;
   }
+  const current = store.current;
+  if (!fresh() || !current || current.topic !== r.topic || (current.slug ?? null) !== r.page) return;
   creating.value = false;
-  f.start(toModel(store.current!));
+  f.start(toModel(current));
+}
+
+function startNew(): void {
+  creating.value = true;
+  slugTouched = false;
+  f.start({ ...EMPTY });
 }
 watch(() => [props.slug, props.page, props.review], () => void load.run(init), { immediate: true });
 
@@ -97,14 +108,17 @@ function submit() {
   void f.submit(
     async (m, o) => {
       const page = props.review ? null : (props.page ?? m.slug.trim());
-      if (creating.value && page !== null) {
+      const isNew = creating.value;
+      path = pagePath(props.slug, page);
+      const body = buildPatch(isNew ? null : toInput(o), toInput(m));
+      if (!isNew && isEmptyPatch(body)) return;
+      if (isNew && page !== null) {
         await assertNewSlug(page, (p) =>
           found(() => get("/api/topics/{slug}/overview/{page}", { params: { slug: props.slug, page: p } })),
         );
       }
-      const saved = await store.save({ topic: props.slug, page }, buildPatch(creating.value ? null : toInput(o), toInput(m)));
-      path = pagePath(props.slug, page);
-      notice.show(path, saved.warnings);
+      const { saved, created } = await store.save({ topic: props.slug, page }, body);
+      notice.show(path, saved.warnings, isNew && !created);
     },
     () => router.push(path),
   );
@@ -113,31 +127,34 @@ function submit() {
 
 <template>
   <LoadState :action="load" :ready="!!f.model.value">
-    <form v-if="f.model.value" class="space-y-4" data-test="page-form" novalidate @submit.prevent="submit">
-      <h1 class="text-2xl font-bold">{{ heading }}</h1>
-      <Field
-        v-if="creating && !isReview"
-        :label="t('forms.slug')"
-        :hint="t('forms.slugHint')"
-        :error="f.fieldError('slug')"
-        name="slug"
-      >
-        <input v-model.trim="f.model.value.slug" class="input max-w-sm font-mono" data-test="slug" @input="touchSlug" />
-      </Field>
-      <Field v-if="!isReview" :label="t('forms.title')" :error="f.fieldError('title')" name="title">
-        <input v-model="f.model.value.title" class="input" maxlength="200" data-test="title" />
-      </Field>
-      <Field :label="t('forms.tags')" :error="f.fieldError('tags')" name="tags">
-        <TagSelect v-model="f.model.value.tags" />
-      </Field>
-      <Field :label="t('content.summary')" :error="f.fieldError('summary')" name="summary">
-        <MarkdownEditor v-model="f.model.value.summary" :label="t('content.summary')" :rows="4" />
-      </Field>
-      <Field :label="t('forms.body')" :error="f.fieldError('body')" name="body">
-        <MarkdownEditor v-model="f.model.value.body" :label="t('forms.body')" :invalid="!!f.fieldError('body')" />
-      </Field>
-      <p v-if="!creating" class="text-xs text-slate-500">{{ t("pages.versionHint") }}</p>
-      <FormActions :busy="f.busy.value" :message="f.formMessage.value" :cancel-to="cancelTo" :dirty="f.dirty.value" />
+    <form v-if="f.model.value" data-test="page-form" novalidate @submit.prevent="submit">
+      <fieldset class="space-y-4" :disabled="f.busy.value">
+        <h1 class="text-2xl font-bold">{{ heading }}</h1>
+        <Field
+          v-if="creating && !isReview"
+          v-slot="{ control }"
+          :label="t('forms.slug')"
+          :hint="t('forms.slugHint')"
+          :error="f.fieldError('slug')"
+          name="slug"
+        >
+          <input v-bind="control" v-model.trim="f.model.value.slug" class="input max-w-sm font-mono" data-test="slug" @input="touchSlug" />
+        </Field>
+        <Field v-if="!isReview" v-slot="{ control }" :label="t('forms.title')" :error="f.fieldError('title')" name="title">
+          <input v-bind="control" v-model="f.model.value.title" class="input" maxlength="200" data-test="title" />
+        </Field>
+        <Field :label="t('forms.tags')" :error="f.fieldError('tags')" name="tags">
+          <TagSelect v-model="f.model.value.tags" />
+        </Field>
+        <Field :label="t('content.summary')" :error="f.fieldError('summary')" name="summary">
+          <MarkdownEditor v-model="f.model.value.summary" :label="t('content.summary')" :rows="4" :disabled="f.busy.value" />
+        </Field>
+        <Field :label="t('forms.body')" :error="f.fieldError('body')" name="body">
+          <MarkdownEditor v-model="f.model.value.body" :label="t('forms.body')" :invalid="!!f.fieldError('body')" :disabled="f.busy.value" />
+        </Field>
+        <p v-if="!creating" class="text-xs text-slate-500">{{ t("pages.versionHint") }}</p>
+        <FormActions :busy="f.busy.value" :message="f.formMessage.value" :cancel-to="cancelTo" :dirty="f.dirty.value" />
+      </fieldset>
     </form>
   </LoadState>
 </template>

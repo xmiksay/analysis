@@ -21,11 +21,15 @@ const siblings = computed(() =>
 );
 const index = computed(() => siblings.value.findIndex((s) => s.key === props.slug));
 
-/** One position write per sibling whose place changes, then the tree reloads once. */
+/** One position write per sibling whose place changes, then the tree reloads once, also after a failed write. */
 async function step(dir: -1 | 1) {
   const changes = moveStep(siblings.value, props.slug, dir);
   await move.run(async () => {
-    for (const c of changes) await store.save(c.key, { position: c.position });
+    try {
+      for (const c of changes) await store.setPosition(c.key, c.position);
+    } finally {
+      await store.load(true).catch(() => undefined);
+    }
   });
 }
 

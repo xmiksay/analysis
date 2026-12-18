@@ -1,0 +1,10 @@
+{
+  "none": "Zatím žádné štítky.",
+  "new": "Nový štítek",
+  "edit": "Upravit štítek {name}",
+  "name": "Název",
+  "color": "Barva",
+  "description": "Popis",
+  "descriptionHint": "Markdown: říká agentovi, kdy štítek použít.",
+  "confirmDelete": "Smazat štítek {name}? Záznamy si ho ponechají a znovu ho ukážou, pokud štítek znovu vytvoříte."
+}

@@ -1,0 +1,17 @@
+{
+  "copy": "Kopírovat",
+  "copied": "Zkopírováno",
+  "revoke": "Zneplatnit",
+  "done": "Hotovo",
+  "save": "Uložit",
+  "saved": "Uloženo.",
+  "loading": "Načítání…",
+  "total": "Celkem: {n}",
+  "loadMore": "Načíst další",
+  "refresh": "Obnovit",
+  "close": "Zavřít",
+  "cancel": "Zrušit",
+  "confirm": "Potvrdit",
+  "edit": "Upravit",
+  "delete": "Smazat"
+}

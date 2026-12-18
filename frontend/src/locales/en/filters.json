@@ -1,0 +1,15 @@
+{
+  "any": "any",
+  "apply": "Filter",
+  "clear": "Clear",
+  "q": "Text",
+  "status": "Status",
+  "topic": "Topic",
+  "tag": "Tag",
+  "feed": "Feed",
+  "domain": "Domain",
+  "sort": "Order",
+  "minRelevance": "Relevance at least",
+  "impact": "Impact",
+  "kind": "Kind"
+}

@@ -1,0 +1,5 @@
+{
+  "title": "Bez přístupu",
+  "loggedOut": "Tento prostor neexistuje nebo do něj nemáte přístup. Pro otevření se přihlaste.",
+  "signedIn": "Jste přihlášeni jako {email}, ale do tohoto prostoru nemáte přístup. Požádejte správce o pozvánku."
+}

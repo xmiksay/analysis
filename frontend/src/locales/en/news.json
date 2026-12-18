@@ -1,0 +1,8 @@
+{
+  "none": "No news.",
+  "byDomain": "News from this domain",
+  "byFeed": "News of the feed {feed}",
+  "article": "Article",
+  "polling": "Fetching the article…",
+  "noArticle": "No article."
+}

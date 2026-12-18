@@ -8,7 +8,11 @@ import Markdown from "@/components/content/Markdown.vue";
  * rendered preview. Each tab is mounted from the current string, so switching syncs both ways.
  */
 const model = defineModel<string>({ required: true });
-const props = withDefaults(defineProps<{ label: string; rows?: number; invalid?: boolean }>(), { rows: 14, invalid: false });
+const props = withDefaults(defineProps<{ label: string; rows?: number; invalid?: boolean; disabled?: boolean }>(), {
+  rows: 14,
+  invalid: false,
+  disabled: false,
+});
 const { t } = useI18n();
 
 // Reading pages never load tiptap: only a form that shows this tab does.
@@ -44,12 +48,13 @@ const id = useId();
       </button>
     </div>
     <div :id="`${id}-panel`" role="tabpanel" :aria-labelledby="`${id}-${tab}`">
-      <WysiwygEditor v-if="tab === 'wysiwyg'" v-model="model" :label="props.label" />
+      <WysiwygEditor v-if="tab === 'wysiwyg'" v-model="model" :label="props.label" :disabled="props.disabled" />
       <textarea
         v-else-if="tab === 'raw'"
         v-model="model"
         :rows="props.rows"
         :aria-label="props.label"
+        :disabled="props.disabled"
         class="block w-full resize-y bg-transparent p-3 font-mono text-sm focus:outline-none"
         spellcheck="false"
         data-test="raw"

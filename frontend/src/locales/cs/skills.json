@@ -1,0 +1,10 @@
+{
+  "new": "Nová dovednost",
+  "edit": "Upravit dovednost {name}",
+  "intro": "Postupy, které si agent načítá přes MCP (jak třídit zprávy, jak psát analýzu, …).",
+  "none": "Zatím žádné dovednosti.",
+  "name": "Název",
+  "description": "Popis",
+  "descriptionHint": "Jeden řádek: kdy ji má agent načíst ({n}/{max}).",
+  "confirmDelete": "Smazat dovednost {name}?"
+}
