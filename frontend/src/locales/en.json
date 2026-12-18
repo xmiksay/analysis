@@ -25,7 +25,12 @@
     "members": "Members",
     "invitations": "Invitations",
     "tokens": "API tokens",
-    "settings": "Settings"
+    "settings": "Settings",
+    "dashboard": "Dashboard",
+    "news": "News",
+    "analyses": "Analyses",
+    "search": "Search",
+    "space": "Space"
   },
   "auth": {
     "login": "Log in",
@@ -136,7 +141,12 @@
     "revoke": "Revoke",
     "done": "Done",
     "save": "Save",
-    "saved": "Saved."
+    "saved": "Saved.",
+    "loading": "Loading…",
+    "total": "Total: {n}",
+    "loadMore": "Load more",
+    "refresh": "Refresh",
+    "close": "Close"
   },
   "errors": {
     "boot": "The application could not load. Check your connection and reload the page.",
@@ -179,12 +189,31 @@
       "allowed_email_domains": {
         "invalid": "Enter valid domain names, one per line.",
         "too_long": "Too many domains or a domain is too long."
+      },
+      "topic": {
+        "unknown": "Unknown topic."
+      },
+      "tag": {
+        "unknown": "Unknown tag."
+      },
+      "feed": {
+        "unknown": "Unknown feed."
+      },
+      "domain": {
+        "invalid": "Enter a valid domain name."
+      },
+      "q": {
+        "required": "Enter a text to search."
+      },
+      "limit": {
+        "out_of_range": "The page size is out of range."
       }
     },
     "reasons": {
       "required": "Fill in the required field.",
       "too_long": "The value is too long.",
-      "invalid": "The value is invalid."
+      "invalid": "The value is invalid.",
+      "unknown": "Unknown value."
     },
     "managed_by_idp": "Roles are managed by the identity provider.",
     "oidc_discovery_failed": "The identity provider did not answer discovery at this issuer.",
@@ -194,5 +223,148 @@
   },
   "idp": {
     "managed": "Roles are managed by the identity provider."
+  },
+  "content": {
+    "original": "original",
+    "backlinks": "Linked from ({n})",
+    "moreBacklinks": "…and {n} more",
+    "summary": "Summary",
+    "updated": "updated {at}",
+    "stale": "stale · newer analyses: {n}",
+    "staleInfo": "Newer analyses since this version: {n}.",
+    "newerAnalyses": "newer analyses: {n}"
+  },
+  "linkKind": {
+    "analysis": "analysis",
+    "overview_page": "overview page",
+    "review": "review",
+    "news": "news"
+  },
+  "topics": {
+    "title": "Topics",
+    "none": "No topics yet.",
+    "collapse": "Collapse {title}",
+    "expand": "Expand {title}",
+    "parent": "In",
+    "children": "Subtopics",
+    "review": "Review",
+    "openReview": "Open the review",
+    "noReview": "No review yet.",
+    "pages": "Overview pages",
+    "noPages": "No overview pages yet.",
+    "reviewOf": "Review: {topic}"
+  },
+  "filters": {
+    "any": "any",
+    "apply": "Filter",
+    "clear": "Clear",
+    "q": "Text",
+    "status": "Status",
+    "topic": "Topic",
+    "tag": "Tag",
+    "feed": "Feed",
+    "domain": "Domain",
+    "sort": "Order",
+    "minRelevance": "Relevance at least",
+    "impact": "Impact",
+    "kind": "Kind"
+  },
+  "newsStatus": {
+    "new": "new",
+    "triaged": "triaged",
+    "ignored": "ignored",
+    "analyzed": "analyzed"
+  },
+  "newsSort": {
+    "published_desc": "newest first",
+    "published_asc": "oldest first"
+  },
+  "articleStatus": {
+    "pending": "article pending",
+    "ok": "article",
+    "failed": "article failed",
+    "none": "no article"
+  },
+  "analysisStatus": {
+    "active": "active",
+    "superseded": "superseded",
+    "retracted": "retracted",
+    "any": "any status"
+  },
+  "relevance": {
+    "low": "low",
+    "normal": "normal",
+    "high": "high",
+    "critical": "critical"
+  },
+  "sourceRelevance": {
+    "ignore": "ignored",
+    "low": "low",
+    "normal": "normal",
+    "high": "high",
+    "primary": "primary"
+  },
+  "impact": {
+    "positive": "positive",
+    "negative": "negative",
+    "neutral": "neutral",
+    "mixed": "mixed"
+  },
+  "confidence": {
+    "low": "low",
+    "medium": "medium",
+    "high": "high"
+  },
+  "searchKind": {
+    "analysis": "analysis",
+    "news": "news",
+    "overview": "overview page"
+  },
+  "dashboard": {
+    "workQueue": "Work queue",
+    "newNews": "Untriaged news: {n}",
+    "stale": "Stale overview pages and reviews",
+    "staleReview": "{topic} / review",
+    "missing": "not written yet",
+    "noStale": "Everything is up to date.",
+    "feedErrors": "Feed errors",
+    "failures": "failures in a row: {n}",
+    "noFeedErrors": "All feeds work.",
+    "recentAnalyses": "Recent analyses",
+    "allAnalyses": "All analyses",
+    "recentNews": "Recent news",
+    "allNews": "All news"
+  },
+  "news": {
+    "none": "No news.",
+    "byDomain": "News from this domain",
+    "byFeed": "News of the feed {feed}",
+    "article": "Article",
+    "polling": "Fetching the article…",
+    "noArticle": "No article."
+  },
+  "analyses": {
+    "none": "No analyses.",
+    "relevance": "Relevance",
+    "impact": "Impact",
+    "confidence": "Confidence",
+    "keywords": "Keywords",
+    "supersedes": "Supersedes",
+    "supersededBy": "Superseded by",
+    "sources": "Sources",
+    "news": "Linked news"
+  },
+  "history": {
+    "title": "Version history",
+    "current": "current",
+    "version": "version of {at}",
+    "diff": "Changes",
+    "rendered": "Text",
+    "againstPrevious": "Changes against the previous version.",
+    "first": "The first version: everything is new."
+  },
+  "search": {
+    "prompt": "Enter a text to search analyses, news and overview pages.",
+    "none": "Nothing found."
   }
 }

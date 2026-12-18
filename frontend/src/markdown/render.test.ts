@@ -1,0 +1,147 @@
+import { describe, expect, it } from "vitest";
+import { isAllowedUrl, isRouterPath, renderMarkdown, snippetHtml } from "./render";
+
+/** The rendered HTML parsed, for asserting on elements instead of strings. */
+function dom(source: string, options?: Parameters<typeof renderMarkdown>[1]): HTMLElement {
+  const el = document.createElement("div");
+  el.innerHTML = renderMarkdown(source, options);
+  return el;
+}
+
+describe("link policy", () => {
+  it.each(["https://x.cz/a", "http://x.cz", "HTTPS://X.CZ", "mailto:a@x.cz", "/analyses/a", "/news/1#x"])(
+    "allows %s",
+    (url) => expect(isAllowedUrl(url)).toBe(true),
+  );
+
+  it.each(["javascript:alert(1)", "data:text/html,x", "ftp://x.cz", "//evil.com/a", "/\\evil.com", "file:///etc", "vbscript:x", "analyses/a"])(
+    "refuses %s",
+    (url) => expect(isAllowedUrl(url)).toBe(false),
+  );
+
+  it("renders a refused link as plain text", () => {
+    const el = dom("[click](javascript:alert(1)) and [p](//evil.com)");
+    expect(el.querySelector("a")).toBeNull();
+    expect(el.textContent).toContain("click");
+  });
+
+  it("opens external links in a new tab without referrer, marked external", () => {
+    const a = dom("[x](https://x.cz/a)").querySelector("a")!;
+    expect(a.getAttribute("href")).toBe("https://x.cz/a");
+    expect(a.getAttribute("target")).toBe("_blank");
+    expect(a.getAttribute("rel")).toBe("noopener noreferrer nofollow");
+    expect(a.querySelector(".md-ext")).not.toBeNull();
+    expect(a.hasAttribute("data-internal")).toBe(false);
+  });
+
+  it("linkifies bare URLs as external links", () => {
+    const a = dom("see https://x.cz/b now").querySelector("a")!;
+    expect(a.getAttribute("href")).toBe("https://x.cz/b");
+    expect(a.getAttribute("target")).toBe("_blank");
+  });
+
+  it("keeps mailto links in the tab", () => {
+    const a = dom("[mail](mailto:a@x.cz)").querySelector("a")!;
+    expect(a.getAttribute("href")).toBe("mailto:a@x.cz");
+    expect(a.hasAttribute("target")).toBe(false);
+  });
+});
+
+describe("internal links", () => {
+  it.each(["/analyses/a", "/news/0b7c-1", "/topics/t", "/topics/t/overview/p", "/topics/t/review", "/Analyses/a/#x"])(
+    "routes %s through the router",
+    (path) => {
+      expect(isRouterPath(path)).toBe(true);
+      const a = dom(`[x](${path})`).querySelector("a")!;
+      expect(a.hasAttribute("data-internal")).toBe(true);
+      expect(a.hasAttribute("target")).toBe(false);
+      expect(a.querySelector(".md-ext")).toBeNull();
+    },
+  );
+
+  it("leaves API paths to the browser", () => {
+    expect(isRouterPath("/api/media/k.png")).toBe(false);
+    expect(isRouterPath("/api")).toBe(false);
+    expect(isRouterPath("/apis")).toBe(true);
+    expect(dom("[x](/api/media/k.png)").querySelector("a")!.hasAttribute("data-internal")).toBe(false);
+  });
+});
+
+describe("images", () => {
+  it("shows proxied media lazily without referrer", () => {
+    const img = dom("![chart](/api/media/3fa9.png)").querySelector("img")!;
+    expect(img.getAttribute("src")).toBe("/api/media/3fa9.png");
+    expect(img.getAttribute("alt")).toBe("chart");
+    expect(img.getAttribute("loading")).toBe("lazy");
+    expect(img.getAttribute("referrerpolicy")).toBe("no-referrer");
+  });
+
+  it("turns any other image into a link labelled by its alt text", () => {
+    const el = dom("![a <chart>](https://x.cz/i.png)");
+    expect(el.querySelector("img")).toBeNull();
+    const a = el.querySelector("a")!;
+    expect(a.getAttribute("href")).toBe("https://x.cz/i.png");
+    expect(a.textContent).toBe("a <chart>↗");
+    expect(a.getAttribute("target")).toBe("_blank");
+  });
+
+  it("labels an image link without alt text by its URL", () => {
+    expect(dom("![](/img/x.png)").querySelector("a")!.textContent).toBe("/img/x.png");
+  });
+
+  it("drops an image with a refused source", () => {
+    const el = dom("![x](data:image/png;base64,AAAA)");
+    expect(el.querySelector("img")).toBeNull();
+    expect(el.querySelector("a")).toBeNull();
+  });
+});
+
+describe("linked news", () => {
+  const linkedNews = [{ url: "https://www.x.cz/a", id: "n-1", title: "A" }];
+
+  it("links a stored news URL to the news item, with the original beside it", () => {
+    const el = dom("read [this](https://www.x.cz/a)", { linkedNews, originalLabel: "original" });
+    const [internal, original] = el.querySelectorAll("a");
+    expect(internal!.getAttribute("href")).toBe("/news/n-1");
+    expect(internal!.hasAttribute("data-internal")).toBe(true);
+    expect(internal!.textContent).toBe("this");
+    expect(original!.getAttribute("href")).toBe("https://www.x.cz/a");
+    expect(original!.getAttribute("target")).toBe("_blank");
+    expect(original!.textContent).toBe("original↗");
+  });
+
+  it("maps linkified URLs too, and leaves other URLs alone", () => {
+    const el = dom("https://www.x.cz/a and https://y.cz", { linkedNews });
+    const hrefs = [...el.querySelectorAll("a")].map((a) => a.getAttribute("href"));
+    expect(hrefs).toEqual(["/news/n-1", "https://www.x.cz/a", "https://y.cz"]);
+  });
+});
+
+describe("rendering", () => {
+  it("escapes raw HTML", () => {
+    const el = dom('<script>alert(1)</script>\n\n<img src=x onerror="alert(1)"> <b>bold</b>');
+    expect(el.querySelector("script")).toBeNull();
+    expect(el.querySelector("img")).toBeNull();
+    expect(el.querySelector("b")).toBeNull();
+    expect(el.textContent).toContain("<script>alert(1)</script>");
+  });
+
+  it("supports GFM tables and strikethrough", () => {
+    const el = dom("| a | b |\n|---|---|\n| 1 | 2 |\n\n~~gone~~");
+    expect(el.querySelector("table td")?.textContent).toBe("1");
+    expect(el.querySelector("s")?.textContent).toBe("gone");
+  });
+
+  it("has no math and no typographer", () => {
+    const html = renderMarkdown("$x^2$ -- (c) \"q\"");
+    expect(html).toContain("$x^2$ -- (c) &quot;q&quot;");
+  });
+});
+
+describe("snippetHtml", () => {
+  it("escapes the snippet and keeps only the match marks", () => {
+    expect(snippetHtml("a <b>hit</b> <i>x</i> & [l](/x)")).toBe(
+      "a <mark>hit</mark> &lt;i&gt;x&lt;/i&gt; &amp; [l](/x)",
+    );
+  });
+});

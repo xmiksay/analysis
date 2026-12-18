@@ -70,9 +70,37 @@ async function request(url: string, init: RequestInit): Promise<unknown> {
   return res.status === 204 ? undefined : res.json();
 }
 
-/** `GET` a documented path; the result type follows the path. */
-export async function get<P extends keyof paths>(path: P, init?: RequestInit): Promise<JsonOk<Op<P, "get">>> {
-  return (await request(path, { ...init, method: "GET" })) as JsonOk<Op<P, "get">>;
+/** The query parameters an operation documents. */
+type QueryOf<Op> = Op extends { parameters: { query?: infer Q } } ? Q : never;
+
+type GetOptions<P extends keyof paths> = ([ParamNames<P>] extends [never]
+  ? { params?: undefined }
+  : { params: Record<ParamNames<P>, string> }) & {
+  /** Empty strings and `undefined` are left out of the URL. */
+  query?: QueryOf<Op<P, "get">>;
+} & Omit<RequestInit, "method" | "body">;
+
+type GetArgs<P extends keyof paths> =
+  Record<string, never> extends GetOptions<P> ? [options?: GetOptions<P>] : [options: GetOptions<P>];
+
+function fillPath(path: string, params: Record<string, string> = {}): string {
+  return path.replace(/\{(\w+)\}/g, (_, name: string) => encodeURIComponent(params[name] ?? ""));
+}
+
+function withQuery(url: string, query: object | undefined): string {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(query ?? {})) {
+    if (value !== undefined && value !== null && value !== "") search.append(key, String(value));
+  }
+  const qs = search.toString();
+  return qs ? `${url}?${qs}` : url;
+}
+
+/** `GET` a documented path; `params` fill its `{placeholders}`, `query` its query string; the result type follows the path. */
+export async function get<P extends keyof paths>(path: P, ...[options]: GetArgs<P>): Promise<JsonOk<Op<P, "get">>> {
+  const { params, query, ...init } = (options ?? {}) as GetOptions<P>;
+  const url = withQuery(fillPath(path, params as Record<string, string> | undefined), query);
+  return (await request(url, { ...init, method: "GET" })) as JsonOk<Op<P, "get">>;
 }
 
 /** `POST`/`PUT`/`DELETE` a documented path; `params` fill its `{placeholders}`, `body` is sent as JSON. */
@@ -81,8 +109,7 @@ export async function send<P extends keyof paths, M extends MethodsOf<P>>(
   path: P,
   ...[options]: SendArgs<P, M>
 ): Promise<JsonOk<Op<P, M>>> {
-  const params: Record<string, string> = options?.params ?? {};
-  const url = path.replace(/\{(\w+)\}/g, (_, name: string) => encodeURIComponent(params[name] ?? ""));
+  const url = fillPath(path, options?.params);
   const body = options?.body === undefined ? undefined : JSON.stringify(options.body);
   return (await request(url, { method: method.toUpperCase(), body })) as JsonOk<Op<P, M>>;
 }

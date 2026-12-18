@@ -1,0 +1,103 @@
+import { describe, expect, it } from "vitest";
+import type { Topic } from "@/api/types";
+import { groupByDay } from "@/format";
+import { lineDiff } from "./diff";
+import { recordPath } from "./links";
+import { readQuery, writeQuery } from "./query";
+import { ancestorIds, buildTree, type TopicNode } from "./tree";
+
+const topic = (id: string, parent_id: string | null, position = 0, title = id): Topic => ({
+  id,
+  slug: `s-${id}`,
+  parent_id,
+  parent: parent_id ? `s-${parent_id}` : null,
+  position,
+  title,
+  description: "",
+  tags: [],
+  created_at: "2026-12-01T10:00:00Z",
+  updated_at: "2026-12-01T10:00:00Z",
+});
+
+const shape = (nodes: TopicNode[]): unknown => nodes.map((n) => [n.topic.id, shape(n.children)]);
+
+describe("buildTree", () => {
+  it("nests by parent_id, ordered by position then title", () => {
+    const tree = buildTree([
+      topic("b", null, 1),
+      topic("a", null, 1),
+      topic("first", null, 0, "zzz"),
+      topic("a2", "a", 0, "Beta"),
+      topic("a1", "a", 0, "alpha"),
+      topic("a1x", "a1", 0),
+    ]);
+    expect(shape(tree)).toEqual([
+      ["first", []],
+      ["a", [["a1", [["a1x", []]]], ["a2", []]]],
+      ["b", []],
+    ]);
+  });
+
+  it("makes a topic with an unknown parent a root", () => {
+    expect(shape(buildTree([topic("x", "gone")]))).toEqual([["x", []]]);
+  });
+
+  it("lists the ancestors of a topic, nearest first", () => {
+    const topics = [topic("r", null), topic("m", "r"), topic("l", "m")];
+    expect(ancestorIds(topics, "s-l")).toEqual(["m", "r"]);
+    expect(ancestorIds(topics, "s-r")).toEqual([]);
+    expect(ancestorIds(topics, "unknown")).toEqual([]);
+  });
+});
+
+describe("lineDiff", () => {
+  it("marks added, removed and kept lines", () => {
+    expect(lineDiff("a\nb\nc\n", "a\nB\nc\nd")).toEqual([
+      { kind: "same", text: "a" },
+      { kind: "del", text: "b" },
+      { kind: "add", text: "B" },
+      { kind: "same", text: "c" },
+      { kind: "add", text: "d" },
+    ]);
+  });
+
+  it("is all kept for equal texts and all added from nothing", () => {
+    expect(lineDiff("x\ny", "x\ny").every((l) => l.kind === "same")).toBe(true);
+    expect(lineDiff("", "x\ny")).toEqual([
+      { kind: "add", text: "x" },
+      { kind: "add", text: "y" },
+    ]);
+  });
+});
+
+describe("query", () => {
+  it("reads only the known, non-empty keys", () => {
+    expect(readQuery({ status: "new", q: " ", topic: ["a", "b"], other: "x" }, ["status", "q", "topic"])).toEqual({
+      status: "new",
+      topic: "a",
+    });
+  });
+
+  it("drops empty values when writing", () => {
+    expect(writeQuery({ status: "new", q: "", tag: undefined, domain: "  " })).toEqual({ status: "new" });
+  });
+});
+
+describe("recordPath", () => {
+  it.each([
+    ["analysis", "a", "/analyses/a"],
+    ["news", "n-1", "/news/n-1"],
+    ["review", "t", "/topics/t/review"],
+    ["overview_page", "t/p", "/topics/t/overview/p"],
+    ["overview", "t/p", "/topics/t/overview/p"],
+  ] as const)("%s %s → %s", (kind, key, path) => expect(recordPath(kind, key)).toBe(path));
+});
+
+describe("groupByDay", () => {
+  it("groups consecutive items of one local day", () => {
+    const items = ["2026-12-03T12:00:00Z", "2026-12-03T11:00:00Z", "2026-12-01T12:00:00Z"];
+    const groups = groupByDay(items, (i) => i);
+    expect(groups.map((g) => g.items.length)).toEqual([2, 1]);
+    expect(groups[1]!.day).toBe("2026-12-01");
+  });
+});

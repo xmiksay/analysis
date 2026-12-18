@@ -22,9 +22,29 @@ describe("router", () => {
   });
 
   it("serves the space routes on a space host", async () => {
-    expect(await resolve(spaceCtx("viewer"), "/")).toBe("members");
+    expect(await resolve(spaceCtx("viewer"), "/")).toBe("dashboard");
+    expect(await resolve(spaceCtx("viewer"), "/members")).toBe("members");
     expect(await resolve(spaceCtx("viewer"), "/invite/abc")).toBe("invite");
     expect(await resolve(spaceCtx(null), "/invite/abc")).toBe("invite");
+  });
+
+  it.each([
+    ["/news", "news"],
+    ["/news/0b7c", "news-item"],
+    ["/analyses", "analyses"],
+    ["/analyses/a", "analysis"],
+    ["/topics/t", "topic"],
+    ["/topics/t/overview/p", "overview-page"],
+    ["/topics/t/review", "review"],
+    ["/Topics/t/Review/", "review"],
+    ["/search", "search"],
+  ])("opens the reading route %s to viewers", async (path, name) => {
+    expect(await resolve(spaceCtx("viewer"), path)).toBe(name);
+  });
+
+  it("keeps the reading routes off the base host", async () => {
+    expect(await resolve(baseCtx(), "/news")).toBe("not-found");
+    expect(await resolve(baseCtx(), "/topics/t")).toBe("not-found");
   });
 
   it.each(["/invitations", "/tokens", "/settings"])("keeps %s from viewers and editors", async (path) => {

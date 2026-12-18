@@ -30,14 +30,18 @@ export function spaceCtx(role: Role | null, { loggedIn = true, managedByIdp = fa
 
 export type Reply = { status?: number; body?: unknown };
 
+/** Requests the layout makes on every member page: the sidebar's topic tree. */
+export const LAYOUT_CALLS = ["GET /api/topics"];
+
 /**
- * Stubs `fetch` with replies keyed by `"METHOD /path"`; anything else is a 404.
- * A function reply gets the parsed JSON body of the request.
+ * Stubs `fetch` with replies keyed by `"METHOD /path?query"`, else by `"METHOD /path"`; anything else is a 404.
+ * The sidebar's topic tree answers empty unless a reply is given. A function reply gets the parsed JSON body.
  */
 export function mockApi(replies: Record<string, Reply | ((body: unknown) => Reply)>) {
+  const all: typeof replies = { "GET /api/topics": { body: { items: [], total: 0 } }, ...replies };
   const fn = vi.fn((url: string, init?: RequestInit) => {
     const key = `${init?.method ?? "GET"} ${url}`;
-    const entry = replies[key];
+    const entry = all[key] ?? all[key.split("?")[0]!];
     const body: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
     const reply = typeof entry === "function" ? entry(body) : (entry ?? { status: 404, body: { code: "not_found" } });
     const status = reply.status ?? 200;
@@ -51,6 +55,11 @@ export function mockApi(replies: Record<string, Reply | ((body: unknown) => Repl
 /** The `"METHOD /path"` keys of every request made through `fn`. */
 export function calls(fn: ReturnType<typeof mockApi>): string[] {
   return fn.mock.calls.map(([url, init]) => `${init?.method ?? "GET"} ${url}`);
+}
+
+/** `calls` without the layout's own requests. */
+export function pageCalls(fn: ReturnType<typeof mockApi>): string[] {
+  return calls(fn).filter((c) => !LAYOUT_CALLS.includes(c));
 }
 
 /** Mounts the whole app at `path` with the given boot context (English). */

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { flushPromises } from "@vue/test-utils";
 import { useContextStore } from "@/stores/context";
-import { calls, mockApi, mountApp, spaceCtx, type Reply } from "@/test/helpers";
+import { calls, mockApi, mountApp, pageCalls, spaceCtx, type Reply } from "@/test/helpers";
 import { SETTINGS } from "@/test/settings";
 
 vi.mock("@/navigate", () => ({ goTo: vi.fn() }));
@@ -120,7 +120,7 @@ describe("settings: e-mail", () => {
     });
     await wrapper.find("[data-test=smtp-remove]").trigger("click");
     await flushPromises();
-    expect(calls(fn)).toEqual(["GET /api/space/settings", "DELETE /api/space/settings/smtp", "GET /api/space/settings"]);
+    expect(pageCalls(fn)).toEqual(["GET /api/space/settings", "DELETE /api/space/settings/smtp", "GET /api/space/settings"]);
     expect(wrapper.find("[data-test=smtp-state]").text()).toContain("No SMTP server is set");
     expect(wrapper.find("[data-test=smtp-test]").exists()).toBe(false);
   });
