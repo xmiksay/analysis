@@ -248,9 +248,27 @@ calls an LLM. Automatic jobs beyond feed polling (and possibly an in-system agen
   CONFLICT`) —, invariants without a row of their own (caps, topic tree, supersede graph, last owner) by
   locking the space row. No advisory locks (they serialized every write of a kind per space) and no
   Rust-side mutexes or channels: replicas and the CLI write the same database, and only the transaction
-  makes the check and the write atomic. Migrations keep their advisory lock (DDL, not data).
+  makes the check and the write atomic. Migrations keep their advisory lock (DDL, not data; transaction-scoped
+  since phase 7).
 - Image `ghcr.io/xmiksay/analysis` built on tag `v*`. Deployed to k8s by Argo CD from `Sourcelab/deploy`
   (chart + Application), Postgres database and Secrets via the `ansible` repo (role per app), like invoiceapp.
+- Phase 7 (deploy) decisions; the runbook is [`deploy.md`](deploy.md):
+  - **Migrations in one transaction**: `up_locked` runs every pending migration in a single transaction that
+    first takes `pg_advisory_xact_lock(hashtext('analysis:migrate:' || current_schema()))`; any failure rolls
+    the whole run back (bookkeeping included). No session state, so the app runs through PgBouncer in
+    transaction pooling (production: `max_db_connections = 5`, `max_prepared_statements = 200`,
+    `sslmode=require` with a snakeoil cert). No migration may use what cannot run in a transaction.
+  - **Two instances** like xmiksay/oauth, namespace `sites`, Argo CD project `sourcelab`: prod
+    `analysis.sourcelab.cz` + `*.analysis.sourcelab.cz` (Application `analysis`, image `X.Y.Z` from tag
+    `vX.Y.Z`, `latest` only for releases), test `analysis.sc-l.eu` + `*.analysis.sc-l.eu` (Application
+    `analysis-test`, every green master push → `master` + immutable `master-<YYYYMMDDHHmmss>` (commit time,
+    UTC), Image Updater `allowTags: regexp:^master-\d{14}$`). The image is public.
+  - Per instance (ansible role `analysis`): database (`analysis` / `analysis_test`, NAS backup), Secret
+    `<release>-env` (`ANALYSIS__DATABASE_URL` through PgBouncer
+    `postgres.services.svc.cluster.local:5432`, `ANALYSIS__SECRET_KEY`), ConfigMap `<release>`
+    (`ANALYSIS__PUBLIC_URL`, `RUST_LOG`); `ANALYSIS__ALLOW_PRIVATE_ENDPOINTS` unset. Space hosts on a DNS-01
+    wildcard certificate from acme_dns. Traefik rate limit on `/api/auth/*`: 10/min average, burst 20, per
+    client IP.
 - Toolchain pinned: `rust-toolchain.toml` = CI = Dockerfile; Node from `frontend/.nvmrc`.
 - Default branch `master`; one PR per phase, the next phase starts after the previous one is merged.
 

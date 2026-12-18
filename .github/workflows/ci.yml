@@ -2,9 +2,8 @@ name: CI
 
 on:
   pull_request:
-  push:
-    branches: [master]
-  # The release workflow (docker.yml) runs this gate before building an image.
+  # docker.yml runs this gate on every master push and `v*` tag before publishing an image
+  # (no `push` trigger here: master would run the gate twice).
   workflow_call:
 
 concurrency:

@@ -1,7 +1,13 @@
 name: Docker
 
+# Two images from one workflow, each after the full CI gate (a red build is never published):
+# - tag `vX.Y.Z` → `X.Y.Z` (+ `latest` unless a prerelease): the production instance;
+# - push to master → `master` and the immutable, sortable `master-<YYYYMMDDHHmmss>` (commit time,
+#   UTC) + `sha-<short>`: the test instance, whose Image Updater takes the newest `master-…`.
+# ci.yml does not run on master pushes itself: its gate runs here (once, not twice).
 on:
   push:
+    branches: [master]
     tags: ["v*"]
 
 permissions:
@@ -9,7 +15,6 @@ permissions:
   packages: write
 
 jobs:
-  # The full CI gate: a red build is never released.
   gate:
     uses: ./.github/workflows/ci.yml
     permissions:
@@ -17,9 +22,42 @@ jobs:
 
   image:
     needs: gate
+    if: github.repository == 'xmiksay/analysis'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Check release tag
+        if: github.ref_type == 'tag'
+        shell: bash
+        run: |
+          crate=$(sed -n '/^\[package\]/,/^\[/s/^version *= *"\(.*\)"/\1/p' Cargo.toml)
+          version=${GITHUB_REF_NAME#v}
+          if [ -z "$crate" ] || [ "$version" != "$crate" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match the version '$crate' in Cargo.toml"
+            exit 1
+          fi
+          git fetch --no-tags origin +refs/heads/master:refs/remotes/origin/master
+          if ! git merge-base --is-ancestor HEAD origin/master; then
+            echo "::error::tag $GITHUB_REF_NAME points at a commit that is not on master"
+            exit 1
+          fi
+
+      - name: Master build timestamp
+        id: ts
+        if: github.ref == 'refs/heads/master'
+        shell: bash
+        run: |
+          ts() { TZ=UTC git show -s --format=%cd --date=format-local:%Y%m%d%H%M%S "$1"; }
+          now=$(ts HEAD)
+          if git rev-parse -q --verify 'HEAD^' > /dev/null && [[ "$(ts 'HEAD^')" > "$now" ]]; then
+            echo "::error::commit time $now is older than its parent's ($(ts 'HEAD^')): master-$now would sort before the previous build"
+            exit 1
+          fi
+          echo "ts=$now" >> "$GITHUB_OUTPUT"
+
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
@@ -30,10 +68,14 @@ jobs:
         uses: docker/metadata-action@v5
         with:
           images: ghcr.io/${{ github.repository }}
-          # `latest` only for a release tag: a prerelease (v1.2.0-rc.1) gets its version tag only.
-          flavor: latest=auto
+          # `latest` explicitly: only a release tag, never a prerelease (v1.2.0-rc.1) or a master build.
+          flavor: latest=false
           tags: |
             type=semver,pattern={{version}}
+            type=raw,value=latest,enable=${{ github.ref_type == 'tag' && !contains(github.ref_name, '-') }}
+            type=raw,value=master,enable=${{ github.ref == 'refs/heads/master' }}
+            type=raw,value=master-${{ steps.ts.outputs.ts }},enable=${{ github.ref == 'refs/heads/master' }}
+            type=sha,prefix=sha-,format=short,enable=${{ github.ref == 'refs/heads/master' }}
       - uses: docker/build-push-action@v6
         with:
           context: .

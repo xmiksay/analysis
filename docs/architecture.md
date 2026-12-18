@@ -80,7 +80,7 @@ in both commands. `--client-secret-stdin` prompts without echo when stdin is a t
 | `health/` | probes: `GET /api/live` (process only) and `GET /api/health` (DB ping in `repo`, 503 `unavailable` when the DB is down) |
 | `openapi.rs` | utoipa `ApiDoc`, served at `GET /api/openapi.json` |
 | `spa.rs` | rust-embed of `frontend/dist`: files, `index.html` fallback for client routes, cache headers |
-| `migration/` | sea-orm-migration `Migrator`, `up_locked` (runs it under an advisory lock); `mYYYYMMDD_NNNNNN_<name>.rs` files on the schema builder (append-only once released: Database below); `ddl` (column / key / index helpers), `domain_idens` / `domain_tables` (the domain migration's names and tables): frozen with the migrations that use them |
+| `migration/` | sea-orm-migration `Migrator`, `up_locked` (one transaction under a transaction advisory lock); `mYYYYMMDD_NNNNNN_<name>.rs` files on the schema builder (append-only once released: Database below); `ddl` (column / key / index helpers), `domain_idens` / `domain_tables` (the domain migration's names and tables): frozen with the migrations that use them |
 
 ### Layers
 
@@ -214,7 +214,8 @@ resolves to loopback in browsers), each with its own OIDC client (README: local 
 | Frontend | `frontend/src/**/*.test.ts` (Vitest, jsdom) | `make test-frontend` |
 
 Integration harness: `TestDb::new()` connects to `TEST_DATABASE_URL`, creates a unique schema
-(`test_<pid>_<nanos>_<n>`), runs every migration into it (`up_locked`) with that schema as `search_path`, and
+(`test_<pid>_<nanos>_<n>`), runs every migration into it (`up_locked`; `TestDb::empty()` skips that) with that schema as `search_path`
+(a session `SET` by sea-orm on connect: tests only, production runs in the default schema), and
 drops it on `Drop`, also when the test panics (first terminating the sessions that still hold locks in
 it: a current-thread test blocks its runtime in `Drop`, so a pooled connection after a rolled-back
 transaction is never returned; a failed drop is printed to stderr). The first `TestDb` of a process drops
@@ -278,7 +279,9 @@ the 500 cap, the domain-wide refetch of the exact domain, space isolation), `med
 (the image proxy against `media_pages.rs`: registration, serving, the signature check; a feed with too many
 images refused and disabled, the size cap after the rewrite, raw HTML and nested images, a refused redirect,
 `no-store` failures), `article_links.rs` (a fetched article drops the links of the text it replaces). The role table has the feed,
-refetch and sources routes. `tests/migration.rs` also rolls the domain, ingest, sources, MCP, media and links migrations back and
+refetch and sources routes. `tests/migration.rs` also runs two migrations concurrently on an empty schema (each
+migration applied once), injects a failing last migration (`up_locked_with`: nothing of the run is left, not even
+`seaql_migrations`), rolls the domain, ingest, sources, MCP, media and links migrations back and
 forth and checks that the sources migration keeps the phase 3 relevance rows. `src/layering/` (unit tests) checks
 the layering rule over the sources, and that `ingest::convert` stays self-contained (`layering/converter.rs`).
 Phase 5 MCP tests are the binary `tests/mcp/` (`Ctx`, `Client`: JSON-RPC `POST /api/mcp` with a token or
@@ -294,9 +297,12 @@ schemas valid JSON Schema.
 - `rust-toolchain.toml` (1.100.1) = CI (`dtolnay/rust-toolchain`) = `Dockerfile` (`rust:1.100.1-trixie`);
   Node `frontend/.nvmrc` (22) = `Dockerfile` (`node:22-…`). `make pins-check` (part of `make lint`) fails
   when they disagree.
-- CI (`.github/workflows/ci.yml`): Postgres 17 service (matches production; Debian 13 ships 17, 18 would need an external repo), `make frontend-install`, `make lint`, `make test`.
-- Release (`.github/workflows/docker.yml`): tag `v*` → runs the CI gate (reusable `ci.yml`), then
-  `ghcr.io/<repo>:<semver>`; `latest` moves only for a release tag, never for a prerelease (`v1.2.0-rc.1`).
+- CI (`.github/workflows/ci.yml`, pull requests + reusable): Postgres 17 service (matches production; Debian 13 ships 17, 18 would need an external repo), `make frontend-install`, `make lint`, `make test`.
+- Images (`.github/workflows/docker.yml`), each after the CI gate (reusable `ci.yml`): tag `vX.Y.Z` (must
+  equal `Cargo.toml`'s version and be on master) → `ghcr.io/<repo>:X.Y.Z`, `latest` only for a release,
+  never for a prerelease (`v1.2.0-rc.1`); every push to master → `:master`, the immutable sortable
+  `:master-<YYYYMMDDHHmmss>` (commit time, UTC) and `:sha-<short>`, never `latest` or a version. Prod
+  follows the versions, the test instance the `master-…` tags ([`deploy.md`](deploy.md)).
 - Image: node build → rust build → `debian:trixie-slim`, non-root uid 10001, `ENTRYPOINT analysis`,
   `CMD serve`, port 3000. BuildKit cache mounts keep npm's cache and cargo's registry + `target/` between
   local builds (the binary is copied out of the mounted `target/`); in CI only the layer cache (gha) applies.
