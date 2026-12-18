@@ -9,7 +9,7 @@ public image `ghcr.io/xmiksay/analysis` (no pull Secret):
 | Spaces | `https://{slug}.analysis.sourcelab.cz` | `https://{slug}.analysis.sc-l.eu` |
 | Image tags (Image Updater) | semver `X.Y.Z`, from a git tag `vX.Y.Z` | newest `master-<YYYYMMDDHHmmss>` (`allowTags: regexp:^master-\d{14}$`), every green push to master |
 | Argo CD Application / Helm release | `analysis` | `analysis-test` |
-| Database (role + database, NAS backup) | `analysis` | `analysis_test` |
+| Database (role = database) | `analysis`, NAS backup | `analysis_test`, no backup (disposable) |
 | Secret / ConfigMap | `analysis-env` / `analysis` | `analysis-test-env` / `analysis-test` |
 | Wildcard certificate (acme_dns, DNS-01) | `wildcard-analysis.sourcelab.cz` | `wildcard-analysis.sc-l.eu` |
 | DNS zone | sourcelab.cz | sc-l.eu (web4u) |
@@ -20,8 +20,9 @@ Where each piece lives:
   Service; Ingresses for the base host and the space wildcard; the Traefik `RateLimit` middleware on
   `/api/auth/*`: average 10 per minute, burst 20, per client IP) and the two Applications with their
   Image Updater annotations.
-- **Sourcelab/ansible**, role `analysis`: the Postgres roles + databases (NAS dump on), per release the
-  Secret `<release>-env` and ConfigMap `<release>`; role `acme_dns`: the two wildcard certificates.
+- **Sourcelab/ansible**: the Postgres roles + databases in `inventory/group_vars/pg` (`make dbhosts`; NAS
+  dump only for prod); role `analysis` (`make services SERVICE=analysis`): per release the Secret
+  `<release>-env` and ConfigMap `<release>`; role `acme_dns`: the two wildcard certificates.
 
 The Secret / ConfigMap keys ([`architecture.md`](architecture.md) → Configuration has every variable):
 
@@ -49,15 +50,14 @@ migration connection queue there.
 
 ## First deploy
 
-The exact ansible target names are defined by the ansible role — check the
-[Sourcelab/ansible README](https://git.sc-l.eu/Sourcelab/ansible) (section `analysis`) before running them;
-the ones below are its names at the time of writing.
+The steps 1–9 are those of the [Sourcelab/ansible README](https://git.sc-l.eu/Sourcelab/ansible) (section
+`analysis`, First install), in the same order and with the same targets; steps 1–7 run in Sourcelab/ansible.
 
-1. **Release** (prod only): with `Cargo.toml`'s version `0.1.0` on master, tag and push `v0.1.0`. The
-   `Docker` workflow runs the CI gate, checks that the tag equals the crate version, is on master and `:0.1.0` is not in GHCR yet, then
-   publishes `ghcr.io/xmiksay/analysis:0.1.0` and `:latest`. The test instance needs no tag: any green push
-   to master publishes `:master` and `:master-<YYYYMMDDHHmmss>`.
-2. **DNS** — records of their own (once `_acme-challenge.analysis` exists, a zone wildcard `*.sourcelab.cz` /
+1. `make pg-password-new ROLE=analysis` and `make pg-password-new ROLE=analysis_test`.
+2. `make analysis-secret-key ENV=prod` and `make analysis-secret-key ENV=test` (refuses to replace an
+   existing key).
+3. `make dbhosts` — the roles and databases of `inventory/group_vars/pg` on the db server.
+4. **DNS** — records of their own (once `_acme-challenge.analysis` exists, a zone wildcard `*.sourcelab.cz` /
    `*.sc-l.eu` no longer covers the names below it):
    - sourcelab.cz: A + AAAA `analysis` and `*.analysis` → the ingress node; CNAME `_acme-challenge.analysis` →
      the acme-dns account's fulldomain `<uuid>.acme.mmik.cz.`
@@ -65,26 +65,28 @@ the ones below are its names at the time of writing.
 
    The CNAME target is the shared acme-dns account's (the one `_acme-challenge.invoiceapp.cz` points to);
    `make acme-dns-register` prints it for a new account — see the ansible `docs/public-buckets.md` (acme-dns).
-3. **Ansible** (Sourcelab/ansible):
-   - `make pg-password-new ROLE=analysis` and `make pg-password-new ROLE=analysis_test`;
-   - `make analysis-secret-key` (once per instance; refuses to replace an existing key);
-   - `make dbhosts` — roles and databases on the db server;
-   - `make services SERVICE=acme-dns` — Certificates `sites/wildcard-analysis.sourcelab.cz` and
-     `sites/wildcard-analysis.sc-l.eu` (DNS-01; needs the CNAMEs from step 2);
-   - `make site TAGS=analysis` (or `make services SERVICE=analysis`, whichever the README names) — Secrets
-     and ConfigMaps;
-   - `make argocd-github-hooks` — GHCR package pushes of xmiksay/analysis → Image Updater.
-4. **Deploy**: merge the chart + Applications in Sourcelab/deploy; Argo CD syncs, Image Updater pins the
-   newest allowed tag. The pod migrates the empty database at start (`kubectl -n sites logs deploy/analysis`
-   shows `Applying migration …`).
-5. **Verify** (per instance; `analysis.sc-l.eu` for test):
-   ```sh
-   curl -fsS https://analysis.sourcelab.cz/api/live     # 200, process up
-   curl -fsS https://analysis.sourcelab.cz/api/health   # 200, database reachable
-   ```
-   then create the first space (below), open it and log in; check that the certificate of a space host is the
-   wildcard (`curl -vI https://<slug>.analysis.sourcelab.cz 2>&1 | grep subject`) and that about the 21st
-   request in quick succession to `https://<slug>.analysis.sourcelab.cz/api/auth/login` answers `429`.
+5. `make services SERVICE=acme-dns` — Certificates `sites/wildcard-analysis.sourcelab.cz` and
+   `sites/wildcard-analysis.sc-l.eu` (DNS-01; needs the CNAMEs from step 4).
+6. `make services SERVICE=analysis` — Secrets and ConfigMaps; no Deployment yet, nothing to roll. The first
+   run after Argo has created the Deployments (step 9) adds the `checksum/settings` annotation: one rolling
+   restart per instance.
+7. `make argocd-github-hooks` — GHCR package pushes of xmiksay/analysis → Image Updater.
+8. **Release** (prod only): with `Cargo.toml`'s version `0.1.0` on master, tag and push `v0.1.0` here. The
+   `Docker` workflow runs the CI gate, checks that the tag equals the crate version, is on master and `:0.1.0` is not in GHCR yet, then
+   publishes `ghcr.io/xmiksay/analysis:0.1.0` and `:latest`. The test instance needs no tag: any green push
+   to master publishes `:master` and `:master-<YYYYMMDDHHmmss>`.
+9. **Deploy**: merge Sourcelab/deploy `feat/analysis` (chart `analysis`, the Applications `analysis` and
+   `analysis-test`, their ImageUpdaters, the project); Argo CD syncs, Image Updater pins the newest allowed
+   tag. The pod migrates the empty database at start (`kubectl -n sites logs deploy/analysis` shows
+   `Applying migration …`).
+10. **Verify** (per instance; `analysis.sc-l.eu` for test):
+    ```sh
+    curl -fsS https://analysis.sourcelab.cz/api/live     # 200, process up
+    curl -fsS https://analysis.sourcelab.cz/api/health   # 200, database reachable
+    ```
+    then create the first space (below), open it and log in; check that the certificate of a space host is the
+    wildcard (`curl -vI https://<slug>.analysis.sourcelab.cz 2>&1 | grep subject`) and that about the 21st
+    request in quick succession to `https://<slug>.analysis.sourcelab.cz/api/auth/login` answers `429`.
 
 ## A space
 
