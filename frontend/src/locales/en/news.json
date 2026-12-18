@@ -13,5 +13,8 @@
   "articleHint": "The full article as markdown; emptied, the item has no article.",
   "refetch": "Fetch article again",
   "confirmDelete": "Delete the news item {title}?",
-  "sourceSettings": "Source settings"
+  "sourceSettings": "Source settings",
+  "pdfArticle": "The article is a PDF, extracted to markdown.",
+  "pdfAttachment": "Attachment",
+  "pdfDownload": "Download the PDF"
 }

@@ -1,0 +1,53 @@
+{
+  "intro": "Files of the space: uploaded, downloaded from a URL, or fetched as a PDF article. PDFs are extracted to markdown with their figures. Texts link an attachment as /attachments/{id}.",
+  "none": "No attachments.",
+  "add": "Add attachment",
+  "mode": {
+    "file": "Upload a file",
+    "url": "Download from a URL"
+  },
+  "file": "File",
+  "fileHint": "At most {max}. Drop it here or pick it.",
+  "drop": "Drop a file here",
+  "url": "URL",
+  "urlHint": "The server downloads it (public http(s) addresses only, at most 50 MiB).",
+  "title": "Title",
+  "titleHint": "Empty: the file name.",
+  "description": "Description",
+  "descriptionHint": "Markdown; links to records count as backlinks.",
+  "upload": "Upload",
+  "download": "Download",
+  "uploading": "Uploading…",
+  "downloading": "Downloading…",
+  "existed": "The space already had this file: this is the existing attachment, unchanged (the title, description and tags you entered were not applied; edit them here).",
+  "contentType": "Type",
+  "contentTypes": {
+    "pdf": "PDF",
+    "image": "image",
+    "text": "text"
+  },
+  "extractStatus": {
+    "pending": "extracting",
+    "ok": "extracted",
+    "failed": "extraction failed",
+    "none": "no extraction"
+  },
+  "source": {
+    "upload": "uploaded",
+    "url": "downloaded from a URL",
+    "fetch": "fetched as an article"
+  },
+  "fileDeleted": "file deleted",
+  "fileDeletedAt": "file deleted {at}: only the markdown is kept",
+  "addedBy": "added by {who}, {at}",
+  "origin": "Origin",
+  "downloadFile": "Download the original",
+  "extracted": "Extracted text",
+  "characters": "{n} characters",
+  "polling": "Extracting…",
+  "extract": "Extract again",
+  "dropFile": "Keep only the markdown",
+  "confirmDropFile": "Delete the original file for good? It cannot be downloaded or extracted again afterwards, and no copy is kept. Only the extracted markdown stays ({n} characters) — it may be truncated or imperfect (layout, tables, figures, text without a text layer).",
+  "confirmDelete": "Delete the attachment {title}, with its file and figures?",
+  "edit": "Edit: {title}"
+}

@@ -9,12 +9,13 @@ Rust (Axum, SeaORM, PostgreSQL 17) with the Vue 3 SPA embedded in the binary. Sc
 [`docs/plan.md`](docs/plan.md); module layout, env vars and tests: [`docs/architecture.md`](docs/architecture.md);
 HTTP routes and the access model: [`docs/api.md`](docs/api.md); deployment: [`docs/deploy.md`](docs/deploy.md).
 
-Status: phase 6 (UI) complete — spaces on subdomains (created by the CLI), each autonomous: its own OIDC
+Status: phase 8 (media: blob storage, attachments, their UI) complete — spaces on subdomains (created by the CLI), each autonomous: its own OIDC
 provider, SMTP, users and access policy (invite only / open / roles from the IdP); sessions, members and
 roles, invitations, API tokens; UI for all of it. The content REST API (in the UI: dashboard,
 topic tree sidebar, news, analyses timeline, overview pages and reviews with version diffs, search; editors
 write topics, overview pages, reviews, analyses, tags and skills with a markdown editor, triage news inline and
-in bulk, add news by hand, manage feeds and sources; admins switch the MCP remove tools and output schemas;
+in bulk, add news by hand, manage feeds and sources, upload attachments (or add them from a URL), read their
+extracted markdown with its figures and link them from any text; admins switch the MCP remove tools and output schemas;
 the tokens page shows how to connect Claude Code over MCP): topic tree,
 sources (relevance per exact domain), news, analyses with supersede, versioned overview pages and reviews with
 staleness, the agent's work queue and full-text search ([`docs/api/domain.md`](docs/api/domain.md)); RSS /

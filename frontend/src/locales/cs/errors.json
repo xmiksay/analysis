@@ -35,7 +35,10 @@
     },
     "url": {
       "invalid": "Zadejte platnou URL.",
-      "not_allowed": "Tato adresa není povolená (přihlašovací údaje, neobvyklý port nebo privátní adresa)."
+      "not_allowed": "Tato adresa není povolená (přihlašovací údaje, neobvyklý port nebo privátní adresa).",
+      "required": "Zadejte URL.",
+      "too_long": "URL je příliš dlouhá (nejvýše 2048 bajtů).",
+      "too_large": "Soubor na URL je větší než 50 MiB."
     },
     "from": {
       "invalid": "Zadejte platnou adresu odesílatele."
@@ -109,6 +112,11 @@
     },
     "status": {
       "invalid": "Tento stav nelze nastavit."
+    },
+    "file": {
+      "required": "Vyberte soubor.",
+      "too_large": "Soubor je větší než 50 MiB.",
+      "too_many": "Posílejte jeden soubor najednou."
     }
   },
   "reasons": {
@@ -143,5 +151,13 @@
   "fetch_disabled": "Stahování článků je pro tento zdroj vypnuté.",
   "poll_in_progress": "Feed se právě stahuje. Zkuste to za chvíli.",
   "too_many_feeds": "Prostor už má maximum 200 feedů.",
-  "too_many_sources": "Prostor už má maximum 500 záznamů zdrojů."
+  "too_many_sources": "Prostor už má maximum 500 záznamů zdrojů.",
+  "storage_not_configured": "Na tomto serveru není nastavené úložiště souborů: přílohy nejsou k dispozici.",
+  "not_a_pdf": "Extrahovat lze jen PDF.",
+  "file_deleted": "Původní soubor byl smazán: zůstal jen markdown.",
+  "extraction_not_ok": "Soubor lze smazat až po úspěšné extrakci.",
+  "request_timeout": "Nahrávání trvalo příliš dlouho (přes 5 minut). Zkuste to znovu na rychlejším připojení.",
+  "too_many_attachments": "Prostor už má maximum 1000 příloh: nejdřív nějaké smažte.",
+  "download_failed": "Soubor z URL se nepodařilo stáhnout (chybový stav, vypršení času nebo spojení).",
+  "http_413": "Soubor je příliš velký (nejvýše 50 MiB)."
 }

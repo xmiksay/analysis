@@ -6,7 +6,8 @@
     "tags": "Tags",
     "body": "Text",
     "summary": "Summary",
-    "article_markdown": "Article"
+    "article_markdown": "Article",
+    "description": "Description"
   },
   "existed": "The record already existed (someone created it meanwhile): your values were merged into it."
 }

@@ -131,6 +131,36 @@ describe("images", () => {
     expect(a.querySelector("img")!.getAttribute("src")).toBe("/api/media/k.png");
   });
 
+  describe("attachment figures", () => {
+    const ID = "6f9619ff-8b86-d011-b42d-00c04fc964ff";
+    const SHA = "ab".repeat(32);
+    const figure = `/api/attachments/${ID}/figures/${SHA}`;
+
+    it("shows the figures of the given attachment, lazily without referrer", () => {
+      const img = dom(`![fig](${figure})`, { figures: ID }).querySelector("img")!;
+      expect(img.getAttribute("src")).toBe(figure);
+      expect(img.getAttribute("loading")).toBe("lazy");
+      expect(img.getAttribute("referrerpolicy")).toBe("no-referrer");
+    });
+
+    it("shows them next to proxied media in a PDF article", () => {
+      const el = dom(`![a](/api/media/k.png) ![b](${figure})`, { images: true, figures: ID });
+      expect([...el.querySelectorAll("img")].map((i) => i.getAttribute("src"))).toEqual(["/api/media/k.png", figure]);
+    });
+
+    it.each([
+      ["no attachment given (any other text)", `![f](${figure})`, {}],
+      ["another attachment's figure", `![f](/api/attachments/00000000-0000-0000-0000-000000000000/figures/${SHA})`, { figures: ID }],
+      ["not a figure path", `![f](/api/attachments/${ID}/file)`, { figures: ID }],
+      ["a path below a figure", `![f](${figure}/x)`, { figures: ID }],
+      ["proxied media without images on", "![f](/api/media/k.png)", { figures: ID }],
+    ])("links instead: %s", (_, source, options) => {
+      const el = dom(source, options);
+      expect(el.querySelector("img")).toBeNull();
+      expect(el.querySelector("a")).not.toBeNull();
+    });
+  });
+
   it("drops an image with a refused source", () => {
     const el = dom("![x](data:image/png;base64,AAAA)");
     expect(el.querySelector("img")).toBeNull();

@@ -1,10 +1,12 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { Editor, type JSONContent } from "@tiptap/core";
 import { flushPromises, mount } from "@vue/test-utils";
 import { createPinia } from "pinia";
 import { createMemoryHistory } from "vue-router";
 import { defineComponent, h, ref } from "vue";
 import { i18n, setLocale } from "@/i18n";
+import { attachmentSummary, attachmentView } from "@/test/content";
+import { calls, mockApi } from "@/test/helpers";
 import { createAppRouter } from "@/router";
 import { editorExtensions, isEditorLink } from "./extensions";
 import MarkdownEditor from "./MarkdownEditor.vue";
@@ -185,5 +187,81 @@ describe("MarkdownEditor", () => {
     await wrapper.find("[data-test=tb-table]").trigger("click");
     expect(wrapper.find(".ProseMirror table").exists()).toBe(true);
     expect(value.value).toContain("| --- |");
+  });
+});
+
+describe("inserting an attachment link", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    document.body.innerHTML = "";
+  });
+
+  const FOUND = { items: [attachmentSummary("a1", { title: "Q3 [draft]" })], total: 1 };
+
+  it("searches the attachments and inserts the picked one at the raw cursor", async () => {
+    const fn = mockApi({ "GET /api/attachments?limit=20": { body: FOUND }, "GET /api/attachments?q=rep&limit=20": { body: FOUND } });
+    const { wrapper, value } = mountEditor("");
+    await wrapper.find("[data-test=tab-raw]").trigger("click");
+    const raw = wrapper.find<HTMLTextAreaElement>("[data-test=raw]");
+    await raw.setValue("Hello world");
+    raw.element.setSelectionRange(6, 6);
+
+    await wrapper.find("[data-test=insert-attachment]").trigger("click");
+    await flushPromises();
+    expect(calls(fn)).toContain("GET /api/attachments?limit=20");
+    await wrapper.find("[data-test=picker-q]").setValue("rep");
+    await wrapper.find("[data-test=picker-q]").trigger("keydown", { key: "Enter" });
+    await flushPromises();
+    expect(calls(fn)).toContain("GET /api/attachments?q=rep&limit=20");
+    await wrapper.find("[data-test=pick-a1]").trigger("click");
+    await flushPromises();
+
+    expect(value.value).toBe("Hello [Q3 \\[draft\\]](/attachments/a1)world");
+    expect(wrapper.find("[data-test=attachment-picker]").exists()).toBe(false);
+    // The reader renders it as an internal link with the title.
+    await wrapper.find("[data-test=tab-preview]").trigger("click");
+    const a = wrapper.find("[data-test=preview] a");
+    expect(a.attributes("href")).toBe("/attachments/a1");
+    expect(a.text()).toBe("Q3 [draft]");
+  });
+
+  it("uploads a new attachment inline and links it", async () => {
+    mockApi({
+      "GET /api/attachments?limit=20": { body: { items: [], total: 0 } },
+      "POST /api/attachments": { status: 201, body: { ...attachmentView("n1", { title: "Fresh" }), warnings: [] } },
+    });
+    const { wrapper, value } = mountEditor("");
+    await wrapper.find("[data-test=tab-raw]").trigger("click");
+    await wrapper.find("[data-test=insert-attachment]").trigger("click");
+    await flushPromises();
+    await wrapper.find("[data-test=picker-add]").trigger("click");
+    // The compact form: a title, no description or tags.
+    expect(wrapper.find("[data-test=description]").exists()).toBe(false);
+    const input = wrapper.find<HTMLInputElement>("[data-test=file]");
+    Object.defineProperty(input.element, "files", { value: [new File(["x"], "f.pdf")] });
+    await input.trigger("change");
+    await wrapper.find("[data-test=add-submit]").trigger("click");
+    await flushPromises();
+    expect(value.value).toBe("[Fresh](/attachments/n1)");
+  });
+
+  it("inserts a link in the WYSIWYG editor", async () => {
+    // Focusing scrolls the selection into view, which measures a Range: jsdom has no layout.
+    const proto = Range.prototype as unknown as Record<string, unknown>;
+    proto.getClientRects = () => [];
+    proto.getBoundingClientRect = () => ({ top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 });
+    onTestFinished(() => {
+      delete proto.getClientRects;
+      delete proto.getBoundingClientRect;
+    });
+    mockApi({ "GET /api/attachments?limit=20": { body: FOUND } });
+    const { wrapper, value } = mountEditor("Start");
+    await flushPromises();
+    wrapper.findComponent(WysiwygEditor).vm.editor!.commands.focus("end");
+    await wrapper.find("[data-test=insert-attachment]").trigger("click");
+    await flushPromises();
+    await wrapper.find("[data-test=pick-a1]").trigger("click");
+    await flushPromises();
+    expect(value.value).toBe("Start[Q3 \\[draft\\]](/attachments/a1)");
   });
 });

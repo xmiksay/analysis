@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError, get, send, sendStatus } from "./client";
+import { ApiError, get, send, sendForm, sendStatus } from "./client";
 
 function mockFetch(impl: () => Promise<Response>) {
   const fn = vi.fn(impl);
@@ -22,6 +22,16 @@ describe("api client", () => {
   it("returns the typed JSON body", async () => {
     mockFetch(() => json(200, { status: "ok" }));
     await expect(get("/api/health")).resolves.toEqual({ status: "ok" });
+  });
+
+  it("posts a multipart form without a JSON type (the browser sets the boundary), with the status", async () => {
+    const fn = mockFetch(() => json(201, { id: "a1" }));
+    const form = new FormData();
+    form.append("title", "T");
+    await expect(sendForm("/api/attachments", form)).resolves.toMatchObject({ status: 201, body: { id: "a1" } });
+    const [url, init] = fn.mock.calls[0] as unknown as [string, RequestInit];
+    expect([url, init.method, init.body]).toEqual(["/api/attachments", "POST", form]);
+    expect(sentHeaders(fn).has("Content-Type")).toBe(false);
   });
 
   it("throws the error code of a JSON error body", async () => {

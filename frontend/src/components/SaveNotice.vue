@@ -37,7 +37,7 @@ watch(
       <p class="flex-1 font-medium">{{ store.warnings.length ? t("warnings.title") : t("common.saved") }}</p>
       <button type="button" class="btn px-2 py-0" :aria-label="t('common.close')" data-test="notice-dismiss" @click="store.dismiss()">×</button>
     </div>
-    <p v-if="store.existed" data-test="notice-existed">{{ t("warnings.existed") }}</p>
+    <p v-if="store.existed" data-test="notice-existed">{{ t(store.existedKey) }}</p>
     <ul v-if="store.warnings.length" class="list-disc pl-5">
       <li v-for="(w, i) in store.warnings" :key="i" data-test="warning">{{ text(w.field, w.code, w.value) }}</li>
     </ul>

@@ -6,7 +6,7 @@ export const NEWS_SORTS = ["published_desc", "published_asc"] as const;
 export const ANALYSIS_STATUSES = ["active", "superseded", "retracted", "any"] as const;
 export const RELEVANCES: readonly AnalysisRelevance[] = ["low", "normal", "high", "critical"];
 export const IMPACTS: readonly Impact[] = ["positive", "negative", "neutral", "mixed"];
-export const SEARCH_KINDS: readonly SearchKind[] = ["analysis", "news", "overview"];
+export const SEARCH_KINDS: readonly SearchKind[] = ["analysis", "news", "overview", "attachment"];
 
 type ToneMap = Record<string, "slate" | "blue" | "green" | "amber" | "red">;
 
@@ -14,6 +14,7 @@ type ToneMap = Record<string, "slate" | "blue" | "green" | "amber" | "red">;
 export const TONES = {
   newsStatus: { new: "blue", triaged: "slate", ignored: "slate", analyzed: "green" },
   articleStatus: { pending: "amber", ok: "green", failed: "red", none: "slate" },
+  extractStatus: { pending: "amber", ok: "green", failed: "red", none: "slate" },
   analysisStatus: { active: "green", superseded: "amber", retracted: "red" },
   relevance: { low: "slate", normal: "slate", high: "amber", critical: "red" },
   sourceRelevance: { ignore: "slate", low: "slate", normal: "slate", high: "amber", primary: "green" },

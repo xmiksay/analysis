@@ -26,5 +26,7 @@
     "raw": "Markdown",
     "preview": "Náhled"
   },
-  "image": "Obrázek"
+  "image": "Obrázek",
+  "attachment": "Odkaz na přílohu",
+  "attachmentSearch": "Hledat přílohy"
 }

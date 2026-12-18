@@ -13,5 +13,8 @@
   "articleHint": "Celý článek v markdownu; prázdný = zpráva bez článku.",
   "refetch": "Stáhnout článek znovu",
   "confirmDelete": "Smazat zprávu {title}?",
-  "sourceSettings": "Nastavení zdroje"
+  "sourceSettings": "Nastavení zdroje",
+  "pdfArticle": "Článek je PDF, převedené na markdown.",
+  "pdfAttachment": "Příloha",
+  "pdfDownload": "Stáhnout PDF"
 }

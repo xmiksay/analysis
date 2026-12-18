@@ -26,5 +26,7 @@
     "raw": "Markdown",
     "preview": "Preview"
   },
-  "image": "Image"
+  "image": "Image",
+  "attachment": "Attachment link",
+  "attachmentSearch": "Search attachments"
 }

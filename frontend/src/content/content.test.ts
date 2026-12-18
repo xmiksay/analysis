@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Topic } from "@/api/types";
 import { groupByDay } from "@/format";
+import { attachmentLink, formatSize } from "./attachments";
 import { lineDiff } from "./diff";
 import { recordPath } from "./links";
 import { readQuery, writeQuery } from "./query";
@@ -109,5 +110,19 @@ describe("groupByDay", () => {
     const groups = groupByDay(items, (i) => i);
     expect(groups.map((g) => g.items.length)).toEqual([2, 1]);
     expect(groups[1]!.day).toBe("2026-12-01");
+  });
+});
+
+describe("attachments", () => {
+  it("formats sizes in binary units", () => {
+    expect(formatSize(512, "en")).toBe("512 B");
+    expect(formatSize(1536, "en")).toBe("1.5 KiB");
+    expect(formatSize(50 * 1024 * 1024, "en")).toBe("50 MiB");
+    expect(formatSize(150 * 1024 * 1024, "en")).toBe("150 MiB");
+  });
+
+  it("links an attachment by its title, brackets escaped", () => {
+    expect(attachmentLink("Q3 [draft] \\ x", "a1")).toBe("[Q3 \\[draft\\] \\\\ x](/attachments/a1)");
+    expect(attachmentLink("", "a1")).toBe("[a1](/attachments/a1)");
   });
 });
