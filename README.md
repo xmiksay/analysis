@@ -79,6 +79,7 @@ The Makefile defaults match the setup above; put overrides into `.env`.
 | `test` | `test-unit`, `test-integration` (needs Postgres, builds the SPA), `test-frontend` |
 | `test-db-clean` | drop every leftover `test_*` schema in the test database (not while tests run) |
 | `docker-build` | build the image (`IMAGE=…` to tag) |
+| `trim` | `cargo clean` when `target/` is over `TRIM_GIB` GiB (default 15) |
 | `clean` | remove build artifacts |
 
 `make lint` and `make test` are the gate CI runs; both must be green before a push.

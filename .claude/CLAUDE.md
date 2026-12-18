@@ -27,6 +27,7 @@ Everything goes through `make` (`make help` lists targets). `CARGO_BUILD_JOBS=4`
 | After changing an API route / schema | `make frontend-api-types` (generated `frontend/src/api/schema.d.ts`) |
 | Migrations | `make migrate`; new file in `src/migration/`, append-only once released (Rules); `make db-reset` re-creates the dev DB |
 | Image | `make docker-build` |
+| Disk | `make trim` (`cargo clean` when `target/` > 15 GiB, `TRIM_GIB=…`); run before each phase and after heavy test loops |
 | Database | local Postgres ≥ 17 (production + CI: 17) on `localhost:5432`: `analysis` (dev), `analysis_test` (tests); see `.env.example` |
 
 ## Rules

@@ -59,6 +59,14 @@ http-body-util = "0.1"
 proptest = "1"
 tower = { version = "0.5", features = ["util"] }
 
+# Debug info is most of target/ (tens of GB across the test binaries): line tables keep
+# backtraces with file:line for our code, dependencies get none.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 # The converter's tokenizer / parser run optimized in dev and test builds too
 # (an unoptimized html5ever is ~20× slower: the amplification tests time it).
 [profile.dev.package]
