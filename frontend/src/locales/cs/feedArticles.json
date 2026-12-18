@@ -1,0 +1,10 @@
+{
+  "auto": "automaticky",
+  "feed": "z feedu",
+  "fetch": "stahovat",
+  "explain": {
+    "auto": "Obsah z feedu, má-li aspoň 1500 znaků textu, jinak se stáhne stránka.",
+    "feed": "Jen obsah z feedu, nikdy se nestahuje.",
+    "fetch": "Stránka se stáhne vždy."
+  }
+}

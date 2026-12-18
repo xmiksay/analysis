@@ -24,3 +24,16 @@ export function groupByDay<T>(items: readonly T[], at: (item: T) => string): { d
   }
   return groups;
 }
+
+/** A timestamp as a `<input type="datetime-local">` value (local time, minutes). */
+export function toDateTimeLocal(iso: string): string {
+  const d = new Date(iso);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${dayKey(iso)}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+/** A `datetime-local` value (local time) as RFC 3339 UTC; "" for an empty or invalid one. */
+export function fromDateTimeLocal(value: string): string {
+  const d = new Date(value);
+  return value && !Number.isNaN(d.getTime()) ? d.toISOString() : "";
+}

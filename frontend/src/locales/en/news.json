@@ -4,5 +4,14 @@
   "byFeed": "News of the feed {feed}",
   "article": "Article",
   "polling": "Fetching the article…",
-  "noArticle": "No article."
+  "noArticle": "No article.",
+  "new": "New news item",
+  "edit": "Edit: {title}",
+  "url": "URL",
+  "urlHint": "The item's key: an item of the same URL (without www, utm_* …) is updated instead.",
+  "publishedAt": "Published",
+  "articleHint": "The full article as markdown; emptied, the item has no article.",
+  "refetch": "Fetch article again",
+  "confirmDelete": "Delete the news item {title}?",
+  "sourceSettings": "Source settings"
 }

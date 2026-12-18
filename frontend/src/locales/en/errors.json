@@ -34,7 +34,8 @@
       "invalid": "Enter a valid client secret."
     },
     "url": {
-      "invalid": "Enter a valid SMTP URL (smtp:// or smtps://)."
+      "invalid": "Enter a valid URL.",
+      "not_allowed": "This address is not allowed (credentials, an unusual port or a private address)."
     },
     "from": {
       "invalid": "Enter a valid sender address."
@@ -84,6 +85,30 @@
     },
     "body": {
       "required": "Write the text."
+    },
+    "title": {
+      "required": "Enter a title."
+    },
+    "poll_interval_minutes": {
+      "out_of_range": "The interval must be 5 to 1440 minutes."
+    },
+    "include": {
+      "too_many": "At most 20 selectors."
+    },
+    "exclude": {
+      "too_many": "At most 20 selectors."
+    },
+    "user_agent": {
+      "invalid": "Use printable ASCII characters only."
+    },
+    "accept_language": {
+      "invalid": "Enter an Accept-Language value, e.g. cs, en;q=0.8."
+    },
+    "article_markdown": {
+      "too_long": "The article is larger than 1 MiB."
+    },
+    "status": {
+      "invalid": "This status cannot be set."
     }
   },
   "reasons": {
@@ -98,7 +123,8 @@
     "too_deep": "Nested too deep.",
     "invalid_chars": "The value has characters that are not allowed.",
     "edge_hyphen": "The value cannot start or end with a hyphen.",
-    "taken": "This value is already used."
+    "taken": "This value is already used.",
+    "invalid_selector": "Not a supported selector: one per row, no pseudo-classes or sibling combinators."
   },
   "managed_by_idp": "Roles are managed by the identity provider.",
   "oidc_discovery_failed": "The identity provider did not answer discovery at this issuer.",
@@ -110,5 +136,12 @@
   "supersede_cycle": "The analyses would supersede each other in a loop.",
   "conflict": "Someone else changed this at the same time. Reload and try again.",
   "busy": "The server is busy. Please try again.",
-  "too_many_skills": "The space already has the maximum number of skills."
+  "too_many_skills": "The space already has the maximum number of skills.",
+  "news_analyzed": "An analyzed item cannot be ignored.",
+  "news_not_ignored": "Only an ignored item can be restored.",
+  "news_ignored": "An ignored item is not fetched: restore it first.",
+  "fetch_disabled": "Fetching articles is disabled for this source.",
+  "poll_in_progress": "The feed is being polled right now. Try again in a moment.",
+  "too_many_feeds": "The space already has the maximum of 200 feeds.",
+  "too_many_sources": "The space already has the maximum of 500 source records."
 }

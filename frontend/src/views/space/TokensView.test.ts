@@ -54,7 +54,9 @@ describe("API tokens", () => {
     const dialog = wrapper.find("[data-test=secret-dialog]");
     expect(dialog.find("[data-test=secret]").text()).toBe("an_ab12_s3cret");
     expect(dialog.find("[data-test=mcp-url]").text()).toBe(`${window.location.origin}/api/mcp`);
-    expect(dialog.text()).toContain("Authorization: Bearer an_ab12_s3cret");
+    expect(dialog.find("[data-test=mcp-command]").text()).toBe(
+      `claude mcp add --transport http analysis ${window.location.origin}/api/mcp \\\n  --header "Authorization: Bearer an_ab12_s3cret"`,
+    );
     await dialog.find("[data-test=close]").trigger("click");
     expect(wrapper.find("[data-test=secret-dialog]").exists()).toBe(false);
     expect(wrapper.text()).not.toContain("an_ab12_s3cret");
@@ -68,5 +70,16 @@ describe("API tokens", () => {
     await flushPromises();
     expect(calls(fn)).toContain("DELETE /api/tokens/t-1");
     expect(wrapper.find("[data-test=token]").exists()).toBe(false);
+  });
+
+  it("shows how to connect MCP with the token placeholder on the page", async () => {
+    mockApi({ "GET /api/tokens": { body: [] } });
+    const { wrapper } = await mountApp("/tokens", spaceCtx("admin"));
+    const connect = wrapper.find("[data-test=mcp-connect]");
+    expect(connect.find("[data-test=mcp-url]").text()).toBe(`${window.location.origin}/api/mcp`);
+    expect(connect.find("[data-test=mcp-command]").text()).toBe(
+      `claude mcp add --transport http analysis ${window.location.origin}/api/mcp \\\n  --header "Authorization: Bearer an_…"`,
+    );
+    expect(connect.findAll("button").map((b) => b.text())).toEqual(["Copy", "Copy"]);
   });
 });

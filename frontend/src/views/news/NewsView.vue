@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, watch } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { useRouter } from "vue-router";
+import ConfirmButton from "@/components/ConfirmButton.vue";
 import Backlinks from "@/components/content/Backlinks.vue";
 import Badge from "@/components/content/Badge.vue";
 import DetailHeader from "@/components/content/DetailHeader.vue";
@@ -12,14 +14,21 @@ import { useAction } from "@/composables/useAction";
 import { usePolling } from "@/composables/usePolling";
 import { TONES } from "@/content/enums";
 import { formatDate } from "@/format";
+import { useContextStore } from "@/stores/context";
 import { useFeedsStore } from "@/stores/feeds";
 import { useNewsStore } from "@/stores/news";
+import TriagePanel from "./TriagePanel.vue";
 
 const props = defineProps<{ id: string }>();
 const { t, locale } = useI18n();
 const store = useNewsStore();
 const feeds = useFeedsStore();
+const context = useContextStore();
+const router = useRouter();
 const load = useAction();
+const refetch = useAction();
+const remove = useAction();
+const triaging = ref(false);
 
 const item = computed(() => (store.detail?.id === props.id ? store.detail : null));
 const pending = computed(() => item.value?.article_status === "pending");
@@ -38,7 +47,27 @@ async function open(): Promise<void> {
   }
 }
 
-watch(() => props.id, open, { immediate: true });
+/** The article is fetched again: the item turns `pending` and is polled like on opening. */
+async function onRefetch(): Promise<void> {
+  if (await refetch.run(() => store.refetch(props.id))) {
+    if (pending.value) poll.start();
+  }
+}
+
+async function onDelete(): Promise<void> {
+  if (await remove.run(() => store.remove(props.id))) await router.push("/news");
+}
+
+const triageItem = computed(() => (item.value ? { ...item.value, tags: item.value.tags.map((tag) => tag.slug) } : null));
+
+watch(
+  () => props.id,
+  () => {
+    triaging.value = false;
+    void open();
+  },
+  { immediate: true },
+);
 onMounted(() => feeds.load().catch(() => undefined));
 </script>
 
@@ -46,6 +75,21 @@ onMounted(() => feeds.load().catch(() => undefined));
   <LoadState :action="load" :ready="!!item">
     <article v-if="item" class="space-y-6">
       <DetailHeader :title="item.title">
+        <template v-if="context.can('editor')" #actions>
+          <button type="button" class="btn" :aria-expanded="triaging" data-test="triage" @click="triaging = !triaging">
+            {{ t("triage.open") }}
+          </button>
+          <RouterLink :to="`/news/${item.id}/edit`" class="btn" data-test="edit">{{ t("common.edit") }}</RouterLink>
+          <button type="button" class="btn" :disabled="refetch.busy.value" data-test="refetch" @click="onRefetch">
+            {{ t("news.refetch") }}
+          </button>
+          <ConfirmButton :message="t('news.confirmDelete', { title: item.title })" :disabled="remove.busy.value" data-test="delete" @confirm="onDelete">
+            {{ t("common.delete") }}
+          </ConfirmButton>
+          <p v-if="refetch.message.value || remove.message.value" class="error w-full" role="alert" data-test="action-error">
+            {{ refetch.message.value || remove.message.value }}
+          </p>
+        </template>
         <a :href="item.url" target="_blank" rel="noopener noreferrer nofollow" class="link" data-test="url">
           {{ item.domain }} ↗
         </a>
@@ -54,11 +98,13 @@ onMounted(() => feeds.load().catch(() => undefined));
         <RouterLink :to="{ path: '/news', query: { domain: item.domain } }" class="link" data-test="by-domain">
           {{ t("news.byDomain") }}
         </RouterLink>
+        <RouterLink :to="`/sources/${item.domain}`" class="link" data-test="source">{{ t("news.sourceSettings") }}</RouterLink>
         <RouterLink v-if="feed" :to="{ path: '/news', query: { feed: feed.id } }" class="link" data-test="by-feed">
           {{ t("news.byFeed", { feed: feeds.label(feed) }) }}
         </RouterLink>
       </DetailHeader>
 
+      <TriagePanel v-if="triaging && triageItem" :item="triageItem" @done="triaging = false" @cancel="triaging = false" />
       <div class="flex flex-wrap items-center gap-3">
         <TopicLinks :slugs="item.topics" />
         <TagChips :tags="item.tags" />

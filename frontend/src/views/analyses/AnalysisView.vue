@@ -86,7 +86,7 @@ watch(() => props.slug, (slug) => void load.run(() => store.loadDetail(slug)), {
         <ol class="list-decimal space-y-1 pl-5 text-sm">
           <li v-for="(s, i) in a.sources" :key="i">
             <a :href="s.url" target="_blank" rel="noopener noreferrer nofollow" class="link">{{ s.title || s.url }}</a>
-            <span class="ml-2 text-xs text-slate-500">{{ s.domain }}</span>
+            <RouterLink :to="`/sources/${s.domain}`" class="ml-2 text-xs text-slate-500 hover:underline" data-test="source-domain">{{ s.domain }}</RouterLink>
             <Badge class="ml-2" :tone="TONES.sourceRelevance[s.relevance]" data-test="source-relevance">
               {{ t(`sourceRelevance.${s.relevance}`) }}
             </Badge>

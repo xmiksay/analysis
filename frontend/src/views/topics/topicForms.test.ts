@@ -77,7 +77,7 @@ describe("topic form", () => {
     const { wrapper, router } = await mountApp("/topics/t/edit", spaceCtx("editor"));
     await wrapper.find("[data-test=field-title] input").setValue("");
     await submit(wrapper, "topic-form");
-    expect(fieldError(wrapper, "title")).toBe("Fill in the required field.");
+    expect(fieldError(wrapper, "title")).toBe("Enter a title.");
     expect(fieldError(wrapper, "parent")).toBe("The topic tree would be deeper than 8 levels.");
     expect(wrapper.find("[data-test=form-error]").text()).toBe("Check the entered values.");
     expect(router.currentRoute.value.path).toBe("/topics/t/edit");

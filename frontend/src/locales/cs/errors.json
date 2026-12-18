@@ -34,7 +34,8 @@
       "invalid": "Zadejte platný tajný klíč klienta."
     },
     "url": {
-      "invalid": "Zadejte platnou SMTP URL (smtp:// nebo smtps://)."
+      "invalid": "Zadejte platnou URL.",
+      "not_allowed": "Tato adresa není povolená (přihlašovací údaje, neobvyklý port nebo privátní adresa)."
     },
     "from": {
       "invalid": "Zadejte platnou adresu odesílatele."
@@ -84,6 +85,30 @@
     },
     "body": {
       "required": "Napište text."
+    },
+    "title": {
+      "required": "Zadejte název."
+    },
+    "poll_interval_minutes": {
+      "out_of_range": "Interval musí být 5 až 1440 minut."
+    },
+    "include": {
+      "too_many": "Nejvýše 20 selektorů."
+    },
+    "exclude": {
+      "too_many": "Nejvýše 20 selektorů."
+    },
+    "user_agent": {
+      "invalid": "Použijte jen tisknutelné znaky ASCII."
+    },
+    "accept_language": {
+      "invalid": "Zadejte hodnotu Accept-Language, např. cs, en;q=0.8."
+    },
+    "article_markdown": {
+      "too_long": "Článek je větší než 1 MiB."
+    },
+    "status": {
+      "invalid": "Tento stav nelze nastavit."
     }
   },
   "reasons": {
@@ -98,7 +123,8 @@
     "too_deep": "Příliš hluboké zanoření.",
     "invalid_chars": "Hodnota obsahuje nepovolené znaky.",
     "edge_hyphen": "Hodnota nesmí začínat ani končit pomlčkou.",
-    "taken": "Tato hodnota už je použitá."
+    "taken": "Tato hodnota už je použitá.",
+    "invalid_selector": "Nepodporovaný selektor: jeden na řádek, bez pseudotříd a sourozeneckých kombinátorů."
   },
   "managed_by_idp": "Role spravuje poskytovatel identity.",
   "oidc_discovery_failed": "Poskytovatel identity na této adrese vydavatele neodpověděl na discovery.",
@@ -110,5 +136,12 @@
   "supersede_cycle": "Analýzy by se nahrazovaly navzájem v kruhu.",
   "conflict": "Někdo jiný to současně změnil. Načtěte stránku znovu a zkuste to znovu.",
   "busy": "Server je vytížený. Zkuste to prosím znovu.",
-  "too_many_skills": "Prostor už má maximální počet dovedností."
+  "too_many_skills": "Prostor už má maximální počet dovedností.",
+  "news_analyzed": "Analyzovanou zprávu nelze ignorovat.",
+  "news_not_ignored": "Obnovit lze jen ignorovanou zprávu.",
+  "news_ignored": "Ignorovaná zpráva se nestahuje: nejdřív ji obnovte.",
+  "fetch_disabled": "Stahování článků je pro tento zdroj vypnuté.",
+  "poll_in_progress": "Feed se právě stahuje. Zkuste to za chvíli.",
+  "too_many_feeds": "Prostor už má maximum 200 feedů.",
+  "too_many_sources": "Prostor už má maximum 500 záznamů zdrojů."
 }

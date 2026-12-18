@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import type { Role } from "@/api/types";
+import McpConnect from "@/components/McpConnect.vue";
 import RoleSelect from "@/components/RoleSelect.vue";
 import TokenSecretDialog from "@/components/TokenSecretDialog.vue";
 import { useAction } from "@/composables/useAction";
@@ -54,6 +55,8 @@ onMounted(() => void list.run(store.loadTokens));
       <button type="submit" class="btn-primary" :disabled="create.busy.value">{{ t("tokens.create") }}</button>
     </form>
     <p v-if="create.message.value" class="error">{{ create.message.value }}</p>
+
+    <McpConnect class="rounded border border-slate-200 p-4 dark:border-slate-800" />
 
     <TokenSecretDialog v-if="secret" :secret="secret" @close="secret = ''" />
 

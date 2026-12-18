@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { flushPromises } from "@vue/test-utils";
 import { baseOrigin } from "@/host";
 import { goTo } from "@/navigate";
+import { useContextStore } from "@/stores/context";
 import { SETTINGS } from "@/test/settings";
 import { mockApi, mountApp, pageCalls, spaceCtx } from "@/test/helpers";
 
@@ -70,5 +71,26 @@ describe("settings", () => {
     await flushPromises();
     expect(wrapper.find("[data-test=delete-form]").text()).toContain("The slug does not match.");
     expect(goTo).not.toHaveBeenCalled();
+  });
+
+  it("switches the MCP remove tools and output schemas, sending only what changed", async () => {
+    const fn = mockApi({ "PUT /api/space": (body) => ({ body: { ...spaceCtx("admin").space, ...(body as object) } }) });
+    const { wrapper } = await mountApp("/settings", spaceCtx("admin"));
+    const form = wrapper.find("[data-test=mcp-form]");
+    expect(form.text()).toContain("remove_* tools are listed and allowed only when on");
+    expect(form.text()).toContain("roughly doubles");
+    await form.find("[data-test=mcp_remove_tools]").setValue(true);
+    await form.trigger("submit");
+    await flushPromises();
+    expect(fn.mock.calls.find(([, init]) => init?.method === "PUT")?.[1]?.body).toBe(JSON.stringify({ mcp_remove_tools: true }));
+    expect(useContextStore().space?.mcp_remove_tools).toBe(true);
+    expect(form.text()).toContain("Saved.");
+  });
+
+  it("does not offer the switches below admin", async () => {
+    mockApi({});
+    const { wrapper } = await mountApp("/settings", spaceCtx("editor"));
+    expect(wrapper.find("[data-test=mcp-form]").exists()).toBe(false);
+    expect(wrapper.find("h1").text()).toBe("Page not found");
   });
 });

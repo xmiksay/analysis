@@ -1,7 +1,8 @@
 import { defineStore } from "pinia";
 import { ref } from "vue";
 import { get, send } from "@/api/client";
-import type { Accepted, InvitationInfo, MemberInfo, Role, TokenInfo } from "@/api/types";
+import type { Accepted, InvitationInfo, MemberInfo, Role, SpaceInput, TokenInfo } from "@/api/types";
+import type { Patch } from "@/forms/patch";
 import { useContextStore } from "./context";
 
 /** Server state of the current space host: members, pending invitations, API tokens. */
@@ -63,9 +64,12 @@ export const useSpaceStore = defineStore("space", () => {
     tokens.value = tokens.value.filter((t) => t.id !== id);
   }
 
-  async function rename(name: string): Promise<void> {
-    useContextStore().setSpace(await send("put", "/api/space", { body: { name } }));
+  /** A merge write of the space (name, MCP switches); the context follows. */
+  async function update(body: Patch<SpaceInput>): Promise<void> {
+    useContextStore().setSpace(await send("put", "/api/space", { body }));
   }
+
+  const rename = (name: string) => update({ name });
 
   /** `slug` must repeat the space's slug (the server's confirmation). */
   async function deleteSpace(slug: string): Promise<void> {
@@ -86,6 +90,7 @@ export const useSpaceStore = defineStore("space", () => {
     loadTokens,
     createToken,
     revokeToken,
+    update,
     rename,
     deleteSpace,
   };

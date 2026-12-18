@@ -45,5 +45,14 @@
     "defaultRole": "Default role",
     "domains": "Allowed e-mail domains",
     "domainsHint": "One domain per line; empty = any e-mail."
+  },
+  "mcp": {
+    "title": "MCP",
+    "mcp_remove_tools": "Remove tools",
+    "mcp_output_schemas": "Output schemas",
+    "explain": {
+      "mcp_remove_tools": "The agent may delete tags, topics, analyses, overview pages, feeds and sources over MCP (the remove_* tools are listed and allowed only when on). Deleting in this UI does not depend on it.",
+      "mcp_output_schemas": "The MCP tool list carries each tool's output schema. It roughly doubles the size of the list the agent loads."
+    }
   }
 }

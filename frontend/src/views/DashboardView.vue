@@ -11,6 +11,7 @@ import { formatDate } from "@/format";
 import { useDashboardStore } from "@/stores/dashboard";
 import { useFeedsStore } from "@/stores/feeds";
 import { useTopicsStore } from "@/stores/topics";
+import { feedError } from "@/views/feeds/model";
 
 const { t, locale } = useI18n();
 const store = useDashboardStore();
@@ -58,7 +59,7 @@ onMounted(() => void run(() => Promise.all([store.load(), feeds.load(), topics.l
         <ul v-if="feeds.failing.length" class="space-y-2 text-sm">
           <li v-for="f in feeds.failing" :key="f.id">
             <RouterLink :to="`/news?feed=${f.id}`" class="link">{{ feeds.label(f) }}</RouterLink>
-            <div class="error">{{ f.last_error }}</div>
+            <div class="error">{{ feedError(f.last_error ?? "", t) }}</div>
             <div class="text-xs text-slate-500">
               {{ t("dashboard.failures", { n: f.consecutive_failures }) }}
               <template v-if="f.last_error_at"> · {{ formatDate(f.last_error_at, locale) }}</template>

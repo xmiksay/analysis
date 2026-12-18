@@ -1,0 +1,16 @@
+{
+  "open": "Třídit",
+  "topics": "Témata",
+  "ignored": "Ignorovaná",
+  "ignoredHint": "Šum: zpráva opustí třídění. Odškrtnutím se ignorovaná zpráva obnoví.",
+  "analyzedHint": "Analyzovanou zprávu nelze ignorovat.",
+  "selectAll": "Vybrat vše načtené",
+  "selected": "Vybráno: {n}",
+  "select": "Vybrat {title}",
+  "addTopics": "Přidat témata",
+  "addTopicsApply": "Přidat k vybraným ({n})",
+  "ignore": "Ignorovat",
+  "restore": "Obnovit",
+  "progress": "Zpracovávám… {finished} / {total}",
+  "summary": "Změněno: {done}, beze změny: {unchanged}, chyby: {failed}."
+}

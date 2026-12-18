@@ -45,5 +45,14 @@
     "defaultRole": "Výchozí role",
     "domains": "Povolené e-mailové domény",
     "domainsHint": "Jedna doména na řádek; prázdné = jakýkoli e-mail."
+  },
+  "mcp": {
+    "title": "MCP",
+    "mcp_remove_tools": "Nástroje pro mazání",
+    "mcp_output_schemas": "Výstupní schémata",
+    "explain": {
+      "mcp_remove_tools": "Agent smí přes MCP mazat štítky, témata, analýzy, přehledové stránky, feedy a zdroje (nástroje remove_* jsou nabízené a povolené jen se zapnutou volbou). Mazání v tomto rozhraní na ní nezávisí.",
+      "mcp_output_schemas": "Seznam nástrojů MCP obsahuje výstupní schéma každého nástroje. Seznam, který agent načítá, se tím zhruba zdvojnásobí."
+    }
   }
 }

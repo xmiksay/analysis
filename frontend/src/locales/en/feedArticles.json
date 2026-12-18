@@ -1,0 +1,10 @@
+{
+  "auto": "auto",
+  "feed": "from the feed",
+  "fetch": "fetched",
+  "explain": {
+    "auto": "The feed's content when it has at least 1500 characters of text, else the page is fetched.",
+    "feed": "Only the feed's content, never fetched.",
+    "fetch": "The page is always fetched."
+  }
+}

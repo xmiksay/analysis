@@ -324,3 +324,14 @@ Agreed direction, to be detailed before the phase starts:
 - When a share expires or is revoked, a cleanup job deletes the share, its snapshot and its generated
   documents in S3; documents no longer referenced by any valid share can be purged.
 - Not part of phases 1–7.
+
+### Later: topic relations
+
+Agreed direction, to be detailed before the phase starts:
+
+- The topic tree stays: one **primary parent** per topic (`parent_id`), which drives listings, filters and
+  staleness of the ancestors.
+- Other connections between topics (e.g. NVIDIA under Stocks and related to AI) come as separate **typed
+  relations** between topics, possibly of several types; whether a relation type propagates listings or
+  staleness is decided per type when the phase is grilled.
+- Not part of phases 1–7.
