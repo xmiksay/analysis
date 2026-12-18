@@ -175,8 +175,9 @@ tests serve it.
   lease), `news.article_source` (`html | markdown | feed`) and the partial index `news_article_pending (created_at) WHERE article_status = 'pending'`;
   `feeds_due (next_poll_at) WHERE enabled` for the poller's claim.
 - `m20261221_000001_sources`: renames `source_relevance` to `sources` (rows and their relevance kept,
-  constraints renamed to the `sources_*` defaults), adds the fetch settings columns with their defaults
-  (`created_at` of a kept row = its `updated_at`) and drops `topic_source_relevance`.
+  constraints renamed to the `sources_*` defaults of Postgres 17), adds the fetch settings columns with their defaults
+  (`created_at` of a kept row = its `updated_at`), drops `topic_source_relevance` and adds the index
+  `news_space_domain (space_id, domain)` for a domain-wide refetch.
 - `m20261218_000001_auth_spaces` (uuid keys, `timestamptz`):
 
 | Table | Holds |

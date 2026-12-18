@@ -75,15 +75,16 @@ async fn other_schemas_do_not_wait() {
     .expect("migrations");
 }
 
-/// The domain and ingest migrations' `down()` undo them completely: they apply again.
+/// The domain, ingest and sources migrations' `down()` undo them completely:
+/// they apply again.
 #[tokio::test]
 async fn domain_migrations_roll_back() {
     let db = TestDb::new().await;
-    Migrator::down(&db.conn, Some(2)).await.expect("down");
+    Migrator::down(&db.conn, Some(3)).await.expect("down");
     let pending = Migrator::get_pending_migrations(&db.conn)
         .await
         .expect("pending");
-    assert_eq!(pending.len(), 2);
+    assert_eq!(pending.len(), 3);
     Migrator::up(&db.conn, None).await.expect("up again");
 }
 

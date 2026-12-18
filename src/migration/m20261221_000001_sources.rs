@@ -2,7 +2,8 @@
 //! normalized: lowercase, punycode, no `www.`), its relevance and what the
 //! article fetcher does for that site. `source_relevance` becomes `sources`
 //! (its rows keep their relevance, the new columns take their defaults);
-//! the topic overrides (`topic_source_relevance`) are dropped.
+//! the topic overrides (`topic_source_relevance`) are dropped. The index
+//! `news_space_domain` serves a domain-wide refetch.
 //!
 //! - `include` / `exclude`: CSS selectors (≤ 20 each; each ≤ 200 characters and
 //!   parsed by the API, not checked here).
@@ -43,17 +44,27 @@ enum SourceRelevance {
 }
 
 #[derive(DeriveIden, Clone, Copy)]
+enum News {
+    Table,
+    SpaceId,
+    Domain,
+}
+
+#[derive(DeriveIden, Clone, Copy)]
 enum TopicSourceRelevance {
     Table,
     SpaceId,
     TopicId,
 }
 
+const NEWS_SPACE_DOMAIN: &str = "news_space_domain";
+
 /// Printable ASCII (a header value without controls).
 const PRINTABLE: &str = "^[ -~]+$";
 
-/// Raw SQL: the builder cannot rename constraints; the renamed table keeps
-/// Postgres' default names of a table created as `sources`.
+/// Raw SQL: the builder cannot rename constraints. These get the default names
+/// of a table created as `sources` — all of them on Postgres 17 (production,
+/// CI); on 18 the named NOT NULL constraints keep `source_relevance_*_not_null`.
 const RENAME_CONSTRAINTS: &str = "ALTER TABLE sources
         RENAME CONSTRAINT source_relevance_pkey TO sources_pkey;
     ALTER TABLE sources
@@ -142,10 +153,26 @@ impl MigrationTrait for Migration {
             .table(Sources::Table)
             .value(Sources::CreatedAt, Expr::col(Sources::UpdatedAt))
             .to_owned();
-        manager.exec_stmt(stamps).await
+        manager.exec_stmt(stamps).await?;
+        manager
+            .create_index(
+                index(NEWS_SPACE_DOMAIN, News::Table)
+                    .col(News::SpaceId)
+                    .col(News::Domain)
+                    .take(),
+            )
+            .await
     }
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        manager
+            .drop_index(
+                Index::drop()
+                    .name(NEWS_SPACE_DOMAIN)
+                    .table(News::Table)
+                    .to_owned(),
+            )
+            .await?;
         manager.alter_table(drop_settings()).await?;
         manager
             .rename_table(
