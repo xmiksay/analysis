@@ -43,6 +43,18 @@ pub async fn by_slug(
         .await
 }
 
+/// Analysis `id` of the space.
+pub async fn by_id(
+    db: &impl ConnectionTrait,
+    space_id: Uuid,
+    id: Uuid,
+) -> Result<Option<AnalysisModel>, DbErr> {
+    analysis::Entity::find_by_id(id)
+        .filter(analysis::Column::SpaceId.eq(space_id))
+        .one(db)
+        .await
+}
+
 /// The slug of analysis `id` of the space.
 pub async fn slug_of(
     db: &impl ConnectionTrait,
@@ -165,54 +177,66 @@ pub async fn save(
     Ok(rows.pop())
 }
 
-/// Replaces the analysis' topic, source and news links; `sources` in order.
+/// The link sets a write replaces (`None`: kept).
+pub struct Links<'a> {
+    pub topic_ids: Option<&'a [Uuid]>,
+    /// In order.
+    pub sources: Option<Vec<SourceModel>>,
+    pub news_ids: Option<&'a [Uuid]>,
+}
+
+/// Replaces the analysis' topic, source and news links that are given.
 pub async fn replace_links(
     db: &impl ConnectionTrait,
     space_id: Uuid,
     id: Uuid,
-    topic_ids: &[Uuid],
-    sources: Vec<SourceModel>,
-    news_ids: &[Uuid],
+    links: Links<'_>,
 ) -> Result<(), DbErr> {
-    analysis_topic::Entity::delete_many()
-        .filter(analysis_topic::Column::AnalysisId.eq(id))
-        .exec(db)
-        .await?;
-    analysis_source::Entity::delete_many()
-        .filter(analysis_source::Column::AnalysisId.eq(id))
-        .exec(db)
-        .await?;
-    analysis_news::Entity::delete_many()
-        .filter(analysis_news::Column::AnalysisId.eq(id))
-        .exec(db)
-        .await?;
-    analysis_topic::Entity::insert_many(topic_ids.iter().map(|&t| analysis_topic::ActiveModel {
-        space_id: Set(space_id),
-        analysis_id: Set(id),
-        topic_id: Set(t),
-    }))
-    .exec(db)
-    .await?;
-    if !sources.is_empty() {
-        let rows = sources.into_iter().map(|s| analysis_source::ActiveModel {
-            space_id: Set(s.space_id),
-            analysis_id: Set(s.analysis_id),
-            position: Set(s.position),
-            url: Set(s.url),
-            domain: Set(s.domain),
-            title: Set(s.title),
-            published_at: Set(s.published_at),
-        });
-        analysis_source::Entity::insert_many(rows).exec(db).await?;
+    if let Some(topic_ids) = links.topic_ids {
+        analysis_topic::Entity::delete_many()
+            .filter(analysis_topic::Column::AnalysisId.eq(id))
+            .exec(db)
+            .await?;
+        if !topic_ids.is_empty() {
+            let rows = topic_ids.iter().map(|&t| analysis_topic::ActiveModel {
+                space_id: Set(space_id),
+                analysis_id: Set(id),
+                topic_id: Set(t),
+            });
+            analysis_topic::Entity::insert_many(rows).exec(db).await?;
+        }
     }
-    if !news_ids.is_empty() {
-        analysis_news::Entity::insert_many(news_ids.iter().map(|&n| analysis_news::ActiveModel {
-            space_id: Set(space_id),
-            analysis_id: Set(id),
-            news_id: Set(n),
-        }))
-        .exec(db)
-        .await?;
+    if let Some(sources) = links.sources {
+        analysis_source::Entity::delete_many()
+            .filter(analysis_source::Column::AnalysisId.eq(id))
+            .exec(db)
+            .await?;
+        if !sources.is_empty() {
+            let rows = sources.into_iter().map(|s| analysis_source::ActiveModel {
+                space_id: Set(s.space_id),
+                analysis_id: Set(s.analysis_id),
+                position: Set(s.position),
+                url: Set(s.url),
+                domain: Set(s.domain),
+                title: Set(s.title),
+                published_at: Set(s.published_at),
+            });
+            analysis_source::Entity::insert_many(rows).exec(db).await?;
+        }
+    }
+    if let Some(news_ids) = links.news_ids {
+        analysis_news::Entity::delete_many()
+            .filter(analysis_news::Column::AnalysisId.eq(id))
+            .exec(db)
+            .await?;
+        if !news_ids.is_empty() {
+            let rows = news_ids.iter().map(|&n| analysis_news::ActiveModel {
+                space_id: Set(space_id),
+                analysis_id: Set(id),
+                news_id: Set(n),
+            });
+            analysis_news::Entity::insert_many(rows).exec(db).await?;
+        }
     }
     Ok(())
 }

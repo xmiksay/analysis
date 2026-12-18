@@ -1,5 +1,6 @@
 //! One request through the router with a `Host`, and optionally a session
-//! cookie (or any raw `Cookie` header), a Bearer token, an `Origin` and a JSON body.
+//! cookie (or any raw `Cookie` header), a Bearer token, an `Origin`, other headers
+//! and a JSON body.
 
 use axum::Router;
 use axum::body::Body;
@@ -16,6 +17,7 @@ pub struct Req {
     bearer: Option<String>,
     origin: Option<String>,
     body: Option<serde_json::Value>,
+    headers: Vec<(String, String)>,
 }
 
 /// A request to `uri` on `host` (e.g. [`super::BASE_HOST`] or [`super::space_host`]).
@@ -29,6 +31,7 @@ pub fn req(method: Method, host: &str, uri: &str) -> Req {
         bearer: None,
         origin: None,
         body: None,
+        headers: Vec::new(),
     }
 }
 
@@ -54,6 +57,12 @@ impl Req {
     /// `""` sends no `Origin` at all.
     pub fn origin(mut self, origin: &str) -> Self {
         self.origin = Some(origin.to_string());
+        self
+    }
+
+    /// Any other header (e.g. `Accept`).
+    pub fn header(mut self, name: &str, value: &str) -> Self {
+        self.headers.push((name.to_string(), value.to_string()));
         self
     }
 
@@ -84,6 +93,9 @@ impl Req {
         }
         if let Some(t) = &self.bearer {
             b = b.header(header::AUTHORIZATION, format!("Bearer {t}"));
+        }
+        for (name, value) in &self.headers {
+            b = b.header(name.as_str(), value.as_str());
         }
         let body = match &self.body {
             Some(v) => {

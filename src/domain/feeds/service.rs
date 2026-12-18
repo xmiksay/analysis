@@ -5,9 +5,8 @@ use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
 use uuid::Uuid;
 
 use super::repo::{self, FeedModel, FeedUpdate};
-use super::{FeedInput, INTERVAL_DEFAULT, MAX_FEEDS, TITLE_MAX, feed_url, interval};
-use crate::domain::kinds::FeedArticles;
-use crate::domain::{news, validate};
+use super::{FeedInput, MAX_FEEDS, feed_url, lookup_url};
+use crate::domain::news;
 use crate::error::AppError;
 use crate::space;
 
@@ -25,12 +24,26 @@ pub async fn find(
         .ok_or(AppError::NotFound)
 }
 
-/// Creates the feed of `input.url` or changes the fields sent; `true` when
-/// created. A new feed, a changed interval or re-enabling makes it due now
-/// (a poll in progress keeps its lease). An existing feed is changed under
-/// its row lock; a new one is created under the space row's lock, which
-/// makes the count of [`MAX_FEEDS`] per space (`422 too_many_feeds`) exact.
-/// `allow_private`: `ANALYSIS__ALLOW_PRIVATE_ENDPOINTS` (the egress rule).
+/// The feed of `raw` (normalized like an upsert's URL, without the egress
+/// rule: a lookup only; MCP keys feeds by URL), or 404.
+pub async fn find_by_url(
+    db: &impl ConnectionTrait,
+    space_id: Uuid,
+    raw: &str,
+) -> Result<FeedModel, AppError> {
+    let url = lookup_url(raw)?;
+    repo::by_url(db, space_id, &url)
+        .await?
+        .ok_or(AppError::NotFound)
+}
+
+/// Creates the feed of `input.url` or changes the fields sent (merged over
+/// the stored feed); `true` when created. A new feed, a changed interval or
+/// re-enabling makes it due now (a poll in progress keeps its lease). An
+/// existing feed is changed under its row lock; a new one is created under
+/// the space row's lock, which makes the count of [`MAX_FEEDS`] per space
+/// (`422 too_many_feeds`) exact. `allow_private`:
+/// `ANALYSIS__ALLOW_PRIVATE_ENDPOINTS` (the egress rule).
 pub async fn upsert(
     db: &DatabaseConnection,
     space_id: Uuid,
@@ -38,12 +51,6 @@ pub async fn upsert(
     allow_private: bool,
 ) -> Result<(FeedModel, bool), AppError> {
     let url = feed_url(&input.url, allow_private)?;
-    let title = input
-        .title
-        .as_deref()
-        .map(|t| validate::optional("title", Some(t), TITLE_MAX))
-        .transpose()?;
-    let poll_interval_minutes = interval(input.poll_interval_minutes)?;
     let now = Utc::now();
     let txn = db.begin().await?;
     let mut existing = repo::by_url_for_update(&txn, space_id, &url).await?;
@@ -51,19 +58,17 @@ pub async fn upsert(
         space::service::lock(&txn, space_id).await?;
         existing = repo::by_url_for_update(&txn, space_id, &url).await?;
     }
+    let f = input.merge(existing.as_ref())?;
     let saved = match existing {
-        Some(f) => {
-            let rescheduled = poll_interval_minutes.is_some_and(|i| i != f.poll_interval_minutes)
-                || (input.enabled == Some(true) && !f.enabled);
+        Some(e) => {
+            let rescheduled =
+                f.poll_interval_minutes != e.poll_interval_minutes || (f.enabled && !e.enabled);
             let update = FeedUpdate {
-                title,
-                poll_interval_minutes,
-                enabled: input.enabled,
-                articles: input.articles,
+                fields: f,
                 next_poll_at: rescheduled.then_some(now),
                 now,
             };
-            (repo::update(&txn, f, update).await?, false)
+            (repo::update(&txn, e, update).await?, false)
         }
         None => {
             if repo::count(&txn, space_id).await? >= MAX_FEEDS {
@@ -73,10 +78,10 @@ pub async fn upsert(
                 id: Uuid::new_v4(),
                 space_id,
                 url,
-                title: title.unwrap_or_default(),
-                poll_interval_minutes: poll_interval_minutes.unwrap_or(INTERVAL_DEFAULT),
-                enabled: input.enabled.unwrap_or(true),
-                articles: input.articles.unwrap_or(FeedArticles::Auto),
+                title: f.title,
+                poll_interval_minutes: f.poll_interval_minutes,
+                enabled: f.enabled,
+                articles: f.articles,
                 etag: None,
                 last_modified: None,
                 last_polled_at: None,

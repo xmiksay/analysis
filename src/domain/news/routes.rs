@@ -6,7 +6,7 @@ use axum::http::StatusCode;
 use serde::Deserialize;
 use utoipa::ToSchema;
 
-use super::{NewsInput, NewsQuery, NewsSummary, NewsView, service};
+use super::{NewsInput, NewsQuery, NewsSummary, NewsView, TriageInput, service};
 use crate::app::AppState;
 use crate::domain::kinds::NewsStatus;
 use crate::domain::paging::Paged;
@@ -16,16 +16,7 @@ use crate::extract::{self, Body, Params};
 use crate::space::scope::{Editor, Viewer};
 
 #[derive(Debug, Deserialize, ToSchema)]
-pub struct SetTopics {
-    /// Topic slugs; replaces the links (empty: none).
-    pub topics: Vec<String>,
-    /// Tag slugs, replacing the item's tags (unknown ones dropped with a
-    /// warning); omitted: kept.
-    #[serde(default)]
-    pub tags: Option<Vec<String>>,
-}
-
-#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct SetStatus {
     /// `ignored`, or `new` to restore an ignored item.
     pub status: NewsStatus,
@@ -35,12 +26,14 @@ pub struct SetStatus {
     operation_id = "upsert_news",
     put, path = "/api/news", tag = "news", request_body = NewsInput,
     responses(
-        (status = 200, description = "Updated the item of the same canonical URL; `warnings` \
-            names each dropped unknown tag (editor+)", body = Saved<NewsView>),
+        (status = 200, description = "Updated the item of the same canonical URL: the fields \
+            sent (omitted: kept, `null`: cleared); `warnings` names each dropped unknown tag \
+            (editor+)", body = Saved<NewsView>),
         (status = 201, description = "Created (`ignored` when the space ignores its domain)",
             body = Saved<NewsView>),
         (status = 422, description = "`validation` (`url` = `invalid` / `too_long` (> 2048 \
-            bytes), `guid` = `too_long` (> 1024 bytes), `title`, `summary`, `article_markdown`, \
+            bytes), `guid` = `too_long` (> 1024 bytes), `title` (`required` for a new item), \
+            `summary`, `article_markdown`, \
             `tags` = `too_many` (> 20 kept or > 100 sent))", body = ErrorBody),
     )
 )]
@@ -108,29 +101,24 @@ pub async fn delete(
 #[utoipa::path(
     operation_id = "triage_news",
     put, path = "/api/news/{id}/topics", tag = "news", params(("id" = Uuid, Path)),
-    request_body = SetTopics,
+    request_body = TriageInput,
     responses(
-        (status = 200, description = "Links (and tags, when sent) replaced; a `new` item with \
-            topics becomes `triaged`; `warnings` names each dropped unknown tag (editor+)",
-            body = Saved<NewsView>),
+        (status = 200, description = "Links, tags and status as sent (omitted: kept); without \
+            `status`, a `new` item linked to topics becomes `triaged`; `warnings` names each \
+            dropped unknown tag (editor+)", body = Saved<NewsView>),
+        (status = 409, description = "`status`: `news_analyzed` (cannot ignore), \
+            `news_not_ignored` (nothing to restore)", body = ErrorBody),
         (status = 422, description = "`validation` (`topics` = `unknown` / `too_many` (> 100), \
-            `tags` = `too_many`)", body = ErrorBody),
+            `tags` = `too_many`, `status` = `invalid`)", body = ErrorBody),
     )
 )]
 pub async fn set_topics(
     State(state): State<AppState>,
     scope: Editor,
     Path(id): Path<String>,
-    Body(body): Body<SetTopics>,
+    Body(body): Body<TriageInput>,
 ) -> Result<Json<Saved<NewsView>>, AppError> {
-    let (n, warnings) = service::set_topics(
-        &state.db,
-        scope.space_id,
-        extract::id(&id)?,
-        &body.topics,
-        body.tags.as_deref(),
-    )
-    .await?;
+    let (n, warnings) = service::triage(&state.db, scope.space_id, extract::id(&id)?, body).await?;
     let item = service::view(&state.db, n).await?;
     Ok(Json(Saved { item, warnings }))
 }
@@ -141,7 +129,7 @@ pub async fn set_topics(
     request_body = SetStatus,
     responses(
         (status = 200, description = "`ignored`; or `new`: restored (to `triaged` when it has \
-            topics) (editor+)", body = NewsView),
+            topics) (editor+). The same as the triage with only `status`", body = NewsView),
         (status = 409, description = "`news_analyzed` (cannot ignore), `news_not_ignored` \
             (nothing to restore)", body = ErrorBody),
         (status = 422, description = "`validation` (`status`: only `ignored` / `new`)",
@@ -154,7 +142,11 @@ pub async fn set_status(
     Path(id): Path<String>,
     Body(body): Body<SetStatus>,
 ) -> Result<Json<NewsView>, AppError> {
-    let n = service::set_status(&state.db, scope.space_id, extract::id(&id)?, body.status).await?;
+    let input = TriageInput {
+        status: Some(body.status),
+        ..TriageInput::default()
+    };
+    let (n, _) = service::triage(&state.db, scope.space_id, extract::id(&id)?, input).await?;
     Ok(Json(service::view(&state.db, n).await?))
 }
 

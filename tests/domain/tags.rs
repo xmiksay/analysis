@@ -25,12 +25,12 @@ async fn tag_crud_and_validation() {
             &json!("Use for *machine learning*.")
         )
     );
-    // A whole replace: description omitted → empty, color omitted → kept.
+    // A merge: description and color omitted → kept.
     let res = c.put("/api/tags/ai", json!({"name": "Artificial"})).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.text());
     let replaced = res.json();
     assert_eq!(replaced["name"], "Artificial");
-    assert_eq!(replaced["description"], "");
+    assert_eq!(replaced["description"], "Use for *machine learning*.");
     assert_eq!(replaced["color"], "#aabbcc");
     assert_eq!(replaced["created_at"], created["created_at"]);
     assert_eq!(c.tag("chips").await["color"], "#64748b", "default color");
@@ -160,8 +160,10 @@ async fn unknown_tags_are_dropped_with_warnings() {
         (tag_slugs(&analysis), unknown(&analysis)),
         (vec!["chips".into(), "ai".into()], vec!["nope".into()])
     );
-    let cleared = c.analysis("a", &["t"], json!({})).await;
-    assert_eq!(tag_slugs(&cleared), Vec::<String>::new(), "whole replace");
+    let kept = c.analysis("a", &["t"], json!({})).await;
+    assert_eq!(tag_slugs(&kept), ["chips", "ai"], "omitted: kept");
+    let cleared = c.analysis("a", &["t"], json!({"tags": null})).await;
+    assert_eq!(tag_slugs(&cleared), Vec::<String>::new(), "null: none");
 
     let page = c
         .ok(

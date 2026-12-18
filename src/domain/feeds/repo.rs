@@ -8,7 +8,7 @@ use sea_orm::{
 };
 use uuid::Uuid;
 
-use crate::domain::kinds::FeedArticles;
+use super::FeedFields;
 use crate::entity::feed;
 
 /// A `feeds` row.
@@ -29,6 +29,18 @@ pub async fn find(
 ) -> Result<Option<FeedModel>, DbErr> {
     feed::Entity::find_by_id(id)
         .filter(feed::Column::SpaceId.eq(space_id))
+        .one(db)
+        .await
+}
+
+pub async fn by_url(
+    db: &impl ConnectionTrait,
+    space_id: Uuid,
+    url: &str,
+) -> Result<Option<FeedModel>, DbErr> {
+    feed::Entity::find()
+        .filter(feed::Column::SpaceId.eq(space_id))
+        .filter(feed::Column::Url.eq(url))
         .one(db)
         .await
 }
@@ -98,12 +110,9 @@ pub async fn insert(db: &impl ConnectionTrait, f: FeedModel) -> Result<FeedModel
     .await
 }
 
-/// What an upsert of an existing feed changes (`None`: kept).
+/// An existing feed's settings after an upsert (merged by the service).
 pub struct FeedUpdate {
-    pub title: Option<String>,
-    pub poll_interval_minutes: Option<i32>,
-    pub enabled: Option<bool>,
-    pub articles: Option<FeedArticles>,
+    pub fields: FeedFields,
     /// Set when the schedule changed (interval, re-enabled).
     pub next_poll_at: Option<DateTime<Utc>>,
     pub now: DateTime<Utc>,
@@ -115,18 +124,10 @@ pub async fn update(
     u: FeedUpdate,
 ) -> Result<FeedModel, DbErr> {
     let mut am: feed::ActiveModel = f.into();
-    if let Some(t) = u.title {
-        am.title = Set(t);
-    }
-    if let Some(i) = u.poll_interval_minutes {
-        am.poll_interval_minutes = Set(i);
-    }
-    if let Some(e) = u.enabled {
-        am.enabled = Set(e);
-    }
-    if let Some(a) = u.articles {
-        am.articles = Set(a);
-    }
+    am.title = Set(u.fields.title);
+    am.poll_interval_minutes = Set(u.fields.poll_interval_minutes);
+    am.enabled = Set(u.fields.enabled);
+    am.articles = Set(u.fields.articles);
     if let Some(n) = u.next_poll_at {
         am.next_poll_at = Set(n);
     }

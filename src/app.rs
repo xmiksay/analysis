@@ -7,7 +7,7 @@ use axum::body::Body;
 use axum::http::{HeaderValue, Method, Request, Uri, header};
 use axum::middleware;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post, put};
+use axum::routing::{any, get, post, put};
 use sea_orm::DatabaseConnection;
 use tower_http::LatencyUnit;
 use tower_http::trace::{DefaultOnResponse, TraceLayer};
@@ -20,7 +20,7 @@ use crate::host::Hosts;
 use crate::ingest::Fetcher;
 use crate::mail::Mailer;
 use crate::space::routes::{self as space_routes, invitations, members, settings, tokens};
-use crate::{auth, domain, health, openapi, spa};
+use crate::{auth, domain, health, mcp, openapi, spa};
 
 /// Log filter when `RUST_LOG` is unset: one INFO line per request
 /// (`tower_http`), migrations and the app's own events.
@@ -75,7 +75,7 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/logout", post(auth::routes::logout))
         .route(
             "/space",
-            put(space_routes::rename).delete(space_routes::delete),
+            put(space_routes::update).delete(space_routes::delete),
         )
         .route("/space/settings", get(settings::get))
         .route("/space/settings/oidc", put(settings::set_oidc))
@@ -102,6 +102,7 @@ pub fn router(state: AppState) -> Router {
         .route("/tokens", get(tokens::list).post(tokens::create))
         .route("/tokens/{id}", axum::routing::delete(tokens::revoke))
         .merge(domain::router())
+        .route("/mcp", any(mcp::serve))
         .route_layer(middleware::from_fn_with_state(state.clone(), auth::layer));
 
     // Probes answer on any host (k8s calls them by pod IP).

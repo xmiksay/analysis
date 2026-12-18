@@ -5,9 +5,12 @@
 //! worker, or `ok` with the entry's own content, per the feed's `articles`). A new item whose domain is `ignore` by the space default is stored
 //! as `ignored` (a feed item then never fetches its article).
 
+mod input;
 pub mod repo;
 pub mod routes;
 pub mod service;
+
+pub use input::{NewsFields, NewsInput, TriageInput};
 
 use chrono::{DateTime, Utc};
 use sea_orm::FromQueryResult;
@@ -23,26 +26,6 @@ use crate::error::AppError;
 pub const TITLE_MAX: usize = 500;
 /// Manual articles (bytes); the request body limit (2 MB) applies first.
 pub const ARTICLE_MAX_BYTES: usize = 1024 * 1024;
-
-#[derive(Debug, Deserialize, ToSchema)]
-pub struct NewsInput {
-    pub url: String,
-    pub title: String,
-    /// Markdown.
-    #[serde(default)]
-    pub summary: Option<String>,
-    #[serde(default)]
-    pub published_at: Option<DateTime<Utc>>,
-    #[serde(default)]
-    pub guid: Option<String>,
-    /// The full article as markdown (`article_status` becomes `ok`); omitted: kept.
-    #[serde(default)]
-    pub article_markdown: Option<String>,
-    /// Tag slugs (≤ 100 sent, ≤ 20 kept; unknown ones dropped with a warning);
-    /// omitted: kept (none for a new item).
-    #[serde(default)]
-    pub tags: Option<Vec<String>>,
-}
 
 /// A feed entry ready for insert (validated by the feed parser).
 #[derive(Clone, Debug, PartialEq, Eq)]

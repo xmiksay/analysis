@@ -1,5 +1,5 @@
 //! The content of a space: tags, topics, sources, feeds, news, analyses,
-//! overview pages and reviews, staleness and search. Each module has a `repo` (the only
+//! overview pages and reviews, skills, staleness and search. Each module has a `repo` (the only
 //! data access), a `service` (rules, transactions, locks: functions over a
 //! connection and a space id, so the MCP tools of phase 5 call the same code)
 //! and thin `routes`. Reads need `viewer`, writes `editor`; API tokens act with
@@ -12,6 +12,7 @@ pub mod news;
 pub mod pages;
 pub mod paging;
 pub mod search;
+pub mod skills;
 pub mod sources;
 pub mod staleness;
 pub mod tags;
@@ -90,6 +91,13 @@ pub fn router() -> Router<AppState> {
         .route(
             "/tags/{slug}",
             put(tags::routes::put).delete(tags::routes::delete),
+        )
+        .route("/skills", get(skills::routes::list))
+        .route(
+            "/skills/{slug}",
+            get(skills::routes::get)
+                .put(skills::routes::put)
+                .delete(skills::routes::delete),
         )
         .route("/work-queue", get(staleness::routes::get_work_queue))
         .route("/search", get(search::routes::get_search))

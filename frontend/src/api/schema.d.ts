@@ -372,6 +372,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/skills": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_skills"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/skills/{slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_skill"];
+        put: operations["upsert_skill"];
+        post?: never;
+        delete: operations["remove_skill"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sources": {
         parameters: {
             query?: never;
@@ -428,7 +460,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        put: operations["rename_space"];
+        put: operations["update_space"];
         post?: never;
         delete: operations["delete_space"];
         options?: never;
@@ -743,34 +775,51 @@ export interface components {
             default_role: components["schemas"]["Role"];
             mode: components["schemas"]["AccessMode"];
         };
-        /** @description The whole record: a write replaces every field and link. */
+        /** @description A partial write: an omitted field or link set is kept (see [`Patch`]). */
         AnalysisInput: {
-            /** @description Markdown, ≤ 200 KiB. */
-            body: string;
-            confidence: components["schemas"]["Confidence"];
-            impact: components["schemas"]["Impact"];
+            /**
+             * @description Markdown, ≤ 200 KiB, not blank; required for a new analysis (`null`:
+             *     422 `required`).
+             */
+            body?: string | null;
+            confidence?: null | components["schemas"]["Confidence"];
+            impact?: null | components["schemas"]["Impact"];
             /**
              * @description Free-form descriptors, searchable: lowercased, deduplicated; ≤ 30 of
-             *     ≤ 60 characters (≤ 100 entries as sent).
+             *     ≤ 60 characters (≤ 100 entries as sent; `null` / `[]`: none).
              */
-            keywords?: string[];
-            /** @description Ids of the news that triggered it (they become `analyzed`); ≤ 200. */
-            news?: string[];
-            relevance: components["schemas"]["AnalysisRelevance"];
-            /** @description Ordered; ≤ 200, each `url` ≤ 2048 bytes. */
-            sources?: components["schemas"]["SourceInput"][];
+            keywords?: string[] | null;
+            /**
+             * @description Ids of the news that triggered it (they become `analyzed`); ≤ 200;
+             *     replaces the links (`null` / `[]`: none; unlinking keeps `analyzed`).
+             */
+            news?: string[] | null;
+            relevance?: null | components["schemas"]["AnalysisRelevance"];
+            /**
+             * @description Ordered; ≤ 200, each `url` ≤ 2048 bytes; replaces the list (`null` /
+             *     `[]`: none).
+             */
+            sources?: components["schemas"]["CitedSourceInput"][] | null;
             status?: null | components["schemas"]["AnalysisStatus"];
+            /** @description `null`: empty. */
             summary?: string | null;
-            /** @description Slug of the analysis this one supersedes (same space, not itself, no cycle). */
+            /**
+             * @description Slug of the analysis this one supersedes (same space, not itself, no
+             *     cycle); `null`: none.
+             */
             supersedes?: string | null;
             /**
              * @description Tag slugs of the space (≤ 100 entries as sent, ≤ 20 kept): lowercased,
-             *     deduplicated; unknown ones are dropped with a warning.
+             *     deduplicated; unknown ones are dropped with a warning (`null` / `[]`: none).
              */
-            tags?: string[];
-            title: string;
-            /** @description Topic slugs, 1–100. */
-            topics: string[];
+            tags?: string[] | null;
+            /** @description ≤ 200 characters; required for a new analysis (`null`: 422 `required`). */
+            title?: string | null;
+            /**
+             * @description Topic slugs, 1–100, replacing the links; required for a new analysis,
+             *     and an analysis keeps at least one (`null` / `[]`: 422 `required`).
+             */
+            topics?: string[] | null;
         };
         /**
          * @description Relevance of an analysis to its topics, lowest first.
@@ -810,7 +859,7 @@ export interface components {
             news: components["schemas"]["NewsRef"][];
             relevance: components["schemas"]["AnalysisRelevance"];
             slug: string;
-            sources: components["schemas"]["SourceView"][];
+            sources: components["schemas"]["CitedSource"][];
             status: components["schemas"]["AnalysisStatus"];
             summary: string;
             /** @description Slugs of the analyses that supersede this one. */
@@ -842,6 +891,29 @@ export interface components {
             token_id?: string | null;
             /** Format: uuid */
             user_id?: string | null;
+        };
+        /** @description A source an analysis cites, with its domain's relevance. */
+        CitedSource: {
+            domain: string;
+            /** Format: date-time */
+            published_at?: string | null;
+            /**
+             * @description The relevance of the source's domain in the space (exact domain;
+             *     `normal` without a source record).
+             */
+            relevance: components["schemas"]["SourceRelevance"];
+            title: string;
+            url: string;
+        };
+        /**
+         * @description A source an analysis cites. (Named apart from the `sources` records:
+         *     OpenAPI schemas are keyed by the type name alone.)
+         */
+        CitedSourceInput: {
+            /** Format: date-time */
+            published_at?: string | null;
+            title?: string | null;
+            url: string;
         };
         /** @enum {string} */
         Confidence: "low" | "medium" | "high";
@@ -903,18 +975,19 @@ export interface components {
          * @enum {string}
          */
         FeedArticles: "auto" | "feed" | "fetch";
+        /** @description A partial write keyed by `url`: an omitted field is kept (see [`Patch`]). */
         FeedInput: {
             articles?: null | components["schemas"]["FeedArticles"];
-            /** @description Omitted: kept (`true` for a new feed). */
+            /** @description `true` for a new feed (`null` resets to `true`). */
             enabled?: boolean | null;
             /**
              * Format: int32
-             * @description 5–1440; omitted: kept (60 for a new feed).
+             * @description 5–1440 (60 for a new feed; `null` resets to 60).
              */
             poll_interval_minutes?: number | null;
             /**
-             * @description Omitted: kept (empty for a new feed); empty: filled from the feed at
-             *     the next successful poll.
+             * @description ≤ 500 characters; empty (a new feed's default, `null`): filled from the
+             *     feed at the next successful poll.
              */
             title?: string | null;
             /** @description http(s) feed URL, the key of the upsert (≤ 2048 bytes). */
@@ -981,20 +1054,30 @@ export interface components {
             /** Format: uuid */
             user_id: string;
         };
+        /** @description A partial write keyed by `url`: an omitted field is kept (see [`Patch`]). */
         NewsInput: {
-            /** @description The full article as markdown (`article_status` becomes `ok`); omitted: kept. */
+            /**
+             * @description The full article as markdown (`article_status` `ok`); `null`: no
+             *     article (`none`).
+             */
             article_markdown?: string | null;
+            /** @description ≤ 1024 bytes; `null`: cleared. */
             guid?: string | null;
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description `null`: cleared.
+             */
             published_at?: string | null;
-            /** @description Markdown. */
+            /** @description Markdown (`null`: empty). */
             summary?: string | null;
             /**
-             * @description Tag slugs (≤ 100 sent, ≤ 20 kept; unknown ones dropped with a warning);
-             *     omitted: kept (none for a new item).
+             * @description Tag slugs (≤ 100 sent, ≤ 20 kept; unknown ones dropped with a warning;
+             *     `null` / `[]`: none).
              */
             tags?: string[] | null;
-            title: string;
+            /** @description ≤ 500 characters; required for a new item (`null`: 422 `required`). */
+            title?: string | null;
+            /** @description The key: the item of this URL's canonical form. */
             url: string;
         };
         NewsRef: {
@@ -1065,22 +1148,28 @@ export interface components {
             /** @description `{space origin}/api/auth/callback`: register it at the provider. */
             redirect_uri: string;
         };
+        /** @description A partial write: an omitted field is kept (see [`Patch`]). */
         PageInput: {
-            /** @description Markdown, ≤ 200 KiB. */
-            body: string;
+            /**
+             * @description Markdown, ≤ 200 KiB, not blank; required for a new page (`null`: 422
+             *     `required`).
+             */
+            body?: string | null;
             /**
              * Format: int32
-             * @description Order among the topic's pages; omitted: kept (a new page goes last:
-             *     the highest position + 1, 0 for the first).
+             * @description Order among the topic's pages; a new page and `null` go last (the
+             *     highest position of the topic's other pages + 1, 0 for the first).
              */
             position?: number | null;
+            /** @description `null`: empty. */
             summary?: string | null;
             /**
-             * @description Tag slugs (≤ 100 sent, ≤ 20 kept; unknown ones dropped with a warning);
-             *     omitted: kept (none for a new page).
+             * @description Tag slugs (≤ 100 sent, ≤ 20 kept; unknown ones dropped with a warning;
+             *     `null` / `[]`: none).
              */
             tags?: string[] | null;
-            title: string;
+            /** @description ≤ 200 characters; required for a new page (`null`: 422 `required`). */
+            title?: string | null;
         };
         /**
          * @description A row of `pages`: an overview page, or the topic's review.
@@ -1229,6 +1318,18 @@ export interface components {
             total: number;
         };
         /** @description One page of a list and the number of all matching items. */
+        Paged_SkillSummary: {
+            items: {
+                description: string;
+                name: string;
+                slug: string;
+                /** Format: date-time */
+                updated_at: string;
+            }[];
+            /** Format: int64 */
+            total: number;
+        };
+        /** @description One page of a list and the number of all matching items. */
         Paged_SourceView: {
             items: {
                 accept_language?: string | null;
@@ -1334,14 +1435,16 @@ export interface components {
              */
             count: number;
         };
-        RenameSpace: {
-            name: string;
-        };
+        /** @description A partial write of the review, as [`PageInput`]. */
         ReviewInput: {
-            /** @description Markdown, ≤ 200 KiB. */
-            body: string;
+            /**
+             * @description Markdown, ≤ 200 KiB, not blank; required for the first write (`null`:
+             *     422 `required`).
+             */
+            body?: string | null;
+            /** @description `null`: empty. */
             summary?: string | null;
-            /** @description Tag slugs, as for a page; omitted: kept. */
+            /** @description Tag slugs, as for a page (`null` / `[]`: none). */
             tags?: string[] | null;
         };
         ReviewState: {
@@ -1372,7 +1475,7 @@ export interface components {
             news: components["schemas"]["NewsRef"][];
             relevance: components["schemas"]["AnalysisRelevance"];
             slug: string;
-            sources: components["schemas"]["SourceView"][];
+            sources: components["schemas"]["CitedSource"][];
             status: components["schemas"]["AnalysisStatus"];
             summary: string;
             /** @description Slugs of the analyses that supersede this one. */
@@ -1510,27 +1613,78 @@ export interface components {
             /** @description `ignored`, or `new` to restore an ignored item. */
             status: components["schemas"]["NewsStatus"];
         };
-        SetTopics: {
-            /**
-             * @description Tag slugs, replacing the item's tags (unknown ones dropped with a
-             *     warning); omitted: kept.
-             */
-            tags?: string[] | null;
-            /** @description Topic slugs; replaces the links (empty: none). */
-            topics: string[];
-        };
         /** @enum {string} */
         SiteKind: "base" | "space";
+        Skill: {
+            /** @description Markdown. */
+            body: string;
+            /** Format: date-time */
+            created_at: string;
+            description: string;
+            name: string;
+            slug: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        /** @description A partial write: an omitted field is kept (see [`Patch`]). */
+        SkillInput: {
+            /**
+             * @description The procedure, markdown, ≤ 200 KiB, not blank. Required for a new
+             *     skill (`null`: 422 `required`).
+             */
+            body?: string | null;
+            /**
+             * @description One line (line breaks become spaces), 1–300 characters: when to load
+             *     the skill. Required for a new skill (`null`: 422 `required`).
+             */
+            description?: string | null;
+            /** @description ≤ 200 characters; required for a new skill (`null`: 422 `required`). */
+            name?: string | null;
+        };
+        /** @description A list item: no body. */
+        SkillSummary: {
+            description: string;
+            name: string;
+            slug: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
         SmtpSettings: {
             from?: string | null;
             /** @description An SMTP URL is stored (it carries credentials and is never returned). */
             smtp_set: boolean;
         };
+        /**
+         * @description A partial write: an omitted field is kept (the default for a new record),
+         *     `null` resets it to the default (see [`Patch`]).
+         */
         SourceInput: {
-            /** Format: date-time */
-            published_at?: string | null;
-            title?: string | null;
-            url: string;
+            /**
+             * @description Sent as `Accept-Language` with article fetches (e.g. `cs, en;q=0.8`;
+             *     ≤ 100; default none).
+             */
+            accept_language?: string | null;
+            /**
+             * @description CSS selectors (≤ 20, each ≤ 200 characters): the content of matching
+             *     elements is dropped (wins over `include`). Default none.
+             */
+            exclude?: string[] | null;
+            /** @description `false`: articles of the site are never fetched (default `true`). */
+            fetch_articles?: boolean | null;
+            /**
+             * @description CSS selectors (≤ 20, each ≤ 200 characters): only the content of
+             *     matching elements of a fetched page is kept (not applied to feed
+             *     content). Default none.
+             */
+            include?: string[] | null;
+            relevance?: null | components["schemas"]["SourceRelevance"];
+            /** @description Request the page's `.md` URL first (default `false`). */
+            try_md_variant?: boolean | null;
+            /**
+             * @description Replaces the default `User-Agent` of article fetches (printable ASCII,
+             *     ≤ 200; default none).
+             */
+            user_agent?: string | null;
         };
         /**
          * @description Credibility of a source domain, lowest first (`ignore`: news of the domain
@@ -1539,16 +1693,21 @@ export interface components {
          */
         SourceRelevance: "ignore" | "low" | "normal" | "high" | "primary";
         SourceView: {
-            domain: string;
+            accept_language?: string | null;
+            /** @description `false`: no stored record, every field is the default (and the times null). */
+            configured: boolean;
             /** Format: date-time */
-            published_at?: string | null;
-            /**
-             * @description The relevance of the source's domain in the space (exact domain;
-             *     `normal` without a source record).
-             */
+            created_at?: string | null;
+            /** @description The normalized domain (exactly this host, not its subdomains). */
+            domain: string;
+            exclude: string[];
+            fetch_articles: boolean;
+            include: string[];
             relevance: components["schemas"]["SourceRelevance"];
-            title: string;
-            url: string;
+            try_md_variant: boolean;
+            /** Format: date-time */
+            updated_at?: string | null;
+            user_agent?: string | null;
         };
         SpaceInfo: {
             /**
@@ -1556,8 +1715,33 @@ export interface components {
              *     cannot be managed in the app.
              */
             managed_by_idp: boolean;
+            /**
+             * @description The MCP server's `tools/list` carries each tool's `outputSchema`
+             *     (results are structured either way).
+             */
+            mcp_output_schemas: boolean;
+            /**
+             * @description The MCP server lists and allows its `remove_*` tools (set by admins;
+             *     REST deletes do not depend on it).
+             */
+            mcp_remove_tools: boolean;
             name: string;
             slug: string;
+        };
+        /** @description A partial write of the space: an omitted field is kept. */
+        SpaceInput: {
+            /**
+             * @description Whether the MCP server's `tools/list` carries output schemas (`null`:
+             *     `false`, the default).
+             */
+            mcp_output_schemas?: boolean | null;
+            /**
+             * @description Whether the MCP server lists and allows its `remove_*` tools (`null`:
+             *     `false`, the default).
+             */
+            mcp_remove_tools?: boolean | null;
+            /** @description 1–100 characters (`null`: 422 `required`). */
+            name?: string | null;
         };
         SpaceSettings: {
             access: components["schemas"]["AccessPolicy"];
@@ -1584,13 +1768,14 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
+        /** @description A partial write: an omitted field is kept (see [`Patch`]). */
         TagInput: {
-            /** @description `#rrggbb` (stored lowercase); omitted: kept (`#64748b` for a new tag). */
+            /** @description `#rrggbb` (stored lowercase; `#64748b` for a new tag, `null` resets to it). */
             color?: string | null;
-            /** @description Markdown, ≤ 4 KiB: tells the agent when to use the tag. Omitted: empty. */
+            /** @description Markdown, ≤ 4 KiB: tells the agent when to use the tag (`null`: empty). */
             description?: string | null;
-            /** @description 1–80 characters. */
-            name: string;
+            /** @description 1–80 characters; required for a new tag (`null`: 422 `required`). */
+            name?: string | null;
         };
         /** @description A tag as a record shows it. */
         TagRef: {
@@ -1647,22 +1832,38 @@ export interface components {
             review: components["schemas"]["ReviewState"];
             topic: components["schemas"]["Topic"];
         };
+        /** @description A partial write: an omitted field is kept (see [`Patch`]). */
         TopicInput: {
-            /** @description Markdown. */
+            /** @description Markdown (`null`: empty). */
             description?: string | null;
-            /** @description Slug of the parent topic; omitted / `null`: a root topic. */
+            /** @description Slug of the parent topic (`null`: a root topic; a new one without it too). */
             parent?: string | null;
             /**
              * Format: int32
-             * @description Order among its siblings; omitted: kept (0 for a new topic).
+             * @description Order among its siblings (0 for a new topic; `null`: 0).
              */
             position?: number | null;
             /**
-             * @description Tag slugs (≤ 100 sent, ≤ 20 kept; unknown ones dropped with a warning);
-             *     omitted: kept (none for a new topic).
+             * @description Tag slugs (≤ 100 sent, ≤ 20 kept; unknown ones dropped with a warning;
+             *     `null` / `[]`: none).
              */
             tags?: string[] | null;
-            title: string;
+            /** @description ≤ 200 characters; required for a new topic (`null`: 422 `required`). */
+            title?: string | null;
+        };
+        /** @description Triage of one item: an omitted field is kept (see [`Patch`]). */
+        TriageInput: {
+            status?: null | components["schemas"]["NewsStatus"];
+            /**
+             * @description Tag slugs, replacing the item's tags (unknown ones dropped with a
+             *     warning; `null` / `[]`: none).
+             */
+            tags?: string[] | null;
+            /**
+             * @description Topic slugs (≤ 100), replacing the links (`null` / `[]`: none). A
+             *     `new` item linked to a topic becomes `triaged`.
+             */
+            topics?: string[] | null;
         };
         UserInfo: {
             email?: string | null;
@@ -1800,7 +2001,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Replaced, links included; `created_at` kept; `warnings` names each dropped unknown tag (editor+) */
+            /** @description Updated the fields and link sets sent (omitted: kept, `null`: cleared); `created_at` kept; `warnings` names each dropped unknown tag (editor+) */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -1827,7 +2028,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description `validation` (`slug`, `title`, `summary`, `body`, `status`, `supersedes` = `self` / `unknown`, `tags` (`too_many`: > 20 kept or > 100 sent), `keywords` (`invalid` (blank), `too_long` (> 60), `too_many`: > 30 distinct or > 100 sent), `topics` = `required` / `unknown` / `too_many` (> 100), `sources` = `too_many` (> 200), `sources[i].url` = `invalid` / `too_long` (> 2048 bytes), `news` = `unknown` / `too_many` (> 200)) */
+            /** @description `validation` (`slug`; `title` / `body` / `relevance` / `impact` / `confidence` = `required` (a new analysis, or `null`); `summary`, `body`, `status`, `supersedes` = `self` / `unknown`, `tags` (`too_many`: > 20 kept or > 100 sent), `keywords` (`invalid` (blank), `too_long` (> 60), `too_many`: > 30 distinct or > 100 sent), `topics` = `required` / `unknown` / `too_many` (> 100), `sources` = `too_many` (> 200), `sources[i].url` = `invalid` / `too_long` (> 2048 bytes), `news` = `unknown` / `too_many` (> 200)) */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -2480,7 +2681,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Updated the item of the same canonical URL; `warnings` names each dropped unknown tag (editor+) */
+            /** @description Updated the item of the same canonical URL: the fields sent (omitted: kept, `null`: cleared); `warnings` names each dropped unknown tag (editor+) */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2498,7 +2699,7 @@ export interface operations {
                     "application/json": components["schemas"]["Saved_NewsView"];
                 };
             };
-            /** @description `validation` (`url` = `invalid` / `too_long` (> 2048 bytes), `guid` = `too_long` (> 1024 bytes), `title`, `summary`, `article_markdown`, `tags` = `too_many` (> 20 kept or > 100 sent)) */
+            /** @description `validation` (`url` = `invalid` / `too_long` (> 2048 bytes), `guid` = `too_long` (> 1024 bytes), `title` (`required` for a new item), `summary`, `article_markdown`, `tags` = `too_many` (> 20 kept or > 100 sent)) */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -2597,7 +2798,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description `ignored`; or `new`: restored (to `triaged` when it has topics) (editor+) */
+            /** @description `ignored`; or `new`: restored (to `triaged` when it has topics) (editor+). The same as the triage with only `status` */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2637,11 +2838,11 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["SetTopics"];
+                "application/json": components["schemas"]["TriageInput"];
             };
         };
         responses: {
-            /** @description Links (and tags, when sent) replaced; a `new` item with topics becomes `triaged`; `warnings` names each dropped unknown tag (editor+) */
+            /** @description Links, tags and status as sent (omitted: kept); without `status`, a `new` item linked to topics becomes `triaged`; `warnings` names each dropped unknown tag (editor+) */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2650,7 +2851,16 @@ export interface operations {
                     "application/json": components["schemas"]["Saved_NewsView"];
                 };
             };
-            /** @description `validation` (`topics` = `unknown` / `too_many` (> 100), `tags` = `too_many`) */
+            /** @description `status`: `news_analyzed` (cannot ignore), `news_not_ignored` (nothing to restore) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `validation` (`topics` = `unknown` / `too_many` (> 100), `tags` = `too_many`, `status` = `invalid`) */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -2702,6 +2912,125 @@ export interface operations {
             };
             /** @description `validation` (`q` = `required`, `limit` (1–50), `topic` / `tag` = `unknown`) */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_skills: {
+        parameters: {
+            query?: {
+                /** @description 1–200, default 50. */
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Skills by slug, without bodies (viewer+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Paged_SkillSummary"];
+                };
+            };
+        };
+    };
+    get_skill: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The skill with its body (viewer+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Skill"];
+                };
+            };
+        };
+    };
+    upsert_skill: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SkillInput"];
+            };
+        };
+        responses: {
+            /** @description Updated the fields sent (omitted: kept) (editor+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Skill"];
+                };
+            };
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Skill"];
+                };
+            };
+            /** @description `validation` (`slug`, `name` / `description` / `body` = `required` (a new skill, or `null`) / `too_long`); `too_many_skills` (a new skill beyond 200 per space) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    remove_skill: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted (editor+) */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such skill */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2783,7 +3112,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Replaced (every field; editor+) */
+            /** @description Updated the fields sent (omitted: kept, `null`: the default; editor+) */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2881,7 +3210,7 @@ export interface operations {
             };
         };
     };
-    rename_space: {
+    update_space: {
         parameters: {
             query?: never;
             header?: never;
@@ -2890,11 +3219,11 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["RenameSpace"];
+                "application/json": components["schemas"]["SpaceInput"];
             };
         };
         responses: {
-            /** @description Renamed (admin+, not API tokens) */
+            /** @description The fields sent changed (admin+, not API tokens) */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -3225,7 +3554,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Replaced: name, description, color (the slug is immutable) (editor+) */
+            /** @description Updated the fields sent (omitted: kept; the slug is immutable) (editor+) */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -3413,7 +3742,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Replaced; `warnings` names each dropped unknown tag (editor+) */
+            /** @description Updated the fields sent (omitted: kept, `null`: cleared); `warnings` names each dropped unknown tag (editor+) */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -3519,7 +3848,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Updated: a new version when summary or body changed; `warnings` names each dropped unknown tag (editor+) */
+            /** @description Updated the fields sent (omitted: kept): a new version when summary or body changed; `warnings` names each dropped unknown tag (editor+) */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -3537,7 +3866,7 @@ export interface operations {
                     "application/json": components["schemas"]["Saved_PageView"];
                 };
             };
-            /** @description `validation` (`slug`, `title`, `summary`, `body`, `tags` = `too_many`) */
+            /** @description `validation` (`slug`, `title` / `body` (`required` for a new page), `summary`, `tags` = `too_many`) */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -3657,7 +3986,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Updated: a new version when summary or body changed; `warnings` names each dropped unknown tag (editor+) */
+            /** @description Updated the fields sent (omitted: kept): a new version when summary or body changed; `warnings` names each dropped unknown tag (editor+) */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -3675,7 +4004,7 @@ export interface operations {
                     "application/json": components["schemas"]["Saved_PageView"];
                 };
             };
-            /** @description `validation` (`summary`, `body`, `tags` = `too_many`) */
+            /** @description `validation` (`summary`, `body` (`required` for the first write), `tags` = `too_many`) */
             422: {
                 headers: {
                     [name: string]: unknown;

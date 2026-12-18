@@ -64,7 +64,8 @@ pub async fn get(
     put, path = "/api/sources/{domain}", tag = "sources",
     params(("domain" = String, Path)), request_body = SourceInput,
     responses(
-        (status = 200, description = "Replaced (every field; editor+)", body = SourceView),
+        (status = 200, description = "Updated the fields sent (omitted: kept, `null`: the \
+            default; editor+)", body = SourceView),
         (status = 201, description = "Created", body = SourceView),
         (status = 422, description = "`validation` (`domain` = `invalid`; `include` / \
             `exclude` = `too_many`; `include[i]` / `exclude[i]` = `too_long` / \
@@ -78,8 +79,7 @@ pub async fn put(
     Path(raw): Path<String>,
     Body(body): Body<SourceInput>,
 ) -> Result<(StatusCode, Json<SourceView>), AppError> {
-    let domain = super::domain(&raw)?;
-    let (s, created) = service::put(&state.db, scope.space_id, &domain, body).await?;
+    let (s, created) = service::put(&state.db, scope.space_id, &raw, body).await?;
     let status = if created {
         StatusCode::CREATED
     } else {

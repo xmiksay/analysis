@@ -9,13 +9,16 @@ Rust (Axum, SeaORM, PostgreSQL 17) with the Vue 3 SPA embedded in the binary. Sc
 [`docs/plan.md`](docs/plan.md); module layout, env vars and tests: [`docs/architecture.md`](docs/architecture.md);
 HTTP routes and the access model: [`docs/api.md`](docs/api.md).
 
-Status: phase 4b (sources) — spaces on subdomains (created by the CLI), each autonomous: its own OIDC
+Status: phase 5 (MCP) — spaces on subdomains (created by the CLI), each autonomous: its own OIDC
 provider, SMTP, users and access policy (invite only / open / roles from the IdP); sessions, members and
 roles, invitations, API tokens; minimal UI for all of it. The content REST API (no UI yet): topic tree,
 sources (relevance per exact domain), news, analyses with supersede, versioned overview pages and reviews with
 staleness, the agent's work queue and full-text search ([`docs/api/domain.md`](docs/api/domain.md)); RSS /
 Atom feeds polled by a background worker, full articles fetched as markdown, per-site fetch settings
-on the source record (CSS selectors, `.md` variant, headers, fetching off) ([`docs/api/ingest.md`](docs/api/ingest.md)).
+on the source record (CSS selectors, `.md` variant, headers, fetching off) ([`docs/api/ingest.md`](docs/api/ingest.md));
+skills (procedures for the agent) and merge semantics for every upsert (omitted kept, `null` cleared, `[]`
+emptied); the MCP server for the agent at `/api/mcp` on a space host ([`docs/api/mcp.md`](docs/api/mcp.md):
+tools, auth, connecting Claude Code).
 
 ## Development setup
 
@@ -79,6 +82,7 @@ The Makefile defaults match the setup above; put overrides into `.env`.
 | `test` | `test-unit`, `test-integration` (needs Postgres, builds the SPA), `test-frontend` |
 | `test-db-clean` | drop every leftover `test_*` schema in the test database (not while tests run) |
 | `docker-build` | build the image (`IMAGE=…` to tag) |
+| `trim` | `cargo clean` when `target/` is over `TRIM_GIB` GiB (default 15) |
 | `clean` | remove build artifacts |
 
 `make lint` and `make test` are the gate CI runs; both must be green before a push.

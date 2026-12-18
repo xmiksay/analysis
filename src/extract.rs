@@ -6,13 +6,16 @@ use axum::http::Uri;
 use axum::http::request::Parts;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+use serde_path_to_error::Segment;
 use uuid::Uuid;
 
 use crate::domain::validate;
 use crate::error::AppError;
 
 /// `axum::Json`, but a bad body is `400 {"code":"bad_request"}` instead of plain
-/// text; every string (and key) is taken as [`validate::stored_text`].
+/// text and a field the input does not have (`#[serde(deny_unknown_fields)]`)
+/// is `422` [`Rejected::Unknown`]; every string (and key) is taken as
+/// [`validate::stored_text`].
 pub struct Body<T>(pub T);
 
 impl<T: DeserializeOwned, S: Send + Sync> FromRequest<S> for Body<T> {
@@ -22,16 +25,50 @@ impl<T: DeserializeOwned, S: Send + Sync> FromRequest<S> for Body<T> {
         let axum::Json(value) = axum::Json::<Value>::from_request(req, state)
             .await
             .map_err(|_: JsonRejection| AppError::BadRequest)?;
-        serde_json::from_value(stored(value))
-            .map(Body)
-            .map_err(|_| AppError::BadRequest)
+        Ok(Body(from_value(stored(value))?))
     }
+}
+
+/// Why a JSON value is not the expected input.
+#[derive(Debug)]
+pub enum Rejected {
+    /// A field the input does not have: `422 validation`, `fields.{path} =
+    /// unknown` (`nope`; nested: `sources[0].nope`).
+    Unknown(String),
+    /// Anything else (a wrong type, a missing required key): `400 bad_request`.
+    Malformed(serde_json::Error),
+}
+
+impl From<Rejected> for AppError {
+    fn from(r: Rejected) -> Self {
+        match r {
+            Rejected::Unknown(name) => AppError::field(&name, "unknown"),
+            Rejected::Malformed(_) => AppError::BadRequest,
+        }
+    }
+}
+
+/// `value` as a `T` (the REST bodies and the MCP tool arguments).
+pub fn from_value<T: DeserializeOwned>(value: Value) -> Result<T, Rejected> {
+    serde_path_to_error::deserialize(value).map_err(|e| match unknown_field(&e) {
+        Some(path) => Rejected::Unknown(path),
+        None => Rejected::Malformed(e.into_inner()),
+    })
+}
+
+/// The path of an unknown field. serde fails on the map key itself, so the
+/// path ends with that key verbatim (whatever characters it holds); the
+/// message prefix is serde's only signal that the key was unknown.
+fn unknown_field(e: &serde_path_to_error::Error<serde_json::Error>) -> Option<String> {
+    let unknown = e.inner().to_string().starts_with("unknown field `");
+    let at_key = matches!(e.path().iter().next_back(), Some(Segment::Map { .. }));
+    (unknown && at_key).then(|| e.path().to_string())
 }
 
 /// `value` with C0 controls dropped from every string and key: Postgres
 /// refuses `\0` in `text`, so a write would fail with a 500. Recursion is
 /// bounded: serde_json refuses documents nested over 128 deep.
-fn stored(value: Value) -> Value {
+pub fn stored(value: Value) -> Value {
     match value {
         Value::String(s) => Value::String(validate::stored_text(s)),
         Value::Array(items) => Value::Array(items.into_iter().map(stored).collect()),
@@ -143,6 +180,51 @@ mod tests {
         // An escaped backslash before `u0000` is text, not a NUL.
         let text: Value = serde_json::from_str(r#"{"t": "\\u0000"}"#).expect("json");
         assert_eq!(stored(text.clone()), text);
+    }
+
+    #[test]
+    fn unknown_fields_are_named() {
+        use serde_json::json;
+        #[derive(Debug, serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Input {
+            #[serde(default)]
+            #[allow(dead_code)]
+            a: Option<u8>,
+        }
+        #[derive(Debug, serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Outer {
+            #[allow(dead_code)]
+            items: Vec<Input>,
+        }
+        assert!(from_value::<Input>(json!({"a": 1})).is_ok());
+        fn unknown<T: std::fmt::Debug>(r: Result<T, Rejected>) -> String {
+            match r {
+                Err(Rejected::Unknown(name)) => name,
+                other => panic!("{other:?}"),
+            }
+        }
+        assert_eq!(
+            unknown(from_value::<Input>(json!({"a": 1, "nope": 2}))),
+            "nope"
+        );
+        // Any character, a backtick too, and the path of a nested one.
+        assert_eq!(unknown(from_value::<Input>(json!({"x`y, z": 1}))), "x`y, z");
+        let nested = json!({"items": [{"a": 1}, {"a": 2, "b`": 3}]});
+        assert_eq!(unknown(from_value::<Outer>(nested)), "items[1].b`");
+        assert!(matches!(
+            from_value::<Outer>(json!({"items": [{"a": "x"}]})),
+            Err(Rejected::Malformed(_))
+        ));
+        assert!(matches!(
+            from_value::<Input>(json!({"a": "x"})),
+            Err(Rejected::Malformed(_))
+        ));
+        match AppError::from(Rejected::Unknown("nope".into())) {
+            AppError::Validation(f) => assert_eq!(f["nope"], "unknown"),
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]

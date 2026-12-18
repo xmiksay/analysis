@@ -1,0 +1,138 @@
+# Analysis — ingest
+
+Part of the architecture ([`../architecture.md`](../architecture.md)): the feed and article workers and the
+HTML / markdown converter. Their HTTP side: [`../api/ingest.md`](../api/ingest.md).
+
+## Workers
+
+`serve` spawns two Tokio tasks next to the cleanup (`ingest::spawn`); tests never start them and drive the
+same functions directly. Tunables are constants in `ingest/` (not env): tick 30 s (feeds) / 10 s
+(articles), 2 feed slots per process (`fetch::FEED_SLOTS`, shared with poll-now), 4 article slots
+(`fetch::ARTICLE_SLOTS`), 10-minute leases, 10 s of processing per job. `main` builds the Tokio runtime with a 16 MiB thread
+stack (workers and blocking threads) as a backstop for the parsers (feed XML, markdown).
+
+- **Feed worker**: each tick drains the due feeds of **every** space: whenever a feed slot is free it claims
+  one feed (`ingest::repo::claim_feeds`: enabled, `next_poll_at <= now()`, no live `poll_lease_until`;
+  `FOR UPDATE SKIP LOCKED`, the lease set to `now() + 10 min`, database time) and polls it in a task. Claims
+  are **fair across spaces**: candidates rank by `ROW_NUMBER() OVER (PARTITION BY space_id ORDER BY
+  next_poll_at)` plus the space's leases in progress, so one space's backlog cannot starve another's single
+  feed. A second replica never polls a leased feed; a crashed poll is retried when the lease ends; an interval
+  change during a poll does not lift the lease. A poll records its outcome in SQL from the row's current
+  values (validators, `next_poll_at = now() + interval`, or the error + `consecutive_failures + 1` + backoff
+  `min(interval × 2^failures, 24 h)`) and clears the lease. New items go through `news::service::ingest`
+  (one transaction, no row lock — batch lookups `guid = ANY`, `canonical_url = ANY`, one relevance lookup per
+  domain, one multi-row insert in canonical URL order `ON CONFLICT DO NOTHING RETURNING id`: an entry a concurrent writer stored
+  first counts as a duplicate). A poll loads the space's source records once (`sources::service::sites`, ≤ 500 rows) and
+  passes them into the parse: each entry's exact domain gets its record, whose selectors filter its
+  HTML content and whose `fetch_articles = false` or `ignore` turns a would-be fetch into `none`. `POST
+  /api/feeds/{id}/poll` (`poll::poll_now`) takes the same lease (`409 poll_in_progress` while one is live)
+  and a feed slot.
+- **Article worker**: the same drain over `pending` articles (lease `article_lease_until`, fair across
+  spaces, oldest first within one), 4 at a time, and writes the result only `WHERE article_status =
+  'pending' AND article_lease_until = <its lease>`: a refetch, a manual article or a newer claim meanwhile
+  wins over a late result. A crashed worker's rows are claimed again after 10 minutes. No other lock: it
+  updates one row. Per claim one query looks up the source record of now (exactly `news.domain`; none →
+  the defaults): `fetch_articles = false` or `ignore` stores `none` without fetching; otherwise
+  the `.md` variant is tried first when set (any failure falls back to the page), the site's
+  `User-Agent` / `Accept-Language` go with both requests and its selectors filter the HTML. A feed whose `articles` setting takes the entry's own content (`auto` from 1500
+  characters of text, `feed`) stores it at ingest (`article_source: feed`) and never queues a fetch.
+- **Egress** (`ingest::fetch::Fetcher`, one reqwest client in `AppState`, with its `Timeouts` and the feed
+  slots): the URL and every redirect target (≤ 5) pass `egress::fetch_url_allowed` (http / https, ports 80 /
+  443 / 8080 / 8443, no credentials, IP literals public), names resolve through `PublicResolver`; no proxy;
+  `User-Agent: analysis-feed/<version>` (an article fetch may replace it and add `Accept-Language` from the
+  site's settings; nothing else). Feeds: 20 s, 5 MiB; articles: 15 s, 5 MiB, HTML or markdown
+  (`Accept: text/markdown, text/html;q=0.9, …`). The timeout covers the body; the cap counts decompressed
+  bytes (gzip bombs stop at it). `ANALYSIS__ALLOW_PRIVATE_ENDPOINTS` lifts the address and port rule (tests,
+  local feeds).
+- **Untrusted content**: feed XML through feed-rs / quick-xml (no DTD, no external entities). Input caps
+  before any conversion: titles and summaries 64 KiB, an entry's content 256 KiB, an article page 2 MiB
+  (cut at a char boundary). Everything goes through `ingest::convert` ([Converter](#converter)): HTML
+  (summaries, feed content, pages), fetched markdown (never stored verbatim: its events are re-emitted)
+  and plain text (escaped; paragraphs and line breaks kept) become escaped, allow-listed markdown; titles
+  are plain text (`convert::plain_text`). Output caps (`ingest::markdown`): an article 1 MiB (a cut ends
+  with `*[Article truncated]*`), a summary 2000 bytes (`SUMMARY_MAX`, so never over the API's 2000
+  characters; a cut ends with `…`, in a paragraph of its own after a code block), a title 500 characters. No readability: the whole `<body>` is kept unless the site's selectors filter it.
+  The UI must render stored markdown with raw HTML disabled and the same URL allow-list — both layers are
+  required. Parsing and conversion run through `off_runtime`
+  (`spawn_blocking` under a 10 s timeout: a feed poll fails, an article is `failed`, `processing timed
+  out`); the blocking job holds its feed / article slot (`ingest::Slot`, shared with the task) until it
+  really ends, so jobs that outlive the timeout cannot pile up beyond the slots. Stored errors are fixed short texts; logs name feeds and news by id only (fetch errors of articles
+  at DEBUG).
+
+## Converter
+
+`ingest::convert` turns untrusted HTML, markdown or plain text into safe markdown in one streaming pass.
+It is self-contained (only `std`, html5ever's **tokenizer**, pulldown-cmark, `url`; checked by
+`src/layering/converter.rs`, which also rejects inline paths like `serde_json::…` from any other crate) so
+it can become a crate; a fuzz target is planned for then.
+
+- **Why no tree.** html5ever's tree builder reconstructs the open formatting elements at every block and
+  runs the adoption agency for misnested ones: hostile pages amplify 50–85× (a 2 MiB page of `<ul><li>` +
+  60 × `<b id=N>` + `<li>x` × N took 31 s and 5 GB; the tokenizer-only converter takes 0.2 s and 7 MB).
+- **HTML** (`html`, `tokens`, `tags`): html5ever's `Tokenizer` with a `TokenSink`; the sink switches the
+  tokenizer state itself (`script` script data; `style`, `xmp`, `iframe`, `noembed`, `noframes` raw text;
+  `title`, `textarea` RCDATA; `plaintext`). An element stack of fixed capacity (`max_depth`, 64): deeper
+  structure is ignored, its text kept. Implied closing only in the spec's simple cases (a block closes an
+  open `p`; `li`, `dt` / `dd`, `tr`, `td` / `th` their sibling; a heading an open heading; any start tag
+  outside `head`'s content closes `head`); an end tag without an open element is ignored, nothing is ever
+  reopened, everything open is closed at EOF. Every token costs O(depth). Dropped with their content:
+  `script`, `style`, `template`, `head`, `title`, `svg`, `math`, `iframe`, `object`, `embed`, `noembed`,
+  `noframes`, `canvas`, `select`, `button`, form controls (a dropped element stays dropped even beyond the
+  stack's capacity: its name and nesting are tracked until its end tag); `noscript` is kept. Raw text is
+  switched on by name alone, also in foreign content (`<svg><style>` is raw text here, markup in a browser):
+  intentionally conservative, since `svg` / `math` are dropped anyway.
+- **Tokenizer guard** (`tokens`): the tokenizer compares each attribute with the tag's earlier ones
+  (quadratic: one 2 MiB tag took 52 s). The input is fed in pieces that end before every `<` (at most
+  2 KiB); after 8 KiB without a token (only a tag, comment or doctype accumulates that long) the construct
+  is abandoned and reading resumes with a fresh tokenizer, by what the construct was (the first piece
+  opening one after the last tag / comment / doctype token): a comment after its `-->` (or `--!>`); a start
+  tag of a raw-text element (`script`, `style`, `title`, `textarea`, `xmp`, `iframe`, `noembed`,
+  `noframes`, `plaintext`) or of `svg`, `math`, `template` at its end tag (`</name`, any case), the
+  content skipped (also of `xmp` / `plaintext`, which are otherwise kept; none: the rest); anything else
+  (tag, doctype, `<!…`, `<?…`) after the next `>`. Searches start where feeding stopped: nothing is fed
+  twice. A long data-URI image or attribute-heavy tag is dropped; markup inside a long comment or a
+  script never surfaces.
+- **Selectors** (`select`, `Filter { include, exclude }` passed to `convert`): a CSS subset — compounds of a
+  tag (or `*`), `#id`, `.class`, `[attr]`, `[attr=value]` joined by descendant / child combinators;
+  ≤ 200 characters, 16 compounds, 32 parts. Matching streams over the element stack: each entry keeps two
+  bit sets over all compounds (`M`: the selector's prefix matches with this compound at the element, `A`: at
+  it or an ancestor), computed from the parent's alone, so a start tag costs O(compounds + parts) at any
+  depth and nothing backtracks. Every id, class and attribute (with its value) the selectors name is
+  interned once into a fact number; a start tag becomes a bit set of the facts it has (one hash lookup per
+  attribute and class token) and a part check is a bit test. An excluded element is dropped like a `script`
+  (exclude wins) but still ends implicitly like any element (`Opened::Excluded`: an excluded `li` ends at the
+  next `li`, an excluded `p` at a block); with include selectors the content outside the outermost
+  matching element is not emitted (structure only) and `Stats::include_matched` reports whether a match
+  emitted any text (an empty match — a script-rendered shell — is a miss; the ingest then converts again
+  with `exclude` only and notes it). Nothing
+  matches inside dropped elements or beyond the stack's capacity. Markdown and text are never filtered.
+- **Markdown** (`markdown`): pulldown-cmark (tables, strikethrough) events drive the same emitter; raw HTML
+  events (inline and block) are dropped.
+- **Emitter** (`emit`): allow-list → markdown — ATX headings, paragraphs, hard breaks (`\`), `---`,
+  lists (≤ `max_list_depth` 8 nested, deeper items flattened into the deepest), links (`http` / `https` /
+  `mailto`, resolved against the page; a nested link is text), images (`http` / `https`, else the alt
+  text), strong / emphasis (opened lazily: an empty span leaves nothing; reopened after a block
+  boundary), code spans (a backtick run longer than any inside), fenced code blocks (a fence longer than
+  any backtick run; content verbatim), block quotes (≤ `max_depth`), tables as lines of cells joined by
+  ` | ` (structure inside a cell flattened; a row never starts with a bare `|`). Text is always escaped
+  (`\`, `` ` ``, `*`, `_`, `[`, `]`, `<`, `>`, `!`, `~`, `|`; at a line start `#`, `-`, `+`, `=`, `:`,
+  digits + `.` / `)`; `#` in headings; `&` before an entity-like sequence; the GFM autolink triggers: `:`
+  before `/` (`https\://`), after `xmpp`, the `.` of `www.`), whitespace collapsed outside code blocks. A
+  code span gets a space before it after text (else it could extend an autolink before it). All text
+  enters through one choke point (`Emitter::text`) that normalises line endings (`\r\n`, a lone `\r` →
+  `\n`: a `\r` would end a code block line without its `> ` / indent prefix) and drops NUL. `$` is not
+  escaped (prices stay readable): **the UI renderer must not enable math** (`$…$`).
+- **Invariants**: outside code no raw `<` and no raw HTML; links and images only with the allowed schemes,
+  also through a GFM renderer (autolinks, tables, strikethrough: no tables or other tags appear); no CR or
+  NUL;
+  the output never exceeds `output_bytes` — each write is all or nothing, the closers of open spans are
+  reserved, a link cut short is dropped, code is written whole or cut inside its fence. Limits
+  (`convert::Limits`, ingest defaults): input 2 MiB, output 1 MiB, depth 64, list depth 8, 2 000 000
+  tokens / events; any cut sets `truncated`. Tests: per-construct unit tests, selector parsing and
+  matching (`tests/select.rs`), property tests (`proptest`:
+  random HTML-ish / markdown-ish input and random filters → bounded, safe, no panic, checked by an independent parse with
+  pulldown-cmark), a differential property test (`tests/gfm.rs`: every output rendered by comrak with GFM
+  autolinks / tables / strikethrough and raw HTML **on** holds only allow-listed tags and URL schemes; 1000
+  cases in the gate, `PROPTEST_CASES=100000 make test-unit` for a long run), amplification regressions
+  (2 MiB patterns, output ≤ 4 × input, timed; also under 40 selectors of the largest shape and of the most parts), fixtures. html5ever, its atoms, pulldown-cmark and comrak
+  build optimized in dev / test profiles (`Cargo.toml`).

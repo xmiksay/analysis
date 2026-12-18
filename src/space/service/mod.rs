@@ -1,4 +1,4 @@
-//! The rules of spaces: who acts in which space ([`find_scope`]), rename /
+//! The rules of spaces: who acts in which space ([`find_scope`]), update /
 //! delete, and per concern [`members`], [`invitations`], [`tokens`],
 //! [`settings`], the policy applied at [`login`] and the CLI's [`admin`]
 //! commands. No HTTP types: the routes and the CLI call these.
@@ -17,6 +17,7 @@ use crate::auth::Actor;
 use crate::error::AppError;
 use crate::extract;
 use crate::host::Site;
+use crate::patch::Patch;
 use crate::space::NAME_MAX;
 use crate::space::repo::{self, SpaceModel, SpaceUpdate};
 use crate::space::scope::{ActorId, SpaceScope};
@@ -82,14 +83,38 @@ pub async fn find_scope(
     }
 }
 
-pub async fn rename(
+/// The space's own fields an admin changes (`PUT /api/space`): omitted kept.
+#[derive(Clone, Debug, Default)]
+pub struct SpacePatch {
+    /// 1–100 characters (`null`: 422 `required`).
+    pub name: Patch<String>,
+    /// `null`: `false`.
+    pub mcp_remove_tools: Patch<bool>,
+    /// `null`: `false`.
+    pub mcp_output_schemas: Patch<bool>,
+}
+
+/// Changes the fields sent, in one `UPDATE` of the given columns (no read:
+/// an omitted field is simply not written).
+pub async fn update(
     db: &DatabaseConnection,
     space_id: Uuid,
-    raw: &str,
+    p: SpacePatch,
 ) -> Result<SpaceModel, AppError> {
-    let name = extract::text("name", raw, NAME_MAX)?;
+    let name = match p.name {
+        Patch::Missing => None,
+        Patch::Null => return Err(AppError::field("name", "required")),
+        Patch::Value(raw) => Some(extract::text("name", &raw, NAME_MAX)?),
+    };
+    // A switch: `null` is its default, `false`.
+    let switch = |p: Patch<bool>| match p {
+        Patch::Missing => None,
+        p => Some(p.or_empty(None)),
+    };
     let update = SpaceUpdate {
-        name: Some(name),
+        name,
+        mcp_remove_tools: switch(p.mcp_remove_tools),
+        mcp_output_schemas: switch(p.mcp_output_schemas),
         ..Default::default()
     };
     Ok(repo::update(db, space_id, update).await?)

@@ -16,24 +16,34 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::domain::tags::{Lookup, TagRef};
+use crate::patch::Patch;
 use repo::TopicModel;
 
-#[derive(Debug, Deserialize, ToSchema)]
+/// A partial write: an omitted field is kept (see [`Patch`]).
+#[derive(Clone, Debug, Default, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct TopicInput {
-    pub title: String,
-    /// Markdown.
+    /// ≤ 200 characters; required for a new topic (`null`: 422 `required`).
     #[serde(default)]
-    pub description: Option<String>,
-    /// Slug of the parent topic; omitted / `null`: a root topic.
+    #[schema(value_type = Option<String>)]
+    pub title: Patch<String>,
+    /// Markdown (`null`: empty).
     #[serde(default)]
-    pub parent: Option<String>,
-    /// Order among its siblings; omitted: kept (0 for a new topic).
+    #[schema(value_type = Option<String>)]
+    pub description: Patch<String>,
+    /// Slug of the parent topic (`null`: a root topic; a new one without it too).
     #[serde(default)]
-    pub position: Option<i32>,
-    /// Tag slugs (≤ 100 sent, ≤ 20 kept; unknown ones dropped with a warning);
-    /// omitted: kept (none for a new topic).
+    #[schema(value_type = Option<String>)]
+    pub parent: Patch<String>,
+    /// Order among its siblings (0 for a new topic; `null`: 0).
     #[serde(default)]
-    pub tags: Option<Vec<String>>,
+    #[schema(value_type = Option<i32>)]
+    pub position: Patch<i32>,
+    /// Tag slugs (≤ 100 sent, ≤ 20 kept; unknown ones dropped with a warning;
+    /// `null` / `[]`: none).
+    #[serde(default)]
+    #[schema(value_type = Option<Vec<String>>)]
+    pub tags: Patch<Vec<String>>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]

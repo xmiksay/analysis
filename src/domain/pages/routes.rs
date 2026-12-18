@@ -79,11 +79,12 @@ async fn show_version(
     put, path = "/api/topics/{slug}/overview/{page}", tag = "overview",
     params(("slug" = String, Path), ("page" = String, Path)), request_body = PageInput,
     responses(
-        (status = 200, description = "Updated: a new version when summary or body changed; \
-            `warnings` names each dropped unknown tag (editor+)", body = Saved<PageView>),
+        (status = 200, description = "Updated the fields sent (omitted: kept): a new version \
+            when summary or body changed; `warnings` names each dropped unknown tag (editor+)",
+            body = Saved<PageView>),
         (status = 201, description = "Created with its first version", body = Saved<PageView>),
-        (status = 422, description = "`validation` (`slug`, `title`, `summary`, `body`, `tags` \
-            = `too_many`)", body = ErrorBody),
+        (status = 422, description = "`validation` (`slug`, `title` / `body` (`required` for a \
+            new page), `summary`, `tags` = `too_many`)", body = ErrorBody),
     )
 )]
 pub async fn put_page(
@@ -97,7 +98,7 @@ pub async fn put_page(
         &scope,
         &topic,
         Target::Page(slug),
-        Write::page(body)?,
+        Write::from(body),
     )
     .await
 }
@@ -166,11 +167,12 @@ pub async fn page_version(
     put, path = "/api/topics/{slug}/review", tag = "review",
     params(("slug" = String, Path)), request_body = ReviewInput,
     responses(
-        (status = 200, description = "Updated: a new version when summary or body changed; \
-            `warnings` names each dropped unknown tag (editor+)", body = Saved<PageView>),
+        (status = 200, description = "Updated the fields sent (omitted: kept): a new version \
+            when summary or body changed; `warnings` names each dropped unknown tag (editor+)",
+            body = Saved<PageView>),
         (status = 201, description = "Created with its first version", body = Saved<PageView>),
-        (status = 422, description = "`validation` (`summary`, `body`, `tags` = `too_many`)",
-            body = ErrorBody),
+        (status = 422, description = "`validation` (`summary`, `body` (`required` for the \
+            first write), `tags` = `too_many`)", body = ErrorBody),
     )
 )]
 pub async fn put_review(
@@ -179,7 +181,7 @@ pub async fn put_review(
     Path(topic): Path<String>,
     Body(body): Body<ReviewInput>,
 ) -> Result<(StatusCode, Json<Saved<PageView>>), AppError> {
-    upsert(&state, &scope, &topic, Target::Review, Write::review(body)?).await
+    upsert(&state, &scope, &topic, Target::Review, Write::from(body)).await
 }
 
 #[utoipa::path(

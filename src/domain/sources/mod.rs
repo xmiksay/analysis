@@ -20,6 +20,7 @@ use utoipa::ToSchema;
 use crate::domain::kinds::SourceRelevance;
 use crate::domain::urls;
 use crate::error::AppError;
+use crate::patch::Patch;
 use repo::SourceModel;
 pub use rules::{SiteRules, Sites};
 pub use validate::{Valid, accept_language_ok, validate};
@@ -33,58 +34,107 @@ pub const ACCEPT_LANGUAGE_MAX: usize = 100;
 /// Records per space (every poll loads all of them).
 pub const MAX_SOURCES: u64 = 500;
 
-fn yes() -> bool {
-    true
-}
-
-fn normal() -> SourceRelevance {
-    SourceRelevance::Normal
-}
-
 /// A domain from a path: normalized, else 422 on `domain`.
 pub fn domain(raw: &str) -> Result<String, AppError> {
     urls::normalize_domain(raw).ok_or_else(|| AppError::field("domain", "invalid"))
 }
 
-/// A whole record (`PUT` replaces every field; omitted ones take the default).
-#[derive(Debug, Deserialize, ToSchema)]
+/// A partial write: an omitted field is kept (the default for a new record),
+/// `null` resets it to the default (see [`Patch`]).
+#[derive(Clone, Debug, Default, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct SourceInput {
     /// Credibility of the source (default `normal`); `ignore` also disables
     /// article fetching.
-    #[serde(default = "normal")]
-    pub relevance: SourceRelevance,
+    #[serde(default)]
+    #[schema(value_type = Option<SourceRelevance>)]
+    pub relevance: Patch<SourceRelevance>,
     /// CSS selectors (≤ 20, each ≤ 200 characters): only the content of
-    /// matching elements of a fetched page is kept (not applied to feed content).
+    /// matching elements of a fetched page is kept (not applied to feed
+    /// content). Default none.
     #[serde(default)]
-    pub include: Vec<String>,
+    #[schema(value_type = Option<Vec<String>>)]
+    pub include: Patch<Vec<String>>,
     /// CSS selectors (≤ 20, each ≤ 200 characters): the content of matching
-    /// elements is dropped (wins over `include`).
+    /// elements is dropped (wins over `include`). Default none.
     #[serde(default)]
-    pub exclude: Vec<String>,
+    #[schema(value_type = Option<Vec<String>>)]
+    pub exclude: Patch<Vec<String>>,
     /// Request the page's `.md` URL first (default `false`).
     #[serde(default)]
-    pub try_md_variant: bool,
-    /// Replaces the default `User-Agent` of article fetches (printable ASCII, ≤ 200).
+    #[schema(value_type = Option<bool>)]
+    pub try_md_variant: Patch<bool>,
+    /// Replaces the default `User-Agent` of article fetches (printable ASCII,
+    /// ≤ 200; default none).
     #[serde(default)]
-    pub user_agent: Option<String>,
-    /// Sent as `Accept-Language` with article fetches (e.g. `cs, en;q=0.8`; ≤ 100).
+    #[schema(value_type = Option<String>)]
+    pub user_agent: Patch<String>,
+    /// Sent as `Accept-Language` with article fetches (e.g. `cs, en;q=0.8`;
+    /// ≤ 100; default none).
     #[serde(default)]
-    pub accept_language: Option<String>,
+    #[schema(value_type = Option<String>)]
+    pub accept_language: Patch<String>,
     /// `false`: articles of the site are never fetched (default `true`).
-    #[serde(default = "yes")]
+    #[serde(default)]
+    #[schema(value_type = Option<bool>)]
+    pub fetch_articles: Patch<bool>,
+}
+
+/// Every setting of a source record (a write's merged result, before [`validate`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SourceSettings {
+    pub relevance: SourceRelevance,
+    pub include: Vec<String>,
+    pub exclude: Vec<String>,
+    pub try_md_variant: bool,
+    pub user_agent: Option<String>,
+    pub accept_language: Option<String>,
     pub fetch_articles: bool,
 }
 
-impl Default for SourceInput {
+impl Default for SourceSettings {
     fn default() -> Self {
         Self {
-            relevance: normal(),
+            relevance: SourceRelevance::Normal,
             include: Vec::new(),
             exclude: Vec::new(),
             try_md_variant: false,
             user_agent: None,
             accept_language: None,
             fetch_articles: true,
+        }
+    }
+}
+
+impl From<SourceModel> for SourceSettings {
+    fn from(m: SourceModel) -> Self {
+        Self {
+            relevance: m.relevance,
+            include: m.include,
+            exclude: m.exclude,
+            try_md_variant: m.try_md_variant,
+            user_agent: m.user_agent,
+            accept_language: m.accept_language,
+            fetch_articles: m.fetch_articles,
+        }
+    }
+}
+
+impl SourceInput {
+    /// The input merged over `current` (the defaults for a new record).
+    pub fn merge(self, current: Option<SourceSettings>) -> SourceSettings {
+        let d = SourceSettings::default();
+        let c = current.unwrap_or_default();
+        SourceSettings {
+            relevance: self.relevance.or_default(Some(c.relevance), || d.relevance),
+            include: self.include.or_empty(Some(c.include)),
+            exclude: self.exclude.or_empty(Some(c.exclude)),
+            try_md_variant: self.try_md_variant.or_empty(Some(c.try_md_variant)),
+            user_agent: self.user_agent.or_keep(c.user_agent),
+            accept_language: self.accept_language.or_keep(c.accept_language),
+            fetch_articles: self
+                .fetch_articles
+                .or_default(Some(c.fetch_articles), || d.fetch_articles),
         }
     }
 }
@@ -127,7 +177,7 @@ impl From<SourceModel> for SourceView {
 impl SourceView {
     /// The defaults of a domain without a record.
     pub fn unconfigured(domain: String) -> Self {
-        let d = SourceInput::default();
+        let d = SourceSettings::default();
         Self {
             domain,
             relevance: d.relevance,

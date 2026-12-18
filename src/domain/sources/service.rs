@@ -8,7 +8,9 @@ use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
 use uuid::Uuid;
 
 use super::repo::{self, SourceModel};
-use super::{MAX_SOURCES, SiteRules, Sites, SourceInput, SourceView, domain, validate};
+use super::{
+    MAX_SOURCES, SiteRules, Sites, SourceInput, SourceSettings, SourceView, domain, validate,
+};
 use crate::domain::kinds::SourceRelevance;
 use crate::domain::paging::{Page, Paged};
 use crate::error::AppError;
@@ -40,17 +42,19 @@ pub async fn get(
     })
 }
 
-/// Creates or replaces the record of a normalized `domain`; `true` when
-/// created. An existing record is replaced under its row lock; a new one is
-/// created under the space row's lock, which makes the count of
-/// [`MAX_SOURCES`] per space (`422 too_many_sources`) exact.
+/// Creates the record of the domain `raw` (normalized; else 422 `domain
+/// invalid`) or changes the fields sent
+/// (merged over the stored record, then validated); `true` when created. An
+/// existing record is changed under its row lock; a new one is created under
+/// the space row's lock, which makes the count of [`MAX_SOURCES`] per space
+/// (`422 too_many_sources`) exact.
 pub async fn put(
     db: &DatabaseConnection,
     space_id: Uuid,
-    domain: &str,
+    raw: &str,
     input: SourceInput,
 ) -> Result<(SourceModel, bool), AppError> {
-    let v = validate(&input)?;
+    let domain = &domain(raw)?;
     let now = Utc::now();
     let txn = db.begin().await?;
     let mut existing = repo::find_for_update(&txn, space_id, domain).await?;
@@ -58,19 +62,21 @@ pub async fn put(
         space::service::lock(&txn, space_id).await?;
         existing = repo::find_for_update(&txn, space_id, domain).await?;
     }
+    let merged = input.merge(existing.clone().map(SourceSettings::from));
+    let v = validate(&merged)?;
     if existing.is_none() && repo::count(&txn, space_id).await? >= MAX_SOURCES {
         return Err(AppError::Unprocessable("too_many_sources"));
     }
     let row = SourceModel {
         space_id,
         domain: domain.to_string(),
-        relevance: input.relevance,
+        relevance: merged.relevance,
         include: v.include,
         exclude: v.exclude,
-        try_md_variant: input.try_md_variant,
+        try_md_variant: merged.try_md_variant,
         user_agent: v.user_agent,
         accept_language: v.accept_language,
-        fetch_articles: input.fetch_articles,
+        fetch_articles: merged.fetch_articles,
         created_at: existing.as_ref().map_or(now, |e| e.created_at),
         updated_at: now,
     };

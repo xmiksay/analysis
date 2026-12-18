@@ -5,10 +5,13 @@ Multi-space (namespaces on subdomains, each with its own OIDC provider, SMTP and
 backend, Vue 3 SPA embedded in the binary. The system never calls an LLM.
 
 - Agreed scope, decisions and phases: [`docs/plan.md`](../docs/plan.md) — read before any feature work.
-- Architecture and module layout: [`docs/architecture.md`](../docs/architecture.md).
+- Architecture and module layout: [`docs/architecture.md`](../docs/architecture.md); database + concurrency
+  [`docs/architecture/data.md`](../docs/architecture/data.md), ingest workers + converter
+  [`docs/architecture/ingest.md`](../docs/architecture/ingest.md).
 - HTTP routes, access model, role rules: [`docs/api.md`](../docs/api.md); the content routes (tags, topics, news,
   analyses, overview, search): [`docs/api/domain.md`](../docs/api/domain.md); feeds, article fetching, sources (relevance + fetch settings), triage:
-  [`docs/api/ingest.md`](../docs/api/ingest.md).
+  [`docs/api/ingest.md`](../docs/api/ingest.md); the MCP server (`/api/mcp`, tools, connecting Claude Code):
+  [`docs/api/mcp.md`](../docs/api/mcp.md).
 
 ## Commands
 
@@ -27,6 +30,7 @@ Everything goes through `make` (`make help` lists targets). `CARGO_BUILD_JOBS=4`
 | After changing an API route / schema | `make frontend-api-types` (generated `frontend/src/api/schema.d.ts`) |
 | Migrations | `make migrate`; new file in `src/migration/`, append-only once released (Rules); `make db-reset` re-creates the dev DB |
 | Image | `make docker-build` |
+| Disk | `make trim` (`cargo clean` when `target/` > 15 GiB, `TRIM_GIB=…`); run before each phase and after heavy test loops |
 | Database | local Postgres ≥ 17 (production + CI: 17) on `localhost:5432`: `analysis` (dev), `analysis_test` (tests); see `.env.example` |
 
 ## Rules
@@ -42,15 +46,19 @@ Everything goes through `make` (`make help` lists targets). `CARGO_BUILD_JOBS=4`
   database — `crate::entity`, SeaORM query builders / `ActiveModel`, `Statement` / raw SQL, `repo_util` (SQL
   builder), row locks (`SELECT … FOR [NO KEY] UPDATE / KEY SHARE`) and `ON CONFLICT` inserts. Elsewhere a `sea_orm::` path must be on the allowlist in `src/layering/`
   (connections, transactions, `DbErr`, the enum derives); no globs. Repos are plain data access over
-  `&impl ConnectionTrait` (they work inside a transaction). A **service** holds the rules, validation, transactions and lock order, no HTTP types (MCP calls
-  it). **Routes** are axum only: extractors, wire DTOs, call the service. The unit test `src/layering/` fails on
+  `&impl ConnectionTrait` (they work inside a transaction). A **service** holds the rules, validation, transactions and lock order, no HTTP types. **Routes** are axum only: extractors, wire DTOs, call the service. The **MCP** tools
+  (`src/mcp/`, a route layer) call the REST handlers with extractors built from the tool arguments. The unit test `src/layering/` fails on
   a violation. Migrations use the sea-orm-migration schema builder; raw SQL only for what it cannot express,
   each with a one-line why.
 - Migrations are append-only once released (a `v*` tag, or deployed anywhere). Before the first release a
   migration may be rewritten in place only if `pg_dump --schema-only` of a migrated database stays identical,
   or the migration is not on `master` yet; a local dev database that applied the earlier version is then
   reset with `make db-reset`.
-- Every utoipa path has a unique `operation_id` (unit-tested).
+- Every utoipa path has a unique `operation_id` (unit-tested). Schema names are the bare type names: two
+  `ToSchema` types of one name silently overwrite each other (name them apart).
+- Upserts merge (`docs/api/domain.md` → Merge writes): every input field but a key is a `crate::patch::Patch`
+  with `#[serde(default)]` + `#[schema(value_type = Option<T>)]`; the service merges it over the row it
+  locked and validates the merged record. A new `*Input` goes into the OpenAPI unit test of optional fields.
 - `src/ingest/convert/` (the HTML / markdown → safe markdown converter, a crate candidate) stays self-contained:
   paths (`use` and inline, e.g. `serde_json::…`) only from `std`, `html5ever` / `markup5ever` (tokenizer,
   never the tree builder), `pulldown_cmark`, `url`, its own modules; never `crate::`

@@ -16,7 +16,8 @@ use crate::domain::kinds::PageKind;
 use crate::domain::tags::TagRef;
 use crate::domain::validate;
 use crate::error::AppError;
-use repo::VersionModel;
+use crate::patch::Patch;
+use repo::{PageModel, VersionModel};
 
 /// Which page of a topic.
 #[derive(Clone, Debug)]
@@ -26,32 +27,52 @@ pub enum Target {
     Review,
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+/// A partial write: an omitted field is kept (see [`Patch`]).
+#[derive(Clone, Debug, Default, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct PageInput {
-    pub title: String,
+    /// ≤ 200 characters; required for a new page (`null`: 422 `required`).
     #[serde(default)]
-    pub summary: Option<String>,
-    /// Markdown, ≤ 200 KiB.
-    pub body: String,
-    /// Order among the topic's pages; omitted: kept (a new page goes last:
-    /// the highest position + 1, 0 for the first).
+    #[schema(value_type = Option<String>)]
+    pub title: Patch<String>,
+    /// `null`: empty.
     #[serde(default)]
-    pub position: Option<i32>,
-    /// Tag slugs (≤ 100 sent, ≤ 20 kept; unknown ones dropped with a warning);
-    /// omitted: kept (none for a new page).
+    #[schema(value_type = Option<String>)]
+    pub summary: Patch<String>,
+    /// Markdown, ≤ 200 KiB, not blank; required for a new page (`null`: 422
+    /// `required`).
     #[serde(default)]
-    pub tags: Option<Vec<String>>,
+    #[schema(value_type = Option<String>)]
+    pub body: Patch<String>,
+    /// Order among the topic's pages; a new page and `null` go last (the
+    /// highest position of the topic's other pages + 1, 0 for the first).
+    #[serde(default)]
+    #[schema(value_type = Option<i32>)]
+    pub position: Patch<i32>,
+    /// Tag slugs (≤ 100 sent, ≤ 20 kept; unknown ones dropped with a warning;
+    /// `null` / `[]`: none).
+    #[serde(default)]
+    #[schema(value_type = Option<Vec<String>>)]
+    pub tags: Patch<Vec<String>>,
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+/// A partial write of the review, as [`PageInput`].
+#[derive(Clone, Debug, Default, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ReviewInput {
+    /// `null`: empty.
     #[serde(default)]
-    pub summary: Option<String>,
-    /// Markdown, ≤ 200 KiB.
-    pub body: String,
-    /// Tag slugs, as for a page; omitted: kept.
+    #[schema(value_type = Option<String>)]
+    pub summary: Patch<String>,
+    /// Markdown, ≤ 200 KiB, not blank; required for the first write (`null`:
+    /// 422 `required`).
     #[serde(default)]
-    pub tags: Option<Vec<String>>,
+    #[schema(value_type = Option<String>)]
+    pub body: Patch<String>,
+    /// Tag slugs, as for a page (`null` / `[]`: none).
+    #[serde(default)]
+    #[schema(value_type = Option<Vec<String>>)]
+    pub tags: Patch<Vec<String>>,
 }
 
 /// Who wrote a version: a user or an API token, with its label at the time.
@@ -109,46 +130,67 @@ fn author(v: &VersionModel) -> Author {
     }
 }
 
-/// A validated page / review write.
+/// A page / review write, merged over the stored page by the service.
+#[derive(Clone, Debug, Default)]
 pub struct Write {
-    pub title: Option<String>,
-    pub position: Option<i32>,
-    pub summary: String,
-    pub body: String,
-    /// Raw tag slugs; `None`: kept.
-    pub tags: Option<Vec<String>>,
+    /// Pages only (always omitted for the review).
+    pub title: Patch<String>,
+    /// Pages only.
+    pub position: Patch<i32>,
+    pub summary: Patch<String>,
+    pub body: Patch<String>,
+    pub tags: Patch<Vec<String>>,
 }
 
-impl Write {
-    pub fn page(input: PageInput) -> Result<Self, AppError> {
-        Ok(Self {
-            title: Some(crate::extract::text(
-                "title",
-                &input.title,
-                validate::TITLE_MAX,
-            )?),
-            position: input.position,
-            summary: validate::optional(
-                "summary",
-                input.summary.as_deref(),
-                validate::SUMMARY_MAX,
-            )?,
-            body: validate::body("body", &input.body)?,
-            tags: input.tags,
-        })
+impl From<PageInput> for Write {
+    fn from(i: PageInput) -> Self {
+        Self {
+            title: i.title,
+            position: i.position,
+            summary: i.summary,
+            body: i.body,
+            tags: i.tags,
+        }
     }
+}
 
-    pub fn review(input: ReviewInput) -> Result<Self, AppError> {
-        Ok(Self {
-            title: None,
-            position: None,
-            summary: validate::optional(
-                "summary",
-                input.summary.as_deref(),
-                validate::SUMMARY_MAX,
-            )?,
-            body: validate::body("body", &input.body)?,
-            tags: input.tags,
-        })
+impl From<ReviewInput> for Write {
+    fn from(i: ReviewInput) -> Self {
+        Self {
+            summary: i.summary,
+            body: i.body,
+            tags: i.tags,
+            ..Self::default()
+        }
     }
+}
+
+/// The texts of a write merged over `current` (`None`: a new page), validated:
+/// `(title, summary, body)`; the title only for an overview page.
+pub fn merge_texts(
+    w: &Write,
+    kind: PageKind,
+    current: Option<&PageModel>,
+) -> Result<(Option<String>, String, String), AppError> {
+    let title = match kind {
+        PageKind::Page => {
+            let t = w
+                .title
+                .clone()
+                .required("title", current.and_then(|p| p.title.clone()))?;
+            Some(crate::extract::text("title", &t, validate::TITLE_MAX)?)
+        }
+        PageKind::Review => None,
+    };
+    let summary = w
+        .summary
+        .clone()
+        .or_empty(current.map(|p| p.summary.clone()));
+    let summary = validate::optional("summary", Some(&summary), validate::SUMMARY_MAX)?;
+    let body = w
+        .body
+        .clone()
+        .required("body", current.map(|p| p.body.clone()))?;
+    let body = validate::body("body", &body)?;
+    Ok((title, summary, body))
 }

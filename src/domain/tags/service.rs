@@ -9,9 +9,10 @@ use uuid::Uuid;
 
 use super::repo::{self, TagModel};
 use super::soft::{Lookup, TagRef, Warning, normalize, split};
-use super::{DEFAULT_COLOR, DESCRIPTION_MAX_BYTES, NAME_MAX, SLUG_MAX, Tag, TagInput, color};
+use super::{SLUG_MAX, Tag, TagInput};
 use crate::domain::UPSERT_ATTEMPTS;
 use crate::error::AppError;
+use crate::patch::Patch;
 use crate::space::slug;
 
 /// Every tag of the space, by slug.
@@ -23,7 +24,8 @@ pub async fn list(db: &impl ConnectionTrait, space_id: Uuid) -> Result<Vec<Tag>,
         .collect())
 }
 
-/// Creates or replaces tag `slug` (the slug itself never changes); `true` when created.
+/// Creates tag `slug` or changes the fields sent (merged over the row locked
+/// by key; the slug itself never changes); `true` when created.
 pub async fn upsert(
     db: &DatabaseConnection,
     space_id: Uuid,
@@ -31,37 +33,30 @@ pub async fn upsert(
     input: TagInput,
 ) -> Result<(TagModel, bool), AppError> {
     slug::shape(slug, 1, SLUG_MAX).map_err(|reason| AppError::field("slug", reason))?;
-    let name = crate::extract::text("name", &input.name, NAME_MAX)?;
-    let description = input.description.as_deref().unwrap_or_default().trim();
-    if description.len() > DESCRIPTION_MAX_BYTES {
-        return Err(AppError::field("description", "too_long"));
-    }
-    let color = input.color.as_deref().map(color).transpose()?;
-    let description = description.to_string();
     let txn = db.begin().await?;
     for _ in 0..UPSERT_ATTEMPTS {
         let now = Utc::now();
+        if let Some(t) = repo::find_for_update(&txn, space_id, slug).await? {
+            let fields = input.merge(Some(&t))?;
+            let t = repo::update(&txn, t, fields, now).await?;
+            txn.commit().await?;
+            return Ok((t, false));
+        }
+        let f = input.merge(None)?;
         let new = TagModel {
             space_id,
             slug: slug.to_string(),
-            name: name.clone(),
-            description: description.clone(),
-            color: color.clone().unwrap_or_else(|| DEFAULT_COLOR.into()),
+            name: f.name,
+            description: f.description,
+            color: f.color,
             created_at: now,
             updated_at: now,
         };
-        let saved = match repo::insert_new(&txn, new).await? {
-            Some(t) => (t, true),
-            None => match repo::find_for_update(&txn, space_id, slug).await? {
-                Some(t) => {
-                    let t = repo::update(&txn, t, name, description, color, now).await?;
-                    (t, false)
-                }
-                None => continue,
-            },
-        };
-        txn.commit().await?;
-        return Ok(saved);
+        // `None`: inserted concurrently meanwhile; the next round updates it.
+        if let Some(t) = repo::insert_new(&txn, new).await? {
+            txn.commit().await?;
+            return Ok((t, true));
+        }
     }
     Err(AppError::Conflict("conflict"))
 }
@@ -93,18 +88,21 @@ pub async fn keep(
     split(candidates, &known)
 }
 
-/// [`keep`] for an optional `tags` (omitted: `None`, nothing to change).
-pub async fn keep_some(
+/// The tags of a partial write: [`keep`] for the ones sent, none for `null`,
+/// `current` (none for a new record) when omitted.
+pub async fn merge(
     db: &impl ConnectionTrait,
     space_id: Uuid,
-    raw: Option<&[String]>,
-) -> Result<(Option<Vec<String>>, Vec<Warning>), AppError> {
-    match raw {
-        Some(r) => {
-            let (kept, warnings) = keep(db, space_id, r).await?;
-            Ok((Some(kept), warnings))
-        }
-        None => Ok((None, Vec::new())),
+    patch: &Patch<Vec<String>>,
+    current: Option<&[String]>,
+) -> Result<(Vec<String>, Vec<Warning>), AppError> {
+    match patch {
+        Patch::Value(raw) => keep(db, space_id, raw).await,
+        Patch::Null => Ok((Vec::new(), Vec::new())),
+        Patch::Missing => Ok((
+            current.map(<[String]>::to_vec).unwrap_or_default(),
+            Vec::new(),
+        )),
     }
 }
 

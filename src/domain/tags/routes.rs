@@ -33,7 +33,7 @@ pub async fn list(
     put, path = "/api/tags/{slug}", tag = "tags", params(("slug" = String, Path)),
     request_body = TagInput,
     responses(
-        (status = 200, description = "Replaced: name, description, color (the slug is \
+        (status = 200, description = "Updated the fields sent (omitted: kept; the slug is \
             immutable) (editor+)", body = Tag),
         (status = 201, description = "Created", body = Tag),
         (status = 422, description = "`validation` (`slug` (1–40, `[a-z0-9-]`), `name` \

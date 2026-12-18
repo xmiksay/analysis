@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use crate::error::AppError;
+use crate::patch::Patch;
 use repo::TagModel;
 
 /// Tag slugs: `[a-z0-9-]`, 1–40, no edge hyphen.
@@ -27,16 +28,58 @@ pub const DESCRIPTION_MAX_BYTES: usize = 4096;
 /// The color of a tag created without one.
 pub const DEFAULT_COLOR: &str = "#64748b";
 
-#[derive(Debug, Deserialize, ToSchema)]
+/// A partial write: an omitted field is kept (see [`Patch`]).
+#[derive(Clone, Debug, Default, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct TagInput {
-    /// 1–80 characters.
+    /// 1–80 characters; required for a new tag (`null`: 422 `required`).
+    #[serde(default)]
+    #[schema(value_type = Option<String>)]
+    pub name: Patch<String>,
+    /// Markdown, ≤ 4 KiB: tells the agent when to use the tag (`null`: empty).
+    #[serde(default)]
+    #[schema(value_type = Option<String>)]
+    pub description: Patch<String>,
+    /// `#rrggbb` (stored lowercase; `#64748b` for a new tag, `null` resets to it).
+    #[serde(default)]
+    #[schema(value_type = Option<String>)]
+    pub color: Patch<String>,
+}
+
+/// A tag's fields after a write: the stored ones merged with the input, validated.
+#[derive(Debug, PartialEq, Eq)]
+pub struct TagFields {
     pub name: String,
-    /// Markdown, ≤ 4 KiB: tells the agent when to use the tag. Omitted: empty.
-    #[serde(default)]
-    pub description: Option<String>,
-    /// `#rrggbb` (stored lowercase); omitted: kept (`#64748b` for a new tag).
-    #[serde(default)]
-    pub color: Option<String>,
+    pub description: String,
+    pub color: String,
+}
+
+impl TagInput {
+    /// The input merged over `current` (`None`: a new tag), validated.
+    pub fn merge(&self, current: Option<&TagModel>) -> Result<TagFields, AppError> {
+        let name = self
+            .name
+            .clone()
+            .required("name", current.map(|t| t.name.clone()))?;
+        let name = crate::extract::text("name", &name, NAME_MAX)?;
+        let description = self
+            .description
+            .clone()
+            .or_empty(current.map(|t| t.description.clone()));
+        let description = description.trim().to_string();
+        if description.len() > DESCRIPTION_MAX_BYTES {
+            return Err(AppError::field("description", "too_long"));
+        }
+        let raw = self
+            .color
+            .clone()
+            .or_default(current.map(|t| t.color.clone()), || DEFAULT_COLOR.into());
+        Ok(TagFields {
+            name,
+            description,
+            color: color(&raw)?,
+        })
+    }
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -81,6 +124,45 @@ mod tests {
             AppError::Validation(f) => f.into_values().next().unwrap_or_default(),
             other => format!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn merge_keeps_omitted_and_resets_null() {
+        let now = chrono::Utc::now();
+        let stored = TagModel {
+            space_id: uuid::Uuid::nil(),
+            slug: "ai".into(),
+            name: "AI".into(),
+            description: "When".into(),
+            color: "#ff0000".into(),
+            created_at: now,
+            updated_at: now,
+        };
+        let parse = |j: &str| serde_json::from_str::<TagInput>(j).expect(j);
+        let kept = parse("{}").merge(Some(&stored)).expect("kept");
+        assert_eq!(
+            (kept.name.as_str(), kept.description.as_str()),
+            ("AI", "When")
+        );
+        assert_eq!(kept.color, "#ff0000");
+        let reset = parse(r#"{"description": null, "color": null}"#)
+            .merge(Some(&stored))
+            .expect("reset");
+        assert_eq!(
+            (reset.description.as_str(), reset.color.as_str()),
+            ("", DEFAULT_COLOR)
+        );
+        assert_eq!(
+            reason(parse("{}").merge(None).expect_err("new")),
+            "required"
+        );
+        let null = parse(r#"{"name": null}"#).merge(Some(&stored));
+        assert_eq!(reason(null.expect_err("null name")), "required");
+        let new = parse(r#"{"name": " X "}"#).merge(None).expect("new");
+        assert_eq!(
+            (new.name.as_str(), new.color.as_str()),
+            ("X", DEFAULT_COLOR)
+        );
     }
 
     #[test]

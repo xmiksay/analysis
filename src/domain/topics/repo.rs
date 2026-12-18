@@ -139,13 +139,13 @@ pub async fn insert(db: &impl ConnectionTrait, t: TopicModel) -> Result<TopicMod
     .await
 }
 
-/// What a replace of a topic changes (`None`: kept).
+/// A topic's fields after a write (merged by the service).
 pub struct TopicUpdate {
     pub parent_id: Option<Uuid>,
     pub title: String,
     pub description: String,
-    pub position: Option<i32>,
-    pub tags: Option<Vec<String>>,
+    pub position: i32,
+    pub tags: Vec<String>,
     pub now: DateTime<Utc>,
 }
 
@@ -155,15 +155,11 @@ pub async fn update(
     u: TopicUpdate,
 ) -> Result<TopicModel, DbErr> {
     let mut am: topic::ActiveModel = t.into();
-    if let Some(t) = u.tags {
-        am.tags = Set(t);
-    }
+    am.tags = Set(u.tags);
     am.parent_id = Set(u.parent_id);
     am.title = Set(u.title);
     am.description = Set(u.description);
-    if let Some(p) = u.position {
-        am.position = Set(p);
-    }
+    am.position = Set(u.position);
     am.updated_at = Set(u.now);
     am.update(db).await
 }

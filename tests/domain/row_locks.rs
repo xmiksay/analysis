@@ -186,6 +186,8 @@ async fn same_key_upserts_converge_on_one_row() {
     same_key(&c, "/api/topics/u", json!({"title": "U"})).await;
     same_key(&c, "/api/feeds", json!({"url": "https://x.cz/feed"})).await;
     same_key(&c, "/api/sources/x.cz", json!({"relevance": "high"})).await;
+    let skill = json!({"name": "S", "description": "D", "body": "B"});
+    same_key(&c, "/api/skills/s", skill).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

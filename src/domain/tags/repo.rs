@@ -8,6 +8,7 @@ use sea_orm::{
 };
 use uuid::Uuid;
 
+use super::TagFields;
 use crate::entity::tag;
 
 /// A `tags` row.
@@ -80,21 +81,17 @@ pub async fn insert_new(db: &impl ConnectionTrait, t: TagModel) -> Result<Option
     Ok(rows.pop())
 }
 
-/// Replaces the name and description of `t` (and its color when given).
+/// Stores the merged fields of `t`.
 pub async fn update(
     db: &impl ConnectionTrait,
     t: TagModel,
-    name: String,
-    description: String,
-    color: Option<String>,
+    f: TagFields,
     now: DateTime<Utc>,
 ) -> Result<TagModel, DbErr> {
     let mut am: tag::ActiveModel = t.into();
-    am.name = Set(name);
-    am.description = Set(description);
-    if let Some(c) = color {
-        am.color = Set(c);
-    }
+    am.name = Set(f.name);
+    am.description = Set(f.description);
+    am.color = Set(f.color);
     am.updated_at = Set(now);
     am.update(db).await
 }

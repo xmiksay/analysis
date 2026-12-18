@@ -1,4 +1,4 @@
-//! Analyses: whole-record upsert, links, supersede / restore, filters.
+//! Analyses: merge upsert, links, supersede / restore, filters.
 
 use axum::http::StatusCode;
 use serde_json::json;
@@ -6,7 +6,7 @@ use serde_json::json;
 use crate::{Ctx, code, field, keys};
 
 #[tokio::test]
-async fn upsert_replaces_the_whole_record() {
+async fn upsert_merges_the_record() {
     let c = Ctx::new("analyses").await;
     c.topic("markets", None).await;
     c.topic("nvidia", Some("markets")).await;
@@ -44,17 +44,32 @@ async fn upsert_replaces_the_whole_record() {
     let got = c.json("/api/analyses/gpu-demand").await;
     assert_eq!(got["sources"][0]["relevance"], "primary");
 
+    // Omitted fields and links are kept.
+    let res = c
+        .put("/api/analyses/gpu-demand", json!({"title": "Retitled"}))
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.text());
+    let kept = res.json();
+    assert_eq!(kept["title"], "Retitled");
+    for k in ["body", "summary", "news", "topics", "keywords", "relevance"] {
+        assert_eq!(kept[k], first[k], "{k} kept");
+    }
+    assert_eq!(kept["sources"], got["sources"]);
+
+    // `null` / `[]` clear them.
     let res = c
         .put(
             "/api/analyses/gpu-demand",
             json!({"title": "Replaced", "body": "New body", "relevance": "high",
-                   "impact": "positive", "confidence": "high", "topics": ["markets"]}),
+                   "impact": "positive", "confidence": "high", "topics": ["markets"],
+                   "summary": null, "sources": [], "news": null, "keywords": null}),
         )
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.text());
     let replaced = res.json();
     assert_eq!(replaced["created_at"], first["created_at"]);
     assert_ne!(replaced["updated_at"], first["updated_at"]);
+    assert_eq!(replaced["topics"], json!(["markets"]));
     assert_eq!(replaced["sources"], json!([]));
     assert_eq!(replaced["news"], json!([]));
     assert_eq!(replaced["keywords"], json!([]));
@@ -158,8 +173,10 @@ async fn supersede_and_restore() {
         c.json("/api/analyses/a3").await["supersedes"],
         serde_json::Value::Null
     );
-    // b stops superseding a1 → active again.
+    // b stops superseding a1 → active again (omitted would keep the link).
     c.analysis("b", &["t"], json!({})).await;
+    assert_eq!(c.json("/api/analyses/a1").await["status"], "superseded");
+    c.analysis("b", &["t"], json!({"supersedes": null})).await;
     assert_eq!(c.json("/api/analyses/a1").await["status"], "active");
 
     // A retracted analysis is not revived by a restore, nor superseded.
@@ -264,7 +281,11 @@ async fn a_retracted_analysis_does_not_hold_its_target() {
     )
     .await;
     assert_eq!(c.json("/api/analyses/x").await["status"], "active");
-    c.analysis("a", &["t"], json!({"supersedes": "x"})).await;
+    // An omitted status keeps `retracted`; `null` resets it to `active`.
+    c.analysis("a", &["t"], json!({})).await;
+    assert_eq!(c.json("/api/analyses/a").await["status"], "retracted");
+    assert_eq!(c.json("/api/analyses/x").await["status"], "active");
+    c.analysis("a", &["t"], json!({"status": null})).await;
     assert_eq!(c.json("/api/analyses/x").await["status"], "superseded");
 
     // Another active holder keeps x superseded; once only retracted ones are

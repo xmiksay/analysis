@@ -21,6 +21,7 @@ use crate::app::AppState;
 use crate::auth;
 use crate::error::AppError;
 use crate::host::Site;
+use crate::space::repo::SpaceModel;
 use crate::space::role::Role;
 use crate::space::service::find_scope;
 
@@ -48,6 +49,18 @@ impl SpaceScope {
 }
 
 async fn resolve(parts: &Parts, state: &AppState, min: Role) -> Result<SpaceScope, AppError> {
+    resolve_with_space(parts, state, min)
+        .await
+        .map(|(scope, _)| scope)
+}
+
+/// The extractors' resolution (the rules above), with the space row: the MCP
+/// endpoint reads the space's switches from it.
+pub async fn resolve_with_space(
+    parts: &Parts,
+    state: &AppState,
+    min: Role,
+) -> Result<(SpaceScope, SpaceModel), AppError> {
     let site = auth::site(parts)?;
     if *site == Site::Base {
         return Err(AppError::NotFound);
@@ -55,17 +68,28 @@ async fn resolve(parts: &Parts, state: &AppState, min: Role) -> Result<SpaceScop
     let Some(actor) = auth::auth(parts) else {
         return Err(AppError::Unauthenticated);
     };
-    let (scope, _) = find_scope(&state.db, site, Some(actor))
+    let (scope, space) = find_scope(&state.db, site, Some(actor))
         .await?
         .ok_or(AppError::NotFound)?;
     if scope.role < min {
         return Err(AppError::Forbidden);
     }
-    Ok(scope)
+    Ok((scope, space))
 }
 
 /// A [`SpaceScope`] whose role is at least `Role::from_rank(MIN)`.
 pub struct Need<const MIN: u8>(pub SpaceScope);
+
+impl<const MIN: u8> Need<MIN> {
+    /// `scope` when its role is at least `MIN`, else 403 (the MCP tools,
+    /// which hand a scope resolved once per request to the REST handlers).
+    pub fn checked(scope: &SpaceScope) -> Result<Self, AppError> {
+        if scope.role < Role::from_rank(MIN) {
+            return Err(AppError::Forbidden);
+        }
+        Ok(Self(scope.clone()))
+    }
+}
 
 impl<const MIN: u8> FromRequestParts<AppState> for Need<MIN> {
     type Rejection = AppError;

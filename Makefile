@@ -124,10 +124,18 @@ test-db-clean: ## Drop every test_* schema left in the TEST_DATABASE_URL databas
 docker-build: ## Build the Docker image (tag with IMAGE=...)
 	docker build -t $(IMAGE) .
 
+# Size cap of target/ in GiB for `make trim`: incremental caches and old test binaries pile up.
+TRIM_GIB ?= 15
+
+trim: ## cargo clean when target/ is over TRIM_GIB GiB (default 15)
+	@size=$$(du -s --block-size=1G target 2>/dev/null | cut -f1); \
+	if [ "$${size:-0}" -gt "$(TRIM_GIB)" ]; then echo "target/ is $$size GiB > $(TRIM_GIB): cargo clean"; cargo clean; \
+	else echo "target/ is $${size:-0} GiB (cap $(TRIM_GIB))"; fi
+
 clean: ## Remove build artifacts
 	cargo clean
 	rm -rf frontend/dist frontend/.tsbuild-node frontend/tsconfig.tsbuildinfo
 
 .PHONY: help build dev-server dev-frontend migrate db-reset space frontend-install frontend-build \
 	frontend-api-types api-types-check fmt fmt-check clippy lint-backend lint-frontend pins-check lint \
-	test-unit test-integration test-frontend test test-db-clean docker-build clean
+	test-unit test-integration test-frontend test test-db-clean docker-build trim clean

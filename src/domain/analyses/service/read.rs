@@ -4,7 +4,7 @@ use sea_orm::ConnectionTrait;
 use uuid::Uuid;
 
 use crate::domain::analyses::repo::{self, AnalysisModel, Filter};
-use crate::domain::analyses::{AnalysesQuery, AnalysisSummary, AnalysisView, SourceView};
+use crate::domain::analyses::{AnalysesQuery, AnalysisSummary, AnalysisView, CitedSource};
 use crate::domain::kinds::SourceRelevance;
 use crate::domain::paging::{Page, Paged};
 use crate::domain::{sources, tags, topics};
@@ -51,7 +51,7 @@ pub async fn view(db: &impl ConnectionTrait, a: AnalysisModel) -> Result<Analysi
     let relevance = sources::service::relevance_of(db, space_id, domains).await?;
     let sources = rows
         .into_iter()
-        .map(|s| SourceView {
+        .map(|s| CitedSource {
             relevance: relevance
                 .get(&s.domain)
                 .copied()

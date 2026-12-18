@@ -1,5 +1,5 @@
 //! Analyses: ADR-like markdown records, unique slug per space, upserted as a
-//! whole (created_at kept). Supersede: writing a non-retracted A with
+//! merge (the fields and link sets sent; created_at kept). Supersede: writing a non-retracted A with
 //! `supersedes = X` makes an active X `superseded`; when A is deleted, stops
 //! superseding X or is retracted, X becomes `active` again if it is still
 //! `superseded` and no other non-retracted analysis supersedes it.
@@ -20,14 +20,20 @@ use crate::domain::kinds::{
     AnalysisRelevance, AnalysisStatus, Confidence, Impact, SourceRelevance,
 };
 use crate::domain::tags::TagRef;
+use crate::domain::validate;
 use crate::error::AppError;
+use crate::patch::Patch;
+use repo::AnalysisModel;
 
 pub const SOURCES_MAX: usize = 200;
 pub const NEWS_MAX: usize = 200;
 pub const SOURCE_TITLE_MAX: usize = 500;
 
-#[derive(Debug, Deserialize, ToSchema)]
-pub struct SourceInput {
+/// A source an analysis cites. (Named apart from the `sources` records:
+/// OpenAPI schemas are keyed by the type name alone.)
+#[derive(Clone, Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CitedSourceInput {
     pub url: String,
     #[serde(default)]
     pub title: Option<String>,
@@ -35,43 +41,131 @@ pub struct SourceInput {
     pub published_at: Option<DateTime<Utc>>,
 }
 
-/// The whole record: a write replaces every field and link.
-#[derive(Debug, Deserialize, ToSchema)]
+/// A partial write: an omitted field or link set is kept (see [`Patch`]).
+#[derive(Clone, Debug, Default, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct AnalysisInput {
+    /// ≤ 200 characters; required for a new analysis (`null`: 422 `required`).
+    #[serde(default)]
+    #[schema(value_type = Option<String>)]
+    pub title: Patch<String>,
+    /// `null`: empty.
+    #[serde(default)]
+    #[schema(value_type = Option<String>)]
+    pub summary: Patch<String>,
+    /// Markdown, ≤ 200 KiB, not blank; required for a new analysis (`null`:
+    /// 422 `required`).
+    #[serde(default)]
+    #[schema(value_type = Option<String>)]
+    pub body: Patch<String>,
+    /// `active` (default; `null` resets to it) or `retracted`; `superseded` is
+    /// set by the system only.
+    #[serde(default)]
+    #[schema(value_type = Option<AnalysisStatus>)]
+    pub status: Patch<AnalysisStatus>,
+    /// Slug of the analysis this one supersedes (same space, not itself, no
+    /// cycle); `null`: none.
+    #[serde(default)]
+    #[schema(value_type = Option<String>)]
+    pub supersedes: Patch<String>,
+    /// Required for a new analysis (`null`: 422 `required`).
+    #[serde(default)]
+    #[schema(value_type = Option<AnalysisRelevance>)]
+    pub relevance: Patch<AnalysisRelevance>,
+    /// Required for a new analysis (`null`: 422 `required`).
+    #[serde(default)]
+    #[schema(value_type = Option<Impact>)]
+    pub impact: Patch<Impact>,
+    /// Required for a new analysis (`null`: 422 `required`).
+    #[serde(default)]
+    #[schema(value_type = Option<Confidence>)]
+    pub confidence: Patch<Confidence>,
+    /// Tag slugs of the space (≤ 100 entries as sent, ≤ 20 kept): lowercased,
+    /// deduplicated; unknown ones are dropped with a warning (`null` / `[]`: none).
+    #[serde(default)]
+    #[schema(value_type = Option<Vec<String>>)]
+    pub tags: Patch<Vec<String>>,
+    /// Free-form descriptors, searchable: lowercased, deduplicated; ≤ 30 of
+    /// ≤ 60 characters (≤ 100 entries as sent; `null` / `[]`: none).
+    #[serde(default)]
+    #[schema(value_type = Option<Vec<String>>)]
+    pub keywords: Patch<Vec<String>>,
+    /// Topic slugs, 1–100, replacing the links; required for a new analysis,
+    /// and an analysis keeps at least one (`null` / `[]`: 422 `required`).
+    #[serde(default)]
+    #[schema(value_type = Option<Vec<String>>)]
+    pub topics: Patch<Vec<String>>,
+    /// Ordered; ≤ 200, each `url` ≤ 2048 bytes; replaces the list (`null` /
+    /// `[]`: none).
+    #[serde(default)]
+    #[schema(value_type = Option<Vec<CitedSourceInput>>)]
+    pub sources: Patch<Vec<CitedSourceInput>>,
+    /// Ids of the news that triggered it (they become `analyzed`); ≤ 200;
+    /// replaces the links (`null` / `[]`: none; unlinking keeps `analyzed`).
+    #[serde(default)]
+    #[schema(value_type = Option<Vec<Uuid>>)]
+    pub news: Patch<Vec<Uuid>>,
+}
+
+/// An analysis' own fields after a write (the links aside): the stored ones
+/// merged with the input, validated.
+#[derive(Debug, PartialEq, Eq)]
+pub struct AnalysisFields {
     pub title: String,
-    #[serde(default)]
-    pub summary: Option<String>,
-    /// Markdown, ≤ 200 KiB.
+    pub summary: String,
     pub body: String,
-    /// `active` (default) or `retracted`; `superseded` is set by the system only.
-    #[serde(default)]
-    pub status: Option<AnalysisStatus>,
-    /// Slug of the analysis this one supersedes (same space, not itself, no cycle).
-    #[serde(default)]
-    pub supersedes: Option<String>,
+    /// The status asked for (`active` or `retracted`), before the supersede rules.
+    pub requested: AnalysisStatus,
     pub relevance: AnalysisRelevance,
     pub impact: Impact,
     pub confidence: Confidence,
-    /// Tag slugs of the space (≤ 100 entries as sent, ≤ 20 kept): lowercased,
-    /// deduplicated; unknown ones are dropped with a warning.
-    #[serde(default)]
-    pub tags: Vec<String>,
-    /// Free-form descriptors, searchable: lowercased, deduplicated; ≤ 30 of
-    /// ≤ 60 characters (≤ 100 entries as sent).
-    #[serde(default)]
     pub keywords: Vec<String>,
-    /// Topic slugs, 1–100.
-    pub topics: Vec<String>,
-    /// Ordered; ≤ 200, each `url` ≤ 2048 bytes.
-    #[serde(default)]
-    pub sources: Vec<SourceInput>,
-    /// Ids of the news that triggered it (they become `analyzed`); ≤ 200.
-    #[serde(default)]
-    pub news: Vec<Uuid>,
 }
 
+impl AnalysisInput {
+    /// The fields merged over `current` (`None`: a new analysis), validated.
+    /// A stored `superseded` counts as asking for `active` (the system keeps it
+    /// superseded while held).
+    pub fn merge(&self, current: Option<&AnalysisModel>) -> Result<AnalysisFields, AppError> {
+        let c = current;
+        let title = self
+            .title
+            .clone()
+            .required("title", c.map(|a| a.title.clone()))?;
+        let summary = self.summary.clone().or_empty(c.map(|a| a.summary.clone()));
+        let body = self
+            .body
+            .clone()
+            .required("body", c.map(|a| a.body.clone()))?;
+        let stored = c.map(|a| match a.status {
+            AnalysisStatus::Retracted => AnalysisStatus::Retracted,
+            _ => AnalysisStatus::Active,
+        });
+        let keywords = match &self.keywords {
+            Patch::Value(k) => validate::keywords(k)?,
+            Patch::Null => Vec::new(),
+            Patch::Missing => c.map(|a| a.keywords.clone()).unwrap_or_default(),
+        };
+        Ok(AnalysisFields {
+            title: crate::extract::text("title", &title, validate::TITLE_MAX)?,
+            summary: validate::optional("summary", Some(&summary), validate::SUMMARY_MAX)?,
+            body: validate::body("body", &body)?,
+            requested: self.status.or_default(stored, || AnalysisStatus::Active),
+            relevance: self
+                .relevance
+                .required("relevance", c.map(|a| a.relevance))?,
+            impact: self.impact.required("impact", c.map(|a| a.impact))?,
+            confidence: self
+                .confidence
+                .required("confidence", c.map(|a| a.confidence))?,
+            keywords,
+        })
+    }
+}
+
+/// A source an analysis cites, with its domain's relevance.
 #[derive(Debug, Serialize, ToSchema)]
-pub struct SourceView {
+pub struct CitedSource {
     pub url: String,
     pub domain: String,
     pub title: String,
@@ -106,7 +200,7 @@ pub struct AnalysisView {
     pub keywords: Vec<String>,
     /// Topic slugs, alphabetical.
     pub topics: Vec<String>,
-    pub sources: Vec<SourceView>,
+    pub sources: Vec<CitedSource>,
     pub news: Vec<NewsRef>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -130,14 +224,14 @@ pub struct AnalysisSummary {
     pub updated_at: DateTime<Utc>,
 }
 
-/// The status stored for a write that asks for `requested` (default
-/// `active`): clients never set `superseded`; an active analysis that another
-/// non-retracted one supersedes stays `superseded`; `retracted` always wins.
+/// The status stored for a write that asks for `requested`: clients never
+/// set `superseded`; an active analysis that another non-retracted one
+/// supersedes stays `superseded`; `retracted` always wins.
 pub fn stored_status(
-    requested: Option<AnalysisStatus>,
+    requested: AnalysisStatus,
     superseded_by_other: bool,
 ) -> Result<AnalysisStatus, AppError> {
-    match requested.unwrap_or(AnalysisStatus::Active) {
+    match requested {
         AnalysisStatus::Superseded => Err(AppError::field("status", "invalid")),
         AnalysisStatus::Retracted => Ok(AnalysisStatus::Retracted),
         AnalysisStatus::Active if superseded_by_other => Ok(AnalysisStatus::Superseded),
@@ -215,16 +309,53 @@ mod tests {
 
     #[test]
     fn status_rules() {
-        assert_eq!(stored_status(None, false).ok(), Some(S::Active));
+        assert_eq!(stored_status(S::Active, false).ok(), Some(S::Active));
+        assert_eq!(stored_status(S::Active, true).ok(), Some(S::Superseded));
+        assert_eq!(stored_status(S::Retracted, true).ok(), Some(S::Retracted));
+        assert!(stored_status(S::Superseded, false).is_err());
+    }
+
+    #[test]
+    fn merge_keeps_omitted_and_requires_on_create() {
+        let now = Utc::now();
+        let stored = AnalysisModel {
+            id: Uuid::nil(),
+            space_id: Uuid::nil(),
+            slug: "a".into(),
+            title: "T".into(),
+            summary: "S".into(),
+            body: "B".into(),
+            status: S::Retracted,
+            supersedes_id: None,
+            relevance: AnalysisRelevance::High,
+            impact: Impact::Mixed,
+            confidence: Confidence::Low,
+            tags: Vec::new(),
+            keywords: vec!["k".into()],
+            created_at: now,
+            updated_at: now,
+        };
+        let parse = |j: &str| serde_json::from_str::<AnalysisInput>(j).expect(j);
+        let kept = parse("{}").merge(Some(&stored)).expect("kept");
+        assert_eq!((kept.title.as_str(), kept.body.as_str()), ("T", "B"));
         assert_eq!(
-            stored_status(Some(S::Active), true).ok(),
-            Some(S::Superseded)
+            (kept.requested, kept.relevance),
+            (S::Retracted, AnalysisRelevance::High)
         );
-        assert_eq!(
-            stored_status(Some(S::Retracted), true).ok(),
-            Some(S::Retracted)
-        );
-        assert!(stored_status(Some(S::Superseded), false).is_err());
+        assert_eq!(kept.keywords, ["k"]);
+        let reset = parse(r#"{"status": null, "summary": null, "keywords": []}"#)
+            .merge(Some(&stored))
+            .expect("reset");
+        assert_eq!((reset.requested, reset.summary.as_str()), (S::Active, ""));
+        assert!(reset.keywords.is_empty());
+        let superseded = AnalysisModel {
+            status: S::Superseded,
+            ..stored.clone()
+        };
+        let again = parse("{}").merge(Some(&superseded)).expect("superseded");
+        assert_eq!(again.requested, S::Active, "superseded is the system's");
+        assert!(parse(r#"{"impact": null}"#).merge(Some(&stored)).is_err());
+        assert!(parse(r#"{"title": "T", "body": "B"}"#).merge(None).is_err());
     }
 
     #[test]

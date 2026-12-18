@@ -17,6 +17,7 @@ use crate::domain::kinds::FeedArticles;
 use crate::domain::validate::URL_MAX_BYTES;
 use crate::egress;
 use crate::error::AppError;
+use crate::patch::Patch;
 
 pub const TITLE_MAX: usize = 500;
 pub const INTERVAL_MIN: i32 = 5;
@@ -25,23 +26,61 @@ pub const INTERVAL_DEFAULT: i32 = 60;
 /// Feeds per space: the workers' share of a space stays bounded.
 pub const MAX_FEEDS: u64 = 200;
 
-#[derive(Debug, Deserialize, ToSchema)]
+/// A partial write keyed by `url`: an omitted field is kept (see [`Patch`]).
+#[derive(Clone, Debug, Default, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct FeedInput {
     /// http(s) feed URL, the key of the upsert (≤ 2048 bytes).
     pub url: String,
-    /// Omitted: kept (empty for a new feed); empty: filled from the feed at
-    /// the next successful poll.
+    /// ≤ 500 characters; empty (a new feed's default, `null`): filled from the
+    /// feed at the next successful poll.
     #[serde(default)]
-    pub title: Option<String>,
-    /// 5–1440; omitted: kept (60 for a new feed).
+    #[schema(value_type = Option<String>)]
+    pub title: Patch<String>,
+    /// 5–1440 (60 for a new feed; `null` resets to 60).
     #[serde(default)]
-    pub poll_interval_minutes: Option<i32>,
-    /// Omitted: kept (`true` for a new feed).
+    #[schema(value_type = Option<i32>)]
+    pub poll_interval_minutes: Patch<i32>,
+    /// `true` for a new feed (`null` resets to `true`).
     #[serde(default)]
-    pub enabled: Option<bool>,
-    /// Where the articles come from; omitted: kept (`auto` for a new feed).
+    #[schema(value_type = Option<bool>)]
+    pub enabled: Patch<bool>,
+    /// Where the articles come from (`auto` for a new feed; `null` resets to it).
     #[serde(default)]
-    pub articles: Option<FeedArticles>,
+    #[schema(value_type = Option<FeedArticles>)]
+    pub articles: Patch<FeedArticles>,
+}
+
+/// A feed's settings after an upsert: the stored ones merged with the input, validated.
+#[derive(Debug, PartialEq, Eq)]
+pub struct FeedFields {
+    pub title: String,
+    pub poll_interval_minutes: i32,
+    pub enabled: bool,
+    pub articles: FeedArticles,
+}
+
+impl FeedInput {
+    /// The input merged over `current` (`None`: a new feed), validated.
+    pub fn merge(&self, current: Option<&FeedModel>) -> Result<FeedFields, AppError> {
+        let title = self
+            .title
+            .clone()
+            .or_empty(current.map(|f| f.title.clone()));
+        let interval = self
+            .poll_interval_minutes
+            .or_default(current.map(|f| f.poll_interval_minutes), || {
+                INTERVAL_DEFAULT
+            });
+        Ok(FeedFields {
+            title: crate::domain::validate::optional("title", Some(&title), TITLE_MAX)?,
+            poll_interval_minutes: self::interval(interval)?,
+            enabled: self.enabled.or_default(current.map(|f| f.enabled), || true),
+            articles: self
+                .articles
+                .or_default(current.map(|f| f.articles), || FeedArticles::Auto),
+        })
+    }
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -90,6 +129,21 @@ impl From<FeedModel> for FeedView {
 /// and allowed by the egress rule (no credentials; an IP literal must be
 /// public unless `allow_private`). Names are checked when they resolve.
 pub fn feed_url(raw: &str, allow_private: bool) -> Result<String, AppError> {
+    let url = parsed(raw)?;
+    if !egress::fetch_url_allowed(&url, allow_private) {
+        return Err(AppError::field("url", "not_allowed"));
+    }
+    normal(url)
+}
+
+/// `raw` in the stored normal form, to look a feed up by: the shape of
+/// [`feed_url`] without the egress rule, so a feed stored while private
+/// endpoints were allowed can still be found (and removed).
+pub fn lookup_url(raw: &str) -> Result<String, AppError> {
+    normal(parsed(raw)?)
+}
+
+fn parsed(raw: &str) -> Result<Url, AppError> {
     let raw = raw.trim();
     if raw.len() > URL_MAX_BYTES {
         return Err(AppError::field("url", "too_long"));
@@ -98,9 +152,10 @@ pub fn feed_url(raw: &str, allow_private: bool) -> Result<String, AppError> {
     if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
         return Err(AppError::field("url", "invalid"));
     }
-    if !egress::fetch_url_allowed(&url, allow_private) {
-        return Err(AppError::field("url", "not_allowed"));
-    }
+    Ok(url)
+}
+
+fn normal(url: Url) -> Result<String, AppError> {
     let url = String::from(url);
     if url.len() > URL_MAX_BYTES {
         return Err(AppError::field("url", "too_long"));
@@ -109,12 +164,11 @@ pub fn feed_url(raw: &str, allow_private: bool) -> Result<String, AppError> {
 }
 
 /// `poll_interval_minutes` in 5..=1440.
-pub fn interval(v: Option<i32>) -> Result<Option<i32>, AppError> {
-    match v {
-        Some(m) if !(INTERVAL_MIN..=INTERVAL_MAX).contains(&m) => {
-            Err(AppError::field("poll_interval_minutes", "out_of_range"))
-        }
-        v => Ok(v),
+pub fn interval(m: i32) -> Result<i32, AppError> {
+    if (INTERVAL_MIN..=INTERVAL_MAX).contains(&m) {
+        Ok(m)
+    } else {
+        Err(AppError::field("poll_interval_minutes", "out_of_range"))
     }
 }
 
@@ -155,11 +209,22 @@ mod tests {
     }
 
     #[test]
+    fn lookup_urls_skip_the_egress_rule() {
+        let private = "http://127.0.0.1:8080/rss";
+        assert_eq!(reason(feed_url(private, false)), "not_allowed");
+        assert_eq!(lookup_url(private).ok(), feed_url(private, true).ok());
+        assert_eq!(
+            lookup_url(" HTTPS://News.Example/rss ").ok().as_deref(),
+            Some("https://news.example/rss")
+        );
+        assert_eq!(reason(lookup_url("ftp://news.example/")), "invalid");
+    }
+
+    #[test]
     fn intervals() {
-        assert_eq!(interval(None).ok(), Some(None));
-        assert_eq!(interval(Some(5)).ok(), Some(Some(5)));
-        assert_eq!(interval(Some(1440)).ok(), Some(Some(1440)));
-        assert!(interval(Some(4)).is_err());
-        assert!(interval(Some(1441)).is_err());
+        assert_eq!(interval(5).ok(), Some(5));
+        assert_eq!(interval(1440).ok(), Some(1440));
+        assert!(interval(4).is_err());
+        assert!(interval(1441).is_err());
     }
 }

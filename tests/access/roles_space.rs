@@ -51,7 +51,7 @@ pub fn routes() -> Vec<Route> {
             M::PUT,
             "/api/space",
             |_| "/api/space".into(),
-            Some(json!({"name": "New"})),
+            Some(json!({"name": "New", "mcp_remove_tools": true, "mcp_output_schemas": true})),
             Role::Admin,
             S::OK,
         ),

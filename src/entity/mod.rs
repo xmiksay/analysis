@@ -14,6 +14,7 @@ pub mod owner_grant;
 pub mod page;
 pub mod page_version;
 pub mod session;
+pub mod skill;
 pub mod source;
 pub mod space;
 pub mod tag;

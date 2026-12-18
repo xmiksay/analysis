@@ -1,0 +1,193 @@
+//! A tool call → the REST handler of the same operation, with extractors
+//! built from the arguments: the result is exactly the REST response DTO and
+//! the rules (roles, validation, merges, locks) are the routes' own.
+
+use axum::Json;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use rmcp::ErrorData;
+use rmcp::model::JsonObject;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+
+use crate::app::AppState;
+use crate::domain::{
+    analyses, feeds, news, pages, search, skills, sources, staleness, tags, topics,
+};
+use crate::error::AppError;
+use crate::extract::{self, Body, Params, Rejected};
+use crate::space::scope::{Need, SpaceScope};
+
+/// Why a call failed: a domain error (a tool result with `isError`) or bad
+/// arguments (a JSON-RPC error).
+pub enum Failure {
+    Tool(AppError),
+    Protocol(ErrorData),
+}
+
+impl From<AppError> for Failure {
+    fn from(e: AppError) -> Self {
+        Self::Tool(e)
+    }
+}
+
+impl From<Rejected> for Failure {
+    fn from(r: Rejected) -> Self {
+        match r {
+            Rejected::Unknown(name) => Self::Tool(AppError::field(&name, "unknown")),
+            Rejected::Malformed(e) => {
+                Self::Protocol(ErrorData::invalid_params(e.to_string(), None))
+            }
+        }
+    }
+}
+
+type Outcome = Result<Value, Failure>;
+
+/// The arguments of one call (C0 controls dropped, like a REST body).
+pub struct Args(JsonObject);
+
+impl Args {
+    pub fn new(raw: Option<JsonObject>) -> Self {
+        match extract::stored(Value::Object(raw.unwrap_or_default())) {
+            Value::Object(map) => Self(map),
+            _ => Self(JsonObject::new()),
+        }
+    }
+
+    pub fn names(&self) -> impl Iterator<Item = &String> {
+        self.0.keys()
+    }
+
+    /// A required string argument, taken out of the rest.
+    fn key(&mut self, name: &str) -> Result<String, Failure> {
+        match self.0.remove(name) {
+            Some(Value::String(s)) => Ok(s),
+            _ => Err(Failure::Protocol(ErrorData::invalid_params(
+                format!("`{name}` must be a string"),
+                None,
+            ))),
+        }
+    }
+
+    /// The other arguments as the operation's body / query input.
+    fn rest<T: DeserializeOwned>(&mut self) -> Result<T, Failure> {
+        Ok(extract::from_value(Value::Object(std::mem::take(
+            &mut self.0,
+        )))?)
+    }
+}
+
+/// A REST handler's successful response as JSON.
+trait Reply {
+    fn value(self) -> Result<Value, AppError>;
+}
+
+impl<T: Serialize> Reply for Json<T> {
+    fn value(self) -> Result<Value, AppError> {
+        serde_json::to_value(self.0).map_err(|e| AppError::Internal(e.into()))
+    }
+}
+
+impl<T: Serialize> Reply for (StatusCode, Json<T>) {
+    fn value(self) -> Result<Value, AppError> {
+        self.1.value()
+    }
+}
+
+/// A `204` (the removes).
+impl Reply for StatusCode {
+    fn value(self) -> Result<Value, AppError> {
+        Ok(json!({"removed": true}))
+    }
+}
+
+fn out(r: Result<impl Reply, AppError>) -> Outcome {
+    Ok(r?.value()?)
+}
+
+/// Runs tool `name` (known and allowed: the caller checked) for `scope`.
+pub async fn call(state: &AppState, scope: &SpaceScope, name: &str, mut a: Args) -> Outcome {
+    let st = || State(state.clone());
+    // The handlers' own extractor types check the role again.
+    fn need<const MIN: u8>(scope: &SpaceScope) -> Result<Need<MIN>, AppError> {
+        Need::checked(scope)
+    }
+    let s = scope;
+    match name {
+        "list_skills" => out(skills::routes::list(st(), need(s)?, Params(a.rest()?)).await),
+        "get_skill" => out(skills::routes::get(st(), need(s)?, Path(a.key("slug")?)).await),
+        "list_tags" => out(tags::routes::list(st(), need(s)?).await),
+        "list_topics" => out(topics::routes::list(st(), need(s)?).await),
+        "get_topic" => out(topics::routes::get(st(), need(s)?, Path(a.key("slug")?)).await),
+        "get_overview_page" => {
+            let path = Path((a.key("topic")?, a.key("slug")?));
+            out(pages::routes::get_page(st(), need(s)?, path).await)
+        }
+        "list_news" => out(news::routes::list(st(), need(s)?, Params(a.rest()?)).await),
+        "get_news" => out(news::routes::get(st(), need(s)?, Path(a.key("id")?)).await),
+        "list_analyses" => out(analyses::routes::list(st(), need(s)?, Params(a.rest()?)).await),
+        "get_analysis" => out(analyses::routes::get(st(), need(s)?, Path(a.key("slug")?)).await),
+        "search" => out(search::routes::get_search(st(), need(s)?, Params(a.rest()?)).await),
+        "work_queue" => out(staleness::routes::get_work_queue(st(), need(s)?).await),
+        "list_feeds" => out(feeds::routes::list(st(), need(s)?).await),
+        "list_sources" => out(sources::routes::list(st(), need(s)?, Params(a.rest()?)).await),
+        "get_source" => out(sources::routes::get(st(), need(s)?, Path(a.key("domain")?)).await),
+
+        "upsert_tag" => {
+            let slug = Path(a.key("slug")?);
+            out(tags::routes::put(st(), need(s)?, slug, Body(a.rest()?)).await)
+        }
+        "upsert_topic" => {
+            let slug = Path(a.key("slug")?);
+            out(topics::routes::put(st(), need(s)?, slug, Body(a.rest()?)).await)
+        }
+        "triage_news" => {
+            let id = Path(a.key("id")?);
+            out(news::routes::set_topics(st(), need(s)?, id, Body(a.rest()?)).await)
+        }
+        "upsert_news" => out(news::routes::put(st(), need(s)?, Body(a.rest()?)).await),
+        "refetch_article" => out(news::routes::refetch(st(), need(s)?, Path(a.key("id")?)).await),
+        "upsert_analysis" => {
+            let slug = Path(a.key("slug")?);
+            out(analyses::routes::put(st(), need(s)?, slug, Body(a.rest()?)).await)
+        }
+        "upsert_overview_page" => {
+            let path = Path((a.key("topic")?, a.key("slug")?));
+            out(pages::routes::put_page(st(), need(s)?, path, Body(a.rest()?)).await)
+        }
+        "upsert_review" => {
+            let topic = Path(a.key("topic")?);
+            out(pages::routes::put_review(st(), need(s)?, topic, Body(a.rest()?)).await)
+        }
+        "upsert_feed" => out(feeds::routes::put(st(), need(s)?, Body(a.rest()?)).await),
+        "set_source" => {
+            let domain = Path(a.key("domain")?);
+            out(sources::routes::put(st(), need(s)?, domain, Body(a.rest()?)).await)
+        }
+        "refetch_source_articles" => {
+            out(sources::routes::refetch(st(), need(s)?, Path(a.key("domain")?)).await)
+        }
+
+        "remove_tag" => out(tags::routes::delete(st(), need(s)?, Path(a.key("slug")?)).await),
+        "remove_topic" => out(topics::routes::delete(st(), need(s)?, Path(a.key("slug")?)).await),
+        "remove_analysis" => {
+            out(analyses::routes::delete(st(), need(s)?, Path(a.key("slug")?)).await)
+        }
+        "remove_overview_page" => {
+            let path = Path((a.key("topic")?, a.key("slug")?));
+            out(pages::routes::delete_page(st(), need(s)?, path).await)
+        }
+        "remove_feed" => {
+            let editor = need(s)?;
+            let url = a.key("url")?;
+            let f = feeds::service::find_by_url(&state.db, s.space_id, &url).await?;
+            out(feeds::routes::delete(st(), editor, Path(f.id.to_string())).await)
+        }
+        "remove_source" => {
+            out(sources::routes::delete(st(), need(s)?, Path(a.key("domain")?)).await)
+        }
+        _ => Err(Failure::Protocol(super::unknown_tool())),
+    }
+}
