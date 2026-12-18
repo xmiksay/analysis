@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
-use sea_orm::sea_query::{Expr, LockType, OnConflict};
+use sea_orm::sea_query::{Expr, OnConflict};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder,
     QuerySelect, Set,
@@ -54,31 +54,6 @@ pub async fn slug_of(
         .one(db)
         .await?
         .map(|a| a.slug))
-}
-
-/// Locks the analyses `ids` of the space, and with `holders_of` every analysis
-/// superseding that one (`FOR NO KEY UPDATE`, in id order: one statement).
-pub async fn lock(
-    db: &impl ConnectionTrait,
-    space_id: Uuid,
-    ids: Vec<Uuid>,
-    holders_of: Option<Uuid>,
-) -> Result<(), DbErr> {
-    let mut which = analysis::Column::Id.is_in(ids);
-    if let Some(h) = holders_of {
-        which = which.or(analysis::Column::SupersedesId.eq(h));
-    }
-    analysis::Entity::find()
-        .select_only()
-        .column(analysis::Column::Id)
-        .filter(analysis::Column::SpaceId.eq(space_id))
-        .filter(which)
-        .order_by_asc(analysis::Column::Id)
-        .lock(LockType::NoKeyUpdate)
-        .into_tuple::<Uuid>()
-        .all(db)
-        .await
-        .map(drop)
 }
 
 /// Slugs of the analyses superseding `id`, alphabetical.

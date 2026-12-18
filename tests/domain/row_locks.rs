@@ -1,6 +1,6 @@
 //! Concurrency by row locks and unique keys (no advisory locks): writes of
-//! different rows never wait for each other, a held row blocks only its own
-//! writers, same-key upserts converge on one row, and the space-wide rules
+//! different rows wait for each other only on the space row of a space-wide
+//! rule, a held row blocks only its own writers, same-key upserts converge on one row, and the space-wide rules
 //! (caps, the topic tree, the supersede graph) hold under parallel writers.
 
 use std::collections::HashSet;
@@ -127,7 +127,6 @@ async fn the_space_row_lock_holds_only_the_space_wide_rules() {
             json!({"topics": ["t"]}),
         )
         .await;
-        c.analysis("a", &["t"], json!({"news": [&news]})).await;
         c.ok(
             "/api/topics/t/overview/p",
             json!({"title": "P", "body": "B"}),
@@ -147,6 +146,15 @@ async fn the_space_row_lock_holds_only_the_space_wide_rules() {
     let txn = hold(&c, "SELECT 1 FROM spaces WHERE id = $1 FOR NO KEY UPDATE").await;
     let source = c.put("/api/sources/y.cz", json!({}));
     status_is(&waits_for(txn, async {}, source).await, StatusCode::CREATED);
+    // Every analysis write: the supersede graph is space-wide.
+    let txn = hold(&c, "SELECT 1 FROM spaces WHERE id = $1 FOR NO KEY UPDATE").await;
+    let body = json!({"title": "A", "body": "B", "relevance": "low", "impact": "mixed",
+                      "confidence": "low", "topics": ["t"], "news": [&news]});
+    let analysis = c.put("/api/analyses/a", body);
+    status_is(
+        &waits_for(txn, async {}, analysis).await,
+        StatusCode::CREATED,
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

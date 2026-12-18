@@ -7,6 +7,7 @@ mod common;
 mod access;
 mod analyses;
 mod controls;
+mod deadlocks;
 mod news;
 mod pages;
 mod races;
