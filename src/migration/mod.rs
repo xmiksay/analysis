@@ -22,6 +22,7 @@ mod m20261221_000001_sources;
 mod m20261222_000001_mcp;
 mod m20261223_000001_media;
 mod m20261224_000001_links;
+mod m20261225_000001_blobs;
 
 pub struct Migrator;
 
@@ -37,6 +38,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261222_000001_mcp::Migration),
             Box::new(m20261223_000001_media::Migration),
             Box::new(m20261224_000001_links::Migration),
+            Box::new(m20261225_000001_blobs::Migration),
         ]
     }
 }

@@ -79,8 +79,9 @@ pub struct SourceInput {
     #[schema(value_type = Option<bool>)]
     pub fetch_articles: Patch<bool>,
     /// The images of the site's articles: `proxy` (default) — served through
-    /// `/api/media/{key}`, `link` — plain links. Applies to articles stored
-    /// later (a refetch re-applies it).
+    /// `/api/media/{key}`, `store` — the same, but downloaded once and served
+    /// from the blob storage (without one: `proxy`), `link` — plain links.
+    /// Applies to articles stored later (a refetch re-applies it).
     #[serde(default)]
     #[schema(value_type = Option<SourceImages>)]
     pub images: Patch<SourceImages>,

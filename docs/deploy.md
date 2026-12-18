@@ -11,6 +11,7 @@ public image `ghcr.io/xmiksay/analysis` (no pull Secret):
 | Argo CD Application / Helm release | `analysis` | `analysis-test` |
 | Database (role = database) | `analysis`, NAS backup | `analysis_test`, no backup (disposable) |
 | Secret / ConfigMap | `analysis-env` / `analysis` | `analysis-test-env` / `analysis-test` |
+| Blob storage (Garage bucket, phase 8) | `analysis` | `analysis-test` |
 | Base host certificate | `analysis.sourcelab.cz` (cert-manager, HTTP-01) | `wildcard-sc-l.eu` (acme_dns, existing) |
 | Space certificate | `{slug}.analysis.sourcelab.cz` (cert-manager, HTTP-01) | `{slug}.analysis.sc-l.eu` (cert-manager, HTTP-01) |
 | DNS zone | sourcelab.cz | sc-l.eu (web4u) |
@@ -41,6 +42,13 @@ The Secret / ConfigMap keys ([`architecture.md`](architecture.md) → Configurat
 | `ANALYSIS__SECRET_KEY` | Secret | 32 random bytes, base64; **permanent** — it encrypts the spaces' OIDC client secrets and SMTP URLs, a new one makes them unreadable |
 | `ANALYSIS__PUBLIC_URL` | ConfigMap | `https://analysis.sourcelab.cz` / `https://analysis.sc-l.eu` |
 | `RUST_LOG` | ConfigMap | e.g. `analysis=info,tower_http=info,sea_orm_migration=info` |
+| `ANALYSIS__STORAGE_KIND` | ConfigMap | `s3` (phase 8: the blob storage; unset = none, `images: store` then proxies) |
+| `ANALYSIS__S3__ENDPOINT` | ConfigMap | `http://garage.services.svc.cluster.local:3900` (Garage, in-cluster) |
+| `ANALYSIS__S3__BUCKET` | ConfigMap | `analysis` / `analysis-test` |
+| `ANALYSIS__S3__REGION` | ConfigMap | `garage` |
+| `ANALYSIS__S3__PATH_STYLE` | ConfigMap | `true` |
+| `ANALYSIS__S3__ACCESS_KEY_ID` | Secret | the Garage key of the instance's bucket (as invoiceapp: one key per bucket, read + write) |
+| `ANALYSIS__S3__SECRET_ACCESS_KEY` | Secret | its secret |
 | `ANALYSIS__ALLOW_PRIVATE_ENDPOINTS` | — | **unset**: it would let space members point OIDC, SMTP or feeds at in-cluster addresses |
 
 PgBouncer works because the app keeps no session state: migrations run in one transaction under a
@@ -56,6 +64,16 @@ repo) carries the two settings sqlx needs:
 
 It keeps at most 5 server connections per database (`max_db_connections`); the app's pool (10) and the
 migration connection queue there.
+
+## Blob storage (phase 8)
+
+Per instance, like invoiceapp's: a Garage bucket (`analysis` / `analysis-test`) and a key allowed to read
+and write it (`garage bucket create …`, `garage key create …`, `garage bucket allow --read --write …`); the
+key id and secret go into the Secret `<release>-env`, the endpoint, bucket, region and path style into the
+ConfigMap `<release>` (ansible role `analysis`, table above), then `make services SERVICE=analysis` and
+restart the Deployment. Without the keys the instance runs without storage (`store` sources proxy; their
+queued images are stored once the storage is configured). Bucket contents are only `{space_id}/blobs/…`:
+the GC deletes what no row holds; a space delete leaves its objects to the next daily run.
 
 ## First deploy
 
@@ -159,6 +177,14 @@ $K analysis space owner list <slug>
 $K analysis space owner revoke <slug> --email <email>
 $K analysis space mode set <slug> --mode invite-only|open|idp [--default-role viewer|editor] [--allowed-domain <d>]…
 $K analysis space delete <slug> --yes                 # irreversible: the space and all its data
+```
+
+The blob GC runs once a day by itself (one replica: the `jobs` lease); by hand, e.g. after deleting a space
+whose objects should go now — objects are deleted once they are 24 h old:
+
+```sh
+$K analysis gc --dry-run                              # counts only
+$K analysis gc
 ```
 
 `analysis migrate` (`$K analysis migrate`) applies pending migrations and exits; concurrent runs wait on the

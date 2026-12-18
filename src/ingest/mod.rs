@@ -82,8 +82,8 @@ pub async fn off_runtime<T: Send + 'static>(
 
 /// Claims one item whenever one of `slots` is free and works it in a task
 /// holding that slot, until nothing is claimable; waits for the tasks and
-/// returns the number claimed.
-async fn drain<T, Claim, Fut>(
+/// returns the number claimed (also the image store worker's loop).
+pub(crate) async fn drain<T, Claim, Fut>(
     slots: &Arc<Semaphore>,
     claim: impl Fn() -> Claim,
     work: impl Fn(T, Slot) -> Fut,

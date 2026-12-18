@@ -15,12 +15,18 @@
 //! cap, in one of the proxy's [`slots`] (per process and per space), and
 //! serves it only when its magic bytes show a raster image ([`sniff`]),
 //! never trusting the upstream `Content-Type`: SVG (scriptable) and anything
-//! else is refused. No bytes are stored.
+//! else is refused.
+//!
+//! `store` (with a blob storage configured) registers like `proxy` and also
+//! queues each image ([`store`]): a worker downloads it once through the same
+//! checks and keeps it as a blob; `GET` then serves the blob (with an `ETag`)
+//! and falls back to the on-demand fetch while it is not stored.
 
 pub mod repo;
 pub mod routes;
 pub mod service;
 pub mod slots;
+pub mod store;
 
 use sha2::{Digest, Sha256};
 
@@ -44,6 +50,8 @@ pub const GROWTH_MAX: usize = MAX_IMAGES * growth_max(PATH.len() + 16 + ".jpeg".
 pub struct MediaRef {
     pub key: String,
     pub url: String,
+    /// Queued for the blob storage (a `store` source).
+    pub store: bool,
 }
 
 /// The public id of an image URL: the first 16 hex digits of its SHA-256 and
@@ -77,6 +85,7 @@ pub fn rewrite(markdown: &str, mode: SourceImages) -> (String, Vec<MediaRef>) {
             refs.push(MediaRef {
                 key: key.clone(),
                 url: url.to_string(),
+                store: mode == SourceImages::Store,
             });
         }
         ImageAction::Src(format!("{PATH}{key}"))
@@ -84,11 +93,13 @@ pub fn rewrite(markdown: &str, mode: SourceImages) -> (String, Vec<MediaRef>) {
     (out, refs)
 }
 
-/// A fetched image and the type its bytes show.
+/// A fetched or stored image and the type its bytes show.
 #[derive(Debug)]
 pub struct Image {
     pub content_type: &'static str,
-    pub bytes: Vec<u8>,
+    pub bytes: bytes::Bytes,
+    /// The blob's SHA-256 when served from the storage (the `ETag`).
+    pub sha256: Option<String>,
 }
 
 /// The raster image type of `bytes` by their signature: PNG, JPEG, GIF,
@@ -173,6 +184,16 @@ mod tests {
         );
         assert!(!out.contains("![i98]"));
         assert!(out.len() <= md.len() + GROWTH_MAX);
+    }
+
+    #[test]
+    fn store_mode_rewrites_like_proxy_and_flags_the_refs() {
+        let md = "![a](https://a.example/a.png)";
+        let (proxied, refs) = rewrite(md, SourceImages::Proxy);
+        assert!(!refs[0].store);
+        let (stored, refs) = rewrite(md, SourceImages::Store);
+        assert_eq!(stored, proxied);
+        assert!(refs[0].store);
     }
 
     #[test]

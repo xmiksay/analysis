@@ -26,8 +26,16 @@ text_enum! {
 text_enum! {
     /// What becomes of the images of a source's articles: `link` — plain links
     /// (the reader opens them itself), `proxy` — served through `/api/media/{key}`
-    /// (fetched on demand, nothing stored).
-    SourceImages { Link, Proxy }
+    /// (fetched on demand, nothing stored), `store` — like `proxy`, but each
+    /// image is downloaded once after ingest and served from the blob storage
+    /// (without a configured storage: like `proxy`).
+    SourceImages { Link, Proxy, Store }
+}
+
+text_enum! {
+    /// Where an article image's copy in the blob storage stands
+    /// (`media.store_status`; `NULL`: not to be stored).
+    StoreStatus { Pending, Stored, Failed }
 }
 
 text_enum! {

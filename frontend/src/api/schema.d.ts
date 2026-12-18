@@ -1732,10 +1732,12 @@ export interface components {
         /**
          * @description What becomes of the images of a source's articles: `link` — plain links
          *     (the reader opens them itself), `proxy` — served through `/api/media/{key}`
-         *     (fetched on demand, nothing stored).
+         *     (fetched on demand, nothing stored), `store` — like `proxy`, but each
+         *     image is downloaded once after ingest and served from the blob storage
+         *     (without a configured storage: like `proxy`).
          * @enum {string}
          */
-        SourceImages: "link" | "proxy";
+        SourceImages: "link" | "proxy" | "store";
         /**
          * @description A partial write: an omitted field is kept (the default for a new record),
          *     `null` resets it to the default (see [`Patch`]).
@@ -2622,7 +2624,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description An image of the space's articles (registered when the article was stored), fetched now through the egress rule: PNG, JPEG, GIF, WebP or AVIF by its bytes, typed as detected; `Cache-Control: private, max-age=86400` (viewer+) */
+            /** @description An image of the space's articles (registered when the article was stored): its stored copy (a `store` source, once downloaded: `ETag` = its SHA-256, `Cache-Control: private, max-age=604800`), else fetched now through the egress rule (`Cache-Control: private, max-age=86400`); PNG, JPEG, GIF, WebP or AVIF by its bytes, typed as detected (viewer+) */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2630,6 +2632,13 @@ export interface operations {
                 content: {
                     "image/*": string;
                 };
+            };
+            /** @description `If-None-Match` names the stored copy's `ETag` */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description No such key in the space */
             404: {

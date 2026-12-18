@@ -5,7 +5,8 @@ domain core: tags, topics, news, analyses, overview pages, reviews, staleness, s
 ingest: feeds, the feed poller and the article fetcher; phase 4b: sources — one space-global record per exact
 domain with its relevance and the per-site fetch settings; phase 5: MCP; phase 6 backend: the news `feed` /
 `domain` filters, article images registered per the source's `images` and served by `/api/media/{key}`,
-internal links between records with backlinks and the URL → news mapping). Scope, decisions and the later phases: [`plan.md`](plan.md); the HTTP
+internal links between records with backlinks and the URL → news mapping; phase 8 part A: the optional
+blob storage (S3 / a directory), sources' `images: store` with the image store worker, the blob GC). Scope, decisions and the later phases: [`plan.md`](plan.md); the HTTP
 routes, access model and role rules: [`api.md`](api.md).
 
 ## Overview
@@ -25,6 +26,9 @@ analysis space oidc set <slug> --issuer … --client-id … (--client-secret …
 analysis space owner add <slug> --email <email> | owner list <slug> | owner revoke <slug> --email <email>
 analysis space mode set <slug> --mode invite-only|open|idp [--default-role viewer|editor] [--allowed-domain <d>]…
 analysis space list | analysis space delete <slug> --yes
+analysis gc [--dry-run]
+                  delete the blobs nothing references (as the daily run; needs ANALYSIS__DATABASE_URL and
+                  the storage settings, runs pending migrations first); --dry-run only counts
 ```
 
 `space` commands need `ANALYSIS__DATABASE_URL`, `ANALYSIS__PUBLIC_URL` (for the URLs they print) and
@@ -55,13 +59,13 @@ in both commands. `--client-secret-stdin` prompts without echo when stdin is a t
 
 | Module | Role |
 |---|---|
-| `main.rs` | clap CLI, tracing setup, `serve` / `migrate` / `openapi` / `space …`; `serve` also spawns the cleanup task and the ingest workers |
+| `main.rs` | clap CLI, tracing setup, `serve` / `migrate` / `openapi` / `space …` / `gc`; `serve` also spawns the cleanup task and the ingest workers, and with a blob storage the image store worker and the blob GC |
 | `shutdown.rs` | SIGINT / SIGTERM, graceful drain capped at 25 s (under k8s' 30 s grace period) |
 | `config/` | `ANALYSIS__*` env → `Config` (`serve`) / `CliConfig` (`space`), validated at start, every problem reported at once; `Secret` redacts credentials in `Debug` |
 | `crypto.rs` | `SecretKey` (`ANALYSIS__SECRET_KEY`, redacted in `Debug`): AES-256-GCM of the spaces' secrets, random nonce per value, stored `nonce ‖ ciphertext ‖ tag`, associated data = space id + field name; `open_space_secret`: a failed decrypt → ERROR log (space, field) + 503 |
 | `egress.rs` | SSRF rule for member-controlled endpoints (OIDC provider, SMTP; feeds and articles: `fetch_url_allowed`, http too, ports 80 / 443 / 8080 / 8443): https only, no loopback / private / link-local / CGNAT / ULA / site-local / reserved / benchmarking / unspecified / multicast / local NAT64 / Teredo `2001::/32` (IPv6 forms embedding IPv4 — mapped, compatible, NAT64, 6to4 — judged by the embedded address) — IP literals checked before connecting, names through `PublicResolver` (the DNS resolver of the OIDC client and the fetcher), the SMTP host resolved and checked before its transport is built; all of it off with `ANALYSIS__ALLOW_PRIVATE_ENDPOINTS` |
 | `db.rs` | connection pool options (size 10, 5 s connect / acquire timeout) |
-| `app.rs` | `AppState` (db, hosts, secret key, per-space OIDC client cache, the private-endpoints flag, the ingest `Fetcher`, the image proxy's `media_slots`, test mail override), top-level router: probes on any host, every other `/api` route behind `auth::layer`; fallbacks (JSON 404 / 405 under `/api`, else SPA for `GET`/`HEAD`), hardening headers on every response (`X-Frame-Options: DENY`, CSP `frame-ancestors 'none'; img-src 'self' data:` unless the route set a stricter one, `nosniff`, `Referrer-Policy: same-origin`), request tracing, default log filter |
+| `app.rs` | `AppState` (db, hosts, secret key, per-space OIDC client cache, the private-endpoints flag, the ingest `Fetcher`, the image proxy's `media_slots`, the blob `storage` if configured, test mail override), top-level router: probes on any host, every other `/api` route behind `auth::layer`; fallbacks (JSON 404 / 405 under `/api`, else SPA for `GET`/`HEAD`), hardening headers on every response (`X-Frame-Options: DENY`, CSP `frame-ancestors 'none'; img-src 'self' data:` unless the route set a stricter one, `nosniff`, `Referrer-Policy: same-origin`), request tracing, default log filter |
 | `error.rs` | `AppError` → `{"code": "...", "fields"?}` (`bad_request` 400, `unauthenticated` 401, `forbidden` 403, `not_found` 404, `method_not_allowed` 405, rule codes 409, `validation` 422, `media_unavailable` 502, `unavailable` / `busy` 503, `internal` 500); causes only logged (`into_body`, also the MCP tool errors); a 401 carries `WWW-Authenticate: Bearer`. Safety net for database errors: SQLSTATE 23503 / 23505 and `RecordNotUpdated` (the row vanished under an update) → 409 `conflict`, 40P01 / 40001 → 503 `busy` (also through `anyhow` context) |
 | `patch.rs` | `Patch<T>` (`Missing` / `Null` / `Value`): one field of a partial write — every upsert input field (`#[serde(default)]`, OpenAPI `T \| null`, not required) — and its merge helpers (`or_default`, `or_keep`, `or_empty`, `required`); the merge semantics: [`api/domain.md`](api/domain.md#merge-writes) |
 | `extract.rs` | `Body<T>` (JSON body, bad → 400 JSON, a field the input does not have (`deny_unknown_fields`) → 422 `unknown`; `from_value` is shared with the MCP arguments), `Params<T>` (query string, bad → 400 JSON), path ids, text / e-mail validation |
@@ -76,7 +80,9 @@ in both commands. `--client-secret-stdin` prompts without echo when stdin is a t
 | `mail.rs` | `Mailer` trait, SMTP (lettre) built per send from the space's decrypted settings after the egress check of its host, bilingual invitation and test texts, send in a spawned task |
 | `ingest/` | the feed and article workers ([Ingest](architecture/ingest.md)): `mod` (the tasks, `drain`: claim one item per free slot, `off_runtime`: blocking work under a timeout, holding the item's slot), `fetch` (the egress-guarded HTTP client — no cookies, no `Referer`: limits, timeouts, feed / article slots, redirects, conditional GET, charset, article formats), `parse` (feed-rs → `news::FeedItem`, the `articles` setting), `convert` (the self-contained streaming HTML / markdown / text → safe markdown converter, a crate candidate: `emit` the markdown writer, `html` + `tokens` + `tags` the tokenizer side, `select` the CSS selector subset and its streaming matcher, `markdown` the pulldown-cmark side, `plain` plain text for titles, `escape`, `images` the post-pass rewriting a markdown text's images one by one; see [Converter](architecture/ingest.md#converter)), `markdown` (ingest's limits for articles, summaries and titles; the cut marks), `poll` (poll a feed, poll-now, the worker drain; a refused batch disables the feed), `articles` (claim, the site's settings, the `.md` variant, fetch, the images rewritten, store + media registered in one transaction), `repo` (the fair `SKIP LOCKED` claims, leases and result writes, database time) |
 | `cleanup/` | hourly purge of expired sessions, pending logins, invitations and owner grants (7 days); `repo`: the deletes |
-| `media/` | article images ([`api/ingest.md`](api/ingest.md#article-images)): `mod` (pure: `key` = 16 hex of SHA-256(url) + image extension, `rewrite` = a source's `images` setting applied to a markdown text — `proxy`: `/api/media/{key}` for ≤ 100 images, `link`: plain links —, `sniff`: the raster signature check), `repo` (`media` rows: `ON CONFLICT DO NOTHING` inserts, lookups), `service` (`prepare` / `register`: called by the news writes and the article worker in the article's transaction; `image`: the key in the space → an on-demand fetch through the ingest `Fetcher` in one of its `slots`, 10 s, 5 MiB, raster only, else `502 media_unavailable`), `slots` (8 fetches per process, 4 per space, a 2 s wait), `routes` (`GET /api/media/{key}`, viewer+: the image with `nosniff`, a sandbox CSP, `private` caching; errors `no-store`) |
+| `media/` | article images ([`api/ingest.md`](api/ingest.md#article-images)): `mod` (pure: `key` = 16 hex of SHA-256(url) + image extension, `rewrite` = a source's `images` setting applied to a markdown text — `proxy`: `/api/media/{key}` for ≤ 100 images, `link`: plain links —, `sniff`: the raster signature check), `repo` (`media` rows: `ON CONFLICT DO NOTHING` inserts, lookups), `service` (`prepare` / `register`: called by the news writes and the article worker in the article's transaction; `image`: the key in the space → an on-demand fetch through the ingest `Fetcher` in one of its `slots`, 10 s, 5 MiB, raster only, else `502 media_unavailable`), `slots` (8 fetches per process, 4 per space, a 2 s wait), `store` (phase 8: the image store worker — claim, `service::download`, the blob written and recorded under the lease), `routes` (`GET /api/media/{key}`, viewer+: the image with `nosniff`, a sandbox CSP, `private` caching — a stored one from the storage with `ETag` and `If-None-Match` → 304 —; errors `no-store`) |
+| `storage/` | the blob storage (phase 8): `Storage` over `object_store` (`fs`: `LocalFileSystem`, atomic fsynced writes; `s3`: path-style or virtual-hosted, 5 s connect / 30 s read timeouts, 2 retries within 15 s), `put` (replaces, renewing the modification time) / `get` / `delete` (idempotent) / `list` (streamed, with sizes and modification times); keys checked (no empty, `.` or `..` segment); `blob_key` = `{space_id}/blobs/{sha256}`, `parse_blob_key`, `sha256_hex`. No database |
+| `blobs/` | content-addressed blobs of a space ([data → Blobs and the GC](architecture/data.md#blobs-and-the-gc)): `service` (`put`: the object, `keep`: its row inserted or locked in the caller's transaction), `gc` (the daily run under the `jobs` lease, `analysis gc`), `repo` (`blobs` rows: `keep`, garbage delete / count, existence of a batch; the `jobs` lease) |
 | `health/` | probes: `GET /api/live` (process only) and `GET /api/health` (DB ping in `repo`, 503 `unavailable` when the DB is down) |
 | `openapi.rs` | utoipa `ApiDoc`, served at `GET /api/openapi.json` |
 | `spa.rs` | rust-embed of `frontend/dist`: files, `index.html` fallback for client routes, cache headers |
@@ -110,7 +116,8 @@ are fine, and services return `AppError` / `anyhow`, never `DbErr`.
 | `domain` (shared) | — | — | `domain::router` |
 | `cleanup` | `cleanup/repo.rs` | `cleanup/mod.rs` (purge, hourly task) | — |
 | `ingest` | `ingest/repo.rs` (claims, results) | `ingest/{poll,articles}.rs` (+ pure `fetch`, `parse`, `markdown`, `convert`), `ingest/mod.rs` (the tasks) | `domain::feeds::routes` (poll now), `news::routes::refetch` |
-| `media` | `media/repo.rs` | `media/service.rs` (+ pure `media/mod.rs`) | `media/routes.rs` |
+| `media` | `media/repo.rs` (+ the store queue) | `media/service.rs`, `media/store.rs` (the worker) (+ pure `media/mod.rs`) | `media/routes.rs` |
+| `blobs` | `blobs/repo.rs` (+ the `jobs` lease) | `blobs/service.rs`, `blobs/gc.rs` | — (`analysis gc` in `main.rs`) |
 | `health` | `health/repo.rs` (ping) | — | `health/mod.rs` |
 
 Rules every new route follows: handlers return `Result<_, AppError>`; a space route takes one of the role
@@ -177,6 +184,14 @@ The feed poller, the article fetcher and the converter: [`architecture/ingest.md
 | `ANALYSIS__SECRET_KEY` | `serve`, `space` | — | 32 random bytes, standard base64 (`openssl rand -base64 32`); encrypts the spaces' OIDC client secrets and SMTP URLs (redacted). Changing it makes the stored secrets unreadable (see Recovery) |
 | `ANALYSIS__LISTEN` | no | `0.0.0.0:3000` | socket address `IP:port` |
 | `ANALYSIS__ALLOW_PRIVATE_ENDPOINTS` | no | `false` | `true` / `false`: a space's OIDC issuer / endpoints may be plain http on loopback and any https host, its SMTP, feeds and articles any host, private addresses included (`egress.rs`). Local development and tests only (`.env.example` sets it); in production an owner could otherwise point them at internal services (SSRF) |
+| `ANALYSIS__STORAGE_KIND` | no | unset | `s3` / `fs`: the blob storage (pre-stored article images; [`api/ingest.md`](api/ingest.md#blob-storage)). Unset: none — `images: store` behaves like `proxy`, no store worker, no GC |
+| `ANALYSIS__STORAGE_DIR` | `fs` | — | the directory (created if missing; development and tests) |
+| `ANALYSIS__S3__ENDPOINT` | no | AWS | `http(s)://…` of an S3-compatible service (Garage: `http://garage.services.svc.cluster.local:3900`) |
+| `ANALYSIS__S3__BUCKET` | `s3` | — | the bucket |
+| `ANALYSIS__S3__REGION` | no | `us-east-1` | Garage: `garage` |
+| `ANALYSIS__S3__PATH_STYLE` | no | `false` | `true`: `{endpoint}/{bucket}/…` (Garage); else virtual-hosted `{bucket}.{endpoint host}` |
+| `ANALYSIS__S3__ACCESS_KEY_ID` | `s3` | — | redacted |
+| `ANALYSIS__S3__SECRET_ACCESS_KEY` | `s3` | — | redacted |
 | `RUST_LOG` | no | `analysis=info,tower_http=info,sea_orm_migration=info` | tracing filter (one INFO line per request) |
 
 An empty value counts as unset. Errors never echo a value (it may carry credentials). `.env.example`
@@ -278,11 +293,19 @@ fallbacks, headers seen by the server, fetching disabled or `ignore`), `sites_ap
 the 500 cap, the domain-wide refetch of the exact domain, space isolation), `media.rs` / `media_limits.rs`
 (the image proxy against `media_pages.rs`: registration, serving, the signature check; a feed with too many
 images refused and disabled, the size cap after the rewrite, raw HTML and nested images, a refused redirect,
-`no-store` failures), `article_links.rs` (a fetched article drops the links of the text it replaces). The role table has the feed,
-refetch and sources routes. `tests/migration.rs` also runs two migrations concurrently on an empty schema (each
+`no-store` failures), `media_store.rs` (phase 8, `images: store` with a per-test `fs` storage
+under Cargo's `target/tmp` — `common::Scratch`, `Ctx::app_stored`: queued at registration, stored by the
+worker — one blob for three URLs of equal bytes —, svg / HTML / oversize recorded `failed`, served from the
+storage with `ETag` and `304` and no upstream request (the test server's image hit counter), a missing
+object served through the proxy and stored again, `store` without a storage = proxy, switching a source to
+`store` queues registered and failed images), `blob_gc.rs` (object ages through file modification times:
+unreferenced old rows and objects without a row deleted, referenced / young / foreign kept, a deleted
+space's objects, `--dry-run`, the `jobs` lease, a row held by a writer skipped), `article_links.rs` (a fetched article drops the links of the text it replaces). The role table has the feed,
+refetch and sources routes. `tests/storage.rs` (no database) covers the `fs` backend: put / get / delete / list, modification times,
+keys that cannot escape. `tests/migration.rs` also runs two migrations concurrently on an empty schema (each
 migration applied once), injects a failing last migration (`up_locked_with`: nothing of the run is left, not even
-`seaql_migrations`), rolls the domain, ingest, sources, MCP, media and links migrations back and
-forth and checks that the sources migration keeps the phase 3 relevance rows. `src/layering/` (unit tests) checks
+`seaql_migrations`), rolls the domain, ingest, sources, MCP, media, links and blobs migrations back and
+forth (a `store` source becomes `proxy`) and checks that the sources migration keeps the phase 3 relevance rows. `src/layering/` (unit tests) checks
 the layering rule over the sources, and that `ingest::convert` stays self-contained (`layering/converter.rs`).
 Phase 5 MCP tests are the binary `tests/mcp/` (`Ctx`, `Client`: JSON-RPC `POST /api/mcp` with a token or
 session; `ok` checks every result against the tool's output schema with `jsonschema`): `access.rs`

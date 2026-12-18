@@ -19,7 +19,8 @@ the tokens page shows how to connect Claude Code over MCP): topic tree,
 sources (relevance per exact domain), news, analyses with supersede, versioned overview pages and reviews with
 staleness, the agent's work queue and full-text search ([`docs/api/domain.md`](docs/api/domain.md)); RSS /
 Atom feeds polled by a background worker, full articles fetched as markdown, per-site fetch settings
-on the source record (CSS selectors, `.md` variant, headers, fetching off) ([`docs/api/ingest.md`](docs/api/ingest.md));
+on the source record (CSS selectors, `.md` variant, headers, fetching off), article images proxied or —
+phase 8 — stored in an S3 / directory blob storage with a daily GC ([`docs/api/ingest.md`](docs/api/ingest.md));
 skills (procedures for the agent) and merge semantics for every upsert (omitted kept, `null` cleared, `[]`
 emptied); the MCP server for the agent at `/api/mcp` on a space host ([`docs/api/mcp.md`](docs/api/mcp.md):
 tools, auth, connecting Claude Code).
@@ -106,6 +107,12 @@ and the access policy are per space (CLI, settings UI); `ANALYSIS__SECRET_KEY` e
 `ANALYSIS__ALLOW_PRIVATE_ENDPOINTS` unset in production: it lets space members point OIDC / SMTP / feeds at
 internal addresses (it exists for a local IdP on `localhost`). `serve` also runs the feed poller and the
 article fetcher (outbound http(s) to the feeds' and articles' hosts).
+
+The blob storage is optional: `ANALYSIS__STORAGE_KIND=s3` with `ANALYSIS__S3__ENDPOINT` / `BUCKET` /
+`REGION` / `PATH_STYLE` / `ACCESS_KEY_ID` / `SECRET_ACCESS_KEY` (any S3-compatible service; Garage needs
+path style), or `fs` with `ANALYSIS__STORAGE_DIR` for development. With it, a source's `images: store`
+keeps its article images (downloaded once by a background worker) and a daily GC deletes the blobs nothing
+references (`analysis gc [--dry-run]` runs it now); without it `store` behaves like `proxy`.
 
 The image `ghcr.io/xmiksay/analysis` is built after the CI gate passes: `X.Y.Z` (+ `latest`) from a tag
 `vX.Y.Z`, `master` + `master-<YYYYMMDDHHmmss>` from every push to master (never `latest`). It runs

@@ -30,6 +30,8 @@ pub struct Knobs {
     pub not_modified: AtomicU32,
     /// Requests of `/article/…`.
     pub article_hits: AtomicU32,
+    /// Requests of `/img/dot.png`.
+    pub image_hits: AtomicU32,
     /// The `Accept` header of the last article request.
     pub article_accept: Mutex<Option<String>>,
     /// Requests of `/site/…`.

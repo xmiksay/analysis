@@ -3,13 +3,15 @@ use std::io::IsTerminal;
 
 use analysis::app::{self, AppState};
 use analysis::auth::oidc::OidcConfig;
+use analysis::blobs::gc;
 use analysis::config::{self, CliConfig, Config, Secret};
 use analysis::host::Hosts;
 use analysis::openapi::ApiDoc;
 use analysis::space::access::AccessMode;
 use analysis::space::cli;
 use analysis::space::role::Role;
-use analysis::{cleanup, db, ingest, migration, shutdown};
+use analysis::storage::Storage;
+use analysis::{cleanup, db, ingest, media, migration, shutdown};
 use anyhow::{Context, Result};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use tokio::sync::oneshot;
@@ -38,6 +40,12 @@ enum Command {
     /// Manage spaces (the only way to create one).
     #[command(subcommand)]
     Space(SpaceCommand),
+    /// Delete the blobs nothing references (as the daily run does; needs the storage settings).
+    Gc {
+        /// Only count what would be deleted.
+        #[arg(long)]
+        dry_run: bool,
+    },
 }
 
 /// The OIDC client secret: a flag (or `OIDC_CLIENT_SECRET`) or, kept out of
@@ -229,7 +237,30 @@ async fn run() -> Result<()> {
             init_tracing();
             space(cmd).await
         }
+        Command::Gc { dry_run } => {
+            init_tracing();
+            collect(dry_run).await
+        }
     }
+}
+
+async fn collect(dry_run: bool) -> Result<()> {
+    let storage = config::storage_from_env()?
+        .context("no blob storage configured (ANALYSIS__STORAGE_KIND)")?;
+    let storage = Storage::new(&storage)?;
+    let url = config::database_url_from_env()?;
+    migration::up_locked(db::options(url.expose())).await?;
+    let db = db::connect(url.expose()).await?;
+    let done = gc::run_now(&db, &storage, dry_run).await;
+    db.close().await.context("close the database pool")?;
+    let c = done?;
+    let verb = if dry_run { "would delete" } else { "deleted" };
+    println!(
+        "{verb} {} blob rows and {} objects; kept {} objects with a row, {} younger than 24 h, \
+         {} other",
+        c.rows, c.objects, c.kept, c.young, c.other
+    );
+    Ok(())
 }
 
 async fn space(cmd: SpaceCommand) -> Result<()> {
@@ -321,7 +352,7 @@ async fn serve() -> Result<()> {
     let cfg = Config::from_env()?;
     migration::up_locked(db::options(cfg.database_url.expose())).await?;
     let db = db::connect(cfg.database_url.expose()).await?;
-    let state = AppState::new(
+    let mut state = AppState::new(
         db.clone(),
         &cfg.public_url,
         cfg.secret_key.clone(),
@@ -329,6 +360,16 @@ async fn serve() -> Result<()> {
     )?;
     cleanup::spawn(db.clone());
     ingest::spawn(db.clone(), state.fetcher.clone());
+    match &cfg.storage {
+        Some(c) => {
+            let storage = Storage::new(c)?;
+            tracing::info!(kind = storage.kind(), "blob storage");
+            media::store::spawn(db.clone(), state.fetcher.clone(), storage.clone());
+            gc::spawn(db.clone(), storage.clone());
+            state.storage = Some(storage);
+        }
+        None => tracing::info!("no blob storage: images of `store` sources are proxied"),
+    }
 
     let listener = tokio::net::TcpListener::bind(cfg.listen)
         .await

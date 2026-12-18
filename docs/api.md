@@ -9,7 +9,7 @@ configuration: [`architecture.md`](architecture.md).
 | this page | hosts, authentication, errors, the space / member / invitation / token routes, role rules |
 | [`api/domain.md`](api/domain.md) | the content of a space: merge writes, tags, topics, sources (relevance), news, analyses, overview pages, reviews, skills, staleness and the work queue, search |
 | [`api/mcp.md`](api/mcp.md) | the MCP server `/api/mcp`: auth, tools per role, the remove switch, results and errors, connecting Claude Code |
-| [`api/ingest.md`](api/ingest.md) | feeds, poll now, the full-article fetcher and refetch, article images and the image proxy `GET /api/media/{key}`, sources (relevance + per-site selectors, `.md` variant, headers, images), the agent's triage workflow |
+| [`api/ingest.md`](api/ingest.md) | feeds, poll now, the full-article fetcher and refetch, article images, the image proxy `GET /api/media/{key}` and their stored copies (blob storage, GC), sources (relevance + per-site selectors, `.md` variant, headers, images), the agent's triage workflow |
 
 ## Hosts
 

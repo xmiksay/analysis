@@ -8,6 +8,7 @@ mod common;
 
 mod article_links;
 mod articles;
+mod blob_gc;
 mod claims;
 mod content;
 mod controls;
@@ -15,6 +16,7 @@ mod feeds;
 mod media;
 mod media_limits;
 mod media_pages;
+mod media_store;
 mod pages;
 mod poll;
 mod server;
@@ -23,11 +25,12 @@ mod sites;
 mod sites_api;
 
 use analysis::ingest::{Fetcher, articles as worker};
+use analysis::storage::Storage;
 use axum::Router;
 use axum::http::{Method, StatusCode};
 use common::request::req;
 use common::seed::Fixture;
-use common::{TestDb, TestResponse};
+use common::{Scratch, TestDb, TestResponse};
 use sea_orm::ConnectionTrait;
 use serde_json::{Value, json};
 use server::Server;
@@ -39,6 +42,9 @@ pub struct Ctx {
     pub f: Fixture,
     pub srv: Server,
     pub fetcher: Fetcher,
+    /// An `fs` blob storage of this test (not in `app`: see [`Ctx::app_stored`]).
+    pub storage: Storage,
+    pub scratch: Scratch,
 }
 
 impl Ctx {
@@ -46,13 +52,21 @@ impl Ctx {
         let db = TestDb::new().await;
         let app = db.app();
         let f = Fixture::new(&db.conn, slug).await;
+        let scratch = Scratch::new(slug);
         Self {
             db,
             app,
             f,
             srv: Server::start().await,
             fetcher: Fetcher::new(true).expect("fetcher"),
+            storage: scratch.storage(),
+            scratch,
         }
+    }
+
+    /// The router with this test's blob storage.
+    pub fn app_stored(&self) -> Router {
+        self.db.app_with_storage(self.storage.clone())
     }
 
     /// A request as the space's editor.

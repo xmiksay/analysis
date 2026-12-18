@@ -20,6 +20,7 @@ use crate::host::Hosts;
 use crate::ingest::Fetcher;
 use crate::mail::Mailer;
 use crate::space::routes::{self as space_routes, invitations, members, settings, tokens};
+use crate::storage::Storage;
 use crate::{auth, domain, health, mcp, media, openapi, spa};
 
 /// Log filter when `RUST_LOG` is unset: one INFO line per request
@@ -41,6 +42,8 @@ pub struct AppState {
     pub fetcher: Fetcher,
     /// The image proxy's fetch slots (`/api/media`).
     pub media_slots: Arc<media::slots::Slots>,
+    /// The blob storage (`ANALYSIS__STORAGE_KIND`), if configured.
+    pub storage: Option<Storage>,
     /// Tests: delivers the mail of every space that has SMTP configured instead of SMTP.
     pub mail_override: Option<Arc<dyn Mailer>>,
 }
@@ -60,6 +63,7 @@ impl AppState {
             allow_private_endpoints,
             fetcher: Fetcher::new(allow_private_endpoints)?,
             media_slots: Arc::default(),
+            storage: None,
             mail_override: None,
         })
     }

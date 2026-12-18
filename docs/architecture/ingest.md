@@ -5,8 +5,8 @@ HTML / markdown converter. Their HTTP side: [`../api/ingest.md`](../api/ingest.m
 
 ## Workers
 
-`serve` spawns two Tokio tasks next to the cleanup (`ingest::spawn`); tests never start them and drive the
-same functions directly. Tunables are constants in `ingest/` (not env): tick 30 s (feeds) / 10 s
+`serve` spawns two Tokio tasks next to the cleanup (`ingest::spawn`), and with a blob storage the image
+store worker and the blob GC; tests never start them and drive the same functions directly. Tunables are constants in `ingest/` (not env): tick 30 s (feeds) / 10 s
 (articles), 2 feed slots per process (`fetch::FEED_SLOTS`, shared with poll-now), 4 article slots
 (`fetch::ARTICLE_SLOTS`), 10-minute leases, 10 s of processing per job. `main` builds the Tokio runtime with a 16 MiB thread
 stack (workers and blocking threads) as a backstop for the parsers (feed XML, markdown).
@@ -36,6 +36,16 @@ stack (workers and blocking threads) as a backstop for the parsers (feed XML, ma
   the `.md` variant is tried first when set (any failure falls back to the page), the site's
   `User-Agent` / `Accept-Language` go with both requests and its selectors filter the HTML. A feed whose `articles` setting takes the entry's own content (`auto` from 1500
   characters of text, `feed`) stores it at ingest (`article_source: feed`) and never queues a fetch.
+- **Image store worker** (phase 8, `media::store`; spawned only with a blob storage configured): every 10 s
+  the same drain over `media` rows `pending` (lease `store_lease_until`, 10 minutes, fair across spaces,
+  oldest first within one), 2 downloads at once per process (`store::SLOTS`, apart from the proxy's
+  slots). Each download goes through the `Fetcher` with the image proxy's rules (`media::service::download`:
+  `Target::Media`, 10 s in all, 5 MiB, a raster image by its magic bytes); the object is written to the
+  storage (`blobs::service::put`), then one transaction inserts or locks the `blobs` row and records
+  `stored` + `blob_sha256` only under the claim's lease (else it rolls back; the object is left to the GC).
+  A refused image is recorded `failed` with the fetch error's fixed text; a storage failure records nothing
+  (logged; claimed again after the lease). Queued rows wait while no storage is configured. The **blob GC**
+  (`blobs::gc`) is spawned with it: [data → Blobs and the GC](data.md#blobs-and-the-gc).
 - **Egress** (`ingest::fetch::Fetcher`, one reqwest client in `AppState`, with its `Timeouts` and the feed
   slots): the URL and every redirect target (≤ 5) pass `egress::fetch_url_allowed` (http / https, ports 80 /
   443 / 8080 / 8443, no credentials, IP literals public), names resolve through `PublicResolver`; no proxy;

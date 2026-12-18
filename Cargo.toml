@@ -22,12 +22,16 @@ clap = { version = "4", features = ["derive", "env"] }
 encoding_rs = "0.8"
 # RSS 0.9x / 1.0 / 2.0 and Atom parsing (quick-xml: no DTD / external entity resolution).
 feed-rs = "3"
+# Streams of the blob storage (`object_store` lists).
+futures-util = "0.3"
 getrandom = { version = "0.3", features = ["std"] }
 # Its tokenizer (never the tree builder) drives the streaming HTML → markdown converter (`ingest::convert`).
 html5ever = "0.40"
 jsonwebtoken = { version = "10", default-features = false, features = ["aws_lc_rs"] }
 lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls", "aws-lc-rs", "webpki-roots", "hostname"] }
 mime_guess = "2"
+# Blob storage (pre-stored article images, later attachments): a directory (`fs`) or S3.
+object_store = { version = "0.14", features = ["aws"] }
 # Markdown articles (`Accept: text/markdown`): its events drive the same converter (no HTML rendering).
 pulldown-cmark = { version = "0.13", default-features = false }
 reqwest = { version = "0.13", default-features = false, features = ["json", "form", "rustls", "gzip"] }

@@ -2,6 +2,8 @@
 //! (true and false ones), a feed whose content carries an image, one whose
 //! items carry too many, and a redirect to a refused URL.
 
+use std::sync::atomic::Ordering;
+
 use axum::Router;
 use axum::extract::State;
 use axum::http::header;
@@ -95,7 +97,8 @@ async fn to_credentials(State(s): State<St>) -> Response {
     Redirect::temporary(&target).into_response()
 }
 
-async fn png() -> Response {
+async fn png(State(s): State<St>) -> Response {
+    s.knobs.image_hits.fetch_add(1, Ordering::Relaxed);
     ([(header::CONTENT_TYPE, "image/png")], PNG).into_response()
 }
 

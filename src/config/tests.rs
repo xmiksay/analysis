@@ -191,3 +191,27 @@ fn private_endpoints_are_off_unless_enabled() {
         .expect("valid");
     assert!(cli.allow_private_endpoints);
 }
+
+#[test]
+fn storage_is_optional_and_checked_with_the_rest() {
+    assert_eq!(load(&valid()).expect("valid").storage, None);
+    let cfg = load(&with(&[
+        ("ANALYSIS__STORAGE_KIND", "fs"),
+        ("ANALYSIS__STORAGE_DIR", "./data"),
+    ]))
+    .expect("fs storage");
+    assert_eq!(
+        cfg.storage,
+        Some(StorageConfig::Fs {
+            dir: "./data".into()
+        })
+    );
+    let e = err(&with(&[
+        ("ANALYSIS__STORAGE_KIND", "s3"),
+        (LISTEN, "nonsense"),
+    ]));
+    assert!(
+        e.contains(LISTEN) && e.contains("ANALYSIS__S3__BUCKET"),
+        "{e}"
+    );
+}

@@ -173,16 +173,16 @@ async fn a_failed_run_leaves_no_trace() {
         .expect("the real migrations still apply");
 }
 
-/// The domain, ingest, sources, MCP, media and links migrations' `down()` undo
-/// them completely: they apply again.
+/// The domain, ingest, sources, MCP, media, links and blobs migrations'
+/// `down()` undo them completely: they apply again.
 #[tokio::test]
 async fn domain_migrations_roll_back() {
     let db = TestDb::new().await;
-    Migrator::down(&db.conn, Some(6)).await.expect("down");
+    Migrator::down(&db.conn, Some(7)).await.expect("down");
     let pending = Migrator::get_pending_migrations(&db.conn)
         .await
         .expect("pending");
-    assert_eq!(pending.len(), 6);
+    assert_eq!(pending.len(), 7);
     Migrator::up(&db.conn, None).await.expect("up again");
 }
 
@@ -193,8 +193,8 @@ async fn domain_migrations_roll_back() {
 async fn source_relevance_rows_become_sources() {
     let db = TestDb::new().await;
     let space = common::seed::Fixture::new(&db.conn, "mig").await.space.id;
-    // Back to before the sources migration (the MCP, media and links ones come after it).
-    Migrator::down(&db.conn, Some(4)).await.expect("down");
+    // Back to before the sources migration (the MCP, media, links and blobs ones come after it).
+    Migrator::down(&db.conn, Some(5)).await.expect("down");
     let topic = uuid::Uuid::new_v4();
     db.conn
         .execute_unprepared(&format!(
@@ -259,7 +259,7 @@ async fn source_relevance_rows_become_sources() {
         .expect("row");
     assert!(overrides.try_get::<bool>("", "gone").expect("gone"));
 
-    Migrator::down(&db.conn, Some(4)).await.expect("down again");
+    Migrator::down(&db.conn, Some(5)).await.expect("down again");
     let back = db
         .conn
         .query_one(Statement::from_string(
@@ -270,4 +270,37 @@ async fn source_relevance_rows_become_sources() {
         .expect("query")
         .expect("row");
     assert_eq!(back.try_get::<i64>("", "n").expect("count"), 2);
+}
+
+/// `m20261225_000001_blobs` rolled back turns `store` sources into `proxy`
+/// ones (the value no longer exists).
+#[tokio::test]
+async fn store_sources_become_proxy_on_rollback() {
+    let db = TestDb::new().await;
+    let space = common::seed::Fixture::new(&db.conn, "mig-blobs")
+        .await
+        .space
+        .id;
+    db.conn
+        .execute_unprepared(&format!(
+            "INSERT INTO sources (space_id, domain, relevance, images) \
+             VALUES ('{space}', 'a.cz', 'normal', 'store')"
+        ))
+        .await
+        .expect("a store source");
+    Migrator::down(&db.conn, Some(1)).await.expect("down");
+    let row = db
+        .conn
+        .query_one(Statement::from_string(
+            db.conn.get_database_backend(),
+            "SELECT images FROM sources",
+        ))
+        .await
+        .expect("query")
+        .expect("row");
+    assert_eq!(
+        row.try_get::<String>("", "images").expect("images"),
+        "proxy"
+    );
+    Migrator::up(&db.conn, None).await.expect("up again");
 }
