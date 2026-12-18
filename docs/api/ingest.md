@@ -1,6 +1,6 @@
 # Analysis — ingest API (phase 4)
 
-Feeds, polling, the full-article fetcher and the agent's triage workflow. Conventions (access, errors,
+Feeds, polling, the full-article fetcher, the per-site source records and the agent's triage workflow. Conventions (access, errors,
 isolation, lists) as in [`domain.md`](domain.md); hosts, authentication and the error format in
 [`../api.md`](../api.md). How the workers run: [`../architecture.md`](../architecture.md) (Ingest).
 
@@ -34,7 +34,8 @@ error then: `URL not allowed` / `redirect refused …`).
 
 1. `GET url` with `If-None-Match` / `If-Modified-Since` from the last success; `304` → nothing new (a success).
 2. Limits: 20 s for the whole exchange, 5 MiB of body **after** decompression (gzip), at most 5 redirects —
-   each target re-checked by the egress rule —, `User-Agent: analysis-feed/<version>`, no proxy; parsing
+   each target re-checked by the egress rule —, `User-Agent: analysis-feed/<version>` (a source record never
+   changes a feed request), no proxy; parsing
    and converting the entries at most 10 s (`processing timed out`). At most 2 feeds are fetched + parsed at
    once per process (the worker and poll-now share the slots); a timed-out parse still running keeps its slot
    until it ends (the poll is recorded failed at the timeout).
@@ -53,8 +54,10 @@ error then: `URL not allowed` / `redirect refused …`).
    no `\0`) are counted `skipped` before the single batch insert: one bad entry never fails the feed.
    Dedup, in one transaction under the `news` lock: an entry whose `(feed, guid)` or canonical URL is
    already stored (by any feed or manually) is a duplicate and skipped (the stored item is not changed).
-5. Ignore rule: a domain whose **space default** relevance is `ignore` → stored `ignored`, article `none`
-   (never fetched); else `new`, the article per the feed's `articles` ([Full articles](#full-articles)).
+5. Ignore rule: a domain whose [source](#sources) relevance is `ignore` (exact domain) → stored `ignored`,
+   article `none` (never fetched); else `new`, the article per the feed's `articles` ([Full
+   articles](#full-articles)) and the domain's [source record](#sources) (selectors on HTML content;
+   fetching disabled → `none` instead of a fetch).
    Tags: none.
 6. Success: validators stored (`ETag`, `Last-Modified`), `last_polled_at`, `next_poll_at = now + interval`,
    the error cleared, `consecutive_failures = 0`. Failure: `last_error`, `last_error_at`,
@@ -120,7 +123,7 @@ text/html;q=0.9, application/xhtml+xml;q=0.9` (content negotiation, e.g. "Markdo
 after decompression, redirects, ports and egress as above). The answer must be HTML (`text/html`,
 `application/xhtml+xml`) or markdown (`text/markdown`, `text/x-markdown`), else `failed`, `unsupported
 content type`. The `Content-Type` charset is decoded (default UTF-8). HTML: the **whole page** (`<body>`; no
-readability, no content filtering — per-site selectors are a later phase) is converted to markdown.
+readability) is converted to markdown, reduced only by the site's [selectors](#sources).
 Markdown is never stored verbatim: it is parsed and re-emitted by the same converter (raw HTML in it is
 dropped). Only the first 2 MiB of the decoded page are converted (a longer page is cut at a character
 boundary first). At most 10 s of processing (`processing timed out`: `failed`, not retried by itself; the
@@ -135,7 +138,95 @@ against it), as the feed worker does with feeds.
 
 | Route | Min | Notes |
 |---|---|---|
-| `POST /api/news/{id}/refetch` | editor | the article becomes `pending` again (error cleared; the old text stays until the new fetch) and is fetched within seconds: any non-ignored item, manual ones too → `NewsView`. An `ignored` item → `409 news_ignored` (restore it first) |
+| `POST /api/news/{id}/refetch` | editor | the article becomes `pending` again (error cleared; the old text stays until the new fetch) and is fetched within seconds: any non-ignored item, manual ones too → `NewsView`. An `ignored` item → `409 news_ignored` (restore it first); one whose source disables fetching (`fetch_articles: false` or relevance `ignore`) → `409 fetch_disabled` |
+
+## Sources
+
+One record per source domain and space: its relevance ([`domain.md`](domain.md#sources)) and what the
+article fetcher does for the site. The domain is normalized (lowercase, IDN → punycode, no trailing dot,
+no `www.`; no ports or IP addresses) and matched **exactly**: `news.example.com` does not use
+`example.com`'s record. A domain without a record has the defaults below. At most **500 records per
+space**. Looked up when an article is fetched (and once per feed poll for feed content): a change applies
+to the next fetches, stored articles stay until refetched.
+
+| Field | |
+|---|---|
+| `domain` | the key (path parameter) |
+| `relevance` | default `normal`; `ignore` also disables fetching (as `fetch_articles: false`) |
+| `include` | CSS selectors, ≤ 20, each ≤ 200 characters: only the content of matching elements is kept |
+| `exclude` | CSS selectors, ≤ 20, each ≤ 200 characters: the content of matching elements is dropped |
+| `try_md_variant` | default `false`: request the page's `.md` URL first |
+| `user_agent` | ≤ 200 printable ASCII; replaces `analysis-feed/<version>` on article requests |
+| `accept_language` | ≤ 100, an `Accept-Language` value (`cs, en;q=0.8`); sent with article requests |
+| `fetch_articles` | default `true`; `false`: articles of the site are never fetched |
+| `configured` | read only: `false` for a domain without a record (every field the default) |
+| `created_at`, `updated_at` | `null` without a record |
+
+| Route | Min | Notes |
+|---|---|---|
+| `GET /api/sources` | viewer | the stored records by domain, paginated (`limit` 1–200, default 50, `offset`); `relevance=` only those of one relevance |
+| `GET /api/sources/{domain}` | viewer | the record of exactly this domain, or its defaults with `configured: false`; not a domain → `404` |
+| `PUT /api/sources/{domain}` | editor | `{relevance?, include?, exclude?, try_md_variant?, user_agent?, accept_language?, fetch_articles?}` — **whole replace**: an omitted field takes its default. `201` created / `200` replaced. Selectors are trimmed, blank headers stored as `null`. `422 validation` (every failing field at once): `domain` `invalid`; `include` / `exclude` `too_many`; `include[i]` / `exclude[i]` `too_long` / `invalid_selector`; `user_agent` / `accept_language` `too_long` / `invalid`. `422 too_many_sources`: a new record beyond 500 |
+| `DELETE /api/sources/{domain}` | editor | `204` (the domain has the defaults again) / `404` (no record, or not a domain) |
+| `POST /api/sources/{domain}/refetch` | editor | every non-ignored news item of exactly this domain becomes `pending` again (error cleared, any lease void; the old text stays until the new fetch) → `{count}`; a domain without a record too (the defaults fetch). Not a domain → `404`; `fetch_articles: false` or relevance `ignore` → `409 fetch_disabled` |
+
+### Selectors
+
+A CSS subset. A selector is a chain of compounds joined by a space (descendant) or `>` (child); a compound
+is a tag name or `*`, then any of `#id`, `.class` (several allowed), `[attr]`, `[attr=value]` (value bare
+or quoted with `'` / `"`, no escapes). At most 16 compounds and 32 `#` / `.` / `[]` parts per selector. Tag
+and attribute names ignore case; ids, classes and values do not. Not supported (`invalid_selector`):
+selector lists (`a, b` — use separate entries), pseudo-classes and pseudo-elements (`:not`, `::before`),
+sibling combinators (`+`, `~`), attribute operators other than `=` (`~=`, `^=`, …).
+
+| Example | Matches |
+|---|---|
+| `article` | every `article` element |
+| `main .post-body` | an element of class `post-body` inside a `main` |
+| `div#content > p` | a `p` directly in the `div` with id `content` |
+| `.ad.banner` | an element with both classes |
+| `[data-testid=article-body]`, `a[href='/']` | by attribute value |
+| `nav`, `footer`, `[aria-hidden]` | typical `exclude` entries |
+
+Matching follows the converter's element stack: the elements as written (an element closed implicitly —
+a block closes an open `p`, the next `li` an open `li` — ends there, an excluded one too; as in a browser,
+neither the next `li` nor another element's end tag such as `</span>` closes past an open block such as
+`section`); nothing matches inside dropped elements such as `script` or `template`, or deeper than 64 open
+elements.
+
+- **exclude wins**: an element matching any exclude selector is dropped with all its content, also inside
+  an included element and when it matches an include selector too.
+- **include**: with include selectors only the content of matching elements is kept — the outermost
+  match; a nested match does not repeat it; separate matches become separate paragraphs; a matched table
+  row (or `tbody`) stays a table, matched content of a `pre` a code block. When **no**
+  element matched — or only elements without any text, such as the empty container of a page rendered by
+  JavaScript —, the whole page is converted with the exclude selectors only and stored `ok` with
+  `article_error: "include selector matched nothing; full page stored"` (fix the selector, then refetch).
+- Applied to fetched HTML pages; HTML feed content taken as the article gets the **exclude** selectors
+  only (a feed's fragment rarely holds the page's container an include names; for `auto`, the 1500
+  characters count the filtered text); never to markdown answers (the `.md` variant included) or summaries.
+
+### `.md` variant
+
+With `try_md_variant` the fetcher first requests the page's markdown URL: a path ending with `/` gets
+`index.md`; a last segment ending with `.html`, `.htm` or `.php` gets that extension replaced by `.md`;
+any other path gets `.md` appended (`/post` → `/post.md`, `/v1.2/post` → `/v1.2/post.md`); the fragment
+is dropped. No variant is tried for a URL with a query string (`?id=1` and `?id=2` would share one) or a
+path already ending in `.md`. Same egress rule, redirects, timeout and size cap as the page, and the site's
+headers. It is used when the answer is 2xx and markdown — `text/markdown`, `text/x-markdown`, or
+`text/plain` when the final URL's path ends with `.md` — with readable text: `article_source: markdown`.
+Any other outcome (an error status such as `404`, an HTML answer, a timeout, nothing readable) falls back
+to the page itself, as without the setting.
+
+### Headers and disabled fetching
+
+`user_agent` replaces the default `User-Agent`, `accept_language` adds `Accept-Language` — on article
+requests only (feed requests keep the default). No other headers, no cookies or authorization.
+
+`fetch_articles: false` (or relevance `ignore`): new feed items of the site get `article_status: none` instead of `pending` (the
+feed's own content is still taken per `articles`: `feed`, or `auto` from 1500 characters); an item still
+`pending` when the setting changed is stored `none` by the worker without a request (an earlier article
+is kept); refetching such an item, or the domain-wide refetch → `409 fetch_disabled`.
 
 ## Triage workflow (the agent)
 
@@ -147,6 +238,7 @@ against it), as the feed worker does with feeds.
 4. Decide:
    - relevant → `PUT /api/news/{id}/topics` `{topics: [...], tags?: [...]}` → `triaged`;
    - noise → `PUT /api/news/{id}/status` `{status: "ignored"}`; a whole source that is noise →
-     `PUT /api/source-relevance/{domain}` `{relevance: "ignore"}` (future items arrive `ignored`).
+     `PUT /api/sources/{domain}` `{relevance: "ignore"}` (future items of exactly that domain arrive
+     `ignored`; a whole replace: send the record's other fields too, `GET` it first).
 5. Write analyses citing the item (`news: [id]` in `PUT /api/analyses/{slug}`) → `analyzed`; then the stale
    pages / reviews from the work queue.

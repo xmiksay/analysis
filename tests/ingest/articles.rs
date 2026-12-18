@@ -105,11 +105,11 @@ async fn a_crashed_workers_claim_expires() {
     let res = c
         .call(
             Method::PUT,
-            "/api/source-relevance/ignored.example",
+            "/api/sources/ignored.example",
             Some(serde_json::json!({"relevance": "ignore"})),
         )
         .await;
-    assert_eq!(res.status, StatusCode::OK);
+    assert_eq!(res.status, StatusCode::CREATED);
     let id = c.feed("/ignore").await;
     c.poll(&id).await;
     let stuck = articles::claim(&c.db.conn, 4).await.expect("claim");

@@ -13,16 +13,22 @@
 //! An entry's full content (RSS 2.0 `content:encoded`, Atom `<content>`) may
 //! become its article, per the feed's `articles` setting ([`FeedArticles`]):
 //! `auto` takes it from [`FEED_ARTICLE_MIN_CHARS`] characters of text on.
+//! The source record of the entry's exact domain ([`Sites`]) filters HTML
+//! content by its exclude selectors (include ones apply to fetched pages
+//! only) and may disable fetching (`fetch_articles =
+//! false` or `ignore`: the item then has no article unless its content is
+//! taken).
 
 use chrono::{DateTime, Utc};
 use feed_rs::model::{Entry, Text};
 use sha2::{Digest, Sha256};
 use url::Url;
 
-use super::convert::Format;
-use super::markdown;
+use super::convert::{Filter, Format};
+use super::markdown::{self, Article};
 use crate::domain::kinds::FeedArticles;
 use crate::domain::news::{FeedArticle, FeedItem, TITLE_MAX};
+use crate::domain::sources::Sites;
 use crate::domain::validate::{self, GUID_MAX_BYTES};
 
 /// Entries read per fetch (feeds list the newest first).
@@ -48,12 +54,14 @@ pub struct Parsed {
 /// the document, so it is not kept).
 pub const INVALID_FEED: &str = "not a valid RSS / Atom feed";
 
-/// Parses `bytes` fetched from `base` (relative links resolve against it).
+/// Parses `bytes` fetched from `base` (relative links resolve against it),
+/// under the space's source records `sites`.
 pub fn parse(
     bytes: &[u8],
     base: &Url,
     now: DateTime<Utc>,
     articles: FeedArticles,
+    sites: &Sites,
 ) -> Result<Parsed, &'static str> {
     let feed = feed_rs::parser::Builder::new()
         .base_uri(Some(base.as_str()))
@@ -66,7 +74,7 @@ pub fn parse(
     let mut items = Vec::new();
     let mut skipped = 0;
     for entry in feed.entries.into_iter().take(MAX_ENTRIES) {
-        match item(entry, base, now, articles) {
+        match item(entry, base, now, articles, sites) {
             Some(i) => items.push(i),
             None => skipped += 1,
         }
@@ -96,10 +104,13 @@ fn text_markdown(content: &str, html: bool, page: &Url) -> String {
     markdown::summary(content, format(html), page, TEXT_INPUT_MAX)
 }
 
-/// An entry's full content as an article: markdown (≤ the article cap) and
-/// its text length.
-fn content_article(content: &str, html: bool, page: &Url) -> (String, usize) {
-    markdown::article(content, format(html), page, CONTENT_INPUT_MAX)
+/// An entry's full content as an article (≤ the article cap), HTML reduced
+/// by `filter`.
+/// Feed content as the article, by the exclude selectors only: a feed's
+/// fragment rarely holds the page's container an include selector names.
+fn content_article(content: &str, html: bool, page: &Url, filter: &Filter) -> Article {
+    let filter = filter.exclude_only();
+    markdown::article(content, format(html), page, CONTENT_INPUT_MAX, &filter)
 }
 
 /// The entry's id as stored: controls dropped, trimmed, `None` when empty, hashed (`sha256:…`)
@@ -135,9 +146,19 @@ pub fn item(
     base: &Url,
     now: DateTime<Utc>,
     articles: FeedArticles,
+    sites: &Sites,
 ) -> Option<FeedItem> {
     let page = link(&entry, base)?;
     let (url, canonical_url, domain) = validate::url("url", page.as_str()).ok()?;
+    let rules = sites.for_domain(&domain);
+    let no_filter = Filter::default();
+    let filter = rules.map_or(&no_filter, |r| &r.filter);
+    // Fetching disabled: the item gets no article unless its content is taken.
+    let fetch = if rules.is_none_or(|r| r.fetches()) {
+        FeedArticle::Fetch
+    } else {
+        FeedArticle::None
+    };
     let title = entry
         .title
         .as_ref()
@@ -152,7 +173,7 @@ pub fn item(
     let full = match articles {
         FeedArticles::Fetch => None,
         FeedArticles::Auto | FeedArticles::Feed => {
-            content.map(|(body, html)| content_article(body, html, &page))
+            content.map(|(body, html)| content_article(body, html, &page, filter))
         }
     };
     let summary = match (&entry.summary, content) {
@@ -160,16 +181,18 @@ pub fn item(
         (None, Some((body, html))) => text_markdown(body, html, &page),
         (None, None) => String::new(),
     };
-    let article = match (articles, full) {
-        (FeedArticles::Fetch, _) => FeedArticle::Fetch,
-        (FeedArticles::Feed, Some((md, _))) if !md.is_empty() => FeedArticle::Content(md),
-        (FeedArticles::Feed, _) => FeedArticle::None,
-        (FeedArticles::Auto, Some((md, chars)))
-            if chars >= FEED_ARTICLE_MIN_CHARS && !md.is_empty() =>
-        {
-            FeedArticle::Content(md)
+    let (article, article_note) = match (articles, full) {
+        (FeedArticles::Fetch, _) => (fetch, None),
+        (FeedArticles::Feed, Some(a)) if !a.markdown.is_empty() => {
+            (FeedArticle::Content(a.markdown), a.note)
         }
-        (FeedArticles::Auto, _) => FeedArticle::Fetch,
+        (FeedArticles::Feed, _) => (FeedArticle::None, None),
+        (FeedArticles::Auto, Some(a))
+            if a.text_chars >= FEED_ARTICLE_MIN_CHARS && !a.markdown.is_empty() =>
+        {
+            (FeedArticle::Content(a.markdown), a.note)
+        }
+        (FeedArticles::Auto, _) => (fetch, None),
     };
     let published_at = entry
         .published
@@ -191,6 +214,7 @@ pub fn item(
             summary,
             published_at,
             article,
+            article_note,
         }
         .stored(),
     )

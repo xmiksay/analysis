@@ -7,7 +7,7 @@ backend, Vue 3 SPA embedded in the binary. The system never calls an LLM.
 - Agreed scope, decisions and phases: [`docs/plan.md`](../docs/plan.md) — read before any feature work.
 - Architecture and module layout: [`docs/architecture.md`](../docs/architecture.md).
 - HTTP routes, access model, role rules: [`docs/api.md`](../docs/api.md); the content routes (tags, topics, news,
-  analyses, overview, search): [`docs/api/domain.md`](../docs/api/domain.md); feeds, article fetching, triage:
+  analyses, overview, search): [`docs/api/domain.md`](../docs/api/domain.md); feeds, article fetching, sources (relevance + fetch settings), triage:
   [`docs/api/ingest.md`](../docs/api/ingest.md).
 
 ## Commands

@@ -37,6 +37,7 @@ fn feed_item(n: u32, title: &str, guid: &str) -> FeedItem {
         summary: String::new(),
         published_at: Utc::now(),
         article: FeedArticle::None,
+        article_note: None,
     }
 }
 

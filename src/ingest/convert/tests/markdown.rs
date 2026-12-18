@@ -3,7 +3,13 @@
 use super::*;
 
 fn from_md(input: &str) -> String {
-    let out = convert(input, Format::Markdown, Some(&base()), &Limits::default());
+    let out = convert(
+        input,
+        Format::Markdown,
+        Some(&base()),
+        &Limits::default(),
+        &Filter::default(),
+    );
     assert_safe(&out.markdown);
     out.markdown
 }
@@ -63,8 +69,20 @@ fn depth_limits_apply() {
         max_list_depth: 2,
         ..Limits::default()
     };
-    let out = convert("> > > > x", Format::Markdown, None, &limits);
+    let out = convert(
+        "> > > > x",
+        Format::Markdown,
+        None,
+        &limits,
+        &Filter::default(),
+    );
     assert_eq!(out.markdown, "> > x");
-    let out = convert("- a\n  - b\n    - c", Format::Markdown, None, &limits);
+    let out = convert(
+        "- a\n  - b\n    - c",
+        Format::Markdown,
+        None,
+        &limits,
+        &Filter::default(),
+    );
     assert_eq!(out.markdown, "- a\n  - b\n\n    c");
 }

@@ -4,6 +4,23 @@ fn base() -> Url {
     Url::parse("https://news.example/a/page.html").expect("url")
 }
 
+/// The article markdown without a filter.
+fn whole(text: &str, format: Format) -> Result<String, &'static str> {
+    article_markdown(text, format, &base(), &Filter::default()).map(|(md, _)| md)
+}
+
+fn filter(include: &[&str], exclude: &[&str]) -> Filter {
+    let parse = |s: &[&str]| {
+        s.iter()
+            .map(|s| convert::Selector::parse(s).expect("selector"))
+            .collect()
+    };
+    Filter {
+        include: parse(include),
+        exclude: parse(exclude),
+    }
+}
+
 #[test]
 fn cuts() {
     assert_eq!(cut_chars("abcdef", 3), "ab…");
@@ -20,7 +37,7 @@ fn whole_articles() {
          <article><h1>Headline</h1><p>{para}</p><p>{para} <a href='/more'>more</a></p>\
          <script>evil()</script></article><footer>Footer</footer></body></html>"
     );
-    let md = article_markdown(&html, Format::Html, &base()).expect("article");
+    let md = whole(&html, Format::Html).expect("article");
     assert!(md.contains("long paragraph"), "{md}");
     assert!(md.contains("[more](https://news.example/more)"), "{md}");
     // The whole body, no content filtering; never the head.
@@ -28,15 +45,41 @@ fn whole_articles() {
     assert!(!md.contains("evil") && !md.starts_with('T'), "{md}");
     assert!(!md.contains(TRUNCATED));
     assert_eq!(
-        article_markdown(
-            "<html><body><script>x</script></body></html>",
-            Format::Html,
-            &base()
-        ),
+        whole("<html><body><script>x</script></body></html>", Format::Html),
         Err("no readable content")
     );
-    let md = article_markdown("# A\n\n**b**", Format::Markdown, &base()).expect("md");
+    let md = whole("# A\n\n**b**", Format::Markdown).expect("md");
     assert_eq!(md, "# A\n\n**b**");
+}
+
+#[test]
+fn filtered_articles() {
+    let html = "<nav>Menu</nav><article><p>Body <span class=ad>Ad</span></p></article>\
+                <footer>Foot</footer>";
+    let f = filter(&["article"], &[".ad"]);
+    let (md, note) = article_markdown(html, Format::Html, &base(), &f).expect("article");
+    assert_eq!((md.as_str(), note), ("Body", None));
+    // No match: the whole page, still without the excluded elements, and a note.
+    let f = filter(&["main"], &[".ad", "nav"]);
+    let (md, note) = article_markdown(html, Format::Html, &base(), &f).expect("article");
+    assert_eq!(md, "Body\n\nFoot");
+    assert_eq!(note, Some(INCLUDE_MISSED));
+    // An include matching only empty elements (a script-rendered shell) is a
+    // miss too: the whole page, not "no readable content".
+    let shell = "<div class=post></div><noscript>Read the story here.</noscript>";
+    let f = filter(&[".post"], &[]);
+    let (md, note) = article_markdown(shell, Format::Html, &base(), &f).expect("article");
+    assert_eq!(
+        (md.as_str(), note),
+        ("Read the story here.", Some(INCLUDE_MISSED))
+    );
+    // Markdown is never filtered.
+    let f = filter(&["main"], &[".ad", "nav"]);
+    let (md, note) = article_markdown("# A", Format::Markdown, &base(), &f).expect("md");
+    assert_eq!((md.as_str(), note), ("# A", None));
+    // Feed content: the text length of the filtered article.
+    let a = article(html, Format::Html, &base(), 1024, &filter(&["footer"], &[]));
+    assert_eq!((a.markdown.as_str(), a.text_chars), ("Foot", 4));
 }
 
 #[test]
@@ -48,7 +91,7 @@ fn article_input_is_capped_and_the_cut_marked() {
     );
     assert!(page.len() > ARTICLE_INPUT_MAX);
     for format in [Format::Html, Format::Markdown, Format::Text] {
-        let md = article_markdown(&page, format, &base()).expect("article");
+        let md = whole(&page, format).expect("article");
         assert!(md.contains("word") && !md.contains("beyond"), "{format:?}");
         assert!(md.ends_with(TRUNCATED), "{format:?}");
         assert!(md.len() <= ARTICLE_MAX_BYTES, "{format:?}: {}", md.len());

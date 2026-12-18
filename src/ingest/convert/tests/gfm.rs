@@ -72,7 +72,13 @@ pub fn assert_gfm_safe(md: &str) {
 }
 
 fn both(input: &str, format: Format) -> String {
-    let out = convert(input, format, Some(&base()), &Limits::default());
+    let out = convert(
+        input,
+        format,
+        Some(&base()),
+        &Limits::default(),
+        &Filter::default(),
+    );
     assert_safe(&out.markdown);
     assert_gfm_safe(&out.markdown);
     out.markdown
@@ -178,7 +184,7 @@ proptest! {
     ) {
         let limits = Limits { output_bytes, ..Limits::default() };
         for (text, format) in [(&html, Format::Html), (&md, Format::Markdown), (&md, Format::Text)] {
-            let out = convert(text, format, Some(&base()), &limits);
+            let out = convert(text, format, Some(&base()), &limits, &Filter::default());
             assert_gfm_safe(&out.markdown);
         }
     }

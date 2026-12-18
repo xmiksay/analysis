@@ -1,7 +1,7 @@
 //! The phase 3 rows of the role table: content routes, `viewer` to read and
 //! `editor` to write, API tokens allowed. Every cell gets a tag `x`, a topic
-//! `t` (with a page `p`, a review, an override and a space default for
-//! `hn.cz`), an analysis `a`, an untriaged news item and a feed.
+//! `t` (with a page `p` and a review), a source record for `hn.cz`, an
+//! analysis `a`, an untriaged news item and a feed.
 
 use axum::http::{Method, StatusCode};
 use sea_orm::DatabaseConnection;
@@ -11,7 +11,7 @@ use super::Route;
 use crate::common::seed::Fixture;
 use analysis::domain::kinds::{AnalysisRelevance, Confidence, Impact, SourceRelevance};
 use analysis::domain::pages::{self, Target, Write};
-use analysis::domain::{analyses, feeds, news, relevance, tags, topics};
+use analysis::domain::{analyses, feeds, news, sources, tags, topics};
 use analysis::space::role::Role;
 use analysis::space::scope::{ActorId, SpaceScope};
 
@@ -42,12 +42,14 @@ pub async fn targets(db: &DatabaseConnection, f: &Fixture) -> Targets {
     topics::service::upsert(db, space, "t", input("T"))
         .await
         .expect("topic");
-    relevance::service::set_default(db, space, "hn.cz", SourceRelevance::High)
+    let source = sources::SourceInput {
+        relevance: SourceRelevance::High,
+        exclude: vec!["nav".into()],
+        ..sources::SourceInput::default()
+    };
+    sources::service::put(db, space, "hn.cz", source)
         .await
-        .expect("default");
-    relevance::service::set_override(db, space, "t", "hn.cz", SourceRelevance::Low)
-        .await
-        .expect("override");
+        .expect("source");
     let scope = SpaceScope {
         space_id: space,
         role: Role::Editor,
@@ -161,23 +163,6 @@ pub fn routes() -> Vec<Route> {
             None,
             S::NO_CONTENT,
         ),
-        read("/api/topics/{slug}/source-relevance", |_| {
-            "/api/topics/t/source-relevance".into()
-        }),
-        write(
-            M::PUT,
-            "/api/topics/{slug}/source-relevance/{domain}",
-            |_| "/api/topics/t/source-relevance/x.cz".into(),
-            Some(json!({"relevance": "high"})),
-            S::OK,
-        ),
-        write(
-            M::DELETE,
-            "/api/topics/{slug}/source-relevance/{domain}",
-            |_| "/api/topics/t/source-relevance/hn.cz".into(),
-            None,
-            S::NO_CONTENT,
-        ),
         read("/api/topics/{slug}/overview/{page}", |_| {
             "/api/topics/t/overview/p".into()
         }),
@@ -217,23 +202,28 @@ pub fn routes() -> Vec<Route> {
         read("/api/topics/{slug}/review/versions/{id}", |t| {
             format!("/api/topics/t/review/versions/{}", t.domain.review_version)
         }),
-        read("/api/source-relevance", |_| "/api/source-relevance".into()),
-        read("/api/source-relevance/effective", |_| {
-            "/api/source-relevance/effective?domain=hn.cz&topic=t".into()
-        }),
+        read("/api/sources", |_| "/api/sources".into()),
+        read("/api/sources/{domain}", |_| "/api/sources/hn.cz".into()),
         write(
             M::PUT,
-            "/api/source-relevance/{domain}",
-            |_| "/api/source-relevance/x.cz".into(),
-            Some(json!({"relevance": "low"})),
-            S::OK,
+            "/api/sources/{domain}",
+            |_| "/api/sources/x.cz".into(),
+            Some(json!({"relevance": "low", "include": ["article"]})),
+            S::CREATED,
         ),
         write(
             M::DELETE,
-            "/api/source-relevance/{domain}",
-            |_| "/api/source-relevance/hn.cz".into(),
+            "/api/sources/{domain}",
+            |_| "/api/sources/hn.cz".into(),
             None,
             S::NO_CONTENT,
+        ),
+        write(
+            M::POST,
+            "/api/sources/{domain}/refetch",
+            |_| "/api/sources/hn.cz/refetch".into(),
+            None,
+            S::OK,
         ),
         read("/api/news", |_| "/api/news".into()),
         write(

@@ -96,6 +96,26 @@ pub const HTML_PIECES: &[&str] = &[
     "a@b.c",
     ":--",
     "|",
+    "<div class=x>",
+    "<p id=y>",
+    "<span class='x z' data-k=v>",
+    "<section>",
+    "</section>",
+];
+
+/// Selectors the generated HTML can match (and some it cannot).
+const SELECTORS: &[&str] = &[
+    "p",
+    "div",
+    ".x",
+    "#y",
+    "div > p",
+    "section b",
+    "[data-k=v]",
+    "*",
+    "li > a[href]",
+    "table td",
+    "main",
 ];
 
 pub const MD_PIECES: &[&str] = &[
@@ -157,11 +177,17 @@ pub fn input(pieces: &'static [&'static str]) -> impl Strategy<Value = String> {
     prop::collection::vec(piece, 0..120).prop_map(|v| v.concat())
 }
 
+fn filter() -> impl Strategy<Value = Filter> {
+    let some = || prop::sample::subsequence(SELECTORS, 0..4);
+    (some(), some()).prop_map(|(i, e)| super::select::filter(&i, &e))
+}
+
 fn check(
     input: &str,
     format: Format,
     output_bytes: usize,
     depth: usize,
+    filter: &Filter,
 ) -> Result<(), TestCaseError> {
     let limits = Limits {
         output_bytes,
@@ -169,7 +195,7 @@ fn check(
         max_list_depth: depth / 2,
         ..Limits::default()
     };
-    let out = convert(input, format, Some(&base()), &limits);
+    let out = convert(input, format, Some(&base()), &limits, filter);
     prop_assert!(
         out.markdown.len() <= output_bytes,
         "{} > {output_bytes}",
@@ -189,8 +215,9 @@ proptest! {
         html in input(HTML_PIECES),
         output_bytes in prop_oneof![0usize..64, Just(1 << 20)],
         depth in 0usize..12,
+        filter in filter(),
     ) {
-        check(&html, Format::Html, output_bytes, depth)?;
+        check(&html, Format::Html, output_bytes, depth, &filter)?;
     }
 
     #[test]
@@ -199,7 +226,7 @@ proptest! {
         output_bytes in prop_oneof![0usize..64, Just(1 << 20)],
         depth in 0usize..12,
     ) {
-        check(&md, Format::Markdown, output_bytes, depth)?;
-        check(&md, Format::Text, output_bytes, depth)?;
+        check(&md, Format::Markdown, output_bytes, depth, &Filter::default())?;
+        check(&md, Format::Text, output_bytes, depth, &Filter::default())?;
     }
 }

@@ -25,12 +25,16 @@ fn bold60() -> String {
 }
 
 fn assert_linear(name: &str, input: &str, format: Format) -> Output {
+    assert_linear_with(name, input, format, &Filter::default())
+}
+
+fn assert_linear_with(name: &str, input: &str, format: Format, filter: &Filter) -> Output {
     let limits = Limits {
         output_bytes: usize::MAX,
         ..Limits::default()
     };
     let start = Instant::now();
-    let out = convert(input, format, None, &limits);
+    let out = convert(input, format, None, &limits, filter);
     let took = start.elapsed();
     assert!(
         out.markdown.len() <= 4 * input.len().min(MIB2),
@@ -125,4 +129,55 @@ fn an_abandoned_construct_is_skipped_by_its_kind() {
     assert_eq!(md(&format!("a<!doctype {big}>b")), "ab");
     // `</>` opens nothing: the comment after it is what stalls.
     assert_eq!(md(&format!("a</>b<!-- {big} <p>x -->c")), "abc");
+}
+
+/// 20 include and 20 exclude selectors of the largest shape (16 compounds),
+/// every compound matching, over deep nesting and many classed tags.
+#[test]
+fn selectors_stay_linear() {
+    let deep = vec!["div.c[k]"; 16].join(" ");
+    let child = vec!["div"; 16].join(" > ");
+    let mut include = vec![deep.as_str(); 10];
+    include.extend(vec![child.as_str(); 10]);
+    let exclude = vec![".never .c > div#x"; 20];
+    let filter = super::select::filter(&include, &exclude);
+    let tag = "<div class='a b c d e f g h' k=1 id=i>";
+    let html = fill("", |i| format!("{tag}x{i}"));
+    let out = assert_linear_with("nested classed divs", &html, Format::Html, &filter);
+    assert!(
+        out.markdown.contains("x100"),
+        "{:?}",
+        out.markdown.get(..40)
+    );
+    let html = fill("", |_| format!("{tag}y</div>"));
+    assert_linear_with("flat classed divs", &html, Format::Html, &filter);
+    let html = fill("", |_| "<p class=c>z</p>".into());
+    assert_linear_with("unmatched paragraphs", &html, Format::Html, &filter);
+}
+
+/// 20 include and 20 exclude selectors of the most parts (32), over tags
+/// carrying every class and attribute named: each part check is a bit test.
+#[test]
+fn selector_parts_stay_linear() {
+    let classes: Vec<String> = (0..24).map(|i| format!("c{i}")).collect();
+    let attrs: Vec<String> = (0..8).map(|i| format!("a{i}")).collect();
+    let selector = format!(
+        "div.{}{}",
+        classes.join("."),
+        attrs.iter().map(|a| format!("[{a}=v]")).collect::<String>()
+    );
+    let near = selector.replace("[a7=v]", "[a7=w]");
+    let filter = super::select::filter(&vec![selector.as_str(); 20], &vec![near.as_str(); 20]);
+    let tag = format!(
+        "<div class='{}' {}>",
+        classes.join(" "),
+        attrs.iter().map(|a| format!("{a}=v ")).collect::<String>()
+    );
+    let html = fill("", |i| format!("{tag}x{i}</div>"));
+    let out = assert_linear_with("many-part selectors", &html, Format::Html, &filter);
+    assert!(
+        out.markdown.contains("x100"),
+        "{:?}",
+        out.markdown.get(..40)
+    );
 }

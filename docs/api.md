@@ -7,8 +7,8 @@ configuration: [`architecture.md`](architecture.md).
 | Page | Covers |
 |---|---|
 | this page | hosts, authentication, errors, the space / member / invitation / token routes, role rules |
-| [`api/domain.md`](api/domain.md) | the content of a space: tags, topics, source relevance, news, analyses, overview pages, reviews, staleness and the work queue, search |
-| [`api/ingest.md`](api/ingest.md) | feeds, poll now, the full-article fetcher and refetch, the agent's triage workflow |
+| [`api/domain.md`](api/domain.md) | the content of a space: tags, topics, sources (relevance), news, analyses, overview pages, reviews, staleness and the work queue, search |
+| [`api/ingest.md`](api/ingest.md) | feeds, poll now, the full-article fetcher and refetch, sources (relevance + per-site selectors, `.md` variant, headers), the agent's triage workflow |
 
 ## Hosts
 
@@ -163,9 +163,10 @@ on the others they get 403 (after the 401 / 404 checks).
 
 An id of another space (member, invitation, token) is `404`, exactly like a nonexistent one.
 
-The content routes (`/api/tags…`, `/api/topics…`, `/api/source-relevance…`, `/api/news…`,
-`/api/analyses…`, `/api/feeds…`, `/api/work-queue`, `/api/search`) need `viewer` to read and `editor` to
-write (`POST /api/feeds/{id}/poll` and `POST /api/news/{id}/refetch` included), API tokens allowed: see
+The content routes (`/api/tags…`, `/api/topics…`, `/api/sources…`,
+`/api/news…`, `/api/analyses…`, `/api/feeds…`, `/api/work-queue`, `/api/search`) need `viewer` to read and
+`editor` to write (`POST /api/feeds/{id}/poll`, `POST /api/news/{id}/refetch` and `POST
+/api/sources/{domain}/refetch` included), API tokens allowed: see
 [`api/domain.md`](api/domain.md) and [`api/ingest.md`](api/ingest.md).
 
 ## Role rules

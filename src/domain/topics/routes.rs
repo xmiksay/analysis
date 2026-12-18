@@ -79,7 +79,7 @@ pub async fn put(
     operation_id = "remove_topic",
     delete, path = "/api/topics/{slug}", tag = "topics", params(("slug" = String, Path)),
     responses(
-        (status = 204, description = "Deleted with its links, overrides, overview pages and \
+        (status = 204, description = "Deleted with its links, overview pages and \
             review; never the linked news / analyses (editor+)"),
         (status = 409, description = "`topic_has_children`", body = ErrorBody),
     )

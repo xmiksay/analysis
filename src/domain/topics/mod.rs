@@ -1,7 +1,7 @@
 //! Topics: a tree per space (`parent_id`), unique slug per space, upserted by
 //! slug. A topic with subtopics cannot be deleted; deleting one removes its
-//! links (news, analyses), overrides and overview pages / review, never the
-//! linked news or analyses.
+//! links (news, analyses) and overview pages / review, never the linked news
+//! or analyses.
 
 pub mod repo;
 pub mod routes;

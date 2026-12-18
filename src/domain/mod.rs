@@ -1,4 +1,4 @@
-//! The content of a space: tags, topics, source relevance, feeds, news, analyses,
+//! The content of a space: tags, topics, sources, feeds, news, analyses,
 //! overview pages and reviews, staleness and search. Each module has a `repo` (the only
 //! data access), a `service` (rules, transactions, locks: functions over a
 //! connection and a space id, so the MCP tools of phase 5 call the same code)
@@ -11,9 +11,9 @@ pub mod kinds;
 pub mod news;
 pub mod pages;
 pub mod paging;
-pub mod relevance;
 pub mod repo;
 pub mod search;
+pub mod sources;
 pub mod staleness;
 pub mod tags;
 pub mod topics;
@@ -28,7 +28,7 @@ use crate::app::AppState;
 /// The domain routes (under `/api`, behind the auth layer).
 pub fn router() -> Router<AppState> {
     use pages::routes as p;
-    use relevance::routes as r;
+    use sources::routes as s;
     Router::new()
         .route("/topics", get(topics::routes::list))
         .route(
@@ -36,11 +36,6 @@ pub fn router() -> Router<AppState> {
             get(topics::routes::get)
                 .put(topics::routes::put)
                 .delete(topics::routes::delete),
-        )
-        .route("/topics/{slug}/source-relevance", get(r::list_overrides))
-        .route(
-            "/topics/{slug}/source-relevance/{domain}",
-            put(r::set_override).delete(r::remove_override),
         )
         .route(
             "/topics/{slug}/overview/{page}",
@@ -63,12 +58,12 @@ pub fn router() -> Router<AppState> {
             "/topics/{slug}/review/versions/{id}",
             get(p::review_version),
         )
-        .route("/source-relevance", get(r::list_defaults))
-        .route("/source-relevance/effective", get(r::effective))
+        .route("/sources", get(s::list))
         .route(
-            "/source-relevance/{domain}",
-            put(r::set_default).delete(r::remove_default),
+            "/sources/{domain}",
+            get(s::get).put(s::put).delete(s::delete),
         )
+        .route("/sources/{domain}/refetch", post(s::refetch))
         .route("/news", get(news::routes::list).put(news::routes::put))
         .route(
             "/news/{id}",

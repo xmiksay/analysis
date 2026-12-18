@@ -1,6 +1,6 @@
 # Analysis — domain API (phases 3–4)
 
-The content of a space: tags, topics, source relevance, news, analyses, overview pages, reviews, staleness
+The content of a space: tags, topics, sources (relevance), news, analyses, overview pages, reviews, staleness
 and search. Feeds, polling, article fetching and the triage workflow: [`ingest.md`](ingest.md). Hosts,
 authentication, the error format and the access model are in [`../api.md`](../api.md); the OpenAPI document
 has every request / response shape.
@@ -33,10 +33,11 @@ has every request / response shape.
   `sources` ≤ 200 and `news` ≤ 200.
 - **Concurrency**: writes run in one transaction under per-space advisory locks, taken in the order
   `topics` → `news` → `analyses` → `pages`. Writers that only *reference* topics (analysis upserts, page /
-  review writes, news triage, topic relevance overrides) hold `topics` shared, topic writes / deletes hold
+  review writes, news triage) hold `topics` shared, topic writes / deletes hold
   it exclusive; analysis upserts hold `news` shared against a news delete (exclusive); news status changes
-  and triage lock the news row (`SELECT … FOR UPDATE`). Tag upserts take a `tags` lock of their own and
-  nothing else; content writers never wait for it (tag references are soft). A race the locks still lose (a row of a constraint
+  and triage lock the news row (`SELECT … FOR UPDATE`); the multi-row news updates outside the `news` lock
+  (an analysis marking its news `analyzed`, a domain-wide refetch) lock their rows in id order. Tag upserts
+  take a `tags` lock of their own and nothing else (source upserts a `sources` lock: the per-space cap); content writers never wait for it (tag references are soft). A race the locks still lose (a row of a constraint
   changed under the writer) answers `409 conflict`; a deadlock or serialization failure `503 busy` (retry)
   — never `500`.
 - **Full-text `q`** (news, analyses, search): web search syntax (`"a phrase"`, `or`, `-word`) via
@@ -91,27 +92,21 @@ A tree per space: `parent_id` (same space), max depth 8 (a root is depth 1), `ti
 | `GET /api/topics` | viewer | `{items: [Topic], total}`, the whole tree as a flat list by `position`, then `title`; each has `id`, `parent_id`, `parent` (slug) and `tags` (objects) |
 | `GET /api/topics/{slug}` | viewer | `{topic, children: [slug], pages: [{slug, title, summary, position, tags, updated_at, stale, newer_analyses}], review: {exists, summary, tags, updated_at, stale, newer_analyses}}` |
 | `PUT /api/topics/{slug}` | editor | `{title, description?, parent?, position?, tags?}` — a whole replace (no `parent` = root, no `description` = empty); `position` and `tags` omitted keep them (0 / none when new); answers `Topic` + `warnings`. Parent under the topic itself or its subtree → `409 topic_cycle`; deeper than 8 levels (the moved subtree counted) → `422 parent too_deep`; unknown parent → `422 parent unknown` |
-| `DELETE /api/topics/{slug}` | editor | `204`; a topic with subtopics → `409 topic_has_children`. Deletes its news / analysis links, its relevance overrides, its overview pages and review; never the news or analyses (an analysis may be left without topics until its next write) |
+| `DELETE /api/topics/{slug}` | editor | `204`; a topic with subtopics → `409 topic_has_children`. Deletes its news / analysis links, its overview pages and review; never the news or analyses (an analysis may be left without topics until its next write) |
 
 Tree writes take a per-space lock, so concurrent moves cannot build a cycle.
 
-## Source relevance
+## Sources
 
-`ignore < low < normal < high < primary` per source **domain**: the host name lowercased, IDN as punycode,
-without a trailing dot or a leading `www.`; IP addresses and malformed names are `422 domain invalid`.
-A configured domain also covers its subdomains; the **longest** matching suffix wins (`zpravy.hn.cz` →
-`hn.cz` → `cz`). Effective value for a topic: the nearest topic with a matching override (itself, then its
-ancestors), else the space default, else `normal`.
-
-| Route | Min | Notes |
-|---|---|---|
-| `GET /api/source-relevance` | viewer | space defaults, paginated, by domain: `{domain, relevance, updated_at}` |
-| `PUT /api/source-relevance/{domain}` | editor | `{relevance}` → the stored (normalized) entry |
-| `DELETE /api/source-relevance/{domain}` | editor | `204` / `404` |
-| `GET /api/topics/{slug}/source-relevance` | viewer | this topic's own overrides (not inherited ones), paginated |
-| `PUT /api/topics/{slug}/source-relevance/{domain}` | editor | `{relevance}` |
-| `DELETE /api/topics/{slug}/source-relevance/{domain}` | editor | `204` / `404` |
-| `GET /api/source-relevance/effective?domain=&topic=` | viewer | `{domain, relevance, origin: topic\|space\|default, topic, matched}`: `topic` is the slug whose override applied, `matched` the configured suffix |
+One space-global record per source **domain**: the host name lowercased, IDN as punycode, without a
+trailing dot or a leading `www.`; IP addresses, ports and malformed names are `422 domain invalid`. A record
+applies to **exactly** its domain — no suffix inheritance (`zpravy.hn.cz` does not use `hn.cz`'s record) —
+and a domain without one has the defaults. Its `relevance` (`ignore < low < normal < high < primary`,
+default `normal`) is the same in every topic (no per-topic overrides; an article that is off for a topic
+gets its analysis' own `relevance`). `ignore` stores new news of the domain `ignored` (below) and disables
+article fetching. The rest of the record (selectors, `.md` variant, headers, `fetch_articles`) and the
+routes `GET /api/sources`, `GET | PUT | DELETE /api/sources/{domain}`, `POST /api/sources/{domain}/refetch`:
+[`ingest.md`](ingest.md#sources).
 
 ## News
 
@@ -126,12 +121,12 @@ space by canonical URL, a feed's items also by `(feed, guid)`.
 
 | Route | Min | Notes |
 |---|---|---|
-| `PUT /api/news` | editor | `{url, title, summary?, published_at?, guid?, article_markdown?, tags?}` — upsert by canonical URL; answers `NewsView` + `warnings`. A **new** item whose domain is `ignore` by the **space default** is stored as `ignored` (topic overrides do not apply here). An update keeps the status, and `published_at` / `guid` / the article / `tags` when omitted; an article sets `article_status` `ok` and `article_source` `null` (else `none` for a new item) |
+| `PUT /api/news` | editor | `{url, title, summary?, published_at?, guid?, article_markdown?, tags?}` — upsert by canonical URL; answers `NewsView` + `warnings`. A **new** item whose (exact) domain's source is `ignore` is stored as `ignored`. An update keeps the status, and `published_at` / `guid` / the article / `tags` when omitted; an article sets `article_status` `ok` and `article_source` `null` (else `none` for a new item) |
 | `GET /api/news` | viewer | `status`, `topic` (incl. descendants; unknown — also a topic of another space — → `422 topic unknown`), `tag`, `since` / `until` (on `published_at`, else `created_at`, inclusive), `q`, `sort` (`published_desc` default: newest first; `published_asc`: oldest first, for triage); items without the article, with `topics` and `tags` (slugs) |
 | `GET /api/news/{id}` | viewer | everything, + `tags` (objects), `topics` and `analyses` (slugs) |
 | `DELETE /api/news/{id}` | editor | `204`, with its links |
 | `PUT /api/news/{id}/topics` | editor | `{topics: [slug], tags?: [slug]}` (≤ 100) replaces the links (and the tags when sent); non-empty `topics` makes a `new` item `triaged` (other statuses stay, also one an analysis linked meanwhile); answers `NewsView` + `warnings` |
-| `POST /api/news/{id}/refetch` | editor | article `pending` again (fetched by the article worker); `ignored` item → `409 news_ignored` ([`ingest.md`](ingest.md)) |
+| `POST /api/news/{id}/refetch` | editor | article `pending` again (fetched by the article worker); `ignored` item → `409 news_ignored`; its source disables fetching (`fetch_articles: false` or `ignore`) → `409 fetch_disabled` ([`ingest.md`](ingest.md)) |
 | `PUT /api/news/{id}/status` | editor | `{status: ignored}` from `new` / `triaged` (`analyzed` → `409 news_analyzed`); `{status: new}` restores an `ignored` item — to `triaged` when it has topics — (else `409 news_not_ignored`); other values `422 status invalid` |
 
 ## Analyses
@@ -153,7 +148,7 @@ space by canonical URL, a feed's items also by `(feed, guid)`.
 | Route | Min | Notes |
 |---|---|---|
 | `PUT /api/analyses/{slug}` | editor | the whole record: every field and link is replaced, `created_at` kept, `updated_at` = now; answers `AnalysisView` + `warnings` |
-| `GET /api/analyses/{slug}` | viewer | + `tags` (objects), `keywords`, `supersedes`, `superseded_by` (slugs), `topics` (slugs, alphabetical), `news` (`{id, title, url}`), and per source `relevance: [{topic, relevance}]` — its effective relevance in **each** linked topic, in `topics` order |
+| `GET /api/analyses/{slug}` | viewer | + `tags` (objects), `keywords`, `supersedes`, `superseded_by` (slugs), `topics` (slugs, alphabetical), `news` (`{id, title, url}`), and per source `relevance` — the space-level relevance of its exact domain (`normal` without a source record) |
 | `GET /api/analyses` | viewer | `topic` (incl. descendants; unknown or of another space → `422 topic unknown`), `status` (`active` default, `superseded`, `retracted`, `any`; else `400`), `tag`, `relevance` (minimum), `impact`, `since` / `until` (`updated_at`), `q`; by `updated_at` desc; items without body / sources / news, `tags` as slugs |
 | `DELETE /api/analyses/{slug}` | editor | `204`; see supersede |
 

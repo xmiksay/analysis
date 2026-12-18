@@ -12,11 +12,15 @@ use crate::repo_util::xact_lock;
 /// lock shared ([`lock_shared`]) — e.g. every writer linking topics takes
 /// `Topics` shared first, so a topic delete (exclusive) cannot remove a topic it
 /// has just read. Tag upserts take `Tags` alone: content writers never wait for it;
-/// feed upserts take `Feeds` alone (the per-space feed cap).
+/// feed upserts take `Feeds` alone (the per-space feed cap), source upserts
+/// `Sources` alone (their cap). Multi-row news updates outside the `News` lock
+/// (the domain-wide refetch, an analysis marking its news `analyzed`) lock
+/// their rows in id order instead.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Lock {
     Tags,
     Feeds,
+    Sources,
     Topics,
     News,
     Analyses,
@@ -28,6 +32,7 @@ impl Lock {
         match self {
             Self::Tags => "tags",
             Self::Feeds => "feeds",
+            Self::Sources => "sources",
             Self::Topics => "topics",
             Self::News => "news",
             Self::Analyses => "analyses",

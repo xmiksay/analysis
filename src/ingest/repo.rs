@@ -142,6 +142,8 @@ pub struct ArticleClaim {
     pub id: Uuid,
     pub space_id: Uuid,
     pub url: String,
+    /// The news item's domain (its source settings apply).
+    pub domain: String,
     pub lease_until: DateTime<Utc>,
 }
 
@@ -166,23 +168,47 @@ pub async fn claim_articles(
            WHERE d.rn <= {limit} AND {free} \
            ORDER BY d.rn + coalesce(b.n, 0), d.created_at LIMIT {limit} \
            FOR UPDATE OF n SKIP LOCKED) \
-         RETURNING id, space_id, url, article_lease_until AS lease_until"
+         RETURNING id, space_id, url, domain, article_lease_until AS lease_until"
     ));
     q.all(db).await
 }
 
-/// Stores a fetch result (`Ok`: the markdown and its source; `Err`: the
-/// error, the previous article and source kept) if the row is still `pending` under `claim`'s lease; `false`
-/// when it is not (refetched, written manually or deleted meanwhile).
+/// A fetched article: its markdown, source and note (the stored
+/// `article_error` of an `ok` article, e.g. a missed include selector).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Stored {
+    pub markdown: String,
+    pub source: ArticleSource,
+    pub note: Option<&'static str>,
+}
+
+/// What became of a claimed article.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Fetched(Stored),
+    /// The stored error text; the previous article and source are kept.
+    Failed(String),
+    /// The source settings disable fetching: `none`, the previous article kept.
+    Disabled,
+}
+
+/// Stores an outcome if the row is still `pending` under `claim`'s lease;
+/// `false` when it is not (refetched, written manually or deleted meanwhile).
 pub async fn store_article(
     db: &impl ConnectionTrait,
     claim: &ArticleClaim,
-    result: Result<(String, ArticleSource), String>,
+    outcome: Outcome,
 ) -> anyhow::Result<bool> {
     let mut q = Sql::new("");
-    let (status, markdown, source, error) = match result {
-        Ok((md, source)) => ("ok", Some(md), Some(source.to_value()), None),
-        Err(e) => ("failed", None, None, Some(e)),
+    let (status, markdown, source, error) = match outcome {
+        Outcome::Fetched(s) => (
+            "ok",
+            Some(s.markdown),
+            Some(s.source.to_value()),
+            s.note.map(str::to_string),
+        ),
+        Outcome::Failed(e) => ("failed", None, None, Some(e)),
+        Outcome::Disabled => ("none", None, None, None),
     };
     let (id, lease, status, markdown, source, error) = (
         q.bind(claim.id),

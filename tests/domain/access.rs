@@ -49,7 +49,6 @@ async fn nothing_of_another_space_is_reachable() {
         "/api/topics/bt".to_string(),
         "/api/topics/bt/overview/p".into(),
         "/api/topics/bt/review".into(),
-        "/api/topics/bt/source-relevance".into(),
         "/api/analyses/ba".into(),
         format!("/api/news/{b_news}"),
     ] {

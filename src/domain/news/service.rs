@@ -17,7 +17,7 @@ use crate::domain::kinds::{ArticleSource, ArticleStatus, NewsStatus, SourceRelev
 use crate::domain::paging::{Page, Paged};
 use crate::domain::repo::{Lock, lock, lock_shared};
 use crate::domain::tags::{self, Warning};
-use crate::domain::{relevance, topics, validate};
+use crate::domain::{sources, topics, validate};
 use crate::error::AppError;
 
 pub async fn find(
@@ -75,7 +75,7 @@ pub async fn upsert(
             repo::update(&txn, n, update).await?
         }
         None => {
-            let status = match relevance::service::space_default(&txn, space_id, &domain).await? {
+            let status = match sources::service::relevance(&txn, space_id, &domain).await? {
                 SourceRelevance::Ignore => NewsStatus::Ignored,
                 _ => NewsStatus::New,
             };
@@ -115,7 +115,7 @@ pub async fn upsert(
 /// Inserts the feed's new items (one transaction under the `news` lock, a few
 /// set-based statements): an item known by `(feed, guid)` or by canonical URL
 /// — stored, or earlier in this batch — is a duplicate and skipped; a domain
-/// the space ignores by default is stored `ignored` without an article, every
+/// whose source is `ignore` is stored `ignored` without an article, every
 /// other item `new` with its [`FeedArticle`] (`ok` from the feed, `pending`
 /// or `none`). An item that does not fit the columns is skipped, so it cannot
 /// fail the batch.
@@ -153,7 +153,7 @@ pub async fn ingest(
         let ignore = match ignored.get(&item.domain) {
             Some(&i) => i,
             None => {
-                let r = relevance::service::space_default(&txn, space_id, &item.domain).await?;
+                let r = sources::service::relevance(&txn, space_id, &item.domain).await?;
                 let i = r == SourceRelevance::Ignore;
                 ignored.insert(item.domain.clone(), i);
                 i
@@ -166,10 +166,15 @@ pub async fn ingest(
             done.new += 1;
             (NewsStatus::New, item.article)
         };
-        let (article_status, article_markdown, article_source) = match article {
-            FeedArticle::Content(md) => (ArticleStatus::Ok, Some(md), Some(ArticleSource::Feed)),
-            FeedArticle::Fetch => (ArticleStatus::Pending, None, None),
-            FeedArticle::None => (ArticleStatus::None, None, None),
+        let (article_status, article_markdown, article_source, article_error) = match article {
+            FeedArticle::Content(md) => (
+                ArticleStatus::Ok,
+                Some(md),
+                Some(ArticleSource::Feed),
+                item.article_note.map(str::to_string),
+            ),
+            FeedArticle::Fetch => (ArticleStatus::Pending, None, None, None),
+            FeedArticle::None => (ArticleStatus::None, None, None, None),
         };
         let n = NewsModel {
             id: Uuid::new_v4(),
@@ -185,7 +190,7 @@ pub async fn ingest(
             status,
             article_markdown,
             article_status,
-            article_error: None,
+            article_error,
             article_lease_until: None,
             article_source,
             tags: Vec::new(),
@@ -200,7 +205,9 @@ pub async fn ingest(
 }
 
 /// Queues the item's article for a new fetch (`pending`, any previous lease
-/// void). An ignored item is refused (`409 news_ignored`): restore it first.
+/// void). An ignored item is refused (`409 news_ignored`): restore it first;
+/// so is one whose source disables fetching (`fetch_articles = false` or
+/// relevance `ignore`: `409 fetch_disabled`).
 pub async fn refetch(
     db: &DatabaseConnection,
     space_id: Uuid,
@@ -210,6 +217,12 @@ pub async fn refetch(
     let n = find_for_update(&txn, space_id, id).await?;
     if n.status == NewsStatus::Ignored {
         return Err(AppError::Conflict("news_ignored"));
+    }
+    if !sources::service::rules(&txn, space_id, &n.domain)
+        .await?
+        .fetches()
+    {
+        return Err(AppError::Conflict("fetch_disabled"));
     }
     let saved = repo::set_article_pending(&txn, n, Utc::now()).await?;
     txn.commit().await?;

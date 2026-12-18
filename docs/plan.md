@@ -83,7 +83,7 @@ calls an LLM. Automatic jobs beyond feed polling (and possibly an in-system agen
   has owner any more; `space owner list <slug>`, `space owner revoke <slug> --email …`), `space mode set <slug> --mode invite_only|open|idp [--default-role …] [--allowed-domain …]`
   (e.g. out of a misconfigured `idp` mode); `space list`, `space delete <slug> --yes`.
 - **Roles** per space: `viewer < editor < admin < owner`. viewer reads; editor writes content (topics, news,
-  analyses, overview, review, feeds, source relevance); admin manages members, invitations and API tokens;
+  analyses, overview, review, feeds, sources); admin manages members, invitations and API tokens;
   owner can delete the space and manage its settings. A space may have **several owners**; ownership is just
   a role: an owner may raise a member up to owner, nobody sets a role above their own, admins cannot change
   or remove owners. A space always keeps at least one owner (demoting / removing the last owner, or the last
@@ -123,18 +123,30 @@ calls an LLM. Automatic jobs beyond feed polling (and possibly an in-system agen
 - **Full article** — for every non-ignored item: the feed entry's own full content (`content:encoded` /
   Atom `<content>`) when the feed's `articles` setting takes it (`auto`: ≥ 1500 characters of text; `feed`:
   always, never fetched), else **fetched** at ingest (`Accept: text/markdown, text/html`). The whole page
-  (`<body>`, no content filtering — no readability) is converted to safe markdown by a streaming converter
+  (`<body>`, no readability; reduced only by the source record's selectors) is converted to safe markdown by a streaming converter
   (html5ever's tokenizer, no tree builder: linear, hard limits; `ingest::convert`, a crate candidate); a
   markdown answer is re-emitted through the same converter. Article state: `pending | ok | failed | none` + error
   + source (`html | markdown | feed`); failures do not block the news item and can be retried (UI / MCP
   `refetch_article`). Fetching refuses private / loopback / link-local addresses and unusual ports (SSRF), has
   a timeout (15 s), a size cap (5 MiB), a processing timeout (10 s) and bounded concurrency.
-- **Source relevance** — credibility of a source domain: `ignore | low | normal | high | primary`. A source is
-  the hostname without `www.`; a lookup matches the longest configured suffix (`zpravy.hn.cz` → `hn.cz`).
-  Space default per domain, **override per topic, inherited by subtopics**; effective value = nearest topic
-  (self, then ancestors) with an override, else the space default, else `normal`. News whose domain is `ignore`
-  by the space default is stored directly as `ignored` (visible in the UI, restorable); topic overrides apply
-  from triage on.
+- **Sources** — one space-global record per source domain (phase 3 had the relevance, phase 4b merged the
+  fetch settings into it; ≤ 500 per space). A source is the hostname normalized (lowercase, IDN → punycode,
+  no trailing dot, without `www.`; no ports, no IP addresses) and matched **exactly**: no suffix inheritance
+  (`zpravy.hn.cz` does not use `hn.cz`'s record). A domain without a record has the defaults. Fields:
+  - `relevance` — credibility: `ignore | low | normal | high | primary` (default `normal`). It is
+    **space-global**: no per-topic overrides (an article that is off for a topic gets its analysis' own
+    relevance instead). News whose domain is `ignore` is stored directly as `ignored` (visible in the UI,
+    restorable), and `ignore` disables article fetching like `fetch_articles = false`.
+  - What the article fetcher does for the site: CSS `include` / `exclude` selectors (≤ 20 each, a subset:
+    tag / `*`, `#id`, `.class`, `[attr]`, `[attr=value]`, descendant and child combinators; evaluated
+    streaming in the converter; exclude wins; no include match with text → the whole page, still without
+    the excluded, stored `ok` with a note), `try_md_variant` (request the page's `.md` URL first, fall back
+    to the page; not for a URL with a query string or a path already ending in `.md`), a custom
+    `user_agent` / `accept_language` (article fetches only), `fetch_articles = false` (never fetched:
+    `none`, feed content still taken per the feed's `articles`). Defaults: no selectors, no variant, no
+    custom headers, fetched. Selectors apply to fetched HTML, HTML feed content gets the exclude ones only;
+    never to markdown answers or summaries; looked up when an article is fetched, so a change applies to later fetches. A domain-wide
+    refetch queues the articles of every non-ignored item of exactly that domain.
 - **Analysis** — ADR-like markdown record, unique `slug` per space; upsert / get / remove.
   - `status`: `active | superseded | retracted`; `supersedes` (another analysis) — writing an analysis that
     supersedes X sets X to `superseded`.
@@ -142,7 +154,7 @@ calls an LLM. Automatic jobs beyond feed polling (and possibly an in-system agen
   - `impact`: `positive | negative | neutral | mixed`; `confidence`: `low | medium | high`.
   - title, short summary, body (markdown), tags (see Tags), keywords (free-form descriptors, ≤ 30,
     indexed for full-text search), topics (M:N, ≥ 1),
-    sources (ordered list: URL, title, published date; the UI shows each source's effective relevance),
+    sources (ordered list: URL, title, published date; the UI shows the relevance of each source's domain),
     news that triggered it (linking marks the news `analyzed`).
 - **Overview** — per topic, a set of free **pages** (unique slug per topic, title, position, short summary,
   markdown body), created by the agent or the user. Each upsert of a page stores a new **version**; the agent
@@ -165,12 +177,12 @@ calls an LLM. Automatic jobs beyond feed polling (and possibly an in-system agen
   `editor`. Upserts are keyed by natural keys (slugs, feed URL) so the agent never needs internal ids.
   - read: `list_topics` (tree), `get_topic` (topic + overview page summaries + review + staleness),
     `get_overview_page`, `list_news`, `get_news`, `list_analyses`, `get_analysis`, `search`,
-    `work_queue` (untriaged news, stale pages / reviews), `list_feeds`, `get_source_relevance`
+    `work_queue` (untriaged news, stale pages / reviews), `list_feeds`, `list_sources`, `get_source`
   - write: `upsert_topic`, `remove_topic`, `triage_news`, `upsert_news`, `refetch_article`, `upsert_analysis`,
     `remove_analysis`, `upsert_overview_page`, `remove_overview_page`, `upsert_review`,
-    `set_source_relevance`, `remove_source_relevance`, `upsert_feed`, `remove_feed`
+    `upsert_feed`, `remove_feed`, `set_source`, `remove_source`, `refetch_source_articles`
 - **UI** (Vue 3, cs + en): read everything (topic tree, overview pages with history, review, analyses timeline,
-  news with article), manage topics, feeds, news (triage, restore, refetch) and source relevance, members,
+  news with article), manage topics, feeds, news (triage, restore, refetch) and sources, members,
   invitations, API tokens (+ "connect MCP" instructions). Analyses/overview/review are written mainly by the
   agent, but the same upsert / remove operations are available in the UI.
 
@@ -193,6 +205,7 @@ calls an LLM. Automatic jobs beyond feed polling (and possibly an in-system agen
 | 2 | Auth + spaces | host classification (base / space), per-space OIDC login + SMTP + access policy (encrypted settings), sessions, per-space users, spaces + `space` CLI (bootstrap, recovery), members + roles, invitations, API tokens, role extractors |
 | 3 | Domain core | tags (space-global, soft references), topics (tree), source relevance, news table + manual news REST (upsert by canonical URL, ignore rule, triage, status), analyses (+ sources, tags, keywords, news links, supersede), overview pages + versions, review + versions, staleness + work queue, full-text search, REST |
 | 4 | Ingest | feeds CRUD (+ the `news.feed_id` foreign key), poller (conditional GET, GUID + canonical URL dedup, ignore rule), article fetch + markdown, refetch |
+| 4b | Sources | source relevance and the per-domain fetch settings merged into one space-global `sources` record (exact domain, topic overrides dropped, `ignore` disables fetching): CSS include/exclude selectors, `.md` URL variant, custom User-Agent/Accept-Language, disable article fetching; REST now, MCP in phase 5 |
 | 5 | MCP | tools above over the phase 3–4 services |
 | 6 | UI | all screens above, cs + en |
 | 7 | Deploy | chart + Application in `Sourcelab/deploy`, DB + Secrets in `ansible`, first release; Traefik rate-limit middleware on `/api/auth/*` |
@@ -214,10 +227,10 @@ Agreed direction only, to be detailed (grilled) before the phase starts:
 
 Agreed direction, to be detailed before the phase starts:
 
-- **Per-domain / per-site settings**, configured by the user (UI) or the agent (MCP): a **content selector**
-  (XPath / CSS) keeping only the article out of the page, optional **custom headers** (e.g. a cookie consent).
-- More source types per site: **`.md` URL variants** of a page, and **`llms.txt` / `llms-full.txt`** as a
-  source (also set per domain over MCP).
+- Per-site CSS selectors, the `.md` URL variant, a custom User-Agent / Accept-Language and disabling
+  article fetching moved to **phase 4b** (Sources above). Still later: other custom headers (e.g. a
+  cookie consent; no cookies or auth headers in 4b), XPath selectors.
+- More source types per site: **`llms.txt` / `llms-full.txt`** as a source (also set per domain over MCP).
 - **JS rendering (headless browser) is postponed indefinitely** — only if a measured need appears (many
   `failed` or near-empty articles). Reasons: the egress guard (`egress.rs`) does not apply to the requests a
   browser makes, and the cluster's flannel CNI does not enforce NetworkPolicy, so isolating a browser would

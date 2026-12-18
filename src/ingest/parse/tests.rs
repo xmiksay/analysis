@@ -1,5 +1,8 @@
 use super::*;
+use crate::domain::kinds::SourceRelevance;
+use crate::domain::sources::SiteRules;
 use crate::domain::validate::SUMMARY_MAX;
+use crate::ingest::convert::Selector;
 
 fn base() -> Url {
     Url::parse("https://feeds.example/rss").expect("url")
@@ -21,7 +24,14 @@ const RSS: &str = r#"<?xml version="1.0"?><rss version="2.0"><channel>
 
 #[test]
 fn maps_rss_items() {
-    let p = parse(RSS.as_bytes(), &base(), now(), FeedArticles::Auto).expect("feed");
+    let p = parse(
+        RSS.as_bytes(),
+        &base(),
+        now(),
+        FeedArticles::Auto,
+        &Sites::default(),
+    )
+    .expect("feed");
     assert_eq!(p.title, "Example News");
     assert_eq!(p.skipped, 2);
     assert_eq!(p.items.len(), 2);
@@ -48,7 +58,14 @@ fn maps_atom_and_rss1() {
           <link rel="enclosure" href="https://cdn.example/x.mp3"/>
           <link rel="alternate" href="https://atom.example/e1"/>
           <content type="html">&lt;p&gt;Body&lt;/p&gt;</content></entry></feed>"#;
-    let p = parse(atom.as_bytes(), &base(), now(), FeedArticles::Auto).expect("atom");
+    let p = parse(
+        atom.as_bytes(),
+        &base(),
+        now(),
+        FeedArticles::Auto,
+        &Sites::default(),
+    )
+    .expect("atom");
     // Titles are plain text, never markdown.
     assert_eq!(p.title, "Atom feed");
     let e = &p.items[0];
@@ -61,7 +78,14 @@ fn maps_atom_and_rss1() {
         <channel rdf:about="https://rdf.example/"><title>RDF</title><link>https://rdf.example/</link></channel>
         <item rdf:about="https://rdf.example/1"><title>One</title><link>https://rdf.example/1</link></item>
         </rdf:RDF>"#;
-    let p = parse(rdf.as_bytes(), &base(), now(), FeedArticles::Auto).expect("rss 1.0");
+    let p = parse(
+        rdf.as_bytes(),
+        &base(),
+        now(),
+        FeedArticles::Auto,
+        &Sites::default(),
+    )
+    .expect("rss 1.0");
     assert_eq!(p.title, "RDF");
     assert_eq!(p.items[0].url, "https://rdf.example/1");
     assert_eq!(p.items[0].title, "One");
@@ -73,12 +97,26 @@ fn no_external_entities() {
         <rss version="2.0"><channel><title>&xxe;</title>
         <item><title>T &xxe;</title><link>https://x.example/1</link></item></channel></rss>"#;
     // The entity is not resolved: it stays literal text.
-    let p = parse(xxe.as_bytes(), &base(), now(), FeedArticles::Auto).expect("parsed");
+    let p = parse(
+        xxe.as_bytes(),
+        &base(),
+        now(),
+        FeedArticles::Auto,
+        &Sites::default(),
+    )
+    .expect("parsed");
     assert_eq!(p.title, "&xxe;");
     assert_eq!(p.items.len(), 1);
     assert_eq!(p.items[0].title, "T &xxe;");
     assert_eq!(
-        parse(b"<html>nope</html>", &base(), now(), FeedArticles::Auto).err(),
+        parse(
+            b"<html>nope</html>",
+            &base(),
+            now(),
+            FeedArticles::Auto,
+            &Sites::default()
+        )
+        .err(),
         Some(INVALID_FEED)
     );
 }
@@ -91,7 +129,14 @@ fn plain_text_summaries_are_escaped_and_dates_clamped() {
           <link href="https://atom.example/e1"/>
           <summary type="text">&lt;img src=x onerror="alert(1)"&gt; [c](javascript:alert(2))</summary>
         </entry></feed>"#;
-    let p = parse(atom.as_bytes(), &base(), now(), FeedArticles::Auto).expect("atom");
+    let p = parse(
+        atom.as_bytes(),
+        &base(),
+        now(),
+        FeedArticles::Auto,
+        &Sites::default(),
+    )
+    .expect("atom");
     let s = &p.items[0].summary;
     assert_eq!(s.matches('<').count(), s.matches(r"\<").count(), "{s}");
     assert!(s.contains(r"\[c\](javascript"), "{s}");
@@ -107,7 +152,14 @@ fn deep_summaries_neither_crash_nor_stall() {
             <link>https://x.example/1</link><description>{deep}</description></item></channel></rss>"#
         );
         let start = std::time::Instant::now();
-        let p = parse(rss.as_bytes(), &base(), now(), FeedArticles::Auto).expect("feed");
+        let p = parse(
+            rss.as_bytes(),
+            &base(),
+            now(),
+            FeedArticles::Auto,
+            &Sites::default(),
+        )
+        .expect("feed");
         // 64 KiB of input processed: the text past it is not reached.
         assert!(p.items[0].summary.chars().count() <= SUMMARY_MAX);
         assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
@@ -123,7 +175,14 @@ fn caps_entries_and_texts() {
             &format!("<item><title>{long_title}</title><link>https://x.example/{i}</link></item>");
     }
     xml += "</channel></rss>";
-    let p = parse(xml.as_bytes(), &base(), now(), FeedArticles::Auto).expect("feed");
+    let p = parse(
+        xml.as_bytes(),
+        &base(),
+        now(),
+        FeedArticles::Auto,
+        &Sites::default(),
+    )
+    .expect("feed");
     assert_eq!(p.items.len(), MAX_ENTRIES);
     assert_eq!(p.items[0].title.chars().count(), TITLE_MAX);
     assert!(p.items[0].title.ends_with('…'));
@@ -155,7 +214,7 @@ fn content_feed(content: &str, summary: Option<&str>) -> String {
 }
 
 fn first(xml: &str, articles: FeedArticles) -> FeedItem {
-    let mut p = parse(xml.as_bytes(), &base(), now(), articles).expect("feed");
+    let mut p = parse(xml.as_bytes(), &base(), now(), articles, &Sites::default()).expect("feed");
     p.items.remove(0)
 }
 
@@ -203,6 +262,83 @@ fn full_content_becomes_the_article_by_the_setting() {
     );
 }
 
+fn sites(domain: &str, include: &[&str], exclude: &[&str], fetch_articles: bool) -> Sites {
+    let parse = |s: &[&str]| {
+        s.iter()
+            .map(|s| Selector::parse(s).expect("selector"))
+            .collect()
+    };
+    let rules = SiteRules {
+        filter: Filter {
+            include: parse(include),
+            exclude: parse(exclude),
+        },
+        fetch_articles,
+        ..SiteRules::default()
+    };
+    Sites::new([(domain.to_string(), rules)])
+}
+
+fn with_sites(xml: &str, articles: FeedArticles, sites: &Sites) -> FeedItem {
+    let mut p = parse(xml.as_bytes(), &base(), now(), articles, sites).expect("feed");
+    p.items.remove(0)
+}
+
+#[test]
+fn source_settings_filter_content_and_disable_fetching() {
+    let html = "<nav>Menu</nav><div class=story><p>Story</p><aside>Ad</aside></div>";
+    let xml = content_feed(html, Some("S"));
+    // Feed content gets the exclude selectors only: a fragment rarely holds
+    // the page's include container, so no "full page stored" note either.
+    let s = sites("c.example", &[".story"], &["aside", "nav"], true);
+    let e = with_sites(&xml, FeedArticles::Feed, &s);
+    assert_eq!(e.article, FeedArticle::Content("Story".into()));
+    assert_eq!(e.article_note, None);
+    let s = sites("c.example", &["main"], &["aside"], true);
+    let e = with_sites(&xml, FeedArticles::Feed, &s);
+    assert_eq!(e.article, FeedArticle::Content("Menu\n\nStory".into()));
+    assert_eq!(e.article_note, None);
+    // Another domain's record does not apply, nor a parent domain's.
+    for other in ["b.example", "example"] {
+        let e = with_sites(
+            &xml,
+            FeedArticles::Feed,
+            &sites(other, &[], &["nav", "aside"], true),
+        );
+        assert_eq!(
+            e.article,
+            FeedArticle::Content("Menu\n\nStory\n\nAd".into()),
+            "{other}"
+        );
+    }
+    // Fetching disabled: no article unless the content is taken.
+    let off = sites("c.example", &[], &[], false);
+    assert_eq!(
+        with_sites(&xml, FeedArticles::Fetch, &off).article,
+        FeedArticle::None
+    );
+    assert_eq!(
+        with_sites(&xml, FeedArticles::Auto, &off).article,
+        FeedArticle::None
+    );
+    assert!(matches!(
+        with_sites(&xml, FeedArticles::Feed, &off).article,
+        FeedArticle::Content(_)
+    ));
+    // An `ignore` source is not fetched either.
+    let ignored = Sites::new([(
+        "c.example".to_string(),
+        SiteRules {
+            relevance: SourceRelevance::Ignore,
+            ..SiteRules::default()
+        },
+    )]);
+    assert_eq!(
+        with_sites(&xml, FeedArticles::Fetch, &ignored).article,
+        FeedArticle::None
+    );
+}
+
 #[test]
 fn atom_content_text_and_html() {
     let body = "Atom body &lt;b&gt;x&lt;/b&gt; ".repeat(200);
@@ -234,9 +370,15 @@ fn titles_are_plain_text_and_text_summaries_keep_paragraphs() {
 second line
 
 Second &lt;para&gt;</summary></entry></feed>"#;
-    let e = &parse(atom.as_bytes(), &base(), now(), FeedArticles::Fetch)
-        .expect("atom")
-        .items[0];
+    let e = &parse(
+        atom.as_bytes(),
+        &base(),
+        now(),
+        FeedArticles::Fetch,
+        &Sites::default(),
+    )
+    .expect("atom")
+    .items[0];
     // Entities decoded, tags and scripts gone, nothing markdown-escaped.
     assert_eq!(e.title, "A *bold* [x](y) & z");
     let (first, second) = e.summary.split_once("\n\n").expect("paragraphs");

@@ -58,6 +58,9 @@ pub struct FeedItem {
     pub summary: String,
     pub published_at: DateTime<Utc>,
     pub article: FeedArticle,
+    /// Stored as `article_error` with [`FeedArticle::Content`] (an include
+    /// selector matched nothing in the content).
+    pub article_note: Option<&'static str>,
 }
 
 impl FeedItem {
@@ -72,6 +75,7 @@ impl FeedItem {
             title: stored_line(self.title),
             summary: stored_text(self.summary),
             published_at: self.published_at,
+            article_note: self.article_note,
             article: match self.article {
                 FeedArticle::Content(md) => FeedArticle::Content(stored_text(md)),
                 other => other,
@@ -244,6 +248,7 @@ mod tests {
             summary: String::new(),
             published_at: chrono::Utc::now(),
             article: FeedArticle::None,
+            article_note: None,
         }
     }
 

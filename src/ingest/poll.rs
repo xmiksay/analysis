@@ -8,10 +8,11 @@ use serde::Serialize;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::fetch::{Conditional, Fetched, Fetcher, Target};
+use super::fetch::{Conditional, Fetched, Fetcher, Headers, Target};
 use super::parse::{self, Parsed};
 use super::{FEED_LEASE, Slot, drain, off_runtime, repo};
 use crate::domain::feeds::repo::FeedModel;
+use crate::domain::sources::{self, Sites};
 use crate::domain::{feeds, news};
 use crate::error::AppError;
 
@@ -29,24 +30,29 @@ pub struct PollResult {
     pub error: Option<String>,
 }
 
-/// Fetches and parses; `Ok(None)`: not modified. `Err`: the stored error text.
+/// Fetches and parses under the space's source records; `Ok(None)`: not
+/// modified. `Err`: the stored error text.
 async fn fetch(
     fetcher: &Fetcher,
     feed: &FeedModel,
+    sites: Sites,
     slot: &Slot,
 ) -> Result<Option<(Parsed, Option<String>, Option<String>)>, String> {
     let cond = Conditional {
         etag: feed.etag.as_deref(),
         last_modified: feed.last_modified.as_deref(),
     };
-    let body = match fetcher.get(&feed.url, Target::Feed, cond).await {
+    let body = match fetcher
+        .get(&feed.url, Target::Feed, cond, Headers::default())
+        .await
+    {
         Ok(Fetched::NotModified) => return Ok(None),
         Ok(Fetched::Body(b)) => b,
         Err(e) => return Err(e.to_string()),
     };
     let (url, bytes, articles) = (body.url, body.bytes, feed.articles);
     let parsed = off_runtime(fetcher.timeouts.processing, slot, move || {
-        parse::parse(&bytes, &url, Utc::now(), articles)
+        parse::parse(&bytes, &url, Utc::now(), articles, &sites)
     })
     .await?
     .map_err(str::to_string)?;
@@ -64,7 +70,8 @@ pub async fn poll(
     slot: &Slot,
 ) -> Result<PollResult, AppError> {
     let mut result = PollResult::default();
-    match fetch(fetcher, feed, slot).await {
+    let sites = sources::service::sites(db, feed.space_id).await?;
+    match fetch(fetcher, feed, sites, slot).await {
         Ok(None) => {
             let record = repo::PollRecord {
                 validators: None,

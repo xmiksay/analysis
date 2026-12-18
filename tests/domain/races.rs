@@ -54,14 +54,12 @@ async fn deleting_a_topic_races_its_referencing_writers_cleanly() {
             format!("/api/analyses/a{i}"),
             format!("/api/topics/{slug}/overview/p"),
             format!("/api/news/{news}/topics"),
-            format!("/api/topics/{slug}/source-relevance/hn.cz"),
         ];
-        let (delete, analysis, page, triage, overridden) = tokio::join!(
+        let (delete, analysis, page, triage) = tokio::join!(
             c.delete(&paths[0]),
             c.put(&paths[1], analysis_body(&["keep", &slug], &[])),
             c.put(&paths[2], json!({"title": "P", "body": "B"})),
             c.put(&paths[3], json!({"topics": [&slug]})),
-            c.put(&paths[4], json!({"relevance": "low"})),
         );
         assert_eq!(delete.status, StatusCode::NO_CONTENT, "{}", delete.text());
         // Each writer either ran before the delete or saw the topic gone.
@@ -71,14 +69,12 @@ async fn deleting_a_topic_races_its_referencing_writers_cleanly() {
         if triage.status != StatusCode::OK {
             assert_eq!(field(&triage, "topics"), "unknown");
         }
-        for res in [&page, &overridden] {
-            assert!(
-                [StatusCode::OK, StatusCode::CREATED, StatusCode::NOT_FOUND].contains(&res.status),
-                "{} {}",
-                res.status,
-                res.text()
-            );
-        }
+        assert!(
+            [StatusCode::OK, StatusCode::CREATED, StatusCode::NOT_FOUND].contains(&page.status),
+            "{} {}",
+            page.status,
+            page.text()
+        );
         assert_eq!(
             c.get(&format!("/api/topics/{slug}")).await.status,
             StatusCode::NOT_FOUND
@@ -129,6 +125,37 @@ async fn upserting_and_deleting_a_tag_race_cleanly() {
                 res.status,
                 res.text()
             );
+        }
+    }
+}
+
+/// A domain-wide refetch and analyses marking the same news `analyzed` update
+/// many news rows each; both lock them in id order, so they never deadlock
+/// (Postgres would abort one: a 500).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn refetching_a_domain_races_analyses_of_its_news_cleanly() {
+    let c = Ctx::new("race-refetch").await;
+    c.topic("t", None).await;
+    let mut ids = Vec::new();
+    for i in 0..20 {
+        ids.push(c.news(&format!("https://x.cz/{i}"), "N").await);
+    }
+    let forward: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let backward: Vec<&str> = forward.iter().rev().copied().collect();
+    let refetch = "/api/sources/x.cz/refetch";
+    for i in 0..ROUNDS {
+        let (f, b) = (format!("/api/analyses/f{i}"), format!("/api/analyses/b{i}"));
+        let (a, b, r1, r2) = tokio::join!(
+            c.put(&f, analysis_body(&["t"], &forward)),
+            c.put(&b, analysis_body(&["t"], &backward)),
+            c.call(axum::http::Method::POST, refetch, None),
+            c.call(axum::http::Method::POST, refetch, None),
+        );
+        for res in [&a, &b] {
+            assert_eq!(res.status, StatusCode::CREATED, "{}", res.text());
+        }
+        for res in [&r1, &r2] {
+            assert_eq!(res.status, StatusCode::OK, "{}", res.text());
         }
     }
 }

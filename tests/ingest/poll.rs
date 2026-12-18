@@ -205,11 +205,11 @@ async fn ignored_domains_are_stored_ignored_without_an_article() {
     let res = c
         .call(
             Method::PUT,
-            "/api/source-relevance/ignored.example",
+            "/api/sources/ignored.example",
             Some(json!({"relevance": "ignore"})),
         )
         .await;
-    assert_eq!(res.status, StatusCode::OK);
+    assert_eq!(res.status, StatusCode::CREATED);
     let id = c.feed("/ignore").await;
     let res = c.poll(&id).await;
     assert_eq!(
