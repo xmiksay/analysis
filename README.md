@@ -115,7 +115,7 @@ The blob storage is optional: `ANALYSIS__STORAGE_KIND=s3` with `ANALYSIS__S3__EN
 `REGION` / `PATH_STYLE` / `ACCESS_KEY_ID` / `SECRET_ACCESS_KEY` (any S3-compatible service; Garage needs
 path style), or `fs` with `ANALYSIS__STORAGE_DIR` for development. With it, a source's `images: store`
 keeps its article images (downloaded once by a background worker), attachments are stored there (a worker
-extracts PDFs: `libpdfium.so` must be on the loader's search path — the image has it, locally `make pdfium`)
+extracts PDFs: `libpdfium.so` must be on the loader's search path — the image has it, locally `make pdfium`; temporary copies go to `ANALYSIS__TEMP_DIR`, default the system temp directory)
 and a daily GC deletes the blobs nothing references (`analysis gc [--dry-run]` runs it now); without it
 `store` behaves like `proxy` and attachments are off.
 

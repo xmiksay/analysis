@@ -155,9 +155,14 @@ async fn a_lost_claim_records_nothing() {
     let app = c.app_stored();
     let a = created(&c, &app, "report.pdf", REPORT).await;
     let id = a["id"].as_str().expect("id");
-    let claims = analysis::attachments::repo::claim_extracts(&c.db.conn, extract::LEASE, 1)
-        .await
-        .expect("claim");
+    let claims = analysis::attachments::repo::claim_extracts(
+        &c.db.conn,
+        extract::LEASE,
+        extract::ATTEMPTS,
+        1,
+    )
+    .await
+    .expect("claim");
     // Queued again meanwhile: the running extraction's result is dropped.
     call(
         &c,

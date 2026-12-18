@@ -53,6 +53,11 @@ async fn big_html() -> Response {
 
 /// A valid PDF of `n` empty pages (one shared content stream).
 pub fn pages(n: usize) -> Vec<u8> {
+    sized_pages(n, 100)
+}
+
+/// A valid PDF of `n` empty pages of `side` × `side` points.
+pub fn sized_pages(n: usize, side: u32) -> Vec<u8> {
     let kids: Vec<String> = (0..n).map(|i| format!("{} 0 R", i + 4)).collect();
     let mut objs = vec![
         "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
@@ -60,7 +65,9 @@ pub fn pages(n: usize) -> Vec<u8> {
         "<< /Length 0 >>\nstream\n\nendstream".to_string(),
     ];
     for _ in 0..n {
-        objs.push("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 3 0 R >>".into());
+        objs.push(format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {side} {side}] /Contents 3 0 R >>"
+        ));
     }
     let mut out = b"%PDF-1.4\n".to_vec();
     let mut offsets = Vec::new();

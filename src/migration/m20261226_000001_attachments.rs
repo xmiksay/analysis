@@ -4,8 +4,8 @@
 //!   (`UNIQUE (space_id, sha256)`); `blob_sha256` (→ `blobs`, `NO ACTION`)
 //!   is the stored file, `NULL` exactly when `file_deleted_at` is set ("keep
 //!   only the markdown"); metadata, soft `tags`, the source (`upload | url |
-//!   fetch`) and origin URL, the PDF extraction (`extract_status`, its lease
-//!   and error, `markdown` ≤ 1 MiB), the creator (user / token id + label, no
+//!   fetch`) and origin URL, the PDF extraction (`extract_status`, its lease,
+//!   attempts and error, `markdown` ≤ 1 MiB), the creator (user / token id + label, no
 //!   foreign key: like page versions) and a generated `tsv` (title A,
 //!   description B, markdown C). Indexes: the extraction claim, the list
 //!   order, tags and `tsv` (GIN), the blob reference.
@@ -49,6 +49,7 @@ enum Attachments {
     ExtractStatus,
     ExtractError,
     ExtractLeaseUntil,
+    ExtractAttempts,
     Markdown,
     FileDeletedAt,
     CreatedByUserId,
@@ -133,6 +134,13 @@ fn attachments() -> TableCreateStatement {
                 .check(bytes_at_most(T::ExtractError, 1024)),
         )
         .col(ColumnDef::new(T::ExtractLeaseUntil).timestamp_with_time_zone())
+        .col(
+            ColumnDef::new(T::ExtractAttempts)
+                .small_integer()
+                .not_null()
+                .default(0)
+                .check(Expr::col(T::ExtractAttempts).gte(0)),
+        )
         .col(
             ColumnDef::new(T::Markdown)
                 .text()

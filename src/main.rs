@@ -140,7 +140,7 @@ async fn serve() -> Result<()> {
             let storage = Storage::new(c)?;
             tracing::info!(kind = storage.kind(), "blob storage");
             media::store::spawn(db.clone(), state.fetcher.clone(), storage.clone());
-            attachments::extract::spawn(db.clone(), storage.clone(), std::env::temp_dir());
+            attachments::extract::spawn(db.clone(), storage.clone(), cfg.temp_dir.clone());
             gc::spawn(db.clone(), storage.clone());
             state.storage = Some(storage);
         }

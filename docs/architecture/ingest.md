@@ -50,15 +50,23 @@ stack (workers and blocking threads) as a backstop for the parsers (feed XML, ma
 - **Extraction worker** (phase 8, `attachments::extract`; spawned only with a blob storage): every 10 s
   the same drain over `attachments` `pending` with a stored file (lease `extract_lease_until`, 10 minutes,
   fair across spaces), 2 extractions per process (`extract::SLOTS`, process-wide: a timed-out extraction
-  still running keeps its slot across rounds). Each reads the file from the storage, writes it to a
-  temporary file (pdf2md reads paths; the system temp directory, removed when the job ends) and runs
-  `attachments::pdf::extract`: pdfium bound once through pdf2md, the page count first (> 300: `failed`),
+  still running keeps its slot across rounds; it is logged as a WARN every minute, with the stuck and busy
+  slot counts, until pdfium returns: pdf2md cannot be cancelled,
+  [xmiksay/pdfparser#1](https://github.com/xmiksay/pdfparser/issues/1)). Every claim counts as an attempt
+  (`extract_attempts`, reset when a result is recorded); a round first fails the rows claimed twice
+  without a result whose lease ran out (`processing interrupted`, with the news items awaiting them), so a
+  PDF that kills the process does not crash-loop it. Each reads the file from the storage, writes it to a
+  temporary file (pdf2md reads paths; `ANALYSIS__TEMP_DIR`, removed when the job ends; at start the
+  directory is probed and our copies older than 1 h removed) and runs `attachments::pdf::extract`: pdfium
+  bound once through pdf2md, the page count and the page sizes first from the page tree (> 300: `more than
+  300 pages`, a page over 2.1 M pt²: `page too large`),
   pdf2md's markdown with figure placeholders, the figures kept (≤ 100 raster, ≤ 5 MiB each), the text through
   the converter's markdown side, ≤ 1 MiB — all within 60 s (`processing timed out`; the blocking job runs on
   holding its slot and its file). The figures' objects are written (`blobs::service::put`), then one
   transaction records the result under the lease, finishes the news items awaiting it (their article = the
   markdown, or `failed` + the error; links replaced), keeps the figures' blob rows and replaces the figure
-  rows. A storage failure records nothing (claimed again after the lease).
+  rows. A storage failure or an unwritable temporary file records nothing (claimed again after the lease:
+  another attempt).
 - **Egress** (`ingest::fetch::Fetcher`, one reqwest client in `AppState`, with its `Timeouts` and the feed
   slots): the URL and every redirect target (≤ 5) pass `egress::fetch_url_allowed` (http / https, ports 80 /
   443 / 8080 / 8443, no credentials, IP literals public), names resolve through `PublicResolver`; no proxy;

@@ -28,6 +28,8 @@ pub struct Model {
     pub extract_error: Option<String>,
     /// The extraction worker's lease of a `pending` row.
     pub extract_lease_until: Option<DateTimeUtc>,
+    /// Claims of the pending extraction without a recorded result.
+    pub extract_attempts: i16,
     /// The extracted text (PDFs).
     pub markdown: Option<String>,
     pub file_deleted_at: Option<DateTimeUtc>,

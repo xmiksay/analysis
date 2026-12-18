@@ -52,7 +52,7 @@ the OpenAPI document; its output schema is the REST operation's `200` body, list
 | `get_overview_page` | viewer | `topic`, `slug` | current version + staleness + backlinks, linked news |
 | `list_news` | viewer | | filters `status`, `topic`, `tag`, `feed`, `domain`, `since`, `until`, `q`, `sort` |
 | `get_news` | viewer | `id` | with article, topics, analyses, backlinks, linked news |
-| `get_attachment` | viewer | `id` | an attachment's metadata, extracted markdown, backlinks (`GET /api/attachments/{id}`); never the file — the only attachment tool |
+| `get_attachment` | viewer | `id` | an attachment's metadata, backlinks and extracted markdown (`GET /api/attachments/{id}`) in windows: `offset` / `limit` in characters (`limit` default **40 000**, max 100 000; REST without `limit`: the whole text), with `markdown_total` and `next_offset` (`null` at the end); never the file — the only attachment tool |
 | `list_analyses` | viewer | | filters `topic`, `status`, `tag`, `relevance`, `impact`, `since`, `until`, `q` |
 | `get_analysis` | viewer | `slug` | with topics, sources, news, supersede links, backlinks, linked news |
 | `search` | viewer | | full-text over analyses, news, overview pages, attachments |

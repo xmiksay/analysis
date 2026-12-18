@@ -14,6 +14,8 @@ pub mod pdf;
 pub mod repo;
 pub mod routes;
 pub mod service;
+pub mod temp;
+pub mod window;
 
 use chrono::{DateTime, Utc};
 use sea_orm::FromQueryResult;
@@ -112,8 +114,13 @@ pub struct AttachmentView {
     /// PDFs: `pending` → `ok` | `failed`; other files `none`.
     pub extract_status: ExtractStatus,
     pub extract_error: Option<String>,
-    /// The extracted text (safe markdown; figures as `/api/attachments/{id}/figures/{sha256}` images).
+    /// The extracted text (safe markdown; figures as `/api/attachments/{id}/figures/{sha256}` images);
+    /// with `limit` / `offset` only that window of it.
     pub markdown: Option<String>,
+    /// Characters of the whole markdown (`null`: none).
+    pub markdown_total: Option<u64>,
+    /// Where the next window of the markdown starts (`offset`); `null` at its end.
+    pub next_offset: Option<u64>,
     /// Set once the file was dropped ("keep only the markdown"): `GET …/file` answers 410.
     pub file_deleted_at: Option<DateTime<Utc>>,
     /// The existing tags, in stored order.

@@ -1051,8 +1051,21 @@ export interface components {
             filename: string;
             /** Format: uuid */
             id: string;
-            /** @description The extracted text (safe markdown; figures as `/api/attachments/{id}/figures/{sha256}` images). */
+            /**
+             * @description The extracted text (safe markdown; figures as `/api/attachments/{id}/figures/{sha256}` images);
+             *     with `limit` / `offset` only that window of it.
+             */
             markdown?: string | null;
+            /**
+             * Format: int64
+             * @description Characters of the whole markdown (`null`: none).
+             */
+            markdown_total?: number | null;
+            /**
+             * Format: int64
+             * @description Where the next window of the markdown starts (`offset`); `null` at its end.
+             */
+            next_offset?: number | null;
             /** @description The URL it was downloaded / fetched from. */
             origin_url?: string | null;
             sha256: string;
@@ -1146,7 +1159,8 @@ export interface components {
         ErrorBody: {
             /**
              * @description Stable machine-readable code: `bad_request` (400), `unauthenticated` (401),
-             *     `forbidden` (403), `not_found` (404), `method_not_allowed` (405), `validation`
+             *     `forbidden` (403), `not_found` (404), `method_not_allowed` (405), `request_timeout`
+             *     (408: an upload's body not received in 5 minutes), `validation`
              *     (422), `unavailable` / `busy` (503: the database is down / a transient conflict
              *     such as a deadlock, retry), `internal` (500); the rule of a 409 (`last_owner`,
              *     `managed_by_idp`, `topic_cycle`, `topic_has_children`, `supersede_cycle`,
@@ -1792,8 +1806,21 @@ export interface components {
             filename: string;
             /** Format: uuid */
             id: string;
-            /** @description The extracted text (safe markdown; figures as `/api/attachments/{id}/figures/{sha256}` images). */
+            /**
+             * @description The extracted text (safe markdown; figures as `/api/attachments/{id}/figures/{sha256}` images);
+             *     with `limit` / `offset` only that window of it.
+             */
             markdown?: string | null;
+            /**
+             * Format: int64
+             * @description Characters of the whole markdown (`null`: none).
+             */
+            markdown_total?: number | null;
+            /**
+             * Format: int64
+             * @description Where the next window of the markdown starts (`offset`); `null` at its end.
+             */
+            next_offset?: number | null;
             /** @description The URL it was downloaded / fetched from. */
             origin_url?: string | null;
             sha256: string;
@@ -2503,6 +2530,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description `request_timeout`: the body was not received within 5 minutes */
+            408: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
             /** @description `storage_not_configured` */
             409: {
                 headers: {
@@ -2603,7 +2639,15 @@ export interface operations {
     };
     get_attachment: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The first character of the markdown returned (default 0). */
+                offset?: number;
+                /**
+                 * @description Characters of markdown returned, 1–100 000; omitted: all of it (the MCP
+                 *     tool: 40 000).
+                 */
+                limit?: number;
+            };
             header?: never;
             path: {
                 id: string;
@@ -2612,7 +2656,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Metadata, the extracted markdown, backlinks and linked news (viewer+) */
+            /** @description Metadata, the extracted markdown (whole, or the window `offset` / `limit` of it in characters), backlinks and linked news (viewer+) */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2623,6 +2667,15 @@ export interface operations {
             };
             /** @description No such attachment */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `validation` (`limit` = `out_of_range`) */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

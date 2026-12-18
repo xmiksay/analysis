@@ -116,6 +116,7 @@ pub async fn save(
         extract_status,
         extract_error: None,
         extract_lease_until: None,
+        extract_attempts: 0,
         markdown: None,
         file_deleted_at: None,
         created_by_user_id: user,

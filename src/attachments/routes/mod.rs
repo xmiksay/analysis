@@ -10,6 +10,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 
 use super::service::{self, save};
+use super::window::MarkdownWindow;
 use super::{
     AttachmentInput, AttachmentSummary, AttachmentView, AttachmentsQuery, FromUrlInput,
     STORAGE_NOT_CONFIGURED,
@@ -67,20 +68,26 @@ pub async fn list(
 
 #[utoipa::path(
     operation_id = "get_attachment",
-    get, path = "/api/attachments/{id}", tag = "attachments", params(("id" = Uuid, Path)),
+    get, path = "/api/attachments/{id}", tag = "attachments",
+    params(("id" = Uuid, Path), MarkdownWindow),
     responses(
-        (status = 200, description = "Metadata, the extracted markdown, backlinks and linked \
-            news (viewer+)", body = AttachmentView),
+        (status = 200, description = "Metadata, the extracted markdown (whole, or the window \
+            `offset` / `limit` of it in characters), backlinks and linked news (viewer+)",
+            body = AttachmentView),
         (status = 404, description = "No such attachment", body = ErrorBody),
+        (status = 422, description = "`validation` (`limit` = `out_of_range`)", body = ErrorBody),
     )
 )]
 pub async fn get_one(
     State(state): State<AppState>,
     scope: Viewer,
     Path(id): Path<String>,
+    Params(window): Params<MarkdownWindow>,
 ) -> Result<Json<AttachmentView>, AppError> {
     let id = extract::id(&id)?;
-    Ok(Json(service::get(&state.db, scope.space_id, id).await?))
+    Ok(Json(
+        service::get(&state.db, scope.space_id, id, &window).await?,
+    ))
 }
 
 #[utoipa::path(

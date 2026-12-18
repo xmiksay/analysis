@@ -121,6 +121,7 @@ With the flag, plain-http issuers are allowed on loopback only.
 | 401 | `unauthenticated` | no valid session / token where one is needed (with `WWW-Authenticate: Bearer`) |
 | 403 | `forbidden` | role too low, a role rule, or a failed CSRF check |
 | 404 | `not_found` | unknown host or route; also **a space the caller is not a member of** — identical to a space that does not exist |
+| 408 | `request_timeout` | `POST /api/attachments`: the body did not arrive within 5 minutes of taking an upload slot |
 | 409 | `last_owner` | the change would leave the space without an owner |
 | 409 | `managed_by_idp` | member / invitation change in a space whose roles come from the IdP (`idp` mode) |
 | 409 | `topic_cycle`, `topic_has_children`, `supersede_cycle`, `news_analyzed`, `news_not_ignored`, `news_ignored` | content rules, see [`api/domain.md`](api/domain.md) |

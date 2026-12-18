@@ -38,8 +38,8 @@ pub async fn find(
 /// How [`lock`] holds the row.
 #[derive(Clone, Copy, Debug)]
 pub enum Hold {
-    /// `FOR KEY SHARE`: it stays (a reference to it is written).
-    Key,
+    /// `FOR SHARE`: it stays and does not change (its state is acted on).
+    Share,
     /// `FOR NO KEY UPDATE`: it is changed.
     Change,
     /// `FOR UPDATE`: it is deleted.
@@ -54,7 +54,7 @@ pub async fn lock(
     hold: Hold,
 ) -> Result<Option<AttachmentModel>, DbErr> {
     let lock = match hold {
-        Hold::Key => LockType::KeyShare,
+        Hold::Share => LockType::Share,
         Hold::Change => LockType::NoKeyUpdate,
         Hold::Delete => LockType::Update,
     };
@@ -102,6 +102,7 @@ pub async fn insert(
         extract_status: Set(a.extract_status),
         extract_error: Set(a.extract_error),
         extract_lease_until: Set(a.extract_lease_until),
+        extract_attempts: Set(a.extract_attempts),
         markdown: Set(a.markdown),
         file_deleted_at: Set(a.file_deleted_at),
         created_by_user_id: Set(a.created_by_user_id),
@@ -161,6 +162,7 @@ pub async fn update(
             am.extract_status = Set(ExtractStatus::Pending);
             am.extract_error = Set(None);
             am.extract_lease_until = Set(None);
+            am.extract_attempts = Set(0);
         }
     }
     am.updated_at = Set(now);
@@ -230,10 +232,13 @@ pub struct ExtractClaim {
 }
 
 /// Claims up to `limit` `pending` extractions of stored files that no live
-/// lease holds (fairly across spaces, oldest first within one) for `lease`.
+/// lease holds and that were claimed fewer than `attempts` times (fairly
+/// across spaces, oldest first within one) for `lease`; each claim counts as
+/// an attempt.
 pub async fn claim_extracts(
     db: &impl ConnectionTrait,
     lease: chrono::Duration,
+    attempts: i16,
     limit: u64,
 ) -> anyhow::Result<Vec<ExtractClaim>> {
     let mut q = Sql::new("");
@@ -242,14 +247,19 @@ pub async fn claim_extracts(
         q.bind(lease.num_seconds())
     );
     let limit = q.bind(i64::try_from(limit).unwrap_or(i64::MAX));
-    let free = "a.extract_status = 'pending' AND a.blob_sha256 IS NOT NULL \
-                AND (a.extract_lease_until IS NULL OR a.extract_lease_until <= now())";
+    let free = format!(
+        "a.extract_status = 'pending' AND a.blob_sha256 IS NOT NULL \
+         AND (a.extract_lease_until IS NULL OR a.extract_lease_until <= now()) \
+         AND a.extract_attempts < {}",
+        q.bind(attempts)
+    );
     q.push(&format!(
         "WITH due AS (SELECT id, space_id, created_at, row_number() OVER \
            (PARTITION BY space_id ORDER BY created_at, id) AS rn FROM attachments a WHERE {free}), \
          busy AS (SELECT space_id, count(*) AS n FROM attachments WHERE extract_status = 'pending' \
            AND extract_lease_until > now() GROUP BY space_id) \
-         UPDATE attachments SET extract_lease_until = {lease} WHERE id IN (SELECT a.id \
+         UPDATE attachments SET extract_lease_until = {lease}, \
+           extract_attempts = extract_attempts + 1 WHERE id IN (SELECT a.id \
            FROM attachments a JOIN due d ON d.id = a.id LEFT JOIN busy b ON b.space_id = d.space_id \
            WHERE d.rn <= {limit} AND {free} \
            ORDER BY d.rn + coalesce(b.n, 0), d.created_at LIMIT {limit} \
@@ -282,10 +292,39 @@ pub async fn record_extract(
     q.push(&format!(
         "UPDATE attachments SET extract_status = {status}, \
          markdown = coalesce({markdown}, markdown), extract_error = {error}, \
-         extract_lease_until = NULL, updated_at = now() \
+         extract_lease_until = NULL, extract_attempts = 0, updated_at = now() \
          WHERE id = {id} AND extract_status = 'pending' AND extract_lease_until = {lease}"
     ));
     Ok(db.execute(q.stmt()).await?.rows_affected() == 1)
+}
+
+/// An extraction given up on.
+#[derive(Debug, FromQueryResult)]
+pub struct Interrupted {
+    pub id: Uuid,
+    pub space_id: Uuid,
+}
+
+/// Fails with `error` up to 100 `pending` extractions claimed `attempts`
+/// times without a recorded result whose last lease ran out (rows another
+/// writer holds are skipped).
+pub async fn fail_interrupted(
+    db: &impl ConnectionTrait,
+    attempts: i16,
+    error: &str,
+) -> anyhow::Result<Vec<Interrupted>> {
+    let mut q = Sql::new("");
+    let (attempts, error) = (q.bind(attempts), q.bind(error));
+    q.push(&format!(
+        "UPDATE attachments SET extract_status = 'failed', extract_error = {error}, \
+           extract_lease_until = NULL, extract_attempts = 0, updated_at = now() \
+         WHERE id IN (SELECT id FROM attachments WHERE extract_status = 'pending' \
+           AND extract_attempts >= {attempts} \
+           AND (extract_lease_until IS NULL OR extract_lease_until <= now()) \
+           ORDER BY id LIMIT 100 FOR UPDATE SKIP LOCKED) \
+         RETURNING id, space_id"
+    ));
+    q.all(db).await
 }
 
 /// Replaces the figure rows of an attachment (their blob rows are held).

@@ -1,6 +1,7 @@
 //! `POST /api/attachments` (multipart) and the download of `from-url`.
 //! A file is buffered whole (≤ 50 MiB): at most [`UPLOADS`] uploads and
-//! downloads run at once per process (`AppState::uploads`).
+//! downloads run at once per process (`AppState::uploads`); an upload's body
+//! must arrive within [`READ_TIMEOUT`], so a slow client cannot keep a slot.
 
 use std::time::Duration;
 
@@ -27,6 +28,8 @@ use crate::space::scope::Editor;
 pub const UPLOADS: usize = 3;
 /// How long a request waits for one (then `503 busy`).
 const WAIT: Duration = Duration::from_secs(30);
+/// How long an upload's body may take once it holds a slot (then `408`).
+pub const READ_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 /// The body limit of the upload route: the file and the other parts.
 pub const BODY_MAX: usize = FILE_MAX_BYTES + 1024 * 1024;
 /// A text part (title, description, a tag).
@@ -118,6 +121,13 @@ async fn text(field: &mut Field<'_>, name: &str) -> Result<String, AppError> {
     Ok(validate::stored_text(s))
 }
 
+/// The parts, read within `limit` (else `408 request_timeout`).
+async fn read_form(multipart: Multipart, limit: Duration) -> Result<Form, AppError> {
+    tokio::time::timeout(limit, form(multipart))
+        .await
+        .map_err(|_| AppError::RequestTimeout)?
+}
+
 async fn form(mut multipart: Multipart) -> Result<Form, AppError> {
     let mut f = Form::default();
     while let Some(mut field) = multipart
@@ -151,6 +161,8 @@ async fn form(mut multipart: Multipart) -> Result<Form, AppError> {
         (status = 200, description = "The space has these bytes: that attachment, unchanged \
             (its file stored again if it was dropped)", body = Saved<AttachmentView>),
         (status = 400, description = "Not a multipart body", body = ErrorBody),
+        (status = 408, description = "`request_timeout`: the body was not received within \
+            5 minutes", body = ErrorBody),
         (status = 409, description = "`storage_not_configured`", body = ErrorBody),
         (status = 422, description = "`validation` (`file` = `required` / `too_large` (> 50 MiB) \
             / `too_many`, `title`, `description`, `tags`, an unknown part = `unknown`); \
@@ -169,7 +181,7 @@ pub async fn upload(
         .ok_or(AppError::Conflict(STORAGE_NOT_CONFIGURED))?;
     let multipart = multipart.map_err(|_| AppError::BadRequest)?;
     let _permit = permit(&state).await?;
-    let f = form(multipart).await?;
+    let f = read_form(multipart, READ_TIMEOUT).await?;
     let (bytes, filename) = f.file.ok_or_else(|| AppError::field("file", "required"))?;
     let creator = crate::domain::pages::service::actor(&state.db, &scope.0).await?;
     let new = save::NewFile {
@@ -185,4 +197,34 @@ pub async fn upload(
     let (a, yes, warnings) = save::save(&state.db, &storage, scope.space_id, new).await?;
     let item = service::view(&state.db, a).await?;
     Ok((created(yes), Json(Saved { item, warnings })))
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::body::Body;
+    use axum::extract::FromRequest;
+    use axum::http::Request;
+    use futures_util::{StreamExt, stream};
+
+    use super::*;
+
+    /// A multipart body that sends its first bytes, then nothing more.
+    async fn stalled() -> Multipart {
+        let head = Bytes::from_static(
+            b"--b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.pdf\"\r\n\r\n%PDF-",
+        );
+        let body =
+            stream::once(async move { Ok::<_, std::io::Error>(head) }).chain(stream::pending());
+        let req = Request::builder()
+            .header("content-type", "multipart/form-data; boundary=b")
+            .body(Body::from_stream(body))
+            .expect("request");
+        Multipart::from_request(req, &()).await.expect("multipart")
+    }
+
+    #[tokio::test]
+    async fn a_stalled_body_times_out() {
+        let got = read_form(stalled().await, Duration::from_millis(50)).await;
+        assert!(matches!(got, Err(AppError::RequestTimeout)));
+    }
 }

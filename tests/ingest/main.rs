@@ -10,6 +10,7 @@ mod article_links;
 mod articles;
 mod attachments;
 mod attachments_api;
+mod attachments_limits;
 mod attachments_pdf;
 mod blob_gc;
 mod claims;

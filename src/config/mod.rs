@@ -4,6 +4,7 @@
 
 use std::fmt;
 use std::net::SocketAddr;
+use std::path::PathBuf;
 
 use anyhow::{Result, bail};
 use url::{Host, Url};
@@ -23,6 +24,7 @@ const LISTEN: &str = "ANALYSIS__LISTEN";
 const PUBLIC_URL: &str = "ANALYSIS__PUBLIC_URL";
 const SECRET_KEY: &str = "ANALYSIS__SECRET_KEY";
 const ALLOW_PRIVATE_ENDPOINTS: &str = "ANALYSIS__ALLOW_PRIVATE_ENDPOINTS";
+const TEMP_DIR: &str = "ANALYSIS__TEMP_DIR";
 
 /// A credential: `Debug` never prints it.
 #[derive(Clone, PartialEq, Eq)]
@@ -62,6 +64,9 @@ pub struct Config {
     /// `ANALYSIS__STORAGE_KIND` + its settings: where blobs are kept (`None`:
     /// no storage, `images: store` behaves like `proxy`).
     pub storage: Option<StorageConfig>,
+    /// `ANALYSIS__TEMP_DIR` (default: the system's, `TMPDIR` or `/tmp`): the
+    /// PDF extraction's temporary copies (≤ 50 MiB each).
+    pub temp_dir: PathBuf,
 }
 
 /// Configuration of `analysis space …`: no listener.
@@ -111,6 +116,7 @@ impl Config {
                 secret_key,
                 allow_private_endpoints,
                 storage,
+                temp_dir: value(get, TEMP_DIR).map_or_else(std::env::temp_dir, PathBuf::from),
             }),
             _ => bail!("invalid configuration:\n  - {}", errors.join("\n  - ")),
         }

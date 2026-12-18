@@ -14,6 +14,7 @@ use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
 use uuid::Uuid;
 
 use super::repo::{self, AttachmentModel, Change, Filter, Hold};
+use super::window::MarkdownWindow;
 use super::{
     AttachmentInput, AttachmentSummary, AttachmentView, AttachmentsQuery, STORAGE_NOT_CONFIGURED,
     file,
@@ -58,6 +59,8 @@ pub async fn view(
         origin_url: a.origin_url,
         extract_status: a.extract_status,
         extract_error: a.extract_error,
+        markdown_total: a.markdown.as_ref().map(|m| m.chars().count() as u64),
+        next_offset: None,
         markdown: a.markdown,
         file_deleted_at: a.file_deleted_at,
         created_by: Author {
@@ -80,12 +83,20 @@ async fn found(
         .ok_or(AppError::NotFound)
 }
 
+/// The detail view, its markdown cut to `window`.
 pub async fn get(
     db: &impl ConnectionTrait,
     space_id: Uuid,
     id: Uuid,
+    window: &MarkdownWindow,
 ) -> Result<AttachmentView, AppError> {
-    view(db, found(db, space_id, id).await?).await
+    window.check()?;
+    let mut v = view(db, found(db, space_id, id).await?).await?;
+    if let Some(md) = v.markdown.take() {
+        let w = window.apply(&md);
+        (v.markdown, v.next_offset) = (Some(w.text), w.next);
+    }
+    Ok(v)
 }
 
 /// One page of the matching attachments, newest first.
@@ -280,15 +291,19 @@ pub async fn figure(
     Ok((bytes, content_type))
 }
 
-/// What a news article that is attachment `id` gets, its row held `FOR KEY
-/// SHARE` (the article references it next): `None` when it is gone; else
-/// the extraction's markdown, its error, or `None` while it is pending.
+/// What a news article that is attachment `id` gets: `None` when it is
+/// gone; else the extraction's markdown, its error, or `None` while it is
+/// pending. The row is held `FOR SHARE` until the article is stored: an
+/// extraction recording its result (`FOR NO KEY UPDATE`) waits for that
+/// commit and then finds the article awaiting it, or this waits for the
+/// result — never a `pending` article whose extraction already ended
+/// (`FOR KEY SHARE` would not conflict with that update).
 pub async fn for_article(
     db: &impl ConnectionTrait,
     space_id: Uuid,
     id: Uuid,
 ) -> Result<Option<Option<Result<String, String>>>, AppError> {
-    let Some(a) = repo::lock(db, space_id, id, Hold::Key).await? else {
+    let Some(a) = repo::lock(db, space_id, id, Hold::Share).await? else {
         return Ok(None);
     };
     Ok(Some(match (a.extract_status, a.markdown) {

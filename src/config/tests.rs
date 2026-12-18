@@ -215,3 +215,11 @@ fn storage_is_optional_and_checked_with_the_rest() {
         "{e}"
     );
 }
+
+#[test]
+fn temp_dir_defaults_to_the_system_one() {
+    let cfg = load(&valid()).expect("valid");
+    assert_eq!(cfg.temp_dir, std::env::temp_dir());
+    let cfg = load(&with(&[(TEMP_DIR, " /scratch ")])).expect("valid");
+    assert_eq!(cfg.temp_dir, std::path::PathBuf::from("/scratch"));
+}

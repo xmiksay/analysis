@@ -50,6 +50,10 @@ pub enum AppError {
     #[error("method not allowed")]
     MethodNotAllowed,
 
+    /// The client did not send its body in time (an upload).
+    #[error("request timeout")]
+    RequestTimeout,
+
     /// An upstream server (the image proxy's) failed or answered something
     /// refused; the code is stable, the cause is never sent.
     #[error("bad gateway: {0}")]
@@ -71,7 +75,8 @@ pub enum AppError {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ErrorBody {
     /// Stable machine-readable code: `bad_request` (400), `unauthenticated` (401),
-    /// `forbidden` (403), `not_found` (404), `method_not_allowed` (405), `validation`
+    /// `forbidden` (403), `not_found` (404), `method_not_allowed` (405), `request_timeout`
+    /// (408: an upload's body not received in 5 minutes), `validation`
     /// (422), `unavailable` / `busy` (503: the database is down / a transient conflict
     /// such as a deadlock, retry), `internal` (500); the rule of a 409 (`last_owner`,
     /// `managed_by_idp`, `topic_cycle`, `topic_has_children`, `supersede_cycle`,
@@ -103,6 +108,7 @@ impl AppError {
             Self::Gone(_) => StatusCode::GONE,
             Self::Validation(_) | Self::Unprocessable(_) => StatusCode::UNPROCESSABLE_ENTITY,
             Self::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
+            Self::RequestTimeout => StatusCode::REQUEST_TIMEOUT,
             Self::BadGateway(_) => StatusCode::BAD_GATEWAY,
             Self::Unavailable(_) | Self::Busy(_) => StatusCode::SERVICE_UNAVAILABLE,
             Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
@@ -121,6 +127,7 @@ impl AppError {
             | Self::BadGateway(code) => code,
             Self::Validation(_) => "validation",
             Self::MethodNotAllowed => "method_not_allowed",
+            Self::RequestTimeout => "request_timeout",
             Self::Unavailable(_) => "unavailable",
             Self::Busy(_) => "busy",
             Self::Internal(_) => "internal",

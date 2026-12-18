@@ -130,7 +130,9 @@ pub async fn call(state: &AppState, scope: &SpaceScope, name: &str, mut a: Args)
         "get_news" => out(news::routes::get(st(), need(s)?, Path(a.key("id")?)).await),
         "get_attachment" => {
             let id = Path(a.key("id")?);
-            out(attachments::routes::get_one(st(), need(s)?, id).await)
+            let mut window: attachments::window::MarkdownWindow = a.rest()?;
+            window.limit.get_or_insert(attachments::window::MCP_LIMIT);
+            out(attachments::routes::get_one(st(), need(s)?, id, Params(window)).await)
         }
         "list_analyses" => out(analyses::routes::list(st(), need(s)?, Params(a.rest()?)).await),
         "get_analysis" => out(analyses::routes::get(st(), need(s)?, Path(a.key("slug")?)).await),
