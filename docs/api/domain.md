@@ -33,11 +33,13 @@ has every request / response shape.
   `sources` ≤ 200 and `news` ≤ 200.
 - **Concurrency**: each write runs in one transaction; the database orders concurrent writers by row
   locks and unique keys only ([architecture: Concurrency](../architecture.md#concurrency)): writes of
-  different records never wait for each other. Upserts by natural key insert `ON CONFLICT DO NOTHING` or
+  different records wait for each other only on the space row of a space-wide rule (topic writes,
+  feed / source creates, every analysis write, member and token / invitation changes). Upserts by natural key insert `ON CONFLICT DO NOTHING` or
   update the row locked by key, so concurrent upserts of one key all succeed on one row (one `201`, the
   rest `200`). Writers linking topics or news lock them first: a concurrent delete waits for them or
   makes them a `422 … unknown`, never a dangling link. The space-wide rules — the topic tree, the
-  supersede graph, the feed / source caps — lock the space row. A race the locks still lose (a row of a
+  supersede graph, the feed / source caps — lock the space row; multi-row writes take their rows in
+  one order (id, an ingest by canonical URL), so they wait but do not deadlock. A race the locks still lose (a row of a
   constraint changed under the writer) answers `409 conflict`; a deadlock or serialization failure `503
   busy` (retry) — never `500`.
 - **Full-text `q`** (news, analyses, search): web search syntax (`"a phrase"`, `or`, `-word`) via

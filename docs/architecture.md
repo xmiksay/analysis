@@ -99,7 +99,7 @@ are fine, and services return `AppError` / `anyhow`, never `DbErr`.
 |---|---|---|---|
 | `auth` | `auth/repo.rs` | `auth/service.rs` | `auth/routes.rs`, `auth::layer` |
 | `space` | `space/repo/` | `space/service/` | `space/routes/`, `space/cli.rs` (CLI) |
-| `domain::{tags, topics, sources, feeds, news, pages, staleness, search}` | `…/repo.rs` | `…/service.rs` | `…/routes.rs` |
+| `domain::{tags, topics, sources, feeds, news, pages, staleness, search}` | `…/repo.rs` (`news/repo/`: + `ingest`, a feed's batch) | `…/service.rs` | `…/routes.rs` |
 | `domain::analyses` | `analyses/repo.rs` | `analyses/service/` (`read`, `write`) | `analyses/routes.rs` |
 | `domain` (shared) | — | — | `domain::router` |
 | `cleanup` | `cleanup/repo.rs` | `cleanup/mod.rs` (purge, hourly task) | — |
@@ -234,29 +234,49 @@ and the `unaccent` migration's (Database above): schema DDL, not data. A row loc
 that decides the write, so the decision holds until commit.
 
 **Lock order** (a transaction takes its locks in this order, each set of rows of one table in one
-statement `ORDER BY id`, so writers never deadlock): **spaces row → topics → news → analyses → pages**
-(tags, feeds and sources stand alone: no write locks them together with another kind).
+statement in one global order — `ORDER BY id`, or the canonical URL for an ingest's inserts): **spaces
+row → topics → feed (its delete) → news → analyses → pages** (tags and sources stand alone: no write locks
+them together with another kind). Two rules keep a write from locking rows after others it already
+holds, the classic deadlock: a multi-row statement takes its rows in that one order, and a write whose
+row set depends on rows other writers change (the supersede edges) takes the space row instead of the
+rows. Whatever a `DELETE` cascades to (`SET NULL` / `CASCADE` over many rows, in scan order) is locked in
+id order first, or is guarded by a lock taken before it (below).
+
+**What waits on the spaces row** (`FOR NO KEY UPDATE`): topic upserts and deletes, feed and source
+creates, every analysis upsert and delete, member role changes and removals (also a demotion at login),
+token and invitation creates. Writes of different records otherwise never wait for each other.
 
 | Write | Locks | Why it is enough |
 |---|---|---|
 | tag upsert | `INSERT … ON CONFLICT DO NOTHING`; else the row `FOR NO KEY UPDATE`, update | the key decides created (201) vs replaced (200); a delete in between: another round (`UPSERT_ATTEMPTS`, then `409 conflict`) |
 | news upsert (manual) | the same on `(space_id, canonical_url)` | as tags |
-| feed ingest | none; the insert `ON CONFLICT DO NOTHING` (any unique key) | a concurrent writer's entry is a duplicate, the counts come from `RETURNING id` |
+| feed ingest | its inserts: the rows sorted by canonical URL, `ON CONFLICT DO NOTHING` (any unique key) | a concurrent writer's entry is a duplicate, the counts come from `RETURNING id`; an insert holds the unique key of each row it stored until commit, and two feeds sharing entries take them in one order (the guid key is per feed, and one feed is polled under a lease) |
 | news triage / status / refetch | the item `FOR NO KEY UPDATE` (triage: its topics `FOR KEY SHARE` first) | status rules are read-modify-write of one row |
 | topic upsert / delete | the **spaces row** `FOR NO KEY UPDATE` | the tree rules (no cycle, delete without children) span rows |
 | writes linking topics (triage, analysis) | the topics `FOR KEY SHARE` while resolving the slugs | what the FK check takes, but before deciding: a topic delete waits for the write, or the write finds the topic gone (`422 unknown`); topic edits do not wait |
-| analysis upsert | spaces row if it sets `supersedes` (the cycle check reads the graph); its topics `FOR KEY SHARE`; its news `FOR NO KEY UPDATE` (gone: `422 news unknown`); then its analysis rows `FOR NO KEY UPDATE` — the record, the one it supersedes, the target — re-read until stable; a new slug `ON CONFLICT DO NOTHING` | `held` / restore / status read locked rows; a news delete waits or makes it a 422 |
-| analysis delete | the record, the one it supersedes and the ones superseding it (their `supersedes_id` is nulled) | as above |
+| analysis upsert / delete | the **spaces row** `FOR NO KEY UPDATE`; then (upsert) its topics `FOR KEY SHARE`, its news `FOR NO KEY UPDATE` (gone: `422 news unknown`); no analysis row lock | which analysis rows a write touches (the record, the one it supersedes, its target, the ones superseding it — a delete nulls their `supersedes_id`) depends on the supersede edges other writers change: locked row by row, a row found later would be locked after rows held, out of order. Analysis writes of a space run one at a time, so the edges, the statuses (`held`, restore) and the cycle check hold; a news delete waits or makes it a 422 |
 | page / review write | the page `FOR NO KEY UPDATE`; a new one: the topic `FOR NO KEY UPDATE` first, then look again | versions of a page are sequential; creates of a topic take turns (key, next position); a deleted topic is a 404 |
 | feed / source upsert | the row by key `FOR NO KEY UPDATE`; a new one: the **spaces row** first, then look again and count | the caps (200 feeds, 500 sources) are exact |
 | member role change / removal, a demotion at login | the **spaces row** `FOR NO KEY UPDATE` | "at least one owner" spans the members' rows; chosen over locking the owner rows: one row whatever the members, and the set of owner rows itself changes under a promotion |
+| token / invitation create | the **spaces row** `FOR NO KEY UPDATE`, then the creator's role re-read and the cap checked against it | a demotion drops the grants above the new role under the same lock: a create in flight waits for it and is refused, never left above the role |
+| feed delete | the feed `FOR UPDATE` (an ingest's inserts of it wait), its news `ORDER BY id FOR NO KEY UPDATE`, then the delete | the FK's `SET NULL (feed_id)` would update the news in scan order, against writers holding them in id order |
 | domain-wide refetch, an analysis marking news `analyzed` | the news rows `ORDER BY id FOR NO KEY UPDATE` | multi-row updates in id order |
 | feed / article claims | `FOR UPDATE SKIP LOCKED` + leases (Ingest) | |
 
 `FOR NO KEY UPDATE` on the spaces row excludes the other lockers of the space row but not the `KEY SHARE`
-of the foreign key checks: ordinary inserts of the space never wait for it. Deletes take no extra lock:
-the row lock of the `DELETE` (and the cascades) orders them against the writers above. A race no rule
-covers (a constraint changed under a writer) is still `409 conflict`, a deadlock `503 busy`, never a 500.
+of the foreign key checks: ordinary inserts of the space never wait for it.
+
+**Deletes and their cascades**: a single-row delete is ordered by its own row lock; what it cascades to
+must not be taken in scan order against writers that lock those rows in id order. The feed delete
+locks its news first (table above). The others need nothing more: a topic delete holds the spaces row,
+and its writers lock the topic first (`KEY SHARE` of a link, a new page) or hold one page only; a news
+delete cascades to link rows whose writers lock the item first; an analysis delete holds the spaces
+row like every analysis write; a member removal drops the member's tokens and invitations before the
+row (the `SET NULL (created_by)` finds none). The space delete (CLI only, `space delete <slug> --yes`)
+cascades to everything and is not ordered against live writers: run it on a space no one uses.
+
+A race no rule covers (a constraint changed under a writer) is still `409 conflict`; a deadlock or
+serialization failure (`40P01` / `40001`) remains the fallback as `503 busy` (retry), never a 500.
 
 ## Ingest
 
@@ -275,8 +295,8 @@ stack (workers and blocking threads) as a backstop for the parsers (feed XML, ma
   change during a poll does not lift the lease. A poll records its outcome in SQL from the row's current
   values (validators, `next_poll_at = now() + interval`, or the error + `consecutive_failures + 1` + backoff
   `min(interval × 2^failures, 24 h)`) and clears the lease. New items go through `news::service::ingest`
-  (one transaction, no lock — batch lookups `guid = ANY`, `canonical_url = ANY`, one relevance lookup per
-  domain, one multi-row insert `ON CONFLICT DO NOTHING RETURNING id`: an entry a concurrent writer stored
+  (one transaction, no row lock — batch lookups `guid = ANY`, `canonical_url = ANY`, one relevance lookup per
+  domain, one multi-row insert in canonical URL order `ON CONFLICT DO NOTHING RETURNING id`: an entry a concurrent writer stored
   first counts as a duplicate). A poll loads the space's source records once (`sources::service::sites`, ≤ 500 rows) and
   passes them into the parse: each entry's exact domain gets its record, whose selectors filter its
   HTML content and whose `fetch_articles = false` or `ignore` turns a would-be fetch into `none`. `POST
