@@ -150,7 +150,8 @@ calls an LLM. Automatic jobs beyond feed polling (and possibly an in-system agen
     refetch queues the articles of every non-ignored item of exactly that domain.
   - `images` (phase 6) — what becomes of the images of the site's articles (fetched, feed content, or
     written via `PUT /api/news`), applied when the article is stored: `proxy` (default) registers each image
-    URL (`media` table, ≤ 100 an article) and points it to `/api/media/{key}`, fetched on demand through the
+    URL (`media` table, ≤ 100 an article; a feed poll whose new items carry more than 1000 is refused and
+    the feed disabled: `too_many_images`) and points it to `/api/media/{key}`, fetched on demand through the
     egress guard (raster formats only, by magic bytes; nothing stored); `link` makes them plain links.
     Only registered URLs are fetched: no open proxy. A later `store` value pre-stores them in S3 (below).
 - **Analysis** — ADR-like markdown record, unique `slug` per space; upsert / get / remove.
@@ -175,8 +176,8 @@ calls an LLM. Automatic jobs beyond feed polling (and possibly an in-system agen
 - All texts are **markdown**, stored raw, rendered and sanitized in the UI.
 - **Links between records** (phase 6) — markdown links with relative UI paths (`/analyses/{slug}`,
   `/news/{id}`, `/topics/{slug}`, `/topics/{slug}/overview/{page}`, `/topics/{slug}/review`) are the
-  internal links. Each write of an analysis, overview page, review or news item (summary, article: manual,
-  feed or fetched) replaces its rows in a `links` table, which stores the target by **key**, not by foreign
+  internal links. Each write of an analysis, overview page, review or news item (summary, article: manual
+  or fetched; feed content never links a record) that changes its texts replaces its rows in a `links` table, which stores the target by **key**, not by foreign
   key: a link to a missing record is kept, the write answers a `link_unknown` warning (it still succeeds),
   and the link resolves once the record exists. Deleting a source record deletes its rows (cascade). Detail
   reads add **backlinks** (the records whose current text links there) and map the external URLs of the

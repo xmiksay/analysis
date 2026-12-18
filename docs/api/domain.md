@@ -240,20 +240,25 @@ routes are exactly these):
 | `/topics/{slug}/overview/{page}` | overview page | `{slug}/{page}` |
 | `/topics/{slug}/review` | review | the topic `slug` |
 
-- A `#fragment` is allowed and ignored. Only markdown links count (inline, reference, autolinks `<…>`):
+- A `#fragment` is allowed and ignored, so are one trailing `/` and the case of the fixed segments
+  (`/Analyses/a/`, `/topics/t/Review`), as the SPA router matches them; slugs and ids are as in the table.
+  Only markdown links count (inline, reference, autolinks `<…>`):
   not images, code spans / blocks, raw HTML or bare URLs. A `?query` makes the path a view, not a record
   link; any other path (`/api/media/…`, `/analyses`) and relative paths without the leading `/` are not
   checked. Absolute URLs to the app's own host are external URLs.
 - **Sources**: the `summary` and `body` of analyses, overview pages and reviews, the `summary` and
-  `article_markdown` of news (manual, feed content and fetched articles). Each write of such a record
-  replaces its stored links with those of its current texts (in the write's transaction); only the current
-  version counts. Deleting the record deletes its links.
+  `article_markdown` of news (manual and fetched articles; feed content and fetched articles never link a
+  record — the converter makes every link absolute —, but a fetched article replaces the links of the text
+  it replaces). Each write of such a record that changes those texts replaces its stored links with those
+  of its current texts (in the write's transaction); only the current version counts. Deleting the record
+  deletes its links. At most the first **1000** distinct record links (and 1000 external URLs, 1000
+  malformed paths) of each text count; later ones are ignored.
 - **Warnings**: analysis, overview page, review and news upserts (`PUT`) answer `{"field": "body" |
   "summary" | "article_markdown", "code": "link_unknown", "value": "<path>"}` for each distinct link of a
   text whose target does not exist in the space at write time (the canonical path), and for each record path
   of the wrong shape (`/analyses/Bad`, `/news/42`, `/topics/a/overview`: as written, without the fragment;
-  never stored). The write still succeeds and the link stays in the text. Feed ingest and the article
-  fetcher store links without warnings.
+  never stored). The write still succeeds and the link stays in the text. The article fetcher stores links
+  without warnings.
 - **Targets are keys, not foreign keys**: a link to a record that does not exist yet (or was deleted) is
   kept and resolves once a record of that key exists; keys never change (slugs are immutable).
 - **`backlinks`** (`GET` of an analysis, news item, topic, overview page, review — and the upsert answers

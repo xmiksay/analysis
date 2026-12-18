@@ -93,7 +93,7 @@ async fn every_response_carries_hardening_headers() {
         let res = get(app_without_db().await, uri).await;
         for (name, value) in [
             ("x-frame-options", "DENY"),
-            ("content-security-policy", "frame-ancestors 'none'"),
+            ("content-security-policy", analysis::app::CSP),
             ("x-content-type-options", "nosniff"),
             ("referrer-policy", "same-origin"),
         ] {

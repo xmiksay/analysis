@@ -9,6 +9,7 @@ mod analyses;
 mod controls;
 mod deadlocks;
 mod links;
+mod links_keys;
 mod merge;
 mod news;
 mod pages;

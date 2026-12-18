@@ -13,7 +13,7 @@
 
 use sea_orm_migration::prelude::*;
 
-use super::ddl::{chars_between, index, one_of, scoped_fk, space_fk, text, uuid};
+use super::ddl::{cascade, chars_between, index, one_of, scoped_fk, space_fk, text, uuid};
 
 pub struct Migration;
 
@@ -60,10 +60,6 @@ fn source_id(col: Links, kinds: &str) -> ColumnDef {
             true,
         )
         .take()
-}
-
-fn cascade(mut fk: ForeignKeyCreateStatement) -> ForeignKeyCreateStatement {
-    fk.on_delete(ForeignKeyAction::Cascade).take()
 }
 
 fn links() -> TableCreateStatement {

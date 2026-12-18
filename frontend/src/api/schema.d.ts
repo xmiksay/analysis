@@ -2640,7 +2640,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description `media_unavailable`: the upstream failed, timed out (10 s), was refused by the egress rule, answered more than 5 MiB or not a raster image */
+            /** @description `media_unavailable`: no fetch slot free within 2 s, the upstream failed, timed out (10 s in all), was refused by the egress rule, answered more than 5 MiB or not a raster image; `Cache-Control: no-store` */
             502: {
                 headers: {
                     [name: string]: unknown;

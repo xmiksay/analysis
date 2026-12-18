@@ -59,10 +59,12 @@ pub async fn upsert(
                 tags,
                 now,
             };
+            let before = (n.summary.clone(), n.article_markdown.clone());
             let saved = repo::update(&txn, n, update).await?;
-            media::service::register(&txn, space_id, &refs).await?;
+            let changed = before != (saved.summary.clone(), saved.article_markdown.clone());
             let mut warnings = warnings;
-            warnings.extend(relink(&txn, &saved).await?);
+            warnings.extend(relink(&txn, &saved, changed).await?);
+            media::service::register(&txn, space_id, &refs).await?;
             txn.commit().await?;
             return Ok((saved, false, warnings));
         }
@@ -101,9 +103,9 @@ pub async fn upsert(
         };
         // `None`: inserted concurrently meanwhile; the next round updates it.
         if let Some(saved) = repo::insert_new(&txn, n).await? {
-            media::service::register(&txn, space_id, &refs).await?;
             let mut warnings = warnings;
-            warnings.extend(relink(&txn, &saved).await?);
+            warnings.extend(relink(&txn, &saved, true).await?);
+            media::service::register(&txn, space_id, &refs).await?;
             txn.commit().await?;
             return Ok((saved, true, warnings));
         }
@@ -111,10 +113,14 @@ pub async fn upsert(
     Err(AppError::Conflict("conflict"))
 }
 
-/// Replaces the item's links by those of its summary and article (after its
-/// row was written: the row lock orders concurrent writers); the warnings
-/// for those that do not resolve.
-pub async fn relink(txn: &impl ConnectionTrait, n: &NewsModel) -> Result<Vec<Warning>, AppError> {
+/// Replaces the item's links by those of its summary and article when they
+/// `changed` (after its row was written: the row lock orders concurrent
+/// writers); the warnings for those that do not resolve.
+pub async fn relink(
+    txn: &impl ConnectionTrait,
+    n: &NewsModel,
+    changed: bool,
+) -> Result<Vec<Warning>, AppError> {
     let from = Source {
         kind: LinkFrom::News,
         id: n.id,
@@ -125,7 +131,7 @@ pub async fn relink(txn: &impl ConnectionTrait, n: &NewsModel) -> Result<Vec<War
             .as_deref()
             .map(|a| ("article_markdown", a)),
     );
-    links::service::replace(txn, n.space_id, from, &texts).await
+    links::service::replace(txn, n.space_id, from, &texts, changed).await
 }
 
 /// [`relink`] of the item `id` (the article worker's store, which wrote it).
@@ -135,7 +141,7 @@ pub async fn relink_id(
     id: Uuid,
 ) -> Result<(), AppError> {
     if let Some(n) = repo::find(txn, space_id, id).await? {
-        relink(txn, &n).await?;
+        relink(txn, &n, true).await?;
     }
     Ok(())
 }

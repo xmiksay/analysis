@@ -37,9 +37,6 @@ const MIB: usize = 1024 * 1024;
 pub const FEED_SLOTS: usize = 2;
 /// Article fetches + conversions at once in this process.
 pub const ARTICLE_SLOTS: usize = 4;
-/// Image proxy fetches (`/api/media`) at once in this process: each buffers
-/// up to [`Target::max_bytes`].
-pub const MEDIA_SLOTS: usize = 8;
 
 /// What is fetched: its body cap and `Accept` (its timeout: [`Timeouts`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,7 +71,7 @@ impl Target {
 pub struct Timeouts {
     pub feed: Duration,
     pub article: Duration,
-    /// The whole `/api/media` request, waiting for a slot included.
+    /// The whole `/api/media` request, waiting for its slots included.
     pub media: Duration,
     pub processing: Duration,
 }
@@ -192,7 +189,6 @@ pub struct Fetcher {
     pub timeouts: Timeouts,
     feed_slots: Arc<Semaphore>,
     article_slots: Arc<Semaphore>,
-    media_slots: Arc<Semaphore>,
 }
 
 impl Fetcher {
@@ -225,7 +221,6 @@ impl Fetcher {
             timeouts,
             feed_slots: Arc::new(Semaphore::new(FEED_SLOTS)),
             article_slots: Arc::new(Semaphore::new(ARTICLE_SLOTS)),
-            media_slots: Arc::new(Semaphore::new(MEDIA_SLOTS)),
         })
     }
 
@@ -248,11 +243,6 @@ impl Fetcher {
     /// conversion.
     pub async fn article_slot(&self) -> Slot {
         acquire(&self.article_slots).await
-    }
-
-    /// Waits for one of the [`MEDIA_SLOTS`]; held for an image fetch.
-    pub async fn media_slot(&self) -> Slot {
-        acquire(&self.media_slots).await
     }
 
     /// `GET url` within `target`'s limits, with `headers`; `304` (only with

@@ -3,10 +3,13 @@
 //! links count (inline, reference, autolinks `<…>`): never images, code spans
 //! or blocks, raw HTML or bare URLs.
 
+use std::collections::HashSet;
+use std::hash::Hash;
+
 use pulldown_cmark::{Event, Options, Parser, Tag};
 use uuid::Uuid;
 
-use super::Target;
+use super::{LINKS_MAX, Target};
 use crate::domain::kinds::LinkTo;
 use crate::domain::validate;
 
@@ -25,7 +28,8 @@ pub enum Href {
     Other,
 }
 
-/// The links of one text, each distinct one once, in text order.
+/// The links of one text, each distinct one once, in text order: the first
+/// [`LINKS_MAX`] of each kind.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Extracted {
     pub internal: Vec<Target>,
@@ -33,28 +37,57 @@ pub struct Extracted {
     pub external: Vec<String>,
 }
 
-fn push<T: PartialEq>(v: &mut Vec<T>, item: T) {
-    if !v.contains(&item) {
-        v.push(item);
+/// Distinct items in first-seen order, at most [`LINKS_MAX`].
+struct Distinct<T> {
+    seen: HashSet<T>,
+    items: Vec<T>,
+}
+
+impl<T: Clone + Eq + Hash> Default for Distinct<T> {
+    fn default() -> Self {
+        Self {
+            seen: HashSet::new(),
+            items: Vec::new(),
+        }
+    }
+}
+
+impl<T: Clone + Eq + Hash> Distinct<T> {
+    fn push(&mut self, item: T) {
+        if self.items.len() < LINKS_MAX && self.seen.insert(item.clone()) {
+            self.items.push(item);
+        }
+    }
+
+    fn into_vec(self) -> Vec<T> {
+        self.items
     }
 }
 
 /// The links of markdown `md`.
 pub fn extract(md: &str) -> Extracted {
-    let mut out = Extracted::default();
+    let (mut internal, mut malformed, mut external) = (
+        Distinct::default(),
+        Distinct::default(),
+        Distinct::default(),
+    );
     let opts = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_FOOTNOTES;
     for event in Parser::new_ext(md, opts) {
         let Event::Start(Tag::Link { dest_url, .. }) = event else {
             continue;
         };
         match classify(&dest_url) {
-            Href::Internal(t) => push(&mut out.internal, t),
-            Href::Malformed(p) => push(&mut out.malformed, p),
-            Href::External(u) => push(&mut out.external, u),
+            Href::Internal(t) => internal.push(t),
+            Href::Malformed(p) => malformed.push(p),
+            Href::External(u) => external.push(u),
             Href::Other => {}
         }
     }
-    out
+    Extracted {
+        internal: internal.into_vec(),
+        malformed: malformed.into_vec(),
+        external: external.into_vec(),
+    }
 }
 
 fn slug(s: &str) -> Option<&str> {
@@ -64,6 +97,8 @@ fn slug(s: &str) -> Option<&str> {
 /// What a link destination is. Record paths: `/analyses/{slug}`, `/news/{id}`,
 /// `/topics/{slug}`, `/topics/{slug}/overview/{page}`, `/topics/{slug}/review`;
 /// a `#fragment` is ignored, a `?query` makes it a view ([`Href::Other`]).
+/// As the SPA router matches them: one trailing `/` and the case of the fixed
+/// segments (`/Analyses/…`, `…/Review`) do not matter.
 pub fn classify(href: &str) -> Href {
     let href = href.trim();
     if href.starts_with("//") {
@@ -81,12 +116,17 @@ pub fn classify(href: &str) -> Href {
     if path.contains('?') {
         return Href::Other;
     }
-    let seg: Vec<&str> = path.split('/').collect();
+    let trimmed = path.strip_suffix('/').unwrap_or(path);
+    let mut seg: Vec<String> = trimmed.split('/').map(str::to_string).collect();
+    for i in [0, 2] {
+        if let Some(s) = seg.get_mut(i) {
+            s.make_ascii_lowercase();
+        }
+    }
+    let seg: Vec<&str> = seg.iter().map(String::as_str).collect();
     let target = |kind, key: String| Href::Internal(Target { kind, key });
     let found = match seg.as_slice() {
-        ["analyses" | "news" | "topics"] | ["analyses" | "news" | "topics", ""] => {
-            return Href::Other;
-        }
+        ["analyses" | "news" | "topics"] => return Href::Other,
         ["analyses", s] => slug(s).map(|s| target(LinkTo::Analysis, s.into())),
         ["news", id] => Uuid::parse_str(id)
             .ok()
@@ -125,6 +165,11 @@ mod tests {
                 "/topics/energy/overview/gas#x",
                 t(LinkTo::OverviewPage, "energy/gas"),
             ),
+            // As the SPA router: one trailing `/`, any case of fixed segments.
+            ("/topics/a/review/", t(LinkTo::Review, "a")),
+            ("/Analyses/rates-2027/", t(LinkTo::Analysis, "rates-2027")),
+            ("/TOPICS/e/Overview/gas", t(LinkTo::OverviewPage, "e/gas")),
+            ("/topics/e/REVIEW#x", t(LinkTo::Review, "e")),
             // The id is normalized: lowercase, hyphenated.
             (
                 &format!("/news/{id}"),
@@ -141,7 +186,8 @@ mod tests {
             ("/analyses/Rates", "/analyses/Rates"),
             ("/news/42#x", "/news/42"),
             ("/topics/a/overview", "/topics/a/overview"),
-            ("/topics/a/review/", "/topics/a/review/"),
+            ("/topics/A/review", "/topics/A/review"),
+            ("/analyses/a//", "/analyses/a//"),
             ("/topics/a/overview/B-", "/topics/a/overview/B-"),
             ("/analyses/a/b", "/analyses/a/b"),
             ("/topics/-a", "/topics/-a"),
@@ -172,6 +218,26 @@ mod tests {
             classify("https://x.cz/a?b=1#c"),
             Href::External("https://x.cz/a?b=1#c".into())
         );
+    }
+
+    #[test]
+    fn many_links_are_capped_and_deduplicated() {
+        let mut md = String::new();
+        for i in 0..LINKS_MAX + 50 {
+            md.push_str(&format!(
+                "[a](/analyses/a-{i}) [a](/analyses/a-{i}) [x](https://x.cz/{i})\n"
+            ));
+        }
+        md.push_str("[bad](/news/1)");
+        let got = extract(&md);
+        assert_eq!(got.internal.len(), LINKS_MAX);
+        assert_eq!(got.internal[0], t(LinkTo::Analysis, "a-0"));
+        assert_eq!(
+            got.internal[LINKS_MAX - 1],
+            t(LinkTo::Analysis, &format!("a-{}", LINKS_MAX - 1))
+        );
+        assert_eq!(got.external.len(), LINKS_MAX);
+        assert_eq!(got.malformed, ["/news/1"]);
     }
 
     #[test]

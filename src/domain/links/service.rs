@@ -16,28 +16,32 @@ use crate::error::AppError;
 
 /// The distinct internal targets of `texts`, in text order.
 fn targets<'a>(texts: impl IntoIterator<Item = &'a Extracted>) -> Vec<Target> {
-    let mut out: Vec<Target> = Vec::new();
-    for t in texts.into_iter().flat_map(|e| &e.internal) {
-        if !out.contains(t) {
-            out.push(t.clone());
-        }
-    }
-    out
+    let mut seen: HashSet<&Target> = HashSet::new();
+    texts
+        .into_iter()
+        .flat_map(|e| &e.internal)
+        .filter(|t| seen.insert(t))
+        .cloned()
+        .collect()
 }
 
-/// Replaces the links of `from` by those of its texts (`(field, markdown)`);
-/// a [`Warning::link_unknown`] per field and link that does not resolve now
-/// (a malformed record path, or a target missing in the space: still stored).
+/// Replaces the links of `from` by those of its texts (`(field, markdown)`)
+/// when they `changed` (else the stored ones are theirs already); a
+/// [`Warning::link_unknown`] per field and link that does not resolve now (a
+/// malformed record path, or a target missing in the space: still stored).
 pub async fn replace(
     txn: &impl ConnectionTrait,
     space_id: Uuid,
     from: Source,
     texts: &[(&str, &str)],
+    changed: bool,
 ) -> Result<Vec<Warning>, AppError> {
     let found: Vec<(&str, Extracted)> = texts.iter().map(|(f, md)| (*f, extract(md))).collect();
     let all = targets(found.iter().map(|(_, e)| e));
     let known = repo::existing(txn, space_id, &all).await?;
-    repo::replace(txn, space_id, from, &all).await?;
+    if changed {
+        repo::replace(txn, space_id, from, &all).await?;
+    }
     let mut warnings = Vec::new();
     for (field, e) in &found {
         let unknown = e.internal.iter().filter(|t| !known.contains(t));
@@ -45,25 +49,6 @@ pub async fn replace(
         warnings.extend(paths.map(|p| Warning::link_unknown(field, &p)));
     }
     Ok(warnings)
-}
-
-/// The distinct internal targets of `texts` (a record's markdown).
-pub fn targets_of(texts: &[&str]) -> Vec<Target> {
-    let found: Vec<Extracted> = texts.iter().map(|md| extract(md)).collect();
-    targets(&found)
-}
-
-/// Stores the links of new records (no rows yet, no warnings): a feed's batch.
-pub async fn insert_new(
-    txn: &impl ConnectionTrait,
-    space_id: Uuid,
-    records: Vec<(Source, Vec<Target>)>,
-) -> Result<(), AppError> {
-    let rows: Vec<(Source, Target)> = records
-        .into_iter()
-        .flat_map(|(from, targets)| targets.into_iter().map(move |t| (from, t)))
-        .collect();
-    Ok(repo::insert(txn, space_id, &rows).await?)
 }
 
 /// The records linking to `target` (not `me`): at most [`BACKLINKS_MAX`],
@@ -86,14 +71,12 @@ pub async fn linked_news(
     texts: &[&str],
     except: Option<Uuid>,
 ) -> Result<Vec<LinkedNews>, AppError> {
-    let mut raw: Vec<String> = Vec::new();
-    for e in texts.iter().map(|md| extract(md)) {
-        for u in e.external {
-            if !raw.contains(&u) {
-                raw.push(u);
-            }
-        }
-    }
+    let mut seen: HashSet<String> = HashSet::new();
+    let raw: Vec<String> = texts
+        .iter()
+        .flat_map(|md| extract(md).external)
+        .filter(|u| seen.insert(u.clone()))
+        .collect();
     let mut lookup: HashSet<String> = HashSet::new();
     let pairs: Vec<(String, String)> = raw
         .into_iter()

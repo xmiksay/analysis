@@ -1,5 +1,6 @@
 //! Test server routes for the image proxy: an article with images, images
-//! (true and false ones), and a feed whose content carries an image.
+//! (true and false ones), a feed whose content carries an image, one whose
+//! items carry too many, and a redirect to a refused URL.
 
 use axum::Router;
 use axum::extract::State;
@@ -25,6 +26,8 @@ pub fn routes() -> Router<St> {
             "/img/moved.png",
             get(|| async { Redirect::temporary("/img/dot.png") }),
         )
+        .route("/img/many", get(many))
+        .route("/img/to-credentials.png", get(to_credentials))
 }
 
 /// Relative image URLs resolve against the page (`http://localhost:{port}`).
@@ -56,6 +59,40 @@ async fn feed(State(s): State<St>) -> Response {
         "<rss version=\"2.0\" xmlns:content=\"http://purl.org/rss/1.0/modules/content/\">",
     );
     xml(rss)
+}
+
+/// Items carrying [`MANY_ITEMS`] × 100 distinct images in all (100: the
+/// per-article cap) — more than a poll may register.
+async fn many(State(s): State<St>) -> Response {
+    let text = "Words of the feed's own article. ".repeat(60);
+    let items: Vec<String> = (0..MANY_ITEMS)
+        .map(|i| {
+            let imgs: String = (0..100)
+                .map(|j| format!("<img src=\"{}/img/{i}-{j}.png\" alt=\"I\">", s.local))
+                .collect();
+            format!(
+                "<item><title>Many {i}</title><link>{local}/img/many/{i}</link>\
+                 <guid>many-{i}</guid><pubDate>Tue, 01 Dec 2026 10:00:00 GMT</pubDate>\
+                 <content:encoded><![CDATA[<p>{text}</p><p>{imgs}</p>]]></content:encoded></item>",
+                local = s.local
+            )
+        })
+        .collect();
+    let rss = channel("Many", &items).replace(
+        "<rss version=\"2.0\">",
+        "<rss version=\"2.0\" xmlns:content=\"http://purl.org/rss/1.0/modules/content/\">",
+    );
+    xml(rss)
+}
+
+/// Items of the [`many`] feed.
+pub const MANY_ITEMS: usize = 11;
+
+/// A redirect the egress rule refuses (credentials), also with private
+/// endpoints allowed.
+async fn to_credentials(State(s): State<St>) -> Response {
+    let target = s.local.replace("http://", "http://user:pass@") + "/img/dot.png";
+    Redirect::temporary(&target).into_response()
 }
 
 async fn png() -> Response {

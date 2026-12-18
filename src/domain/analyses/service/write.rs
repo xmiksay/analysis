@@ -170,6 +170,7 @@ pub async fn upsert(
     let now = Utc::now();
     let created = existing.is_none();
     let previous = cur.and_then(|a| a.supersedes_id);
+    let texts_changed = cur.is_none_or(|a| a.summary != fields.summary || a.body != fields.body);
     let record = AnalysisModel {
         id,
         space_id,
@@ -215,13 +216,6 @@ pub async fn upsert(
         news_ids: news_ids.as_deref(),
     };
     repo::replace_links(&txn, space_id, id, links).await?;
-    let from = LinkSource {
-        kind: LinkFrom::Analysis,
-        id,
-    };
-    let texts = [("summary", saved.summary.as_str()), ("body", &saved.body)];
-    let mut warnings = warnings;
-    warnings.extend(links::service::replace(&txn, space_id, from, &texts).await?);
     if let Some(ids) = news_ids.filter(|n| !n.is_empty()) {
         news::repo::mark_analyzed(&txn, space_id, ids, Utc::now()).await?;
     }
@@ -238,6 +232,15 @@ pub async fn upsert(
     if let Some(prev) = previous.filter(|p| Some(*p) != target.as_ref().map(|t| t.id)) {
         restore(&txn, space_id, prev).await?;
     }
+    // Last in the lock order: the record's link rows.
+    let from = LinkSource {
+        kind: LinkFrom::Analysis,
+        id,
+    };
+    let texts = [("summary", saved.summary.as_str()), ("body", &saved.body)];
+    let mut warnings = warnings;
+    let found = links::service::replace(&txn, space_id, from, &texts, texts_changed).await?;
+    warnings.extend(found);
     txn.commit().await?;
     Ok((saved, created, warnings))
 }

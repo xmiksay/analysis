@@ -54,7 +54,9 @@ is `http://{slug}.analysis.localhost:5173`.
   must carry `Origin` equal to the request's own space origin (scheme + host + port), else `403 forbidden`.
   Bearer requests skip the check (no ambient credential).
 - Every response (API and SPA) carries `X-Frame-Options: DENY`, `Content-Security-Policy: frame-ancestors
-  'none'`, `X-Content-Type-Options: nosniff` and `Referrer-Policy: same-origin`.
+  'none'; img-src 'self' data:` (images only from the app itself — the article image proxy —: a third-party
+  image in a text is never loaded; `/api/media` sets a stricter policy of its own), `X-Content-Type-Options:
+  nosniff` and `Referrer-Policy: same-origin`.
 
 ### Login (OIDC authorization code + PKCE, on the space host)
 

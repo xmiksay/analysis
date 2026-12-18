@@ -98,8 +98,8 @@ that decides the write, so the decision holds until commit.
 
 **Lock order** (a transaction takes its locks in this order, each set of rows of one table in one
 statement in one global order — `ORDER BY id`, or the canonical URL for an ingest's inserts): **spaces
-row → topics → feed (its delete) → news → analyses → pages → links** (a record's link rows, after the
-record; tags, sources and skills stand alone: no write locks them together with another kind). Two rules keep a write from locking rows after others it already
+row → topics → feed (its delete) → news → analyses → pages → links → media** (a record's link rows, after the
+record; media rows inserted last, sorted by URL, `ON CONFLICT DO NOTHING`; tags, sources and skills stand alone: no write locks them together with another kind). Two rules keep a write from locking rows after others it already
 holds, the classic deadlock: a multi-row statement takes its rows in that one order, and a write whose
 row set depends on rows other writers change (the supersede edges) takes the space row instead of the
 rows. Whatever a `DELETE` cascades to (`SET NULL` / `CASCADE` over many rows, in scan order) is locked in
@@ -114,7 +114,7 @@ token and invitation creates. Writes of different records otherwise never wait f
 | tag upsert | `INSERT … ON CONFLICT DO NOTHING`; else the row `FOR NO KEY UPDATE`, update | the key decides created (201) vs replaced (200); a delete in between: another round (`UPSERT_ATTEMPTS`, then `409 conflict`) |
 | news upsert (manual) | the same on `(space_id, canonical_url)` | as tags |
 | feed ingest | its inserts: the rows sorted by canonical URL, `ON CONFLICT DO NOTHING` (any unique key) | a concurrent writer's entry is a duplicate, the counts come from `RETURNING id`; an insert holds the unique key of each row it stored until commit, and two feeds sharing entries take them in one order (the guid key is per feed, and one feed is polled under a lease) |
-| media registration (an article stored) | `INSERT … ON CONFLICT DO NOTHING` (any unique key), the rows sorted by URL, in the article's transaction | a URL registered concurrently is kept; shared URLs are taken in one order |
+| media registration (an article stored) | `INSERT … ON CONFLICT DO NOTHING` (any unique key), the rows sorted by URL, in the article's transaction, its last write (a feed batch: ≤ 1000 distinct URLs, one statement) | a URL registered concurrently is kept; shared URLs are taken in one order |
 | news triage / status / refetch | the item `FOR NO KEY UPDATE` (triage: its topics `FOR KEY SHARE` first) | status rules are read-modify-write of one row |
 | topic upsert / delete | the **spaces row** `FOR NO KEY UPDATE` | the tree rules (no cycle, delete without children) span rows |
 | writes linking topics (triage, analysis) | the topics `FOR KEY SHARE` while resolving the slugs | what the FK check takes, but before deciding: a topic delete waits for the write, or the write finds the topic gone (`422 unknown`); topic edits do not wait |
@@ -126,7 +126,7 @@ token and invitation creates. Writes of different records otherwise never wait f
 | feed delete | the feed `FOR UPDATE` (an ingest's inserts of it wait), its news `ORDER BY id FOR NO KEY UPDATE`, then the delete | the FK's `SET NULL (feed_id)` would update the news in scan order, against writers holding them in id order |
 | domain-wide refetch, an analysis marking news `analyzed` | the news rows `ORDER BY id FOR NO KEY UPDATE` | multi-row updates in id order |
 | feed / article claims | `FOR UPDATE SKIP LOCKED` + leases (Ingest) | |
-| a record's links (analysis, page / review, news write; feed ingest; a fetched article stored) | none of their own: `DELETE` of the record's rows, then one `INSERT … SELECT unnest(…)`, after the record's row was written in the same transaction | the record's own lock (the space row for analyses, the page row, the news row's update or insert) orders the writers of one record's links; nothing else locks link rows. Last in the lock order: link rows are written after the record they belong to |
+| a record's links (analysis, page / review, news write; a fetched article stored) | none of their own: `DELETE` of the record's rows, then one `INSERT … SELECT unnest(…)`, after the record's row was written in the same transaction (an analysis: after its news, supersede and restore writes; skipped when the texts are unchanged) | the record's own lock (the space row for analyses, the page row, the news row's update or insert) orders the writers of one record's links; nothing else locks link rows. Link rows are written after the record they belong to, only media after them |
 
 `FOR NO KEY UPDATE` on the spaces row excludes the other lockers of the space row but not the `KEY SHARE`
 of the foreign key checks: ordinary inserts of the space never wait for it.

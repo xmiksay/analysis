@@ -16,6 +16,11 @@ use crate::domain::sources::{self, Sites};
 use crate::domain::{feeds, news};
 use crate::error::AppError;
 
+/// The error of a poll whose new items would register more than
+/// [`news::BATCH_IMAGES_MAX`] image URLs: nothing is stored and the feed is
+/// disabled.
+pub const TOO_MANY_IMAGES: &str = "too_many_images";
+
 #[derive(Debug, Default, PartialEq, Eq, Serialize, ToSchema)]
 pub struct PollResult {
     /// Items inserted as `new` (their articles are fetched next).
@@ -81,6 +86,12 @@ pub async fn poll(
         }
         Ok(Some((parsed, etag, last_modified))) => {
             let n = news::service::ingest(db, feed.space_id, feed.id, parsed.items).await?;
+            if n.too_many_images {
+                repo::record_refusal(db, feed.id, TOO_MANY_IMAGES).await?;
+                tracing::warn!(feed = %feed.id, "feed disabled: too many images");
+                result.error = Some(TOO_MANY_IMAGES.to_string());
+                return Ok(result);
+            }
             result = PollResult {
                 new: n.new,
                 duplicates: n.duplicates,

@@ -1,12 +1,16 @@
 //! Registering the images of a stored article, and serving one: lookup in
-//! the space, one media slot, the time budget, the signature check.
+//! the space, its fetch slots, the time budget, the signature check.
+
+use std::time::Duration;
 
 use chrono::Utc;
 use sea_orm::ConnectionTrait;
+use tokio::time::Instant;
 use url::Url;
 use uuid::Uuid;
 
 use super::repo::{self, MediaModel};
+use super::slots::{self, Slots};
 use super::{Image, MediaRef, sniff};
 use crate::domain::sources;
 use crate::error::AppError;
@@ -66,12 +70,14 @@ pub async fn register(
     Ok(())
 }
 
-/// The image registered as `key` in the space (unknown: 404), fetched now;
-/// any upstream failure — refused by the egress rule, timeout, status, too
+/// The image registered as `key` in the space (unknown: 404), fetched now
+/// in one of the space's [`slots`]; any upstream failure — no slot free
+/// within [`slots::WAIT`], refused by the egress rule, timeout, status, too
 /// large, a redirect refused, not a raster image — 502 [`UNAVAILABLE`].
 pub async fn image(
     db: &impl ConnectionTrait,
     fetcher: &Fetcher,
+    slots: &Slots,
     space_id: Uuid,
     key: &str,
 ) -> Result<Image, AppError> {
@@ -81,19 +87,25 @@ pub async fn image(
     let row = repo::find(db, space_id, key)
         .await?
         .ok_or(AppError::NotFound)?;
-    fetch(fetcher, &row.url).await
+    let start = Instant::now();
+    let budget = fetcher.timeouts.media;
+    let _held = slots
+        .acquire(space_id, slots::WAIT.min(budget))
+        .await
+        .ok_or_else(|| unavailable("no free slot"))?;
+    fetch(fetcher, &row.url, budget.saturating_sub(start.elapsed())).await
 }
 
-async fn fetch(fetcher: &Fetcher, raw: &str) -> Result<Image, AppError> {
+/// Fetches `raw` within `budget` (the caller holds a slot).
+async fn fetch(fetcher: &Fetcher, raw: &str, budget: Duration) -> Result<Image, AppError> {
     let url = Url::parse(raw).map_err(|_| unavailable("invalid URL"))?;
-    match tokio::time::timeout(fetcher.timeouts.media, get(fetcher, &url)).await {
+    match tokio::time::timeout(budget, get(fetcher, &url)).await {
         Ok(res) => res,
         Err(_) => Err(unavailable("timed out")),
     }
 }
 
 async fn get(fetcher: &Fetcher, url: &Url) -> Result<Image, AppError> {
-    let _slot = fetcher.media_slot().await;
     let fetched = fetcher
         .get(
             url.as_str(),
@@ -138,7 +150,7 @@ mod tests {
             "file:///etc/passwd",
             "not a url",
         ] {
-            match fetch(&fetcher, bad).await {
+            match fetch(&fetcher, bad, Duration::from_secs(5)).await {
                 Err(AppError::BadGateway(code)) => assert_eq!(code, UNAVAILABLE, "{bad}"),
                 other => panic!("{bad}: {other:?}"),
             }

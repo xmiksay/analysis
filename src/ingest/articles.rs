@@ -176,8 +176,8 @@ pub async fn process(
     let txn = db.begin().await?;
     let stored = repo::store_article(&txn, claim, outcome).await?;
     if stored {
-        media::service::register(&txn, claim.space_id, &refs).await?;
         news::service::relink_id(&txn, claim.space_id, claim.id).await?;
+        media::service::register(&txn, claim.space_id, &refs).await?;
     }
     txn.commit().await?;
     Ok(stored)

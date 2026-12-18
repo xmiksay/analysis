@@ -17,6 +17,9 @@ use crate::domain::kinds::{LinkFrom, LinkTo};
 /// Backlinks listed per record (by kind, title, key; `backlinks_total` counts
 /// them all).
 pub const BACKLINKS_MAX: u64 = 100;
+/// Distinct internal links (and external URLs, and malformed record paths)
+/// read from one text: later ones are ignored.
+pub const LINKS_MAX: usize = 1000;
 /// Distinct external URLs of one record looked up as news.
 pub const LINKED_URLS_MAX: usize = 200;
 

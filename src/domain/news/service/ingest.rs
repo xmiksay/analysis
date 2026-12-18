@@ -7,9 +7,8 @@ use sea_orm::{DatabaseConnection, TransactionTrait};
 use uuid::Uuid;
 
 use super::super::repo::{self, NewsModel};
-use super::super::{FeedArticle, FeedItem, Ingested};
-use crate::domain::kinds::{ArticleSource, ArticleStatus, LinkFrom, NewsStatus, SourceRelevance};
-use crate::domain::links::{self, Source, Target};
+use super::super::{BATCH_IMAGES_MAX, FeedArticle, FeedItem, Ingested};
+use crate::domain::kinds::{ArticleSource, ArticleStatus, NewsStatus, SourceRelevance};
 use crate::domain::sources;
 use crate::error::AppError;
 use crate::media::{self, MediaRef};
@@ -22,7 +21,10 @@ use crate::media::{self, MediaRef};
 /// other item `new` with its [`FeedArticle`] (`ok` from the feed, `pending`
 /// or `none`; a feed's content with its images as the source says, registered
 /// for the items stored). An item that does not fit the columns is skipped,
-/// so it cannot fail the batch.
+/// so it cannot fail the batch. A batch whose new items would register more
+/// than [`BATCH_IMAGES_MAX`] distinct image URLs stores nothing
+/// ([`Ingested::too_many_images`]). No links are stored: the converter makes
+/// every link of feed content absolute, so it never links a record.
 pub async fn ingest(
     db: &DatabaseConnection,
     space_id: Uuid,
@@ -106,27 +108,27 @@ pub async fn ingest(
         };
         rows.push(n);
     }
-    let attempted: Vec<(Uuid, NewsStatus)> = rows.iter().map(|n| (n.id, n.status)).collect();
-    let mut linked: Vec<(Source, Vec<Target>)> = rows
+    let distinct: HashSet<&str> = images
         .iter()
-        .map(|n| {
-            let from = Source {
-                kind: LinkFrom::News,
-                id: n.id,
-            };
-            let mut texts = vec![n.summary.as_str()];
-            texts.extend(n.article_markdown.as_deref());
-            (from, links::service::targets_of(&texts))
-        })
+        .flat_map(|(_, refs)| refs.iter().map(|r| r.url.as_str()))
         .collect();
+    if distinct.len() > BATCH_IMAGES_MAX {
+        // Dropping the transaction rolls it back: nothing of the batch stays.
+        return Ok(Ingested {
+            too_many_images: true,
+            ..Ingested::default()
+        });
+    }
+    let attempted: Vec<(Uuid, NewsStatus)> = rows.iter().map(|n| (n.id, n.status)).collect();
     let inserted: HashSet<Uuid> = repo::insert_many(&txn, rows).await?.into_iter().collect();
-    linked.retain(|(from, targets)| inserted.contains(&from.id) && !targets.is_empty());
-    links::service::insert_new(&txn, space_id, linked).await?;
+    let mut seen = HashSet::new();
     let refs: Vec<MediaRef> = images
         .into_iter()
         .filter(|(id, _)| inserted.contains(id))
         .flat_map(|(_, refs)| refs)
+        .filter(|r| seen.insert(r.url.clone()))
         .collect();
+    // At most `BATCH_IMAGES_MAX` rows: one statement within the bind limit.
     media::service::register(&txn, space_id, &refs).await?;
     txn.commit().await?;
     let stored = attempted.iter().filter(|(id, _)| inserted.contains(id));

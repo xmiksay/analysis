@@ -16,7 +16,7 @@ A space's RSS / Atom feeds (RSS 0.9x / 2.0, RSS 1.0, Atom), shared by all topics
 | `enabled` | default `true`; a disabled feed is never polled by the worker (poll now still works) |
 | `articles` | where the full articles come from (see [Full articles](#full-articles)): `auto` (default), `feed`, `fetch` |
 | `last_polled_at`, `next_poll_at` | the last attempt and the next due time |
-| `last_error`, `last_error_at`, `consecutive_failures` | the last failure (a short fixed text, e.g. `HTTP 500`, `timed out`, `response larger than 5 MiB`, `not a valid RSS / Atom feed`, `address not allowed`, `processing timed out`); cleared by a success |
+| `last_error`, `last_error_at`, `consecutive_failures` | the last failure (a short fixed text, e.g. `HTTP 500`, `timed out`, `response larger than 5 MiB`, `not a valid RSS / Atom feed`, `address not allowed`, `processing timed out`; `too_many_images` also disables the feed, [What a poll does](#what-a-poll-does)); cleared by a success |
 
 | Route | Min | Notes |
 |---|---|---|
@@ -59,7 +59,11 @@ error then: `URL not allowed` / `redirect refused …`).
    article `none` (never fetched); else `new`, the article per the feed's `articles` ([Full
    articles](#full-articles)) and the domain's [source record](#sources) (selectors on HTML content;
    fetching disabled → `none` instead of a fetch).
-   Tags: none.
+   Tags: none. Images of feed content follow the source's `images` ([Article images](#article-images)):
+   when the new items would register more than **1000** distinct image URLs in all, the poll stores nothing,
+   records `last_error` `too_many_images` and **disables the feed** (`enabled: false`, no backoff: it is not
+   polled until re-enabled; poll-now answers the same `error`). Image URLs are only registered, never
+   fetched at ingest.
 6. Success: validators stored (`ETag`, `Last-Modified`), `last_polled_at`, `next_poll_at = now + interval`,
    the error cleared, `consecutive_failures = 0`. Failure: `last_error`, `last_error_at`,
    `consecutive_failures + 1`, `next_poll_at = now + min(interval × 2^failures, 24 h)`. Both computed in the
@@ -116,6 +120,12 @@ When an article is stored — fetched, from a feed's content, or written via `PU
   ≤ 100 characters; the title dropped). At most **100 images an article**; further images and URLs over
   2048 bytes become plain links.
 - `link`: every such image becomes a plain link `[alt](url)` (its `!` dropped); nothing is registered.
+  Images in its alt text, and an image made a link inside a link (`[![a](x)](y)`), become their alt text
+  (a link cannot hold a link, and an image inside one would still be shown).
+
+Raw HTML is first read as the renderer (raw HTML disabled) reads it: as text, with the markdown in and
+around it parsed — so its `<` are stored as `&lt;` (shown the same) and an image inside an HTML block or
+attribute is handled like any other.
 
 Relative, `data:` and other images are left as they are (the converter already dropped them from fetched
 and feed articles); so are `/api/media/…` images, so sending a stored article back registers nothing new.
@@ -127,7 +137,7 @@ source's current setting.
 
 | Route | Min | Notes |
 |---|---|---|
-| `GET /api/media/{key}` | viewer (API tokens too) | the image registered as `key` **in the caller's space** (unknown → `404`), fetched now — nothing is stored or cached server-side. The egress-guarded fetch client: the egress rule and its ports (also for every redirect, at most 5), no cookies, no `Referer`, `User-Agent: analysis-feed/<version>`, 10 s in all (waiting for one of 8 process-wide slots included), at most 5 MiB (streamed; more → refused). Served only when its **magic bytes** show PNG, JPEG, GIF, WebP or AVIF (the upstream `Content-Type` is ignored; SVG and anything else is refused), with that type as `Content-Type`, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox; default-src 'none'; frame-ancestors 'none'`, `Cache-Control: private, max-age=86400`, `Content-Disposition: inline`. Any upstream failure (refused URL, status, timeout, too large, not a raster image) → `502 media_unavailable`, the cause only logged (without the URL) |
+| `GET /api/media/{key}` | viewer (API tokens too) | the image registered as `key` **in the caller's space** (unknown → `404`), fetched now — nothing is stored or cached server-side. The egress-guarded fetch client: the egress rule and its ports (also for every redirect, at most 5), no cookies, no `Referer`, `User-Agent: analysis-feed/<version>`, 10 s in all (waiting at most 2 s for a fetch slot included: 8 per process, at most 4 of them for one space, so a slow upstream ties up only its own space's), at most 5 MiB (streamed; more → refused). Served only when its **magic bytes** show PNG, JPEG, GIF, WebP or AVIF (the upstream `Content-Type` is ignored; SVG and anything else is refused), with that type as `Content-Type`, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox; default-src 'none'; frame-ancestors 'none'`, `Cache-Control: private, max-age=86400`, `Content-Disposition: inline`. Any upstream failure (no slot free, refused URL or redirect, status, timeout, too large, not a raster image) → `502 media_unavailable` with `Cache-Control: no-store`, the cause only logged (without the URL) |
 
 ## Full articles
 

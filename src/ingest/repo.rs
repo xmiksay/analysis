@@ -135,6 +135,26 @@ pub async fn record_failure(
     Ok(())
 }
 
+/// A poll refused for what the feed carries (`error`): nothing stored, the
+/// feed disabled (no backoff: it is not polled until re-enabled), the lease
+/// cleared.
+pub async fn record_refusal(
+    db: &impl ConnectionTrait,
+    feed_id: Uuid,
+    error: &str,
+) -> anyhow::Result<()> {
+    let mut q = Sql::new("");
+    let (id, err) = (q.bind(feed_id), q.bind(error));
+    q.push(&format!(
+        "UPDATE feeds SET enabled = false, last_polled_at = now(), poll_lease_until = NULL, \
+         last_error = {err}, last_error_at = now(), \
+         consecutive_failures = consecutive_failures + 1, updated_at = now() \
+         WHERE id = {id}"
+    ));
+    db.execute(q.stmt()).await?;
+    Ok(())
+}
+
 /// A claimed article fetch. `lease_until` is the stored value (microseconds):
 /// the result is written only while the row still carries it.
 #[derive(Clone, Debug, PartialEq, Eq, FromQueryResult)]

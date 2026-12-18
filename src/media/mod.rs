@@ -12,14 +12,15 @@
 //! [`Fetcher`](crate::ingest::Fetcher) (egress rule, redirects re-checked, no
 //! proxy, no cookies, no `Referer`) within
 //! [`Timeouts::media`](crate::ingest::fetch::Timeouts) and the 5 MiB body
-//! cap, at most [`MEDIA_SLOTS`](crate::ingest::fetch::MEDIA_SLOTS) at once,
-//! and serves it only when its magic bytes show a raster image ([`sniff`]),
+//! cap, in one of the proxy's [`slots`] (per process and per space), and
+//! serves it only when its magic bytes show a raster image ([`sniff`]),
 //! never trusting the upstream `Content-Type`: SVG (scriptable) and anything
 //! else is refused. No bytes are stored.
 
 pub mod repo;
 pub mod routes;
 pub mod service;
+pub mod slots;
 
 use sha2::{Digest, Sha256};
 
@@ -34,7 +35,8 @@ pub const URL_MAX: usize = 2048;
 pub const PATH: &str = "/api/media/";
 /// The image extensions a key keeps (the `media.key` check).
 const EXTENSIONS: [&str; 6] = ["png", "jpg", "jpeg", "gif", "webp", "avif"];
-/// The most [`rewrite`] adds to a text: converted articles leave this room.
+/// The most [`rewrite`] adds to a text without raw HTML (converted articles,
+/// which leave this room); a manual article is checked after it.
 pub const GROWTH_MAX: usize = MAX_IMAGES * growth_max(PATH.len() + 16 + ".jpeg".len());
 
 /// An image URL to register under its key.

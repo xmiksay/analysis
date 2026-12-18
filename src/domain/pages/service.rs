@@ -294,7 +294,8 @@ pub async fn write(
     };
     let texts = [("summary", saved.summary.as_str()), ("body", &saved.body)];
     let mut warnings = warnings;
-    warnings.extend(links::service::replace(&txn, space_id, from, &texts).await?);
+    let changed = !unchanged;
+    warnings.extend(links::service::replace(&txn, space_id, from, &texts, changed).await?);
     let item = view(&txn, &t, saved).await?;
     txn.commit().await?;
     Ok((item, created, warnings))

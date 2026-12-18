@@ -27,6 +27,10 @@ use crate::error::AppError;
 pub const TITLE_MAX: usize = 500;
 /// Manual articles (bytes); the request body limit (2 MB) applies first.
 pub const ARTICLE_MAX_BYTES: usize = 1024 * 1024;
+/// Distinct image URLs a feed poll's new items may register: a feed carrying
+/// more is refused and disabled (`too_many_images`, `ingest::poll`). Also
+/// keeps their `media` insert one statement within the bind limit.
+pub const BATCH_IMAGES_MAX: usize = 1000;
 
 /// A feed entry ready for insert (validated by the feed parser).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -118,6 +122,9 @@ pub struct Ingested {
     pub ignored: u32,
     /// Not inserted: the item does not fit the columns ([`FeedItem::storable`]).
     pub skipped: u32,
+    /// Nothing inserted: the new items would register more than
+    /// [`BATCH_IMAGES_MAX`] image URLs.
+    pub too_many_images: bool,
 }
 
 impl Ingested {
@@ -259,6 +266,7 @@ mod tests {
             duplicates: 4,
             ignored: 1,
             skipped: 0,
+            too_many_images: false,
         };
         assert_eq!(done, expected);
     }

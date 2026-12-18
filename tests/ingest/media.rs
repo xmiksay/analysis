@@ -65,6 +65,7 @@ async fn media(c: &Ctx, key: &str) -> TestResponse {
 fn unavailable(res: &TestResponse) {
     assert_eq!(res.status, StatusCode::BAD_GATEWAY, "{}", res.text());
     assert_eq!(res.json(), json!({"code": "media_unavailable"}));
+    assert_eq!(res.header("cache-control"), "no-store");
 }
 
 #[tokio::test]
