@@ -5,6 +5,7 @@
 mod structure;
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 
 use html5ever::tokenizer::{Tag, TagKind, Token, TokenSinkResult};
 use html5ever::{LocalName, local_name};
@@ -62,6 +63,10 @@ struct Converter<'a> {
     /// A dropped element open beyond the stack's capacity and how many of
     /// its name are open: content is dropped until its end tag.
     overflow_drop: Option<(LocalName, usize)>,
+    /// Elements open beyond the stack's capacity, by name: their end tags
+    /// close them, never a pushed element (an excluded ancestor would end
+    /// early). Popping a pushed element ends them all.
+    unpushed: HashMap<LocalName, usize>,
     /// Inside the raw text of a dropped element (`<script>` …): its text is
     /// left out until the next tag (its end tag), on the stack or not.
     raw_drop: bool,
@@ -99,6 +104,7 @@ pub fn convert(
         dropping: 0,
         hard_dropping: 0,
         overflow_drop: None,
+        unpushed: HashMap::new(),
         raw_drop: false,
         head_open: false,
         matcher: Matcher::new(filter),
@@ -163,7 +169,8 @@ impl Converter<'_> {
             self.close_up_to(|o| o.name == local_name!("head"), |_| false);
         }
         // Only excluded elements open: they end implicitly like any other.
-        if self.hard_dropping == 0 && self.overflow_drop.is_none() {
+        // Beyond the stack's capacity the structure is ignored.
+        if self.hard_dropping == 0 && self.overflow_drop.is_none() && self.unpushed.is_empty() {
             self.implied_closings(name);
         }
         if self.is_dropping() {
@@ -214,7 +221,11 @@ impl Converter<'_> {
             local_name!("img") => self.image(tag),
             _ if tags::is_void(name) => {}
             _ => {
-                let opened = self.open(name, tag);
+                let opened = if entering {
+                    self.open_included(name, tag)
+                } else {
+                    self.open(name, tag)
+                };
                 self.push_with(&tag.name, opened, state, entering);
                 return switch;
             }
@@ -253,14 +264,18 @@ impl Converter<'_> {
             }
             return;
         }
+        if let Some(open) = self.unpushed.get_mut(name) {
+            *open -= 1;
+            if *open == 0 {
+                self.unpushed.remove(name);
+            }
+            return;
+        }
         match *name {
             // `</br>` is a `<br>` in browsers.
             local_name!("br") if self.dropping == 0 && self.inside() => self.emit.hard_break(),
-            // Any heading end closes the open heading.
-            _ if tags::heading_level(name).is_some() => {
-                self.close_up_to(|o| tags::heading_level(&o.name).is_some(), |_| false);
-            }
-            _ => self.close_up_to(|o| o.name == *name, |_| false),
+            local_name!("br") => {}
+            _ => self.end_tag(name),
         }
     }
 
@@ -282,7 +297,7 @@ impl Converter<'_> {
                 None if matches!(opened, Opened::Drop | Opened::Excluded) && self.dropping == 0 => {
                     self.overflow_drop = Some((name.clone(), 1));
                 }
-                None => {}
+                None => *self.unpushed.entry(name.clone()).or_default() += 1,
             }
             return;
         }
@@ -306,6 +321,9 @@ impl Converter<'_> {
 
     fn pop(&mut self) {
         let Some(open) = self.stack.pop() else { return };
+        if !self.unpushed.is_empty() {
+            self.unpushed.clear();
+        }
         if open.name == local_name!("head") {
             self.head_open = false;
         }

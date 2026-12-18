@@ -275,3 +275,54 @@ fn an_empty_include_match_is_a_miss() {
     assert!(out.stats.include_matched);
     assert_eq!(out.markdown, "a");
 }
+
+#[test]
+fn excluded_content_is_not_closed_past_a_special_element() {
+    let deep = format!(
+        "<div class=d>{}ad{}more ad</div>ok",
+        "<div>".repeat(70),
+        "</div>".repeat(70)
+    );
+    for (html, want) in [
+        // An `li` / `dd` nests inside the `section` (as in a browser).
+        ("<ul><li><section class=d>ad<li>ad2</section>x</ul>", "- x"),
+        ("<dl><dd><section class=d>ad<dd>ad2</section>x</dl>", "x"),
+        // `</span>` closes nothing past the `section`.
+        ("<span><section class=d>ad</span>more ad</section>ok", "ok"),
+        // A formatting end tag never ends the excluded block above it.
+        ("<b><section class=d>ad</b>more ad</section>ok", "**ok**"),
+        // `</div>` does not close past a table cell, `</form>` and
+        // `</body>` close nothing.
+        (
+            "<div><table><tr><td class=d>ad</div>more ad</table>ok",
+            "ok",
+        ),
+        ("<form><div class=d>ad</form>more ad</div>ok", "ok"),
+        ("<body><div class=d>ad</body>more ad", ""),
+        // End tags of elements beyond the stack's capacity end those, never
+        // the excluded ancestor.
+        (deep.as_str(), "ok"),
+    ] {
+        assert_eq!(run(html, &[], &[".d"]).markdown, want, "{html}");
+    }
+}
+
+#[test]
+fn an_included_table_part_or_code_keeps_its_context() {
+    for (html, want) in [
+        ("<table><tr class=i><td>a<td>b</table>", "a | b"),
+        (
+            "<table><tbody class=i><tr><td>a<td>b<tr><td>c</table>",
+            "a | b\\\nc",
+        ),
+        ("<pre><code class=i>x\n  y</code></pre>", "```\nx\n  y\n```"),
+        (
+            "<pre>x<span class=i>a\n  b</span></pre>",
+            "```\na\n  b\n```",
+        ),
+        // A cell alone is its text.
+        ("<table><tr><td>a<td class=i>b</table>", "b"),
+    ] {
+        assert_eq!(only(html, ".i"), want, "{html}");
+    }
+}

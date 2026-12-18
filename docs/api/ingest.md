@@ -189,13 +189,16 @@ sibling combinators (`+`, `~`), attribute operators other than `=` (`~=`, `^=`, 
 | `nav`, `footer`, `[aria-hidden]` | typical `exclude` entries |
 
 Matching follows the converter's element stack: the elements as written (an element closed implicitly —
-a block closes an open `p`, the next `li` an open `li` — ends there, an excluded one too); nothing matches inside dropped elements such as `script` or
-`template`, or deeper than 64 open elements.
+a block closes an open `p`, the next `li` an open `li` — ends there, an excluded one too; as in a browser,
+neither the next `li` nor another element's end tag such as `</span>` closes past an open block such as
+`section`); nothing matches inside dropped elements such as `script` or `template`, or deeper than 64 open
+elements.
 
 - **exclude wins**: an element matching any exclude selector is dropped with all its content, also inside
   an included element and when it matches an include selector too.
 - **include**: with include selectors only the content of matching elements is kept — the outermost
-  match; a nested match does not repeat it; separate matches become separate paragraphs. When **no**
+  match; a nested match does not repeat it; separate matches become separate paragraphs; a matched table
+  row (or `tbody`) stays a table, matched content of a `pre` a code block. When **no**
   element matched — or only elements without any text, such as the empty container of a page rendered by
   JavaScript —, the whole page is converted with the exclude selectors only and stored `ok` with
   `article_error: "include selector matched nothing; full page stored"` (fix the selector, then refetch).

@@ -237,6 +237,18 @@ fn implied_closing_without_reconstruction() {
 }
 
 #[test]
+fn end_tags_follow_the_spec_scopes() {
+    // Another element's end tag closes nothing past a special element.
+    assert_eq!(md("<span><div>x</span>y</div>z"), "xy\n\nz");
+    // A block's end tag nothing past a table (cell).
+    assert_eq!(md("<div><table><tr><td>a</div>b</table>c"), "ab\n\nc");
+    // A formatting element's closes the block above it (nothing reopened).
+    assert_eq!(md("<b>a<section>b</b>c</section>d"), "**a**\n\n**b**\n\ncd");
+    // `</tr>` closes its cell.
+    assert_eq!(md("<table><tr><td>a</tr><tr><td>b</table>"), "a\\\nb");
+}
+
+#[test]
 fn deep_structure_beyond_the_stack_is_ignored() {
     let limits = Limits {
         max_depth: 4,
