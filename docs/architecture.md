@@ -66,9 +66,9 @@ in both commands. `--client-secret-stdin` prompts without echo when stdin is a t
 | `token.rs` | random tokens, SHA-256 digests, constant-time comparison, PKCE challenge, API token format `an_{prefix}_{secret}` |
 | `auth/` | `layer` (host → `Site`; on a space host Bearer / cookie of that space → `Auth`, CSRF, session refresh cookie; the base host has no credentials), `CurrentUser` / `SpaceHost` extractors; `session` (the cookies, pure: host-only session cookie — `__Host-analysis_session` on https, `analysis_session` on http —, 30-day sliding expiry or 24 h absolute in `idp` mode; the `analysis_login` cookie binding a login to its browser), `service` (session create / lookup — valid only for a user of the space's current issuer — / end, the database side of a login: pending login, user upsert, access policy, session in one transaction), `repo` (sessions, pending logins), `oidc` (`OidcConfig`, issuer rule, discovery with its endpoints checked by `egress`, discovery / JWKS cached 1 h, a failed discovery cached 60 s, code + PKCE exchange, ID token verification against JWKS: issuer, audience / `azp`, `exp`, `nbf`, nonce), `claims` (the ID token claims incl. `roles`, the `azp` rule), `clients` (one `Oidc` per space, cached and rebuilt when the space row's settings differ — also after a change on another replica; an entry is evicted when its slug is looked up and missing, or taken by another space), `routes` (login, callback, logout, me, context) |
 | `space/` | pure rules: `slug`, `role`, `access` (access modes, the role a login gets, `idp` role mapping, domain list); `scope` (`SpaceScope` + `Viewer` / `Editor` / `Admin` / `Owner` extractors — the only way a handler gets a space id — and `UserViewer` / `UserAdmin` / `UserOwner`, which also refuse API tokens: management is for people); `repo/` (spaces, `users`, `invitations`, `tokens`, `grants` = owner grants); `service/` (scope lookup, rename / delete, `members`, `invitations`, `tokens` incl. Bearer authentication, `settings`, `login` = owner grant + policy applied at login, `admin` = the CLI's operations); `routes/` (rename / delete, `members`, `invitations`, `tokens`, `settings`); `cli` (flag validation and output of `analysis space …`, over `service::admin`) |
-| `domain/` | the content of a space ([`api/domain.md`](api/domain.md)); per module `repo` (data access), `service` (functions over a connection + space id, shared with the MCP tools of phase 5) and thin `routes`, the module root holds its types and pure rules: `feeds` (CRUD: upsert by URL, the URL / interval rules; the workers are `ingest`), `tags` (CRUD; `soft`: soft references — `service::keep` drops unknown slugs at write with a `Warning`, `Lookup` / `repo::live_slugs` resolve stored arrays at read, `service::filter` checks a `tag=` filter; `Saved<T>` = a record + `warnings`), `topics` (+ `tree`: depth / cycle rules in memory), `sources` (one record per exact domain: relevance + fetcher settings; whole-replace upsert, `validate`: selector / header validation, `rules`: `SiteRules` (`fetches()`: not disabled, not `ignore`) + `Sites` (the exact-domain map a poll uses); a domain without a record gets the defaults; `repo::queue_refetch`: the domain-wide refetch in one `UPDATE` over rows locked in id order), `news` (+ `service::ingest`: a feed's items under the `news` lock — dedup by `(feed, guid)` and canonical URL, the ignore rule —, `refetch`), `analyses` (`service/write`: upsert / delete + supersede bookkeeping, `service/read`: view and list), `pages` (overview pages and reviews + versions), `staleness` (one set-based SQL query: join + `GROUP BY`; work queue), `search`; shared: `kinds` (the text enums), `urls` (domain normalization, canonical URLs), `validate` (slugs, keywords, texts, URL / list size caps), `paging` (`Page`, `Paged`), `repo` (the per-space write locks `Lock`: `pg_advisory_xact_lock[_shared]('analysis:{what}:{space}')`, order `topics` → `news` → `analyses` → `pages`; writers referencing topics hold `topics` shared, analysis upserts `news` shared too; news status / triage lock the news row `FOR UPDATE`; tag upserts and deletes take a `tags` lock alone, feed upserts `feeds`, source upserts `sources` (the per-space caps); the multi-row news updates outside the `news` lock — an analysis marking its news `analyzed`, the domain-wide refetch — lock their rows `ORDER BY id FOR NO KEY UPDATE` first, so they never deadlock) |
+| `domain/` | the content of a space ([`api/domain.md`](api/domain.md)); per module `repo` (data access), `service` (functions over a connection + space id, shared with the MCP tools of phase 5) and thin `routes`, the module root holds its types and pure rules: `feeds` (CRUD: upsert by URL, the URL / interval rules; the workers are `ingest`), `tags` (CRUD; `soft`: soft references — `service::keep` drops unknown slugs at write with a `Warning`, `Lookup` / `repo::live_slugs` resolve stored arrays at read, `service::filter` checks a `tag=` filter; `Saved<T>` = a record + `warnings`), `topics` (+ `tree`: depth / cycle rules in memory), `sources` (one record per exact domain: relevance + fetcher settings; whole-replace upsert, `validate`: selector / header validation, `rules`: `SiteRules` (`fetches()`: not disabled, not `ignore`) + `Sites` (the exact-domain map a poll uses); a domain without a record gets the defaults; `repo::queue_refetch`: the domain-wide refetch in one `UPDATE` over rows locked in id order), `news` (+ `service::ingest`: a feed's items — dedup by `(feed, guid)` and canonical URL, also against a concurrent writer (`ON CONFLICT DO NOTHING`), the ignore rule —, `refetch`), `analyses` (`service/write`: upsert / delete + supersede bookkeeping, `service/read`: view and list), `pages` (overview pages and reviews + versions), `staleness` (one set-based SQL query: join + `GROUP BY`; work queue), `search`; shared: `kinds` (the text enums), `urls` (domain normalization, canonical URLs), `validate` (slugs, keywords, texts, URL / list size caps), `paging` (`Page`, `Paged`), `UPSERT_ATTEMPTS`; concurrency by row locks and unique keys: [Concurrency](#concurrency) |
 | `entity/` | SeaORM entities, one per table (generated `tsv` columns are not mapped); named only by repositories, which re-export the row types (`SpaceModel`, `UserModel`, `TopicModel`, …) |
-| `repo_util.rs` | for repositories only: the raw SQL statement builder (`Sql`: numbered binds, pagination), the recursive topic subtree, `xact_lock` (transaction-scoped advisory locks) |
+| `repo_util.rs` | for repositories only: the raw SQL statement builder (`Sql`: numbered binds, pagination), the recursive topic subtree |
 | `mail.rs` | `Mailer` trait, SMTP (lettre) built per send from the space's decrypted settings after the egress check of its host, bilingual invitation and test texts, send in a spawned task |
 | `ingest/` | the feed and article workers ([Ingest](#ingest)): `mod` (the tasks, `drain`: claim one item per free slot, `off_runtime`: blocking work under a timeout, holding the item's slot), `fetch` (the egress-guarded HTTP client: limits, timeouts, feed slots, redirects, conditional GET, charset, article formats), `parse` (feed-rs → `news::FeedItem`, the `articles` setting), `convert` (the self-contained streaming HTML / markdown / text → safe markdown converter, a crate candidate: `emit` the markdown writer, `html` + `tokens` + `tags` the tokenizer side, `select` the CSS selector subset and its streaming matcher, `markdown` the pulldown-cmark side, `plain` plain text for titles, `escape`; see [Converter](#converter)), `markdown` (ingest's limits for articles, summaries and titles; the cut marks), `poll` (poll a feed, poll-now, the worker drain), `articles` (claim, the site's settings, the `.md` variant, fetch, store), `repo` (the fair `SKIP LOCKED` claims, leases and result writes, database time) |
 | `cleanup/` | hourly purge of expired sessions, pending logins, invitations and owner grants (7 days); `repo`: the deletes |
@@ -91,7 +91,7 @@ are fine, and services return `AppError` / `anyhow`, never `DbErr`.
 
 | Layer | Holds | Never |
 |---|---|---|
-| `repo.rs` / `repo/` | queries over `&impl ConnectionTrait` (so they run inside the caller's transaction), entity models or plain structs out; the advisory-lock calls | business rules, HTTP types |
+| `repo.rs` / `repo/` | queries over `&impl ConnectionTrait` (so they run inside the caller's transaction), entity models or plain structs out; the row locks (`SELECT … FOR [NO KEY] UPDATE / KEY SHARE`) and `ON CONFLICT` inserts | business rules, HTTP types |
 | `service.rs` / `service/` | validation, rules, transactions (`begin` / `commit`), lock order, composing repos (also of other modules) into views | axum types, entities, query builders |
 | `routes.rs` / `routes/` | axum extractors, wire DTOs, one service call, the response; cache / mail side effects that need `AppState` | entities, query builders |
 
@@ -101,7 +101,7 @@ are fine, and services return `AppError` / `anyhow`, never `DbErr`.
 | `space` | `space/repo/` | `space/service/` | `space/routes/`, `space/cli.rs` (CLI) |
 | `domain::{tags, topics, sources, feeds, news, pages, staleness, search}` | `…/repo.rs` | `…/service.rs` | `…/routes.rs` |
 | `domain::analyses` | `analyses/repo.rs` | `analyses/service/` (`read`, `write`) | `analyses/routes.rs` |
-| `domain` (shared) | `domain/repo.rs` (content locks) | — | `domain::router` |
+| `domain` (shared) | — | — | `domain::router` |
 | `cleanup` | `cleanup/repo.rs` | `cleanup/mod.rs` (purge, hourly task) | — |
 | `ingest` | `ingest/repo.rs` (claims, results) | `ingest/{poll,articles}.rs` (+ pure `fetch`, `parse`, `markdown`, `convert`), `ingest/mod.rs` (the tasks) | `domain::feeds::routes` (poll now), `news::routes::refetch` |
 | `health` | `health/repo.rs` (ping) | — | `health/mod.rs` |
@@ -225,6 +225,39 @@ tests serve it.
   large spaces gets slow: `btree_gin` indexes on `(space_id, tsv)` (now the space filter runs after the
   GIN match).
 
+### Concurrency
+
+Concurrent writers — replicas, the CLI, the workers — are ordered by the database alone, inside each
+write's transaction (READ COMMITTED): row locks and unique keys, no advisory locks and no in-process
+mutexes (they would not span replicas or the CLI). The only advisory locks left are the migration runner's
+and the `unaccent` migration's (Database above): schema DDL, not data. A row lock is taken before the read
+that decides the write, so the decision holds until commit.
+
+**Lock order** (a transaction takes its locks in this order, each set of rows of one table in one
+statement `ORDER BY id`, so writers never deadlock): **spaces row → topics → news → analyses → pages**
+(tags, feeds and sources stand alone: no write locks them together with another kind).
+
+| Write | Locks | Why it is enough |
+|---|---|---|
+| tag upsert | `INSERT … ON CONFLICT DO NOTHING`; else the row `FOR NO KEY UPDATE`, update | the key decides created (201) vs replaced (200); a delete in between: another round (`UPSERT_ATTEMPTS`, then `409 conflict`) |
+| news upsert (manual) | the same on `(space_id, canonical_url)` | as tags |
+| feed ingest | none; the insert `ON CONFLICT DO NOTHING` (any unique key) | a concurrent writer's entry is a duplicate, the counts come from `RETURNING id` |
+| news triage / status / refetch | the item `FOR NO KEY UPDATE` (triage: its topics `FOR KEY SHARE` first) | status rules are read-modify-write of one row |
+| topic upsert / delete | the **spaces row** `FOR NO KEY UPDATE` | the tree rules (no cycle, delete without children) span rows |
+| writes linking topics (triage, analysis) | the topics `FOR KEY SHARE` while resolving the slugs | what the FK check takes, but before deciding: a topic delete waits for the write, or the write finds the topic gone (`422 unknown`); topic edits do not wait |
+| analysis upsert | spaces row if it sets `supersedes` (the cycle check reads the graph); its topics `FOR KEY SHARE`; its news `FOR NO KEY UPDATE` (gone: `422 news unknown`); then its analysis rows `FOR NO KEY UPDATE` — the record, the one it supersedes, the target — re-read until stable; a new slug `ON CONFLICT DO NOTHING` | `held` / restore / status read locked rows; a news delete waits or makes it a 422 |
+| analysis delete | the record, the one it supersedes and the ones superseding it (their `supersedes_id` is nulled) | as above |
+| page / review write | the page `FOR NO KEY UPDATE`; a new one: the topic `FOR NO KEY UPDATE` first, then look again | versions of a page are sequential; creates of a topic take turns (key, next position); a deleted topic is a 404 |
+| feed / source upsert | the row by key `FOR NO KEY UPDATE`; a new one: the **spaces row** first, then look again and count | the caps (200 feeds, 500 sources) are exact |
+| member role change / removal, a demotion at login | the **spaces row** `FOR NO KEY UPDATE` | "at least one owner" spans the members' rows; chosen over locking the owner rows: one row whatever the members, and the set of owner rows itself changes under a promotion |
+| domain-wide refetch, an analysis marking news `analyzed` | the news rows `ORDER BY id FOR NO KEY UPDATE` | multi-row updates in id order |
+| feed / article claims | `FOR UPDATE SKIP LOCKED` + leases (Ingest) | |
+
+`FOR NO KEY UPDATE` on the spaces row excludes the other lockers of the space row but not the `KEY SHARE`
+of the foreign key checks: ordinary inserts of the space never wait for it. Deletes take no extra lock:
+the row lock of the `DELETE` (and the cascades) orders them against the writers above. A race no rule
+covers (a constraint changed under a writer) is still `409 conflict`, a deadlock `503 busy`, never a 500.
+
 ## Ingest
 
 `serve` spawns two Tokio tasks next to the cleanup (`ingest::spawn`); tests never start them and drive the
@@ -242,9 +275,9 @@ stack (workers and blocking threads) as a backstop for the parsers (feed XML, ma
   change during a poll does not lift the lease. A poll records its outcome in SQL from the row's current
   values (validators, `next_poll_at = now() + interval`, or the error + `consecutive_failures + 1` + backoff
   `min(interval × 2^failures, 24 h)`) and clears the lease. New items go through `news::service::ingest`
-  (one transaction under the per-space `news` lock — batch lookups `guid = ANY`, `canonical_url = ANY`, one
-  relevance lookup per domain, one multi-row insert —, so the lock order topics → news → analyses → pages
-  holds). A poll loads the space's source records once (`sources::service::sites`, ≤ 500 rows) and
+  (one transaction, no lock — batch lookups `guid = ANY`, `canonical_url = ANY`, one relevance lookup per
+  domain, one multi-row insert `ON CONFLICT DO NOTHING RETURNING id`: an entry a concurrent writer stored
+  first counts as a duplicate). A poll loads the space's source records once (`sources::service::sites`, ≤ 500 rows) and
   passes them into the parse: each entry's exact domain gets its record, whose selectors filter its
   HTML content and whose `fetch_articles = false` or `ignore` turns a would-be fetch into `none`. `POST
   /api/feeds/{id}/poll` (`poll::poll_now`) takes the same lease (`409 poll_in_progress` while one is live)
@@ -252,8 +285,8 @@ stack (workers and blocking threads) as a backstop for the parsers (feed XML, ma
 - **Article worker**: the same drain over `pending` articles (lease `article_lease_until`, fair across
   spaces, oldest first within one), 4 at a time, and writes the result only `WHERE article_status =
   'pending' AND article_lease_until = <its lease>`: a refetch, a manual article or a newer claim meanwhile
-  wins over a late result. A crashed worker's rows are claimed again after 10 minutes. No advisory lock:
-  it updates one row. Per claim one query looks up the source record of now (exactly `news.domain`; none →
+  wins over a late result. A crashed worker's rows are claimed again after 10 minutes. No other lock: it
+  updates one row. Per claim one query looks up the source record of now (exactly `news.domain`; none →
   the defaults): `fetch_articles = false` or `ignore` stores `none` without fetching; otherwise
   the `.md` variant is tried first when set (any failure falls back to the page), the site's
   `User-Agent` / `Accept-Language` go with both requests and its selectors filter the HTML. A feed whose `articles` setting takes the entry's own content (`auto` from 1500
@@ -439,7 +472,10 @@ queue), `search.rs` (diacritics, snippets, filters, ranking), `tags.rs` (tag CRU
 warnings on every kind, a deleted tag gone from reads with the arrays untouched), `tag_filters.rs` (`tag=` on
 news / analyses / search, keywords in full-text search, tags across spaces), `access.rs` (space isolation, viewer / token
 roles), `races.rs` (concurrent writers: news status vs analysis linking, topic / news deletes vs the
-writers referencing them, tag upsert vs delete, a domain-wide refetch vs analyses marking the same news).
+writers referencing them, tag upsert vs delete, a domain-wide refetch vs analyses marking the same news),
+`row_locks.rs` (writes of other rows do not wait for a held row or the space row, same-key upserts converge
+on one row, topic deletes leave no link, concurrent moves / supersedes build no cycle, cap races admit one,
+page versions stay sequential, concurrent ingests store each entry once).
 Phase 4 tests are the binary `tests/ingest/` (`Ctx`: a schema, the router, a `Fixture` space, a `Fetcher`
 and `server::Server`, an in-process axum server on 127.0.0.1 serving RSS / Atom / RSS 1.0, ETag + 304, a
 redirect chain, a failing, a slow, an oversized and a gzip-bomb feed, articles, a PDF, a markdown answer,
