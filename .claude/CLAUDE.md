@@ -9,7 +9,8 @@ backend, Vue 3 SPA embedded in the binary. The system never calls an LLM.
   [`docs/architecture/data.md`](../docs/architecture/data.md), ingest workers + converter
   [`docs/architecture/ingest.md`](../docs/architecture/ingest.md).
 - HTTP routes, access model, role rules: [`docs/api.md`](../docs/api.md); the content routes (tags, topics, news,
-  analyses, overview, search): [`docs/api/domain.md`](../docs/api/domain.md); feeds, article fetching, article images + the `/api/media/{key}` proxy, sources (relevance + fetch settings + images), triage:
+  analyses, overview, search): [`docs/api/domain.md`](../docs/api/domain.md); attachments (upload, PDF
+  extraction): [`docs/api/attachments.md`](../docs/api/attachments.md); feeds, article fetching, article images + the `/api/media/{key}` proxy, sources (relevance + fetch settings + images), triage:
   [`docs/api/ingest.md`](../docs/api/ingest.md); the MCP server (`/api/mcp`, tools, connecting Claude Code):
   [`docs/api/mcp.md`](../docs/api/mcp.md).
 - Deployment (prod `analysis.sourcelab.cz` on release tags, test `analysis.sc-l.eu` on master builds; Argo CD,
@@ -22,7 +23,7 @@ Everything goes through `make` (`make help` lists targets). `CARGO_BUILD_JOBS=4`
 | Task | Command |
 |---|---|
 | Full gate (must be green before push) | `make lint` and `make test` |
-| First setup | `make frontend-install` |
+| First setup | `make frontend-install`; `make pdfium` (pinned libpdfium into `target/pdfium/`, also a prerequisite of `dev-server` / `test-integration`) |
 | Run locally | `.env` with `ANALYSIS__SECRET_KEY`; a space with its own OIDC client (`make space ARGS='create …'`, README); `make dev-server` (backend :3000, migrates on start) + `make dev-frontend` (Vite, `http://analysis.localhost:5173`; spaces `http://{slug}.analysis.localhost:5173`) |
 | Spaces (CLI only) | `make space ARGS='create <slug> --name … --owner-email … --oidc-issuer … --oidc-client-id … --oidc-client-secret-stdin'`; recovery `oidc set`, `owner add` / `list` / `revoke`, `mode set`; `list`, `delete <slug> --yes` (`docs/architecture.md`) |
 | Release build (SPA embedded) | `make build` |

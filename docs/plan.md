@@ -306,12 +306,19 @@ store` + GC, **B** attachments (backend), **C** the UI of both.
   Counts are logged.
 - **Space delete**: rows cascade; its objects are left to the next GC run (simpler than a best-effort
   prefix delete after the commit).
-- **Part B, attachments** (agreed, to be built): any file ≤ 50 MiB, ≤ 1000 per space, deduplicated by
-  SHA-256 per space (blobs above); linked only through `/attachments/{id}` markdown links (+ backlinks, like
-  the record links); PDF text extracted asynchronously with pdf2md (git dependency xmiksay/pdfparser v0.1.0,
-  libpdfium), its images to blobs; a "keep only markdown" action (drop the file, keep the extracted text);
-  MCP read-only `get_attachment`; the article fetcher turns a PDF answer into an attachment + the article's
-  markdown, linked by `article_attachment`.
+- **Part B, attachments** (built; [`api/attachments.md`](api/attachments.md)): any file ≤ 50 MiB, ≤ 1000
+  per space, typed by its bytes, deduplicated by SHA-256 per space (blobs above; equal bytes return the
+  existing attachment unchanged, `200`); linked only through `/attachments/{id}` markdown links (+ backlinks,
+  like the record links; an attachment's description links too, its extracted markdown cannot); PDF text
+  extracted asynchronously with pdf2md (git dependency xmiksay/pdfparser v0.1.0, libpdfium
+  bblanchon/pdfium-binaries `chromium/8125` pinned with its checksum: on the loader's path — pdf2md binds it
+  by name, so no `ANALYSIS__PDFIUM_PATH`), 60 s, 300 pages; the markdown through the converter, ≤ 1 MiB; its
+  figures to blobs in their own table (`attachment_figures`, cascading with the attachment — not `media`
+  rows, which are never deleted), served at `/api/attachments/{id}/figures/{sha256}`; a "keep only markdown"
+  action (drop the file, keep the extracted text; only after an `ok` extraction); search over title,
+  description and markdown; MCP read-only `get_attachment` only; the article fetcher turns a PDF answer (by
+  its signature, ≤ 50 MiB) into an attachment (`source: fetch`) + the article's markdown once extracted
+  (`pending` until then), linked by `article_attachment`. The UI is part C.
 
 ## Phases
 

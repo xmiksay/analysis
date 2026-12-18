@@ -21,7 +21,6 @@ use reqwest::{StatusCode, redirect};
 use tokio::sync::Semaphore;
 use url::Url;
 
-use super::convert::Format;
 use super::{Slot, acquire};
 use crate::egress;
 
@@ -45,11 +44,32 @@ pub enum Target {
     Article,
     /// An image for the `/api/media` proxy.
     Media,
+    /// A file downloaded as an attachment (`POST /api/attachments/from-url`).
+    Attachment,
 }
+
+/// A PDF's signature: an article answering with one may be up to
+/// [`PDF_MAX_BYTES`] (it becomes an attachment).
+pub const PDF_MAGIC: &[u8] = b"%PDF-";
+/// The cap of an attachment, and of an article that is a PDF.
+pub const PDF_MAX_BYTES: usize = 50 * MIB;
 
 impl Target {
     pub const fn max_bytes(self) -> usize {
-        5 * MIB
+        match self {
+            Self::Attachment => PDF_MAX_BYTES,
+            Self::Feed | Self::Article | Self::Media => 5 * MIB,
+        }
+    }
+
+    /// The cap of a body that starts with `head`: an article that is a PDF
+    /// (by its signature, whatever its `Content-Type`) may be larger.
+    fn cap(self, head: &[u8]) -> usize {
+        if self == Self::Article && head.starts_with(PDF_MAGIC) {
+            PDF_MAX_BYTES
+        } else {
+            self.max_bytes()
+        }
     }
 
     const fn accept(self) -> &'static str {
@@ -61,6 +81,7 @@ impl Target {
             // Content negotiation: a site may answer with markdown for agents.
             Self::Article => "text/markdown, text/html;q=0.9, application/xhtml+xml;q=0.9",
             Self::Media => "image/avif, image/webp, image/png, image/jpeg, image/gif",
+            Self::Attachment => "*/*",
         }
     }
 }
@@ -73,6 +94,8 @@ pub struct Timeouts {
     pub article: Duration,
     /// The whole `/api/media` request, waiting for its slots included.
     pub media: Duration,
+    /// A download as an attachment (up to 50 MiB).
+    pub attachment: Duration,
     pub processing: Duration,
 }
 
@@ -82,6 +105,7 @@ impl Default for Timeouts {
             feed: Duration::from_secs(20),
             article: Duration::from_secs(15),
             media: Duration::from_secs(10),
+            attachment: Duration::from_secs(60),
             processing: Duration::from_secs(10),
         }
     }
@@ -263,6 +287,7 @@ impl Fetcher {
             Target::Feed => self.timeouts.feed,
             Target::Article => self.timeouts.article,
             Target::Media => self.timeouts.media,
+            Target::Attachment => self.timeouts.attachment,
         };
         let mut req = self
             .client
@@ -293,18 +318,20 @@ impl Fetcher {
         if !status.is_success() {
             return Err(FetchError::Status(status.as_u16()));
         }
-        let max_bytes = target.max_bytes();
-        if res.content_length().is_some_and(|n| n > max_bytes as u64) {
-            return Err(FetchError::TooLarge(max_bytes));
+        // The largest a body of this target may be; the signature decides once read.
+        let most = target.cap(PDF_MAGIC);
+        if res.content_length().is_some_and(|n| n > most as u64) {
+            return Err(FetchError::TooLarge(most));
         }
         let headers = res.headers().clone();
         let url = res.url().clone();
         let mut bytes = Vec::new();
         while let Some(chunk) = res.chunk().await.map_err(|e| FetchError::classify(&e))? {
-            if bytes.len() + chunk.len() > max_bytes {
-                return Err(FetchError::TooLarge(max_bytes));
-            }
             bytes.extend_from_slice(&chunk);
+            let cap = target.cap(&bytes);
+            if bytes.len() > cap {
+                return Err(FetchError::TooLarge(cap));
+            }
         }
         Ok(Fetched::Body(Body {
             bytes,
@@ -322,56 +349,8 @@ fn header_text(headers: &HeaderMap, name: header::HeaderName) -> Option<String> 
     (!v.is_empty() && v.len() <= VALIDATOR_MAX).then(|| v.to_string())
 }
 
-/// The media type of a `Content-Type` (lowercase, no parameters).
-fn essence(content_type: &str) -> String {
-    content_type
-        .split(';')
-        .next()
-        .unwrap_or_default()
-        .trim()
-        .to_ascii_lowercase()
-}
-
-/// What an article response is: HTML (`text/html`, `application/xhtml+xml`)
-/// or markdown (`text/markdown`, `text/x-markdown`); `None`: unsupported.
-pub fn article_format(content_type: Option<&str>) -> Option<Format> {
-    match essence(content_type?).as_str() {
-        "text/html" | "application/xhtml+xml" => Some(Format::Html),
-        "text/markdown" | "text/x-markdown" => Some(Format::Markdown),
-        _ => None,
-    }
-}
-
-/// Whether the answer of a `.md` variant (from `url`, after redirects) is
-/// markdown: `text/markdown`, `text/x-markdown`, or `text/plain` from a URL
-/// whose path ends with `.md`.
-pub fn is_markdown_variant(content_type: Option<&str>, url: &Url) -> bool {
-    let Some(ct) = content_type else {
-        return false;
-    };
-    match essence(ct).as_str() {
-        "text/markdown" | "text/x-markdown" => true,
-        "text/plain" => url.path().to_ascii_lowercase().ends_with(".md"),
-        _ => false,
-    }
-}
-
-/// The body as text: the `Content-Type` charset (a BOM wins), else UTF-8;
-/// invalid sequences become U+FFFD.
-pub fn decode(bytes: &[u8], content_type: Option<&str>) -> String {
-    let label = content_type.and_then(|ct| {
-        ct.split(';').skip(1).find_map(|p| {
-            let (k, v) = p.split_once('=')?;
-            k.trim()
-                .eq_ignore_ascii_case("charset")
-                .then(|| v.trim().trim_matches('"'))
-        })
-    });
-    let encoding = label
-        .and_then(|l| encoding_rs::Encoding::for_label(l.as_bytes()))
-        .unwrap_or(encoding_rs::UTF_8);
-    encoding.decode(bytes).0.into_owned()
-}
-
+mod content;
 #[cfg(test)]
 mod tests;
+
+pub use content::{article_format, decode, is_markdown_variant};

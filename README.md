@@ -21,6 +21,8 @@ staleness, the agent's work queue and full-text search ([`docs/api/domain.md`](d
 Atom feeds polled by a background worker, full articles fetched as markdown, per-site fetch settings
 on the source record (CSS selectors, `.md` variant, headers, fetching off), article images proxied or —
 phase 8 — stored in an S3 / directory blob storage with a daily GC ([`docs/api/ingest.md`](docs/api/ingest.md));
+attachments: files of a space (≤ 50 MiB, deduplicated), PDF text extracted to markdown with its figures, fetched
+PDF articles stored as attachments ([`docs/api/attachments.md`](docs/api/attachments.md));
 skills (procedures for the agent) and merge semantics for every upsert (omitted kept, `null` cleared, `[]`
 emptied); the MCP server for the agent at `/api/mcp` on a space host ([`docs/api/mcp.md`](docs/api/mcp.md):
 tools, auth, connecting Claude Code).
@@ -80,6 +82,7 @@ The Makefile defaults match the setup above; put overrides into `.env`.
 | `migrate` | apply pending migrations and exit |
 | `db-reset` | local dev only: drop the dev database's schema `public` and migrate afresh (after an unreleased migration was rewritten) |
 | `space` | space CLI: `ARGS='create <slug> --name … --owner-email … --oidc-issuer … --oidc-client-id … --oidc-client-secret-stdin'`, `ARGS='oidc set <slug> …'`, `ARGS='owner add <slug> --email …'` (also `owner list <slug>`, `owner revoke <slug> --email …`), `ARGS='mode set <slug> --mode …'`, `ARGS=list`, `ARGS='delete <slug> --yes'` |
+| `pdfium` | download the pinned `libpdfium.so` (checksum verified) into `target/pdfium/` — the PDF extraction loads it; `dev-server` and `test-integration` depend on it and set `LD_LIBRARY_PATH` |
 | `frontend-install` / `frontend-build` | `npm ci` / build the SPA into `frontend/dist` |
 | `frontend-api-types` | regenerate `frontend/src/api/schema.d.ts` from the backend's OpenAPI document |
 | `fmt` | `cargo fmt` |
@@ -111,8 +114,10 @@ article fetcher (outbound http(s) to the feeds' and articles' hosts).
 The blob storage is optional: `ANALYSIS__STORAGE_KIND=s3` with `ANALYSIS__S3__ENDPOINT` / `BUCKET` /
 `REGION` / `PATH_STYLE` / `ACCESS_KEY_ID` / `SECRET_ACCESS_KEY` (any S3-compatible service; Garage needs
 path style), or `fs` with `ANALYSIS__STORAGE_DIR` for development. With it, a source's `images: store`
-keeps its article images (downloaded once by a background worker) and a daily GC deletes the blobs nothing
-references (`analysis gc [--dry-run]` runs it now); without it `store` behaves like `proxy`.
+keeps its article images (downloaded once by a background worker), attachments are stored there (a worker
+extracts PDFs: `libpdfium.so` must be on the loader's search path — the image has it, locally `make pdfium`)
+and a daily GC deletes the blobs nothing references (`analysis gc [--dry-run]` runs it now); without it
+`store` behaves like `proxy` and attachments are off.
 
 The image `ghcr.io/xmiksay/analysis` is built after the CI gate passes: `X.Y.Z` (+ `latest`) from a tag
 `vX.Y.Z`, `master` + `master-<YYYYMMDDHHmmss>` from every push to master (never `latest`). It runs

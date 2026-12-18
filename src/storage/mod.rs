@@ -169,6 +169,15 @@ impl Storage {
         got.bytes().await.map_err(map_err)
     }
 
+    /// The whole object as a stream of chunks (not buffered).
+    pub async fn stream(
+        &self,
+        key: &str,
+    ) -> Result<BoxStream<'static, Result<Bytes, Error>>, Error> {
+        let got = self.store.get(&parse(key)?).await.map_err(map_err)?;
+        Ok(got.into_stream().map_err(map_err).boxed())
+    }
+
     /// Idempotent: a missing object is not an error.
     pub async fn delete(&self, key: &str) -> Result<(), Error> {
         match self.store.delete(&parse(key)?).await {

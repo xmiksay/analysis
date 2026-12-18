@@ -39,6 +39,17 @@ text_enum! {
 }
 
 text_enum! {
+    /// How an attachment's file arrived: uploaded, downloaded from a URL by
+    /// request, or fetched as a news item's article (a PDF).
+    AttachmentSource { Upload, Url, Fetch }
+}
+
+text_enum! {
+    /// An attachment's text extraction (PDFs only; `none` for other files).
+    ExtractStatus { Pending, Ok, Failed, None }
+}
+
+text_enum! {
     /// `new → triaged | ignored → analyzed`.
     NewsStatus { New, Triaged, Ignored, Analyzed }
 }
@@ -50,8 +61,9 @@ text_enum! {
 
 text_enum! {
     /// Where a stored article came from: a fetched page (`html`), a fetched
-    /// markdown answer (`markdown`) or the feed entry's own content (`feed`).
-    ArticleSource { Html, Markdown, Feed }
+    /// markdown answer (`markdown`), the feed entry's own content (`feed`) or
+    /// a fetched PDF, extracted as an attachment (`pdf`).
+    ArticleSource { Html, Markdown, Feed, Pdf }
 }
 
 text_enum! {
@@ -86,17 +98,17 @@ text_enum! {
 
 text_enum! {
     /// The record whose markdown holds an internal link (`links.from_kind`).
-    LinkFrom { Analysis, OverviewPage, Review, News }
+    LinkFrom { Analysis, OverviewPage, Review, News, Attachment }
 }
 
 text_enum! {
     /// What an internal link points at (`links.to_kind`).
-    LinkTo { Analysis, News, Topic, OverviewPage, Review }
+    LinkTo { Analysis, News, Topic, OverviewPage, Review, Attachment }
 }
 
 text_enum! {
     /// What a search hit is.
-    SearchKind { Analysis, News, Overview }
+    SearchKind { Analysis, News, Overview, Attachment }
 }
 
 #[cfg(test)]

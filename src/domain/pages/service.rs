@@ -169,7 +169,7 @@ pub async fn version(
 }
 
 /// `(user_id, token_id, label)` of the caller.
-async fn actor(
+pub(crate) async fn actor(
     db: &impl ConnectionTrait,
     scope: &SpaceScope,
 ) -> Result<(Option<Uuid>, Option<Uuid>, String), AppError> {

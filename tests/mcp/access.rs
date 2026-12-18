@@ -9,6 +9,7 @@ use crate::{Cred, Ctx};
 
 const READ: &[&str] = &[
     "get_analysis",
+    "get_attachment",
     "get_news",
     "get_overview_page",
     "get_skill",

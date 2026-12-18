@@ -101,6 +101,7 @@ pub async fn ingest(
             article_status,
             article_error,
             article_lease_until: None,
+            article_attachment: None,
             article_source,
             tags: Vec::new(),
             created_at: now,

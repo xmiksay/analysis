@@ -36,7 +36,7 @@ pub async fn search(
     };
     let query = Query {
         text,
-        kinds: kinds(f.kind, st, f.relevance.is_some()),
+        kinds: kinds(f.kind, st, f.relevance.is_some(), topic.is_some()),
         status: st,
         topic,
         tag,

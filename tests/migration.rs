@@ -173,16 +173,16 @@ async fn a_failed_run_leaves_no_trace() {
         .expect("the real migrations still apply");
 }
 
-/// The domain, ingest, sources, MCP, media, links and blobs migrations'
-/// `down()` undo them completely: they apply again.
+/// The domain, ingest, sources, MCP, media, links, blobs and attachments
+/// migrations' `down()` undo them completely: they apply again.
 #[tokio::test]
 async fn domain_migrations_roll_back() {
     let db = TestDb::new().await;
-    Migrator::down(&db.conn, Some(7)).await.expect("down");
+    Migrator::down(&db.conn, Some(8)).await.expect("down");
     let pending = Migrator::get_pending_migrations(&db.conn)
         .await
         .expect("pending");
-    assert_eq!(pending.len(), 7);
+    assert_eq!(pending.len(), 8);
     Migrator::up(&db.conn, None).await.expect("up again");
 }
 
@@ -193,8 +193,9 @@ async fn domain_migrations_roll_back() {
 async fn source_relevance_rows_become_sources() {
     let db = TestDb::new().await;
     let space = common::seed::Fixture::new(&db.conn, "mig").await.space.id;
-    // Back to before the sources migration (the MCP, media, links and blobs ones come after it).
-    Migrator::down(&db.conn, Some(5)).await.expect("down");
+    // Back to before the sources migration (the MCP, media, links, blobs and attachments
+    // ones come after it).
+    Migrator::down(&db.conn, Some(6)).await.expect("down");
     let topic = uuid::Uuid::new_v4();
     db.conn
         .execute_unprepared(&format!(
@@ -259,7 +260,7 @@ async fn source_relevance_rows_become_sources() {
         .expect("row");
     assert!(overrides.try_get::<bool>("", "gone").expect("gone"));
 
-    Migrator::down(&db.conn, Some(5)).await.expect("down again");
+    Migrator::down(&db.conn, Some(6)).await.expect("down again");
     let back = db
         .conn
         .query_one(Statement::from_string(
@@ -288,7 +289,8 @@ async fn store_sources_become_proxy_on_rollback() {
         ))
         .await
         .expect("a store source");
-    Migrator::down(&db.conn, Some(1)).await.expect("down");
+    // The attachments migration comes after it.
+    Migrator::down(&db.conn, Some(2)).await.expect("down");
     let row = db
         .conn
         .query_one(Statement::from_string(
@@ -302,5 +304,47 @@ async fn store_sources_become_proxy_on_rollback() {
         row.try_get::<String>("", "images").expect("images"),
         "proxy"
     );
+    Migrator::up(&db.conn, None).await.expect("up again");
+}
+
+/// `m20261226_000001_attachments` rolled back: news of a PDF article keep
+/// their text without the `pdf` source, attachment links are gone.
+#[tokio::test]
+async fn pdf_articles_lose_their_source_on_rollback() {
+    let db = TestDb::new().await;
+    let space = common::seed::Fixture::new(&db.conn, "mig-att")
+        .await
+        .space
+        .id;
+    let (news, att) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
+    db.conn
+        .execute_unprepared(&format!(
+            "INSERT INTO news (id, space_id, url, canonical_url, domain, title, status, \
+               article_markdown, article_status, article_source) \
+             VALUES ('{news}', '{space}', 'https://a.cz/x.pdf', 'https://a.cz/x.pdf', 'a.cz', \
+               'X', 'new', 'text', 'ok', 'pdf'); \
+             INSERT INTO links (space_id, from_kind, from_id, to_kind, to_key) \
+             VALUES ('{space}', 'news', '{news}', 'attachment', '{att}')"
+        ))
+        .await
+        .expect("a PDF article");
+    Migrator::down(&db.conn, Some(1)).await.expect("down");
+    let row = db
+        .conn
+        .query_one(Statement::from_string(
+            db.conn.get_database_backend(),
+            "SELECT article_source, article_markdown, \
+               (SELECT count(*) FROM links) AS links FROM news",
+        ))
+        .await
+        .expect("query")
+        .expect("row");
+    let source: Option<String> = row.try_get("", "article_source").expect("source");
+    assert_eq!(source, None);
+    assert_eq!(
+        row.try_get::<String>("", "article_markdown").expect("md"),
+        "text"
+    );
+    assert_eq!(row.try_get::<i64>("", "links").expect("links"), 0);
     Migrator::up(&db.conn, None).await.expect("up again");
 }

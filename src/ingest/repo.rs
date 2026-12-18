@@ -176,7 +176,8 @@ pub async fn claim_articles(
 ) -> anyhow::Result<Vec<ArticleClaim>> {
     let mut q = Sql::new("");
     let (lease, limit) = (lease_sql(&mut q, lease), limit_sql(&mut q, limit));
-    let free = "n.article_status = 'pending' \
+    // An item awaiting its attachment's extraction is not fetched again.
+    let free = "n.article_status = 'pending' AND n.article_attachment IS NULL \
                 AND (n.article_lease_until IS NULL OR n.article_lease_until <= now())";
     q.push(&format!(
         "WITH due AS (SELECT id, space_id, created_at, row_number() OVER \
@@ -210,6 +211,12 @@ pub enum Outcome {
     Failed(String),
     /// The source settings disable fetching: `none`, the previous article kept.
     Disabled,
+    /// A PDF, stored as the `attachment`: its extraction's markdown (`ok`),
+    /// awaited (`pending`), or its error (`failed`, the previous article kept).
+    Pdf {
+        attachment: Uuid,
+        extracted: Option<Result<String, String>>,
+    },
 }
 
 /// Stores an outcome if the row is still `pending` under `claim`'s lease;
@@ -220,29 +227,40 @@ pub async fn store_article(
     outcome: Outcome,
 ) -> anyhow::Result<bool> {
     let mut q = Sql::new("");
-    let (status, markdown, source, error) = match outcome {
+    let pdf = Some(ArticleSource::Pdf.to_value());
+    let (status, markdown, source, error, attachment) = match outcome {
         Outcome::Fetched(s) => (
             "ok",
             Some(s.markdown),
             Some(s.source.to_value()),
             s.note.map(str::to_string),
+            None,
         ),
-        Outcome::Failed(e) => ("failed", None, None, Some(e)),
-        Outcome::Disabled => ("none", None, None, None),
+        Outcome::Failed(e) => ("failed", None, None, Some(e), None),
+        Outcome::Disabled => ("none", None, None, None, None),
+        Outcome::Pdf {
+            attachment,
+            extracted,
+        } => match extracted {
+            Some(Ok(md)) => ("ok", Some(md), pdf, None, Some(attachment)),
+            Some(Err(e)) => ("failed", None, pdf, Some(e), Some(attachment)),
+            None => ("pending", None, pdf, None, Some(attachment)),
+        },
     };
-    let (id, lease, status, markdown, source, error) = (
+    let (id, lease, status, markdown, source, error, attachment) = (
         q.bind(claim.id),
         q.bind(claim.lease_until),
         q.bind(status),
         q.bind(markdown),
         q.bind(source),
         q.bind(error),
+        q.bind(attachment),
     );
     q.push(&format!(
         "UPDATE news SET article_status = {status}, \
          article_markdown = coalesce({markdown}, article_markdown), \
          article_source = coalesce({source}, article_source), article_error = {error}, \
-         article_lease_until = NULL, updated_at = now() \
+         article_attachment = {attachment}, article_lease_until = NULL, updated_at = now() \
          WHERE id = {id} AND article_status = 'pending' AND article_lease_until = {lease}"
     ));
     Ok(db.execute(q.stmt()).await?.rows_affected() == 1)

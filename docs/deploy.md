@@ -72,8 +72,15 @@ and write it (`garage bucket create …`, `garage key create …`, `garage bucke
 key id and secret go into the Secret `<release>-env`, the endpoint, bucket, region and path style into the
 ConfigMap `<release>` (ansible role `analysis`, table above), then `make services SERVICE=analysis` and
 restart the Deployment. Without the keys the instance runs without storage (`store` sources proxy; their
-queued images are stored once the storage is configured). Bucket contents are only `{space_id}/blobs/…`:
-the GC deletes what no row holds; a space delete leaves its objects to the next daily run.
+queued images are stored once the storage is configured; attachments answer `409 storage_not_configured`,
+PDF articles fail). Bucket contents are only `{space_id}/blobs/…` (article images, attachments and their
+figures): the GC deletes what no row holds; a space delete leaves its objects to the next daily run.
+
+The image carries `libpdfium.so` (bblanchon/pdfium-binaries `chromium/8125`, checksum pinned in the
+Dockerfile) in `/usr/local/lib` for the PDF extraction: nothing to configure. The extraction writes a
+temporary copy of each PDF (≤ 50 MiB) to the system temp directory (`/tmp`; `TMPDIR` moves it): with a
+read-only root filesystem, mount an `emptyDir` there. Attachment uploads buffer the file in memory (≤ 50
+MiB, 3 at once per replica): size the memory limit for it.
 
 ## First deploy
 

@@ -12,6 +12,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::app::AppState;
+use crate::attachments;
 use crate::domain::{
     analyses, feeds, news, pages, search, skills, sources, staleness, tags, topics,
 };
@@ -127,6 +128,10 @@ pub async fn call(state: &AppState, scope: &SpaceScope, name: &str, mut a: Args)
         }
         "list_news" => out(news::routes::list(st(), need(s)?, Params(a.rest()?)).await),
         "get_news" => out(news::routes::get(st(), need(s)?, Path(a.key("id")?)).await),
+        "get_attachment" => {
+            let id = Path(a.key("id")?);
+            out(attachments::routes::get_one(st(), need(s)?, id).await)
+        }
         "list_analyses" => out(analyses::routes::list(st(), need(s)?, Params(a.rest()?)).await),
         "get_analysis" => out(analyses::routes::get(st(), need(s)?, Path(a.key("slug")?)).await),
         "search" => out(search::routes::get_search(st(), need(s)?, Params(a.rest()?)).await),

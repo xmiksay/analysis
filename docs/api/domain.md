@@ -1,7 +1,7 @@
-# Analysis — domain API (phases 3–5)
+# Analysis — domain API (phases 3–5, 8)
 
 The content of a space: tags, topics, sources (relevance), news, analyses, overview pages, reviews, skills,
-staleness and search. Feeds, polling, article fetching and the triage workflow: [`ingest.md`](ingest.md). Hosts,
+attachments (phase 8: [`attachments.md`](attachments.md)), staleness and search. Feeds, polling, article fetching and the triage workflow: [`ingest.md`](ingest.md). Hosts,
 authentication, the error format and the access model are in [`../api.md`](../api.md); the OpenAPI document
 has every request / response shape.
 
@@ -51,7 +51,9 @@ has every request / response shape.
 
 New error codes: `409 topic_cycle`, `topic_has_children`, `supersede_cycle`, `news_analyzed`,
 `news_not_ignored`, `news_ignored`, `conflict` (a concurrent write won); `422 too_many_skills` (and the
-ingest's `too_many_feeds` / `too_many_sources`); `503 busy`. New `validation` reasons: `invalid_chars`, `too_short`, `edge_hyphen` (slugs),
+ingest's `too_many_feeds` / `too_many_sources`); `503 busy`. Attachments: `409 storage_not_configured`,
+`not_a_pdf`, `file_deleted`, `extraction_not_ok`; `410 file_deleted`; `422 too_many_attachments`; `502
+download_failed`. New `validation` reasons: `invalid_chars`, `too_short`, `edge_hyphen` (slugs),
 `unknown` (a referenced row), `too_deep`, `too_many`, `self`, `out_of_range`, `invalid`.
 
 ## Merge writes
@@ -84,6 +86,7 @@ nothing but `updated_at`. A body field the input does not have → `422 validati
 | overview page | `title`, `body` *required*; `summary` → empty; `position` → last (the topic's other pages' highest + 1); `tags` → none |
 | review | `body` *required*; `summary` → empty; `tags` → none |
 | skill | `name`, `description`, `body` *required* |
+| attachment (`PUT /api/attachments/{id}`, update only) | `title` *required*; `description` → empty; `tags` → none |
 | feed (keyed by `url`) | `title` → empty (filled from the feed at the next poll); `poll_interval_minutes` → 60; `enabled` → `true`; `articles` → `auto` |
 | source | `relevance` → `normal`; `include`, `exclude` → none; `try_md_variant` → `false`; `user_agent`, `accept_language` → none; `fetch_articles` → `true` |
 | space (`PUT /api/space`) | `name` *required*; `mcp_remove_tools`, `mcp_output_schemas` → `false` |
@@ -104,7 +107,7 @@ lowercase), `created_at`, `updated_at`.
 | `PUT /api/tags/{slug}` | editor | `{name?, description?, color?}` — a merge; `name` required for a new tag, `#64748b` its default color. `422` on `slug`, `name` (`required`, `too_long`), `description` (`too_long`), `color` (`invalid`) |
 | `DELETE /api/tags/{slug}` | editor | `204` / `404`; the records keep the slug (see below) |
 
-Topics, news, analyses, overview pages and reviews carry `tags`: tag slugs, stored as an array on the row
+Topics, news, analyses, overview pages, reviews and attachments carry `tags`: tag slugs, stored as an array on the row
 (a page's tags belong to the page, not to a version: a retag stores no version) — **soft references**,
 no foreign key:
 
@@ -160,7 +163,8 @@ A news item: `url` (as given, trimmed), `canonical_url` (scheme / host lowercase
 parameters, the other parameters untouched), `domain` (normalized, of the canonical
 host), `title`, `summary`, `published_at`, `status` (`new → triaged | ignored → analyzed`), `article_markdown`
 + `article_status` (`pending | ok | failed | none`) + `article_error` + `article_source` (`html | markdown |
-feed`; `null` without an article or for one written here, [`ingest.md`](ingest.md)), `feed_id` / `guid` (filled by the feed
+feed | pdf`; `null` without an article or for one written here, [`ingest.md`](ingest.md)) + `article_attachment`
+(the attachment a fetched PDF became, [`ingest.md`](ingest.md#pdf-articles)), `feed_id` / `guid` (filled by the feed
 poller, [`ingest.md`](ingest.md); `feed_id` `null` for manual items and after the feed was deleted). Unique per
 space by canonical URL, a feed's items also by `(feed, guid)`.
 
@@ -236,6 +240,7 @@ routes are exactly these):
 |---|---|---|
 | `/analyses/{slug}` | analysis | `slug` |
 | `/news/{id}` | news item | the id (lowercase, hyphenated) |
+| `/attachments/{id}` | attachment | the id (lowercase, hyphenated) |
 | `/topics/{slug}` | topic | `slug` |
 | `/topics/{slug}/overview/{page}` | overview page | `{slug}/{page}` |
 | `/topics/{slug}/review` | review | the topic `slug` |
@@ -249,11 +254,13 @@ routes are exactly these):
 - **Sources**: the `summary` and `body` of analyses, overview pages and reviews, the `summary` and
   `article_markdown` of news (manual and fetched articles; feed content and fetched articles never link a
   record — the converter makes every link absolute —, but a fetched article replaces the links of the text
-  it replaces). Each write of such a record that changes those texts replaces its stored links with those
+  it replaces), the `description` of attachments (not their extracted `markdown`: the converter drops its
+  relative links, so it can never hold one; its external URLs still count for `linked_news`). Each write of such a record that changes those texts replaces its stored links with those
   of its current texts (in the write's transaction); only the current version counts. Deleting the record
   deletes its links. At most the first **1000** distinct record links (and 1000 external URLs, 1000
   malformed paths) of each text count; later ones are ignored.
-- **Warnings**: analysis, overview page, review and news upserts (`PUT`) answer `{"field": "body" |
+- **Warnings**: analysis, overview page, review and news upserts (`PUT`) — and attachment writes (upload,
+  `from-url`, `PUT`) for their `description` — answer `{"field": "body" |
   "summary" | "article_markdown", "code": "link_unknown", "value": "<path>"}` for each distinct link of a
   text whose target does not exist in the space at write time (the canonical path), and for each record path
   of the wrong shape (`/analyses/Bad`, `/news/42`, `/topics/a/overview`: as written, without the fragment;
@@ -261,13 +268,14 @@ routes are exactly these):
   without warnings.
 - **Targets are keys, not foreign keys**: a link to a record that does not exist yet (or was deleted) is
   kept and resolves once a record of that key exists; keys never change (slugs are immutable).
-- **`backlinks`** (`GET` of an analysis, news item, topic, overview page, review — and the upsert answers
-  of those that have them): `[{kind: analysis | overview_page | review | news, key, title}]`, the records
+- **`backlinks`** (`GET` of an analysis, news item, topic, overview page, review, attachment — and the
+  upsert answers of those that have them): `[{kind: analysis | overview_page | review | news | attachment,
+  key, title}]`, the records
   of the space whose current text links here (the record itself excluded), by kind, then title, then key, at
   most 100; `backlinks_total` counts them all. `key` as in the table above (an overview page
   `{topic}/{page}`, a review its topic slug); a review's `title` is its topic's. A topic's backlinks are
   links to `/topics/{slug}` only, not to its pages or review.
-- **`linked_news`** (analysis, overview page, review, news): `[{url, id, title}]` — the external http(s)
+- **`linked_news`** (analysis, overview page, review, news, attachment — its description and markdown): `[{url, id, title}]` — the external http(s)
   URLs of the record's texts whose [canonical form](#news) is the canonical URL of a stored news item of
   the space (a news item never lists itself); `url` as written (each distinct one once, in text order, so
   `www.x.cz/a` and `x.cz/a` may both map to one item). Computed on read, not stored: the first 200 distinct
@@ -306,19 +314,24 @@ number of news items in status `new`.
 
 `GET /api/search?q=&kind=&topic=&status=&tag=&relevance=&since=&until=&limit=&offset=` (viewer) → ranked
 `{items: [{kind, key, topic, title, snippet, rank, updated_at}], total}` over analyses (title, summary,
-keywords, body), news (title, summary, article) and overview pages (title, summary, body of the current version;
-reviews are not searched). `key`: the analysis slug, the news id, or `{topic}/{page}`; `topic` only for pages.
-Weights: titles A, summaries and analysis keywords B, bodies / articles C (tags are not indexed); ordered by `ts_rank`, then newest. `snippet`
-is a `ts_headline` of the summary + body, for an analysis its keywords first (so a keyword-only hit is highlighted too) (matches in `<b>…</b>`, original diacritics kept; the text is
+keywords, body), news (title, summary, article), overview pages (title, summary, body of the current version;
+reviews are not searched) and attachments (title, description, extracted markdown). `key`: the analysis slug,
+the news or attachment id, or `{topic}/{page}`; `topic` only for pages.
+Weights: titles A, summaries, attachment descriptions and analysis keywords B, bodies / articles / extracted
+markdown C (tags are not indexed); ordered by `ts_rank`, then newest. `snippet`
+is a `ts_headline` of the summary + body (an attachment: description + markdown), for an analysis its keywords first (so a keyword-only hit is highlighted too) (matches in `<b>…</b>`, original diacritics kept; the text is
 markdown, not HTML-escaped: escape it before rendering).
 
-- `q` required (`422 q required`); `kind`: `analysis | news | overview`; `limit` 1–50 (default 20; else
+- `q` required (`422 q required`); `kind`: `analysis | news | overview | attachment`; `limit` 1–50 (default 20; else
   `422 limit out_of_range`).
-- `topic`: incl. descendants (analyses and news by link, pages by their topic); unknown — also a topic of
-  another space — → `422 topic unknown`.
+- `topic`: incl. descendants (analyses and news by link, pages by their topic; attachments have no topic
+  and drop out); unknown — also a topic of another space — → `422 topic unknown`.
 - `status`: an analysis status matches analyses only, a news status news only (other kinds drop out);
-  `any` or no `status` searches every status; any other value is `400 bad_request`.
-- `tag`: every kind (analyses, news, overview pages by their own `tags`); unknown → `422 tag unknown`.
+  `any` or no `status` searches every status (attachments drop out of any other); any other value is
+  `400 bad_request`.
+- `tag`: every kind (analyses, news, overview pages, attachments by their own `tags`); unknown → `422 tag
+  unknown`.
 - `relevance` (minimum): analyses only — other kinds drop out.
-- `since` / `until`: analyses `updated_at`, news `published_at` (else `created_at`), pages `version_at`.
+- `since` / `until`: analyses and attachments `updated_at`, news `published_at` (else `created_at`), pages
+  `version_at`.
 - `total` counts every hit; with an `offset` past the end it is `0`.

@@ -6,7 +6,8 @@ ingest: feeds, the feed poller and the article fetcher; phase 4b: sources — on
 domain with its relevance and the per-site fetch settings; phase 5: MCP; phase 6 backend: the news `feed` /
 `domain` filters, article images registered per the source's `images` and served by `/api/media/{key}`,
 internal links between records with backlinks and the URL → news mapping; phase 8 part A: the optional
-blob storage (S3 / a directory), sources' `images: store` with the image store worker, the blob GC). Scope, decisions and the later phases: [`plan.md`](plan.md); the HTTP
+blob storage (S3 / a directory), sources' `images: store` with the image store worker, the blob GC; part B:
+attachments — files deduplicated per space, PDF text extracted with pdf2md, fetched PDFs as articles). Scope, decisions and the later phases: [`plan.md`](plan.md); the HTTP
 routes, access model and role rules: [`api.md`](api.md).
 
 ## Overview
@@ -59,14 +60,14 @@ in both commands. `--client-secret-stdin` prompts without echo when stdin is a t
 
 | Module | Role |
 |---|---|
-| `main.rs` | clap CLI, tracing setup, `serve` / `migrate` / `openapi` / `space …` / `gc`; `serve` also spawns the cleanup task and the ingest workers, and with a blob storage the image store worker and the blob GC |
+| `main.rs` | clap CLI, tracing setup, `serve` / `migrate` / `openapi` / `space …` / `gc`; `serve` also spawns the cleanup task and the ingest workers, and with a blob storage the image store worker, the attachment extraction worker (temporary PDFs in the system temp directory) and the blob GC |
 | `shutdown.rs` | SIGINT / SIGTERM, graceful drain capped at 25 s (under k8s' 30 s grace period) |
 | `config/` | `ANALYSIS__*` env → `Config` (`serve`) / `CliConfig` (`space`), validated at start, every problem reported at once; `Secret` redacts credentials in `Debug` |
 | `crypto.rs` | `SecretKey` (`ANALYSIS__SECRET_KEY`, redacted in `Debug`): AES-256-GCM of the spaces' secrets, random nonce per value, stored `nonce ‖ ciphertext ‖ tag`, associated data = space id + field name; `open_space_secret`: a failed decrypt → ERROR log (space, field) + 503 |
 | `egress.rs` | SSRF rule for member-controlled endpoints (OIDC provider, SMTP; feeds and articles: `fetch_url_allowed`, http too, ports 80 / 443 / 8080 / 8443): https only, no loopback / private / link-local / CGNAT / ULA / site-local / reserved / benchmarking / unspecified / multicast / local NAT64 / Teredo `2001::/32` (IPv6 forms embedding IPv4 — mapped, compatible, NAT64, 6to4 — judged by the embedded address) — IP literals checked before connecting, names through `PublicResolver` (the DNS resolver of the OIDC client and the fetcher), the SMTP host resolved and checked before its transport is built; all of it off with `ANALYSIS__ALLOW_PRIVATE_ENDPOINTS` |
 | `db.rs` | connection pool options (size 10, 5 s connect / acquire timeout) |
-| `app.rs` | `AppState` (db, hosts, secret key, per-space OIDC client cache, the private-endpoints flag, the ingest `Fetcher`, the image proxy's `media_slots`, the blob `storage` if configured, test mail override), top-level router: probes on any host, every other `/api` route behind `auth::layer`; fallbacks (JSON 404 / 405 under `/api`, else SPA for `GET`/`HEAD`), hardening headers on every response (`X-Frame-Options: DENY`, CSP `frame-ancestors 'none'; img-src 'self' data:` unless the route set a stricter one, `nosniff`, `Referrer-Policy: same-origin`), request tracing, default log filter |
-| `error.rs` | `AppError` → `{"code": "...", "fields"?}` (`bad_request` 400, `unauthenticated` 401, `forbidden` 403, `not_found` 404, `method_not_allowed` 405, rule codes 409, `validation` 422, `media_unavailable` 502, `unavailable` / `busy` 503, `internal` 500); causes only logged (`into_body`, also the MCP tool errors); a 401 carries `WWW-Authenticate: Bearer`. Safety net for database errors: SQLSTATE 23503 / 23505 and `RecordNotUpdated` (the row vanished under an update) → 409 `conflict`, 40P01 / 40001 → 503 `busy` (also through `anyhow` context) |
+| `app.rs` | `AppState` (db, hosts, secret key, per-space OIDC client cache, the private-endpoints flag, the ingest `Fetcher`, the image proxy's `media_slots`, the blob `storage` if configured, `uploads` (3 attachment uploads / downloads buffered at once), test mail override), top-level router: probes on any host, every other `/api` route behind `auth::layer`; fallbacks (JSON 404 / 405 under `/api`, else SPA for `GET`/`HEAD`), hardening headers on every response (`X-Frame-Options: DENY`, CSP `frame-ancestors 'none'; img-src 'self' data:` unless the route set a stricter one, `nosniff`, `Referrer-Policy: same-origin`), request tracing, default log filter |
+| `error.rs` | `AppError` → `{"code": "...", "fields"?}` (`bad_request` 400, `unauthenticated` 401, `forbidden` 403, `not_found` 404, `method_not_allowed` 405, rule codes 409, `file_deleted` 410, `validation` 422, `media_unavailable` 502, `unavailable` / `busy` 503, `internal` 500); causes only logged (`into_body`, also the MCP tool errors); a 401 carries `WWW-Authenticate: Bearer`. Safety net for database errors: SQLSTATE 23503 / 23505 and `RecordNotUpdated` (the row vanished under an update) → 409 `conflict`, 40P01 / 40001 → 503 `busy` (also through `anyhow` context) |
 | `patch.rs` | `Patch<T>` (`Missing` / `Null` / `Value`): one field of a partial write — every upsert input field (`#[serde(default)]`, OpenAPI `T \| null`, not required) — and its merge helpers (`or_default`, `or_keep`, `or_empty`, `required`); the merge semantics: [`api/domain.md`](api/domain.md#merge-writes) |
 | `extract.rs` | `Body<T>` (JSON body, bad → 400 JSON, a field the input does not have (`deny_unknown_fields`) → 422 `unknown`; `from_value` is shared with the MCP arguments), `Params<T>` (query string, bad → 400 JSON), path ids, text / e-mail validation |
 | `host.rs` | host classification (`Site::Base` / `Site::Space(slug)` / unknown), origins, CSRF `Origin` check (own space origin only), `return_to` validation (a path on the space host) |
@@ -78,10 +79,11 @@ in both commands. `--client-secret-stdin` prompts without echo when stdin is a t
 | `entity/` | SeaORM entities, one per table (generated `tsv` columns are not mapped); named only by repositories, which re-export the row types (`SpaceModel`, `UserModel`, `TopicModel`, …) |
 | `repo_util.rs` | for repositories only: the raw SQL statement builder (`Sql`: numbered binds, pagination), the recursive topic subtree |
 | `mail.rs` | `Mailer` trait, SMTP (lettre) built per send from the space's decrypted settings after the egress check of its host, bilingual invitation and test texts, send in a spawned task |
-| `ingest/` | the feed and article workers ([Ingest](architecture/ingest.md)): `mod` (the tasks, `drain`: claim one item per free slot, `off_runtime`: blocking work under a timeout, holding the item's slot), `fetch` (the egress-guarded HTTP client — no cookies, no `Referer`: limits, timeouts, feed / article slots, redirects, conditional GET, charset, article formats), `parse` (feed-rs → `news::FeedItem`, the `articles` setting), `convert` (the self-contained streaming HTML / markdown / text → safe markdown converter, a crate candidate: `emit` the markdown writer, `html` + `tokens` + `tags` the tokenizer side, `select` the CSS selector subset and its streaming matcher, `markdown` the pulldown-cmark side, `plain` plain text for titles, `escape`, `images` the post-pass rewriting a markdown text's images one by one; see [Converter](architecture/ingest.md#converter)), `markdown` (ingest's limits for articles, summaries and titles; the cut marks), `poll` (poll a feed, poll-now, the worker drain; a refused batch disables the feed), `articles` (claim, the site's settings, the `.md` variant, fetch, the images rewritten, store + media registered in one transaction), `repo` (the fair `SKIP LOCKED` claims, leases and result writes, database time) |
+| `ingest/` | the feed and article workers ([Ingest](architecture/ingest.md)): `mod` (the tasks, `drain`: claim one item per free slot, `off_runtime`: blocking work under a timeout, holding the item's slot), `fetch` (the egress-guarded HTTP client — no cookies, no `Referer`: limits, timeouts, feed / article slots, redirects, conditional GET; `fetch/content`: charset, article formats), `parse` (feed-rs → `news::FeedItem`, the `articles` setting), `convert` (the self-contained streaming HTML / markdown / text → safe markdown converter, a crate candidate: `emit` the markdown writer, `html` + `tokens` + `tags` the tokenizer side, `select` the CSS selector subset and its streaming matcher, `markdown` the pulldown-cmark side, `plain` plain text for titles, `escape`, `images` the post-pass rewriting a markdown text's images one by one; see [Converter](architecture/ingest.md#converter)), `markdown` (ingest's limits for articles, summaries and titles; the cut marks), `poll` (poll a feed, poll-now, the worker drain; a refused batch disables the feed), `articles` (claim, the site's settings, the `.md` variant, fetch, the images rewritten, store + media registered in one transaction; a PDF answer — by its signature, up to 50 MiB — stored as an attachment first, the article then `pending` on its extraction), `repo` (the fair `SKIP LOCKED` claims, leases and result writes, database time) |
 | `cleanup/` | hourly purge of expired sessions, pending logins, invitations and owner grants (7 days); `repo`: the deletes |
 | `media/` | article images ([`api/ingest.md`](api/ingest.md#article-images)): `mod` (pure: `key` = 16 hex of SHA-256(url) + image extension, `rewrite` = a source's `images` setting applied to a markdown text — `proxy`: `/api/media/{key}` for ≤ 100 images, `link`: plain links —, `sniff`: the raster signature check), `repo` (`media` rows: `ON CONFLICT DO NOTHING` inserts, lookups), `service` (`prepare` / `register`: called by the news writes and the article worker in the article's transaction; `image`: the key in the space → an on-demand fetch through the ingest `Fetcher` in one of its `slots`, 10 s, 5 MiB, raster only, else `502 media_unavailable`), `slots` (8 fetches per process, 4 per space, a 2 s wait), `store` (phase 8: the image store worker — claim, `service::download`, the blob written and recorded under the lease), `routes` (`GET /api/media/{key}`, viewer+: the image with `nosniff`, a sandbox CSP, `private` caching — a stored one from the storage with `ETag` and `If-None-Match` → 304 —; errors `no-store`) |
-| `storage/` | the blob storage (phase 8): `Storage` over `object_store` (`fs`: `LocalFileSystem`, atomic fsynced writes; `s3`: path-style or virtual-hosted, 5 s connect / 30 s read timeouts, 2 retries within 15 s), `put` (replaces, renewing the modification time) / `get` / `delete` (idempotent) / `list` (streamed, with sizes and modification times); keys checked (no empty, `.` or `..` segment); `blob_key` = `{space_id}/blobs/{sha256}`, `parse_blob_key`, `sha256_hex`. No database |
+| `storage/` | the blob storage (phase 8): `Storage` over `object_store` (`fs`: `LocalFileSystem`, atomic fsynced writes; `s3`: path-style or virtual-hosted, 5 s connect / 30 s read timeouts, 2 retries within 15 s), `put` (replaces, renewing the modification time) / `get` / `stream` (unbuffered) / `delete` (idempotent) / `list` (streamed, with sizes and modification times); keys checked (no empty, `.` or `..` segment); `blob_key` = `{space_id}/blobs/{sha256}`, `parse_blob_key`, `sha256_hex`. No database |
+| `attachments/` | files of a space ([`api/attachments.md`](api/attachments.md)): `mod` (the wire types, `figure_path`), `file` (pure: the type by the bytes, file names, `Content-Disposition`), `pdf` (pdf2md over a temporary file: pdfium bound by pdf2md once — `bind` —, the page count over that binding, 60 s / 300 pages / 100 figures, the markdown through the converter and the figures pointed to their paths), `repo` (attachments and figure rows, the extraction queue), `service` (view, list, the metadata merge, delete, drop the file, queue the extraction, the file / figure reads; `service::save`: a file stored — blob through `blobs::service`, then the attachment created under the space row or the existing one of these bytes), `extract` (the worker: claim, extract, figures' objects, then the result, the awaiting news items and the figure rows under the lease), `routes` (`routes/upload`: multipart and `from-url`; `routes/file`: the download and the figures) |
 | `blobs/` | content-addressed blobs of a space ([data → Blobs and the GC](architecture/data.md#blobs-and-the-gc)): `service` (`put`: the object, `keep`: its row inserted or locked in the caller's transaction), `gc` (the daily run under the `jobs` lease, `analysis gc`), `repo` (`blobs` rows: `keep`, garbage delete / count, existence of a batch; the `jobs` lease) |
 | `health/` | probes: `GET /api/live` (process only) and `GET /api/health` (DB ping in `repo`, 503 `unavailable` when the DB is down) |
 | `openapi.rs` | utoipa `ApiDoc`, served at `GET /api/openapi.json` |
@@ -117,6 +119,7 @@ are fine, and services return `AppError` / `anyhow`, never `DbErr`.
 | `cleanup` | `cleanup/repo.rs` | `cleanup/mod.rs` (purge, hourly task) | — |
 | `ingest` | `ingest/repo.rs` (claims, results) | `ingest/{poll,articles}.rs` (+ pure `fetch`, `parse`, `markdown`, `convert`), `ingest/mod.rs` (the tasks) | `domain::feeds::routes` (poll now), `news::routes::refetch` |
 | `media` | `media/repo.rs` (+ the store queue) | `media/service.rs`, `media/store.rs` (the worker) (+ pure `media/mod.rs`) | `media/routes.rs` |
+| `attachments` | `attachments/repo.rs` (+ the extraction queue); the news side in `news/repo/pdf.rs` | `attachments/service/`, `attachments/extract.rs` (the worker) (+ pure `file.rs`, `pdf.rs`) | `attachments/routes/` |
 | `blobs` | `blobs/repo.rs` (+ the `jobs` lease) | `blobs/service.rs`, `blobs/gc.rs` | — (`analysis gc` in `main.rs`) |
 | `health` | `health/repo.rs` (ping) | — | `health/mod.rs` |
 
@@ -137,6 +140,7 @@ the content routes in [`api/domain.md`](api/domain.md).
 | `GET /api/openapi.json` | OpenAPI 3.1 document |
 | `POST /api/mcp` (space host) | the MCP server: [`api/mcp.md`](api/mcp.md) |
 | `GET /api/media/{key}` (space host) | a registered article image, fetched on demand: [`api/ingest.md`](api/ingest.md#article-images) |
+| `/api/attachments…` (space host) | files of a space, the upload with a 51 MiB body limit: [`api/attachments.md`](api/attachments.md) |
 | a route above with another method | 405 `{"code":"method_not_allowed"}`, `Allow: GET,HEAD` |
 | an application route on an unknown host | 404 `{"code":"not_found"}` (probes answer on any host) |
 | any other `/api`, `/api/…` (any method) | 404 `{"code":"not_found"}` |
@@ -184,7 +188,7 @@ The feed poller, the article fetcher and the converter: [`architecture/ingest.md
 | `ANALYSIS__SECRET_KEY` | `serve`, `space` | — | 32 random bytes, standard base64 (`openssl rand -base64 32`); encrypts the spaces' OIDC client secrets and SMTP URLs (redacted). Changing it makes the stored secrets unreadable (see Recovery) |
 | `ANALYSIS__LISTEN` | no | `0.0.0.0:3000` | socket address `IP:port` |
 | `ANALYSIS__ALLOW_PRIVATE_ENDPOINTS` | no | `false` | `true` / `false`: a space's OIDC issuer / endpoints may be plain http on loopback and any https host, its SMTP, feeds and articles any host, private addresses included (`egress.rs`). Local development and tests only (`.env.example` sets it); in production an owner could otherwise point them at internal services (SSRF) |
-| `ANALYSIS__STORAGE_KIND` | no | unset | `s3` / `fs`: the blob storage (pre-stored article images; [`api/ingest.md`](api/ingest.md#blob-storage)). Unset: none — `images: store` behaves like `proxy`, no store worker, no GC |
+| `ANALYSIS__STORAGE_KIND` | no | unset | `s3` / `fs`: the blob storage (pre-stored article images, attachments; [`api/ingest.md`](api/ingest.md#blob-storage)). Unset: none — `images: store` behaves like `proxy`, attachments answer `409 storage_not_configured` (PDF articles fail), no store / extraction worker, no GC |
 | `ANALYSIS__STORAGE_DIR` | `fs` | — | the directory (created if missing; development and tests) |
 | `ANALYSIS__S3__ENDPOINT` | no | AWS | `http(s)://…` of an S3-compatible service (Garage: `http://garage.services.svc.cluster.local:3900`) |
 | `ANALYSIS__S3__BUCKET` | `s3` | — | the bucket |
@@ -193,6 +197,12 @@ The feed poller, the article fetcher and the converter: [`architecture/ingest.md
 | `ANALYSIS__S3__ACCESS_KEY_ID` | `s3` | — | redacted |
 | `ANALYSIS__S3__SECRET_ACCESS_KEY` | `s3` | — | redacted |
 | `RUST_LOG` | no | `analysis=info,tower_http=info,sea_orm_migration=info` | tracing filter (one INFO line per request) |
+
+The PDF extraction needs `libpdfium.so` on the dynamic loader's search path (not an env setting: pdf2md
+binds it by name, and pdfium-render allows one binding per process, so no explicit path can be passed):
+the image installs the pinned build into `/usr/local/lib`, `make pdfium` downloads it into `target/pdfium/`
+for the tests and the dev server (the Makefile's `LD_LIBRARY_PATH`). Without it the extraction answers
+`failed`, `PDF support unavailable` (logged at ERROR); restart after installing it.
 
 An empty value counts as unset. Errors never echo a value (it may carry credentials). `.env.example`
 documents the local setup; the Makefile sources `.env` with bash (shell quoting) for `dev-server`, `migrate`,
@@ -260,7 +270,9 @@ API tokens in `idp` mode, `settings.rs` the write-only settings, `grants.rs` wha
 revokes, `cli.rs` creation and recovery (owner grants too), `hardening.rs` the egress rule, the `__Host-`
 cookie, undecryptable secrets and the OIDC client cache. The role table's phase 2 rows (members, invitations,
 tokens, settings) are in `roles_space.rs`, its phase 3 rows (every content route, with a tag, topic, page,
-review, analysis and news item seeded per space) in `roles_domain.rs`.
+review, analysis and news item seeded per space) in `roles_domain.rs`, its phase 8 rows (the attachment routes,
+the router with an `fs` storage, a text attachment marked extracted with one figure per space) in
+`roles_attachments.rs`.
 
 Phase 3 tests are the binary `tests/domain/` (`Ctx`: a schema, the router and a `Fixture` space; requests as
 its editor): `topics.rs` (tree CRUD, cycles, depth, delete rules), `sources.rs` (relevance per exact
@@ -298,19 +310,25 @@ under Cargo's `target/tmp` — `common::Scratch`, `Ctx::app_stored`: queued at r
 worker — one blob for three URLs of equal bytes —, svg / HTML / oversize recorded `failed`, served from the
 storage with `ETag` and `304` and no upstream request (the test server's image hit counter), a missing
 object served through the proxy and stored again, `store` without a storage = proxy, switching a source to
-`store` queues registered and failed images), `blob_gc.rs` (object ages through file modification times:
+`store` queues registered and failed images), `attachments.rs` (upload typed by the bytes and deduplicated, limits incl. the 1000 cap, the download's
+headers, the metadata merge, delete + GC, links and backlinks, list filters and search, `from-url` incl. the
+egress rule), `attachments_pdf.rs` (pdfium from `make pdfium`, the fixture `tests/fixtures/report.pdf`:
+markdown + figures served, keep only the markdown, the file stored again, re-extraction; a corrupt PDF, 301
+pages; a lost claim), `pdf_articles.rs` (the article fetcher's PDFs against `pdf_pages.rs`: attachments
+shared by two articles, the 50 MiB / 5 MiB caps, `pending` until extracted, refetch, delete while awaited),
+`blob_gc.rs` (object ages through file modification times:
 unreferenced old rows and objects without a row deleted, referenced / young / foreign kept, a deleted
 space's objects, `--dry-run`, the `jobs` lease, a row held by a writer skipped), `article_links.rs` (a fetched article drops the links of the text it replaces). The role table has the feed,
 refetch and sources routes. `tests/storage.rs` (no database) covers the `fs` backend: put / get / delete / list, modification times,
 keys that cannot escape. `tests/migration.rs` also runs two migrations concurrently on an empty schema (each
 migration applied once), injects a failing last migration (`up_locked_with`: nothing of the run is left, not even
-`seaql_migrations`), rolls the domain, ingest, sources, MCP, media, links and blobs migrations back and
-forth (a `store` source becomes `proxy`) and checks that the sources migration keeps the phase 3 relevance rows. `src/layering/` (unit tests) checks
+`seaql_migrations`), rolls the domain, ingest, sources, MCP, media, links, blobs and attachments migrations back and
+forth (a `store` source becomes `proxy`, a `pdf` article source `null`) and checks that the sources migration keeps the phase 3 relevance rows. `src/layering/` (unit tests) checks
 the layering rule over the sources, and that `ingest::convert` stays self-contained (`layering/converter.rs`).
 Phase 5 MCP tests are the binary `tests/mcp/` (`Ctx`, `Client`: JSON-RPC `POST /api/mcp` with a token or
 session; `ok` checks every result against the tool's output schema with `jsonschema`): `access.rs`
 (initialize, `tools/list` per role / credential and with the remove switch, hidden tools = unknown tools, 401
-/ 404 / CSRF / 405, space isolation), `links.rs` (the get tools' backlinks and linked news,
+/ 404 / CSRF / 405, space isolation), `attachments.rs` (`get_attachment` = the REST view, the only attachment tool), `links.rs` (the get tools' backlinks and linked news,
 the upserts' `link_unknown` warnings), `tools.rs` (every tool once, reads equal the REST responses, error
 bodies, unknown arguments, protocol errors, merge). `src/mcp/tests.rs`: unique names, descriptions, the
 schemas valid JSON Schema.
@@ -318,8 +336,10 @@ schemas valid JSON Schema.
 ## Delivery
 
 - `rust-toolchain.toml` (1.100.1) = CI (`dtolnay/rust-toolchain`) = `Dockerfile` (`rust:1.100.1-trixie`);
-  Node `frontend/.nvmrc` (22) = `Dockerfile` (`node:22-…`). `make pins-check` (part of `make lint`) fails
-  when they disagree.
+  Node `frontend/.nvmrc` (22) = `Dockerfile` (`node:22-…`); libpdfium (bblanchon/pdfium-binaries
+  `chromium/8125`, linux-x64, SHA-256 pinned: the build pdfium-render 0.9's `pdfium_latest` binds to) in
+  the Makefile (`PDFIUM_VERSION` / `PDFIUM_SHA256`, `make pdfium`) = `Dockerfile` (`ARG PDFIUM_*`, `ADD
+  --checksum`). `make pins-check` (part of `make lint`) fails when they disagree.
 - CI (`.github/workflows/ci.yml`, pull requests + reusable): Postgres 17 service (matches production; Debian 13 ships 17, 18 would need an external repo), `make frontend-install`, `make lint`, `make test`; on pull requests also a build-only `docker` job (no
   push), so a broken `Dockerfile` fails the PR. Every third-party action is pinned to a full commit SHA (tag
   in a trailing comment).
@@ -329,7 +349,8 @@ schemas valid JSON Schema.
   never for a prerelease (`v1.2.0-rc.1`); every push to master → `:master`, the immutable sortable
   `:master-<YYYYMMDDHHmmss>` (commit time, UTC) and `:sha-<short>`, never `latest` or a version. Prod
   follows the versions, the test instance the `master-…` tags ([`deploy.md`](deploy.md)).
-- Image: node build → rust build → `debian:trixie-slim`, non-root uid 10001, `ENTRYPOINT analysis`,
+- Image: node build → rust build → (pdfium: the pinned archive, checksum verified) → `debian:trixie-slim`
+  with `libpdfium.so` in `/usr/local/lib` (`ldconfig`), non-root uid 10001, `ENTRYPOINT analysis`,
   `CMD serve`, port 3000. BuildKit cache mounts keep npm's cache and cargo's registry + `target/` between
   local builds (the binary is copied out of the mounted `target/`); in CI only the layer cache (gha) applies.
 - k8s probes: liveness `GET /api/live`, readiness `GET /api/health`; `terminationGracePeriodSeconds` ≥ 30

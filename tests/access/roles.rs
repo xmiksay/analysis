@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use crate::common::request::{Req, req};
 use crate::common::seed::{self, Fixture};
-use crate::common::{BASE_HOST, PUBLIC_URL, TestDb};
+use crate::common::{BASE_HOST, PUBLIC_URL, Scratch, TestDb};
 use analysis::entity::api_token;
 use analysis::space::role::Role;
 use analysis::space::service::invitations;
@@ -46,12 +46,17 @@ mod space;
 #[path = "roles_domain.rs"]
 mod domain;
 
+/// The attachment routes of phase 8.
+#[path = "roles_attachments.rs"]
+mod attachments;
+
 /// Ids a route's path or body refers to, created per cell.
 struct Targets {
     member: String,
     invitation: String,
     token: String,
     domain: domain::Targets,
+    attachments: attachments::Targets,
 }
 
 struct Route {
@@ -83,10 +88,15 @@ const NOT_SPACE_ROUTES: &[(&str, &str)] = &[
 fn routes() -> Vec<Route> {
     let mut table = space::routes();
     table.extend(domain::routes());
+    table.extend(attachments::routes());
     table
 }
 
-async fn targets(db: &sea_orm::DatabaseConnection, f: &Fixture) -> Targets {
+async fn targets(
+    db: &sea_orm::DatabaseConnection,
+    storage: &analysis::storage::Storage,
+    f: &Fixture,
+) -> Targets {
     let extra = seed::member(
         db,
         f.space.id,
@@ -109,6 +119,7 @@ async fn targets(db: &sea_orm::DatabaseConnection, f: &Fixture) -> Targets {
         invitation: inv.id.to_string(),
         token: t.id.to_string(),
         domain: domain::targets(db, f).await,
+        attachments: attachments::targets(db, storage, f).await,
     }
 }
 
@@ -185,12 +196,16 @@ async fn every_space_route_enforces_its_minimum_role() {
     let mut opts = db.connect_options();
     opts.max_connections(2 * PARALLEL as u32);
     let conn = sea_orm::Database::connect(opts).await.expect("pool");
-    let app = analysis::app::router(crate::common::state(conn.clone(), PUBLIC_URL, None));
-    let conn = &conn;
+    let scratch = Scratch::new("roles");
+    let storage = scratch.storage();
+    let mut state = crate::common::state(conn.clone(), PUBLIC_URL, None);
+    state.storage = Some(storage.clone());
+    let app = analysis::app::router(state);
+    let (conn, storage) = (&conn, &storage);
     let routes = routes();
     let space = |slug: String| async move {
         let f = Fixture::new(conn, &slug).await;
-        let t = targets(conn, &f).await;
+        let t = targets(conn, storage, &f).await;
         (f, t)
     };
     // One space per route for its non-mutating cells, a fresh one per allowed write.

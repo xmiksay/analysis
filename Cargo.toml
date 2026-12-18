@@ -13,7 +13,7 @@ path = "src/main.rs"
 anyhow = "1"
 # AES-256-GCM of the per-space secrets (already in the tree through jsonwebtoken).
 aws-lc-rs = "1"
-axum = "0.8"
+axum = { version = "0.8", features = ["multipart"] }
 base64 = "0.22"
 bytes = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
@@ -30,8 +30,15 @@ html5ever = "0.40"
 jsonwebtoken = { version = "10", default-features = false, features = ["aws_lc_rs"] }
 lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls", "aws-lc-rs", "webpki-roots", "hostname"] }
 mime_guess = "2"
-# Blob storage (pre-stored article images, later attachments): a directory (`fs`) or S3.
+# Blob storage (pre-stored article images, attachments): a directory (`fs`) or S3.
 object_store = { version = "0.14", features = ["aws"] }
+# PDF attachments → markdown + figures (needs libpdfium at runtime: `make pdfium`, the image's
+# /usr/local/lib). No default features: its `cli` pulls clap for the binary.
+pdf2md = { git = "https://github.com/xmiksay/pdfparser", tag = "v0.1.0", default-features = false }
+# The page count before an extraction, over the bindings pdf2md made (same crate instance).
+pdfium-render = "0.9"
+# Attachment file names: from a URL path, and `filename*` of a download (already in the tree through `url`).
+percent-encoding = "2"
 # Markdown articles (`Accept: text/markdown`): its events drive the same converter (no HTML rendering).
 pulldown-cmark = { version = "0.13", default-features = false }
 reqwest = { version = "0.13", default-features = false, features = ["json", "form", "rustls", "gzip"] }

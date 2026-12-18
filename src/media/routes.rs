@@ -84,13 +84,13 @@ pub async fn get(
     Ok(res)
 }
 
-fn quoted(sha256: &str) -> String {
+pub(crate) fn quoted(sha256: &str) -> String {
     format!("\"{sha256}\"")
 }
 
 /// The entity tags of `If-None-Match`, unquoted (weak ones too: a stored
 /// blob's bytes are its tag).
-fn entity_tags(headers: &HeaderMap) -> Vec<&str> {
+pub(crate) fn entity_tags(headers: &HeaderMap) -> Vec<&str> {
     headers
         .get_all(header::IF_NONE_MATCH)
         .iter()

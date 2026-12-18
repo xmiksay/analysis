@@ -34,6 +34,10 @@ pub enum AppError {
     #[error("conflict: {0}")]
     Conflict(&'static str),
 
+    /// The resource existed and was removed for good (`file_deleted`).
+    #[error("gone: {0}")]
+    Gone(&'static str),
+
     /// The request is well-formed but cannot be carried out; the code says why
     /// (`oidc_discovery_failed`, `smtp_failed`, `smtp_not_configured`).
     #[error("unprocessable: {0}")]
@@ -71,10 +75,12 @@ pub struct ErrorBody {
     /// (422), `unavailable` / `busy` (503: the database is down / a transient conflict
     /// such as a deadlock, retry), `internal` (500); the rule of a 409 (`last_owner`,
     /// `managed_by_idp`, `topic_cycle`, `topic_has_children`, `supersede_cycle`,
-    /// `news_analyzed`, `news_not_ignored`, `news_ignored`, `poll_in_progress`, or
-    /// `conflict`: a concurrent change won) or the reason of a 422
-    /// (`oidc_discovery_failed`, `smtp_failed`, `smtp_not_configured`, `too_many_feeds`),
-    /// or of a 502 (`media_unavailable`: the image proxy's upstream failed).
+    /// `news_analyzed`, `news_not_ignored`, `news_ignored`, `poll_in_progress`,
+    /// `storage_not_configured`, `not_a_pdf`, `file_deleted`, `extraction_not_ok`, or
+    /// `conflict`: a concurrent change won), of a 410 (`file_deleted`), the reason of a 422
+    /// (`oidc_discovery_failed`, `smtp_failed`, `smtp_not_configured`, `too_many_feeds`,
+    /// `too_many_attachments`), or of a 502 (`media_unavailable`: the image proxy's upstream
+    /// failed; `download_failed`: an attachment's URL).
     pub code: &'static str,
     /// `validation` only: field name → reason code.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -94,6 +100,7 @@ impl AppError {
             Self::Forbidden => StatusCode::FORBIDDEN,
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::Conflict(_) => StatusCode::CONFLICT,
+            Self::Gone(_) => StatusCode::GONE,
             Self::Validation(_) | Self::Unprocessable(_) => StatusCode::UNPROCESSABLE_ENTITY,
             Self::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
             Self::BadGateway(_) => StatusCode::BAD_GATEWAY,
@@ -108,7 +115,10 @@ impl AppError {
             Self::Unauthenticated => "unauthenticated",
             Self::Forbidden => "forbidden",
             Self::NotFound => "not_found",
-            Self::Conflict(code) | Self::Unprocessable(code) | Self::BadGateway(code) => code,
+            Self::Conflict(code)
+            | Self::Gone(code)
+            | Self::Unprocessable(code)
+            | Self::BadGateway(code) => code,
             Self::Validation(_) => "validation",
             Self::MethodNotAllowed => "method_not_allowed",
             Self::Unavailable(_) => "unavailable",

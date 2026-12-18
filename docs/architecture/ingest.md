@@ -6,7 +6,7 @@ HTML / markdown converter. Their HTTP side: [`../api/ingest.md`](../api/ingest.m
 ## Workers
 
 `serve` spawns two Tokio tasks next to the cleanup (`ingest::spawn`), and with a blob storage the image
-store worker and the blob GC; tests never start them and drive the same functions directly. Tunables are constants in `ingest/` (not env): tick 30 s (feeds) / 10 s
+store worker, the attachment extraction worker and the blob GC; tests never start them and drive the same functions directly. Tunables are constants in `ingest/` (not env): tick 30 s (feeds) / 10 s
 (articles), 2 feed slots per process (`fetch::FEED_SLOTS`, shared with poll-now), 4 article slots
 (`fetch::ARTICLE_SLOTS`), 10-minute leases, 10 s of processing per job. `main` builds the Tokio runtime with a 16 MiB thread
 stack (workers and blocking threads) as a backstop for the parsers (feed XML, markdown).
@@ -46,12 +46,25 @@ stack (workers and blocking threads) as a backstop for the parsers (feed XML, ma
   A refused image is recorded `failed` with the fetch error's fixed text; a storage failure records nothing
   (logged; claimed again after the lease). Queued rows wait while no storage is configured. The **blob GC**
   (`blobs::gc`) is spawned with it: [data → Blobs and the GC](data.md#blobs-and-the-gc).
+- **Extraction worker** (phase 8, `attachments::extract`; spawned only with a blob storage): every 10 s
+  the same drain over `attachments` `pending` with a stored file (lease `extract_lease_until`, 10 minutes,
+  fair across spaces), 2 extractions per process (`extract::SLOTS`, process-wide: a timed-out extraction
+  still running keeps its slot across rounds). Each reads the file from the storage, writes it to a
+  temporary file (pdf2md reads paths; the system temp directory, removed when the job ends) and runs
+  `attachments::pdf::extract`: pdfium bound once through pdf2md, the page count first (> 300: `failed`),
+  pdf2md's markdown with figure placeholders, the figures kept (≤ 100 raster, ≤ 5 MiB each), the text through
+  the converter's markdown side, ≤ 1 MiB — all within 60 s (`processing timed out`; the blocking job runs on
+  holding its slot and its file). The figures' objects are written (`blobs::service::put`), then one
+  transaction records the result under the lease, finishes the news items awaiting it (their article = the
+  markdown, or `failed` + the error; links replaced), keeps the figures' blob rows and replaces the figure
+  rows. A storage failure records nothing (claimed again after the lease).
 - **Egress** (`ingest::fetch::Fetcher`, one reqwest client in `AppState`, with its `Timeouts` and the feed
   slots): the URL and every redirect target (≤ 5) pass `egress::fetch_url_allowed` (http / https, ports 80 /
   443 / 8080 / 8443, no credentials, IP literals public), names resolve through `PublicResolver`; no proxy;
   `User-Agent: analysis-feed/<version>` (an article fetch may replace it and add `Accept-Language` from the
   site's settings; nothing else). Feeds: 20 s, 5 MiB; articles: 15 s, 5 MiB, HTML or markdown
-  (`Accept: text/markdown, text/html;q=0.9, …`). The timeout covers the body; the cap counts decompressed
+  (`Accept: text/markdown, text/html;q=0.9, …`) — a body starting with `%PDF-` up to 50 MiB (an attachment);
+  attachment downloads (`from-url`): 60 s, 50 MiB. The timeout covers the body; the cap counts decompressed
   bytes (gzip bombs stop at it). `ANALYSIS__ALLOW_PRIVATE_ENDPOINTS` lifts the address and port rule (tests,
   local feeds).
 - **Untrusted content**: feed XML through feed-rs / quick-xml (no DTD, no external entities). Input caps

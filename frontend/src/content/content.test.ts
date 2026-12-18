@@ -98,6 +98,7 @@ describe("recordPath", () => {
     ["news", "n-1", "/news/n-1"],
     ["review", "t", "/topics/t/review"],
     ["overview_page", "t/p", "/topics/t/overview/p"],
+    ["attachment", "6f9619ff-8b86-d011-b42d-00c04fc964ff", "/attachments/6f9619ff-8b86-d011-b42d-00c04fc964ff"],
     ["overview", "t/p", "/topics/t/overview/p"],
   ] as const)("%s %s → %s", (kind, key, path) => expect(recordPath(kind, key)).toBe(path));
 });

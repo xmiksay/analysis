@@ -5,6 +5,8 @@ pub mod analysis_news;
 pub mod analysis_source;
 pub mod analysis_topic;
 pub mod api_token;
+pub mod attachment;
+pub mod attachment_figure;
 pub mod blob;
 pub mod feed;
 pub mod invitation;

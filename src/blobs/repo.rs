@@ -9,9 +9,14 @@ use uuid::Uuid;
 
 use crate::repo_util::Sql;
 
-/// A blob that no row references: neither a media row (attachments: part B).
+/// A blob that no row references: no media row, attachment (its file) or
+/// attachment figure.
 const UNREFERENCED: &str = "NOT EXISTS (SELECT 1 FROM media m \
-     WHERE m.space_id = b.space_id AND m.blob_sha256 = b.sha256)";
+     WHERE m.space_id = b.space_id AND m.blob_sha256 = b.sha256) \
+     AND NOT EXISTS (SELECT 1 FROM attachments a \
+     WHERE a.space_id = b.space_id AND a.blob_sha256 = b.sha256) \
+     AND NOT EXISTS (SELECT 1 FROM attachment_figures f \
+     WHERE f.space_id = b.space_id AND f.sha256 = b.sha256)";
 
 /// Inserts the row or, when it exists, locks it (`ON CONFLICT DO UPDATE`
 /// waits for a concurrent delete and then inserts): either way it exists and

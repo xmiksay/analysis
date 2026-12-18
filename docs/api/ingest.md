@@ -156,8 +156,8 @@ source's current setting.
 Instance-wide, optional (`ANALYSIS__STORAGE_KIND` = `s3` | `fs`, unset = none; settings in
 [`../architecture.md`](../architecture.md#configuration-env)). Every space keeps its blobs under its own prefix
 `{space_id}/blobs/{sha256-hex}` (content-addressed: equal bytes are one object per space), each with a row in
-`blobs` (size, the detected content type) that the records holding it reference (stored images now,
-attachments later). A daily **GC** (also `analysis gc [--dry-run]`) deletes a `blobs` row nothing references
+`blobs` (size, the detected content type) that the records holding it reference (stored images,
+attachments and their figures: [`attachments.md`](attachments.md)). A daily **GC** (also `analysis gc [--dry-run]`) deletes a `blobs` row nothing references
 once it is 24 h old and an object without a row once it is 24 h old; a deleted space's objects go at the next
 run (its rows cascade with it). Details: [`../architecture/data.md`](../architecture/data.md#blobs-and-the-gc).
 
@@ -180,8 +180,8 @@ summary stays the short description; an entry with only the content takes its su
 A fetched article (`article_status: pending`) is fetched by the article worker with `Accept: text/markdown,
 text/html;q=0.9, application/xhtml+xml;q=0.9` (content negotiation, e.g. "Markdown for Agents"; 15 s, 5 MiB
 after decompression, redirects, ports and egress as above). The answer must be HTML (`text/html`,
-`application/xhtml+xml`) or markdown (`text/markdown`, `text/x-markdown`), else `failed`, `unsupported
-content type`. The `Content-Type` charset is decoded (default UTF-8). HTML: the **whole page** (`<body>`; no
+`application/xhtml+xml`) or markdown (`text/markdown`, `text/x-markdown`) — or a PDF ([PDF
+articles](#pdf-articles)) —, else `failed`, `unsupported content type`. The `Content-Type` charset is decoded (default UTF-8). HTML: the **whole page** (`<body>`; no
 readability) is converted to markdown, reduced only by the site's [selectors](#sources).
 Markdown is never stored verbatim: it is parsed and re-emitted by the same converter (raw HTML in it is
 dropped). Only the first 2 MiB of the decoded page are converted (a longer page is cut at a character
@@ -198,6 +198,27 @@ against it), as the feed worker does with feeds.
 | Route | Min | Notes |
 |---|---|---|
 | `POST /api/news/{id}/refetch` | editor | the article becomes `pending` again (error cleared; the old text stays until the new fetch) and is fetched within seconds: any non-ignored item, manual ones too → `NewsView`. An `ignored` item → `409 news_ignored` (restore it first); one whose source disables fetching (`fetch_articles: false` or relevance `ignore`) → `409 fetch_disabled` |
+
+### PDF articles
+
+An answer whose bytes start with `%PDF-` (whatever its `Content-Type`) is a PDF: it may be up to **50 MiB** (within the
+article's 15 s; an HTML / markdown answer stays at 5 MiB; a `Content-Length` over 50 MiB is refused at
+once) and becomes an
+**attachment** ([`attachments.md`](attachments.md)): `source: fetch`, `origin_url` the article's URL, the
+file name from the final URL — or the attachment the space has of these bytes (another article of the same
+PDF shares it). The item gets `article_source: pdf` and `article_attachment` (its id), and:
+
+- extraction `ok` already (a known PDF) → `ok` with the attachment's markdown at once;
+- `pending` → the article stays **`pending`** (not fetched again) until the extraction worker ends it:
+  `ok` + the extracted markdown (≤ 1 MiB, figures as `/api/attachments/{id}/figures/{sha256}` images), or
+  `failed` + its error (`not a readable PDF`, …; a previous article kept);
+- `failed` → `failed` with that error.
+
+Without a blob storage the item is `failed`, `PDF articles need the blob storage`; beyond the space's 1000
+attachments, `too_many_attachments`. A refetch (also the domain-wide one) drops `article_attachment` and
+fetches the page again (a known PDF comes back as above). Deleting the attachment while an item awaits it
+makes the item `failed`, `attachment deleted`; other items keep their article (`article_attachment` →
+`null`). The source's `fetch_articles` / `ignore` apply as to any article.
 
 ## Sources
 

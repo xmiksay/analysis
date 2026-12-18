@@ -1,4 +1,5 @@
 use super::*;
+use crate::ingest::convert::Format;
 
 #[test]
 fn article_content_types() {
@@ -136,4 +137,15 @@ fn markdown_variants_are_recognised() {
     for ct in [None, Some("text/html"), Some("application/octet-stream")] {
         assert!(!is_markdown_variant(ct, &md), "{ct:?}");
     }
+}
+
+#[test]
+fn only_a_pdf_article_may_be_larger() {
+    const MIB: usize = 1024 * 1024;
+    assert_eq!(Target::Article.cap(b"%PDF-1.7"), PDF_MAX_BYTES);
+    assert_eq!(Target::Article.cap(b"<html>"), 5 * MIB);
+    assert_eq!(Target::Article.cap(b"%PD"), 5 * MIB);
+    assert_eq!(Target::Feed.cap(b"%PDF-1.7"), 5 * MIB);
+    assert_eq!(Target::Media.cap(b"%PDF-1.7"), 5 * MIB);
+    assert_eq!(Target::Attachment.cap(b"anything"), PDF_MAX_BYTES);
 }

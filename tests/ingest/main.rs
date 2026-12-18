@@ -8,6 +8,9 @@ mod common;
 
 mod article_links;
 mod articles;
+mod attachments;
+mod attachments_api;
+mod attachments_pdf;
 mod blob_gc;
 mod claims;
 mod content;
@@ -18,6 +21,8 @@ mod media_limits;
 mod media_pages;
 mod media_store;
 mod pages;
+mod pdf_articles;
+mod pdf_pages;
 mod poll;
 mod server;
 mod site_pages;
@@ -153,11 +158,21 @@ impl Ctx {
         }
     }
 
-    /// Runs the article worker until nothing is pending; the number fetched.
+    /// Runs the article worker (without a blob storage) until nothing is
+    /// pending; the number fetched.
     pub async fn fetch_articles(&self) -> usize {
+        self.fetch_articles_with(None).await
+    }
+
+    /// [`Self::fetch_articles`] with this test's blob storage (PDF articles).
+    pub async fn fetch_articles_stored(&self) -> usize {
+        self.fetch_articles_with(Some(&self.storage)).await
+    }
+
+    async fn fetch_articles_with(&self, storage: Option<&Storage>) -> usize {
         let mut total = 0;
         loop {
-            let n = worker::fetch_due(&self.db.conn, &self.fetcher)
+            let n = worker::fetch_due(&self.db.conn, &self.fetcher, storage)
                 .await
                 .expect("fetch round");
             if n == 0 {

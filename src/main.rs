@@ -11,7 +11,7 @@ use analysis::space::access::AccessMode;
 use analysis::space::cli;
 use analysis::space::role::Role;
 use analysis::storage::Storage;
-use analysis::{cleanup, db, ingest, media, migration, shutdown};
+use analysis::{attachments, cleanup, db, ingest, media, migration, shutdown};
 use anyhow::{Context, Result};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use tokio::sync::oneshot;
@@ -359,17 +359,20 @@ async fn serve() -> Result<()> {
         cfg.allow_private_endpoints,
     )?;
     cleanup::spawn(db.clone());
-    ingest::spawn(db.clone(), state.fetcher.clone());
     match &cfg.storage {
         Some(c) => {
             let storage = Storage::new(c)?;
             tracing::info!(kind = storage.kind(), "blob storage");
             media::store::spawn(db.clone(), state.fetcher.clone(), storage.clone());
+            attachments::extract::spawn(db.clone(), storage.clone(), std::env::temp_dir());
             gc::spawn(db.clone(), storage.clone());
             state.storage = Some(storage);
         }
-        None => tracing::info!("no blob storage: images of `store` sources are proxied"),
+        None => tracing::info!(
+            "no blob storage: images of `store` sources are proxied, attachments are off"
+        ),
     }
+    ingest::spawn(db.clone(), state.fetcher.clone(), state.storage.clone());
 
     let listener = tokio::net::TcpListener::bind(cfg.listen)
         .await

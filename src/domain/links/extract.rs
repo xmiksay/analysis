@@ -18,7 +18,7 @@ use crate::domain::validate;
 pub enum Href {
     /// A record path of the space.
     Internal(Target),
-    /// A record path (`/analyses/…`, `/news/…`, `/topics/…`) of the wrong
+    /// A record path (`/analyses/…`, `/news/…`, `/topics/…`, `/attachments/…`) of the wrong
     /// shape: it can never resolve (the path as written, without a fragment).
     Malformed(String),
     /// An absolute http(s) URL (trimmed, as written).
@@ -95,7 +95,7 @@ fn slug(s: &str) -> Option<&str> {
 }
 
 /// What a link destination is. Record paths: `/analyses/{slug}`, `/news/{id}`,
-/// `/topics/{slug}`, `/topics/{slug}/overview/{page}`, `/topics/{slug}/review`;
+/// `/attachments/{id}`, `/topics/{slug}`, `/topics/{slug}/overview/{page}`, `/topics/{slug}/review`;
 /// a `#fragment` is ignored, a `?query` makes it a view ([`Href::Other`]).
 /// As the SPA router matches them: one trailing `/` and the case of the fixed
 /// segments (`/Analyses/…`, `…/Review`) do not matter.
@@ -126,17 +126,20 @@ pub fn classify(href: &str) -> Href {
     let seg: Vec<&str> = seg.iter().map(String::as_str).collect();
     let target = |kind, key: String| Href::Internal(Target { kind, key });
     let found = match seg.as_slice() {
-        ["analyses" | "news" | "topics"] => return Href::Other,
+        ["analyses" | "news" | "topics" | "attachments"] => return Href::Other,
         ["analyses", s] => slug(s).map(|s| target(LinkTo::Analysis, s.into())),
         ["news", id] => Uuid::parse_str(id)
             .ok()
             .map(|id| target(LinkTo::News, id.to_string())),
+        ["attachments", id] => Uuid::parse_str(id)
+            .ok()
+            .map(|id| target(LinkTo::Attachment, id.to_string())),
         ["topics", s] => slug(s).map(|s| target(LinkTo::Topic, s.into())),
         ["topics", s, "review"] => slug(s).map(|s| target(LinkTo::Review, s.into())),
         ["topics", s, "overview", p] => slug(s)
             .zip(slug(p))
             .map(|(s, p)| target(LinkTo::OverviewPage, format!("{s}/{p}"))),
-        ["analyses" | "news" | "topics", ..] => None,
+        ["analyses" | "news" | "topics" | "attachments", ..] => None,
         _ => return Href::Other,
     };
     found.unwrap_or_else(|| Href::Malformed(format!("/{path}")))
@@ -175,6 +178,10 @@ mod tests {
                 &format!("/news/{id}"),
                 t(LinkTo::News, "6f9619ff-8b86-d011-b42d-00c04fc964ff"),
             ),
+            (
+                &format!("/Attachments/{id}/#p"),
+                t(LinkTo::Attachment, "6f9619ff-8b86-d011-b42d-00c04fc964ff"),
+            ),
         ] {
             assert_eq!(classify(href), Href::Internal(want), "{href}");
         }
@@ -191,6 +198,8 @@ mod tests {
             ("/topics/a/overview/B-", "/topics/a/overview/B-"),
             ("/analyses/a/b", "/analyses/a/b"),
             ("/topics/-a", "/topics/-a"),
+            ("/attachments/1", "/attachments/1"),
+            ("/attachments/a/file", "/attachments/a/file"),
         ] {
             assert_eq!(classify(href), Href::Malformed(want.into()), "{href}");
         }
@@ -201,6 +210,8 @@ mod tests {
         for href in [
             "/api/media/0123456789abcdef.png",
             "/analyses",
+            "/attachments",
+            "/api/attachments/6f9619ff-8b86-d011-b42d-00c04fc964ff/file",
             "/news/",
             "/topics?tag=x",
             "/analyses/a?x=1",

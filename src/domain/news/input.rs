@@ -141,6 +141,7 @@ mod tests {
             article_status: ArticleStatus::None,
             article_error: None,
             article_lease_until: None,
+            article_attachment: None,
             article_source: None,
             tags: Vec::new(),
             created_at: now,

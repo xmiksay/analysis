@@ -1,8 +1,8 @@
 //! The blob GC: once a day (one replica: the `jobs` lease row `gc`) and by
 //! `analysis gc [--dry-run]`.
 //!
-//! 1. **Rows**: a `blobs` row that nothing references (no media row; later no
-//!    attachment) and that is older than [`AGE`] is deleted — `FOR UPDATE
+//! 1. **Rows**: a `blobs` row that nothing references (no media row,
+//!    attachment or attachment figure) and that is older than [`AGE`] is deleted — `FOR UPDATE
 //!    SKIP LOCKED`, so a row a writer holds (just stored or referenced, see
 //!    [`service::keep`](super::service::keep)) is left for the next run.
 //! 2. **Objects**: every object of the storage is listed; one named
