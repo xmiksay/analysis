@@ -1,6 +1,8 @@
-//! Data access of `news` and `news_topics`.
+//! Data access of `news` and `news_topics`; a feed's batch in [`ingest`].
 
-use std::collections::HashSet;
+mod ingest;
+
+pub use ingest::{insert_many, known_canonical_urls, known_guids, lock_of_feed};
 
 use chrono::{DateTime, Utc};
 use sea_orm::sea_query::{LockType, OnConflict};
@@ -76,42 +78,6 @@ pub async fn lock_ids(
         .await
 }
 
-/// Which of `guids` feed `feed_id` already has (`guid = ANY(…)`).
-pub async fn known_guids(
-    db: &impl ConnectionTrait,
-    space_id: Uuid,
-    feed_id: Uuid,
-    guids: Vec<String>,
-) -> Result<HashSet<String>, DbErr> {
-    let rows: Vec<Option<String>> = news::Entity::find()
-        .select_only()
-        .column(news::Column::Guid)
-        .filter(news::Column::SpaceId.eq(space_id))
-        .filter(news::Column::FeedId.eq(feed_id))
-        .filter(news::Column::Guid.is_in(guids))
-        .into_tuple()
-        .all(db)
-        .await?;
-    Ok(rows.into_iter().flatten().collect())
-}
-
-/// Which of `urls` the space already has as a canonical URL.
-pub async fn known_canonical_urls(
-    db: &impl ConnectionTrait,
-    space_id: Uuid,
-    urls: Vec<String>,
-) -> Result<HashSet<String>, DbErr> {
-    let rows: Vec<String> = news::Entity::find()
-        .select_only()
-        .column(news::Column::CanonicalUrl)
-        .filter(news::Column::SpaceId.eq(space_id))
-        .filter(news::Column::CanonicalUrl.is_in(urls))
-        .into_tuple()
-        .all(db)
-        .await?;
-    Ok(rows.into_iter().collect())
-}
-
 /// Inserts `n` unless its canonical URL exists in the space (`ON CONFLICT
 /// DO NOTHING`, waiting for a concurrent insert of it to end): `None` then.
 pub async fn insert_new(
@@ -127,23 +93,6 @@ pub async fn insert_new(
         .exec_with_returning_many(db)
         .await?;
     Ok(rows.pop())
-}
-
-/// Inserts `items` in one statement (≤ 500 feed items: far below the bind
-/// limit), skipping any that a unique key already holds (`ON CONFLICT DO
-/// NOTHING`: the canonical URL, the feed's guid — a concurrent writer may
-/// have stored one since the caller looked); the ids inserted.
-pub async fn insert_many(
-    db: &impl ConnectionTrait,
-    items: Vec<NewsModel>,
-) -> Result<Vec<Uuid>, DbErr> {
-    if items.is_empty() {
-        return Ok(Vec::new());
-    }
-    news::Entity::insert_many(items.into_iter().map(active))
-        .on_conflict(OnConflict::new().do_nothing().to_owned())
-        .exec_with_returning_keys(db)
-        .await
 }
 
 fn active(n: NewsModel) -> news::ActiveModel {

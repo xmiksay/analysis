@@ -48,6 +48,24 @@ pub async fn by_url_for_update(
         .await
 }
 
+/// Locks the feed's row `FOR UPDATE` (what its delete takes; also against the
+/// `KEY SHARE` of an ingest's inserts); whether it exists.
+pub async fn lock_for_delete(
+    db: &impl ConnectionTrait,
+    space_id: Uuid,
+    id: Uuid,
+) -> Result<bool, DbErr> {
+    Ok(feed::Entity::find_by_id(id)
+        .select_only()
+        .column(feed::Column::Id)
+        .filter(feed::Column::SpaceId.eq(space_id))
+        .lock(LockType::Update)
+        .into_tuple::<Uuid>()
+        .one(db)
+        .await?
+        .is_some())
+}
+
 /// How many feeds the space has.
 pub async fn count(db: &impl ConnectionTrait, space_id: Uuid) -> Result<u64, DbErr> {
     feed::Entity::find()
