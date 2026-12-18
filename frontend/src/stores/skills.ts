@@ -1,0 +1,39 @@
+import { defineStore } from "pinia";
+import { ref } from "vue";
+import { get, send } from "@/api/client";
+import type { Skill, SkillInput, SkillSummary } from "@/api/types";
+import type { Patch } from "@/forms/patch";
+import { latestOnly } from "./paged";
+
+/** A space has at most 200 skills (docs/api/domain.md → Skills): one page holds them all. */
+const ALL = 200;
+
+/** The skills list and the open skill. */
+export const useSkillsStore = defineStore("skills", () => {
+  const items = ref<SkillSummary[]>([]);
+  const detail = ref<Skill | null>(null);
+  const latest = latestOnly();
+
+  async function load(): Promise<void> {
+    items.value = (await get("/api/skills", { query: { limit: ALL } })).items;
+  }
+
+  async function loadDetail(slug: string): Promise<void> {
+    if (detail.value?.slug !== slug) detail.value = null;
+    await latest(get("/api/skills/{slug}", { params: { slug } }), (s) => (detail.value = s));
+  }
+
+  async function save(slug: string, body: Patch<SkillInput>): Promise<Skill> {
+    const skill = await send("put", "/api/skills/{slug}", { params: { slug }, body });
+    detail.value = skill;
+    return skill;
+  }
+
+  async function remove(slug: string): Promise<void> {
+    await send("delete", "/api/skills/{slug}", { params: { slug } });
+    items.value = items.value.filter((s) => s.slug !== slug);
+    if (detail.value?.slug === slug) detail.value = null;
+  }
+
+  return { items, detail, load, loadDetail, save, remove };
+});

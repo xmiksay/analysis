@@ -1,7 +1,8 @@
 import { defineStore } from "pinia";
 import { ref } from "vue";
-import { get } from "@/api/client";
-import type { PageView, VersionSummary, VersionView } from "@/api/types";
+import { get, send } from "@/api/client";
+import type { PageInput, PageView, ReviewInput, VersionSummary, VersionView } from "@/api/types";
+import type { Patch } from "@/forms/patch";
 import { latestOnly } from "./paged";
 
 /** An overview page (`page` set) or a topic's review (`page` null). */
@@ -45,5 +46,25 @@ export const usePagesStore = defineStore("pages", () => {
     return v;
   }
 
-  return { current, versions, load, loadVersions, version };
+  /** Upserts an overview page (`page` set) or the review; the answer is the new current version. */
+  async function save(r: PageRef, body: Patch<PageInput> | Patch<ReviewInput>) {
+    const saved = r.page
+      ? await send("put", "/api/topics/{slug}/overview/{page}", { params: { slug: r.topic, page: r.page }, body })
+      : await send("put", "/api/topics/{slug}/review", { params: { slug: r.topic }, body: body as Patch<ReviewInput> });
+    const { warnings: _, ...view } = saved;
+    current.value = view;
+    return saved;
+  }
+
+  /** Only the page's position (no new version: summary and body are not sent). */
+  async function setPosition(topic: string, page: string, position: number): Promise<void> {
+    await send("put", "/api/topics/{slug}/overview/{page}", { params: { slug: topic, page }, body: { position } });
+  }
+
+  async function removePage(topic: string, page: string): Promise<void> {
+    await send("delete", "/api/topics/{slug}/overview/{page}", { params: { slug: topic, page } });
+    if (current.value?.topic === topic && current.value.slug === page) current.value = null;
+  }
+
+  return { current, versions, load, loadVersions, version, save, setPosition, removePage };
 });

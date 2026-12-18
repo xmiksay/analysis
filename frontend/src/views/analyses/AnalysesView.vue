@@ -10,11 +10,13 @@ import { useQueryFilters } from "@/composables/useQueryFilters";
 import { ANALYSIS_STATUSES, IMPACTS, RELEVANCES } from "@/content/enums";
 import { formatDay, groupByDay } from "@/format";
 import { useAnalysesStore } from "@/stores/analyses";
+import { useContextStore } from "@/stores/context";
 
 const FILTERS = ["topic", "status", "tag", "relevance", "impact", "q"] as const;
 
 const { t, locale } = useI18n();
 const store = useAnalysesStore();
+const context = useContextStore();
 const { filters, apply, onFilters } = useQueryFilters(FILTERS);
 const { topicOptions, tagOptions, enumOptions } = useFilterOptions();
 const load = useAction();
@@ -40,6 +42,14 @@ onFilters((f) => void load.run(() => store.load(f as AnalysesQuery)));
     <header class="flex flex-wrap items-baseline gap-3">
       <h1 class="text-2xl font-bold">{{ t("nav.analyses") }}</h1>
       <span class="text-sm text-slate-500" data-test="total">{{ t("common.total", { n: store.total }) }}</span>
+      <RouterLink
+        v-if="context.can('editor')"
+        :to="{ path: '/new/analysis', query: filters.topic ? { topic: filters.topic } : {} }"
+        class="btn ml-auto"
+        data-test="new-analysis"
+      >
+        {{ t("analyses.new") }}
+      </RouterLink>
     </header>
     <FilterBar :fields="fields" :model-value="filters" @update:model-value="apply" />
     <p v-if="load.message.value" data-test="error" class="error">{{ load.message.value }}</p>

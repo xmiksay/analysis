@@ -5,6 +5,7 @@ import { useRoute } from "vue-router";
 import { useAction } from "@/composables/useAction";
 import { ancestorIds } from "@/content/tree";
 import { readJson, writeJson } from "@/storage";
+import { useContextStore } from "@/stores/context";
 import { useTopicsStore } from "@/stores/topics";
 import TopicTreeNode from "./TopicTreeNode.vue";
 
@@ -13,6 +14,7 @@ const COLLAPSED_KEY = "analysis.topics.collapsed";
 const { t } = useI18n();
 const route = useRoute();
 const store = useTopicsStore();
+const context = useContextStore();
 const { message, run } = useAction();
 
 /** Collapsed topic ids, remembered per browser. */
@@ -47,7 +49,18 @@ onMounted(() => void run(() => store.load()));
 
 <template>
   <nav :aria-label="t('topics.title')" class="space-y-2 text-sm" data-test="topic-tree">
-    <h2 class="text-xs font-semibold tracking-wide text-slate-500 uppercase">{{ t("topics.title") }}</h2>
+    <div class="flex items-center gap-2">
+      <h2 class="flex-1 text-xs font-semibold tracking-wide text-slate-500 uppercase">{{ t("topics.title") }}</h2>
+      <RouterLink
+        v-if="context.can('editor')"
+        to="/new/topic"
+        class="btn px-2 py-0 text-xs"
+        :title="t('topics.new')"
+        data-test="new-topic"
+      >
+        + {{ t("topics.newShort") }}
+      </RouterLink>
+    </div>
     <p v-if="message" class="error">{{ message }}</p>
     <ul v-if="store.tree.length">
       <TopicTreeNode

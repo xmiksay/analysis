@@ -11,12 +11,16 @@ import TopicLinks from "@/components/content/TopicLinks.vue";
 import { useAction } from "@/composables/useAction";
 import { pagePath, topicPath } from "@/content/links";
 import { formatDate } from "@/format";
+import { useContextStore } from "@/stores/context";
 import { useTopicsStore } from "@/stores/topics";
+import PageOrder from "./PageOrder.vue";
+import TopicActions from "./TopicActions.vue";
 
 const props = defineProps<{ slug: string }>();
 const { t, locale } = useI18n();
 const store = useTopicsStore();
 const load = useAction();
+const context = useContextStore();
 
 const d = computed(() => (store.detail?.topic.slug === props.slug ? store.detail : null));
 
@@ -27,6 +31,9 @@ watch(() => props.slug, (slug) => void load.run(() => store.loadDetail(slug)), {
   <LoadState :action="load" :ready="!!d">
     <article v-if="d" class="space-y-6">
       <DetailHeader :title="d.topic.title">
+        <template v-if="context.can('editor')" #actions>
+          <TopicActions :slug="slug" :title="d.topic.title" :has-review="d.review.exists" />
+        </template>
         <span v-if="d.topic.parent">
           {{ t("topics.parent") }}
           <RouterLink :to="topicPath(d.topic.parent)" class="link">{{ store.title(d.topic.parent) }}</RouterLink>
@@ -65,6 +72,7 @@ watch(() => props.slug, (slug) => void load.run(() => store.loadDetail(slug)), {
         <ul v-if="d.pages.length" class="divide-y divide-slate-200 dark:divide-slate-800">
           <li v-for="p in d.pages" :key="p.slug" class="space-y-1 py-3" :data-test="`page-${p.slug}`">
             <div class="flex flex-wrap items-baseline gap-2">
+              <PageOrder v-if="context.can('editor')" :topic="slug" :pages="d.pages" :page="p.slug" />
               <RouterLink :to="pagePath(slug, p.slug)" class="font-medium hover:underline">{{ p.title }}</RouterLink>
               <Badge v-if="p.stale" tone="amber" data-test="stale">{{ t("content.stale", { n: p.newer_analyses }) }}</Badge>
               <span class="text-xs text-slate-500">{{ formatDate(p.updated_at, locale) }}</span>

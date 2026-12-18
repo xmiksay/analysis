@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { useRouter } from "vue-router";
+import ConfirmButton from "@/components/ConfirmButton.vue";
 import Backlinks from "@/components/content/Backlinks.vue";
 import Badge from "@/components/content/Badge.vue";
 import DetailHeader from "@/components/content/DetailHeader.vue";
@@ -12,11 +14,19 @@ import { useAction } from "@/composables/useAction";
 import { TONES } from "@/content/enums";
 import { formatDate } from "@/format";
 import { useAnalysesStore } from "@/stores/analyses";
+import { useContextStore } from "@/stores/context";
 
 const props = defineProps<{ slug: string }>();
 const { t, locale } = useI18n();
 const store = useAnalysesStore();
 const load = useAction();
+const remove = useAction();
+const context = useContextStore();
+const router = useRouter();
+
+async function onDelete() {
+  if (await remove.run(() => store.remove(props.slug))) await router.push("/analyses");
+}
 
 const a = computed(() => (store.detail?.slug === props.slug ? store.detail : null));
 
@@ -27,6 +37,18 @@ watch(() => props.slug, (slug) => void load.run(() => store.loadDetail(slug)), {
   <LoadState :action="load" :ready="!!a">
     <article v-if="a" class="space-y-6">
       <DetailHeader :title="a.title">
+        <template v-if="context.can('editor')" #actions>
+          <RouterLink :to="`/analyses/${slug}/edit`" class="btn" data-test="edit">{{ t("common.edit") }}</RouterLink>
+          <ConfirmButton
+            :message="t('analyses.confirmDelete', { title: a.title })"
+            :disabled="remove.busy.value"
+            data-test="delete"
+            @confirm="onDelete"
+          >
+            {{ t("common.delete") }}
+          </ConfirmButton>
+          <p v-if="remove.message.value" class="error w-full" role="alert">{{ remove.message.value }}</p>
+        </template>
         <Badge :tone="TONES.analysisStatus[a.status]" data-test="status">{{ t(`analysisStatus.${a.status}`) }}</Badge>
         <span>{{ t("analyses.relevance") }} <Badge :tone="TONES.relevance[a.relevance]">{{ t(`relevance.${a.relevance}`) }}</Badge></span>
         <span>{{ t("analyses.impact") }} <Badge :tone="TONES.impact[a.impact]">{{ t(`impact.${a.impact}`) }}</Badge></span>

@@ -1,7 +1,8 @@
 import { defineStore } from "pinia";
 import { computed, ref } from "vue";
-import { get } from "@/api/client";
-import type { Topic, TopicDetail } from "@/api/types";
+import { get, send } from "@/api/client";
+import type { Topic, TopicDetail, TopicInput } from "@/api/types";
+import type { Patch } from "@/forms/patch";
 import { buildTree } from "@/content/tree";
 import { latestOnly } from "./paged";
 
@@ -34,5 +35,18 @@ export const useTopicsStore = defineStore("topics", () => {
     await latest(get("/api/topics/{slug}", { params: { slug } }), (d) => (detail.value = d));
   }
 
-  return { topics, detail, load, tree, bySlug, title, loadDetail };
+  /** Upserts a topic, then reloads the tree (a move or a new topic changes it). */
+  async function save(slug: string, body: Patch<TopicInput>) {
+    const saved = await send("put", "/api/topics/{slug}", { params: { slug }, body });
+    await load(true);
+    return saved;
+  }
+
+  async function remove(slug: string): Promise<void> {
+    await send("delete", "/api/topics/{slug}", { params: { slug } });
+    if (detail.value?.topic.slug === slug) detail.value = null;
+    await load(true);
+  }
+
+  return { topics, detail, load, tree, bySlug, title, loadDetail, save, remove };
 });

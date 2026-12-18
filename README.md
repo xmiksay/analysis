@@ -11,8 +11,10 @@ HTTP routes and the access model: [`docs/api.md`](docs/api.md).
 
 Status: phase 6 (UI) in progress — spaces on subdomains (created by the CLI), each autonomous: its own OIDC
 provider, SMTP, users and access policy (invite only / open / roles from the IdP); sessions, members and
-roles, invitations, API tokens; UI for all of it. The content REST API (in the UI so far read-only: dashboard,
-topic tree sidebar, news, analyses timeline, overview pages and reviews with version diffs, search): topic tree,
+roles, invitations, API tokens; UI for all of it. The content REST API (in the UI: dashboard,
+topic tree sidebar, news, analyses timeline, overview pages and reviews with version diffs, search; editors
+write topics, overview pages, reviews, analyses, tags and skills with a markdown editor; news triage, feeds and
+sources are still read-only there): topic tree,
 sources (relevance per exact domain), news, analyses with supersede, versioned overview pages and reviews with
 staleness, the agent's work queue and full-text search ([`docs/api/domain.md`](docs/api/domain.md)); RSS /
 Atom feeds polled by a background worker, full articles fetched as markdown, per-site fetch settings

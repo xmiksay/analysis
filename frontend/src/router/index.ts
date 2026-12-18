@@ -10,6 +10,10 @@ declare module "vue-router" {
   }
 }
 
+/** Write routes are the editors'. */
+const editRoutes = (routes: RouteRecordRaw[]): RouteRecordRaw[] =>
+  routes.map((r) => ({ ...r, meta: { ...r.meta, minRole: "editor" } }) as RouteRecordRaw);
+
 const notFound: RouteRecordRaw = { path: "/:pathMatch(.*)*", name: "not-found", component: NotFoundView };
 
 const baseRoutes: RouteRecordRaw[] = [
@@ -38,6 +42,36 @@ const spaceRoutes: RouteRecordRaw[] = [
   },
   { path: "/topics/:slug/review", name: "review", component: () => import("@/views/topics/PageView.vue"), props: true },
   { path: "/search", name: "search", component: () => import("@/views/SearchView.vue") },
+  { path: "/tags", name: "tags", component: () => import("@/views/tags/TagsView.vue") },
+  { path: "/skills", name: "skills", component: () => import("@/views/skills/SkillsView.vue") },
+  { path: "/skills/:slug", name: "skill", component: () => import("@/views/skills/SkillView.vue"), props: true },
+  // Editing: create routes live under /new, so no slug (`new` is a valid one) can shadow them.
+  ...editRoutes([
+    { path: "/new/topic", name: "topic-new", component: () => import("@/views/topics/TopicForm.vue") },
+    { path: "/topics/:slug/edit", name: "topic-edit", component: () => import("@/views/topics/TopicForm.vue"), props: true },
+    { path: "/topics/:slug/new-page", name: "page-new", component: () => import("@/views/topics/PageForm.vue"), props: true },
+    {
+      path: "/topics/:slug/overview/:page/edit",
+      name: "page-edit",
+      component: () => import("@/views/topics/PageForm.vue"),
+      props: true,
+    },
+    {
+      path: "/topics/:slug/review/edit",
+      name: "review-edit",
+      component: () => import("@/views/topics/PageForm.vue"),
+      props: (route) => ({ slug: route.params.slug, review: true }),
+    },
+    { path: "/new/analysis", name: "analysis-new", component: () => import("@/views/analyses/AnalysisForm.vue") },
+    {
+      path: "/analyses/:slug/edit",
+      name: "analysis-edit",
+      component: () => import("@/views/analyses/AnalysisForm.vue"),
+      props: true,
+    },
+    { path: "/new/skill", name: "skill-new", component: () => import("@/views/skills/SkillForm.vue") },
+    { path: "/skills/:slug/edit", name: "skill-edit", component: () => import("@/views/skills/SkillForm.vue"), props: true },
+  ]),
   // Open to non-members too: accepting is how they become one.
   { path: "/invite/:token", name: "invite", component: () => import("@/views/space/InviteView.vue"), props: true },
   { path: "/members", name: "members", component: () => import("@/views/space/MembersView.vue") },

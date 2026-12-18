@@ -1,7 +1,8 @@
 import { defineStore } from "pinia";
 import { ref } from "vue";
-import { get } from "@/api/client";
-import type { AnalysesQuery, AnalysisView } from "@/api/types";
+import { get, send } from "@/api/client";
+import type { AnalysesQuery, AnalysisInput, AnalysisView } from "@/api/types";
+import type { Patch } from "@/forms/patch";
 import { latestOnly, pagedList } from "./paged";
 
 export const useAnalysesStore = defineStore("analyses", () => {
@@ -14,5 +15,17 @@ export const useAnalysesStore = defineStore("analyses", () => {
     await latest(get("/api/analyses/{slug}", { params: { slug } }), (a) => (detail.value = a));
   }
 
-  return { ...list, detail, loadDetail };
+  async function save(slug: string, body: Patch<AnalysisInput>) {
+    const saved = await send("put", "/api/analyses/{slug}", { params: { slug }, body });
+    const { warnings: _, ...view } = saved;
+    detail.value = view;
+    return saved;
+  }
+
+  async function remove(slug: string): Promise<void> {
+    await send("delete", "/api/analyses/{slug}", { params: { slug } });
+    if (detail.value?.slug === slug) detail.value = null;
+  }
+
+  return { ...list, detail, loadDetail, save, remove };
 });

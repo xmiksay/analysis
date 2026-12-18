@@ -20,6 +20,8 @@ const SECTIONS = [
   { name: "news", path: "/news" },
   { name: "analyses", path: "/analyses" },
   { name: "search", path: "/search" },
+  { name: "tags", path: "/tags" },
+  { name: "skills", path: "/skills" },
 ];
 const SPACE_MENU: { name: string; minRole: Role }[] = [
   { name: "members", minRole: "viewer" },

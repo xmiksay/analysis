@@ -13,6 +13,13 @@
     "api-types": "openapi-typescript"
   },
   "dependencies": {
+    "@tiptap/core": "3.35.1",
+    "@tiptap/extension-list": "3.35.1",
+    "@tiptap/extension-table": "3.35.1",
+    "@tiptap/markdown": "3.35.1",
+    "@tiptap/pm": "3.35.1",
+    "@tiptap/starter-kit": "3.35.1",
+    "@tiptap/vue-3": "3.35.1",
     "diff": "^9.0.0",
     "markdown-it": "^15.0.3",
     "pinia": "^3.0.4",

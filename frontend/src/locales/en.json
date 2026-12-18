@@ -30,7 +30,9 @@
     "news": "News",
     "analyses": "Analyses",
     "search": "Search",
-    "space": "Space"
+    "space": "Space",
+    "tags": "Tags",
+    "skills": "Skills"
   },
   "auth": {
     "login": "Log in",
@@ -146,7 +148,11 @@
     "total": "Total: {n}",
     "loadMore": "Load more",
     "refresh": "Refresh",
-    "close": "Close"
+    "close": "Close",
+    "cancel": "Cancel",
+    "confirm": "Confirm",
+    "edit": "Edit",
+    "delete": "Delete"
   },
   "errors": {
     "boot": "The application could not load. Check your connection and reload the page.",
@@ -160,7 +166,13 @@
     "bad_request": "Invalid request.",
     "fields": {
       "slug": {
-        "mismatch": "The slug does not match."
+        "mismatch": "The slug does not match.",
+        "taken": "This slug is already used.",
+        "required": "Enter a slug.",
+        "invalid_chars": "Only lowercase letters, digits and hyphens.",
+        "too_short": "The slug is too short.",
+        "edge_hyphen": "The slug cannot start or end with a hyphen.",
+        "too_long": "The slug is too long."
       },
       "email": {
         "invalid": "Enter a valid e-mail address."
@@ -207,19 +219,54 @@
       },
       "limit": {
         "out_of_range": "The page size is out of range."
+      },
+      "parent": {
+        "unknown": "Unknown parent topic.",
+        "too_deep": "The topic tree would be deeper than 8 levels."
+      },
+      "topics": {
+        "required": "Pick at least one topic.",
+        "unknown": "An unknown topic is selected."
+      },
+      "supersedes": {
+        "unknown": "No analysis has this slug.",
+        "self": "An analysis cannot supersede itself."
+      },
+      "news": {
+        "unknown": "A linked news item does not exist."
+      },
+      "color": {
+        "invalid": "Pick a color as #rrggbb."
+      },
+      "body": {
+        "required": "Write the text."
       }
     },
     "reasons": {
       "required": "Fill in the required field.",
       "too_long": "The value is too long.",
       "invalid": "The value is invalid.",
-      "unknown": "Unknown value."
+      "unknown": "Unknown value.",
+      "too_many": "Too many entries.",
+      "too_short": "The value is too short.",
+      "out_of_range": "The value is out of range.",
+      "self": "It cannot refer to itself.",
+      "too_deep": "Nested too deep.",
+      "invalid_chars": "The value has characters that are not allowed.",
+      "edge_hyphen": "The value cannot start or end with a hyphen.",
+      "taken": "This value is already used."
     },
     "managed_by_idp": "Roles are managed by the identity provider.",
     "oidc_discovery_failed": "The identity provider did not answer discovery at this issuer.",
     "smtp_failed": "The e-mail could not be sent through the SMTP server.",
     "smtp_not_configured": "No SMTP server is set.",
-    "no_email": "Your account has no e-mail address verified by the identity provider."
+    "no_email": "Your account has no e-mail address verified by the identity provider.",
+    "topic_has_children": "The topic has subtopics: move or delete them first.",
+    "topic_cycle": "A topic cannot be moved under itself or its subtopics.",
+    "supersede_cycle": "The analyses would supersede each other in a loop.",
+    "conflict": "Someone else changed this at the same time. Reload and try again.",
+    "busy": "The server is busy. Please try again.",
+    "too_many_skills": "The space already has the maximum number of skills."
   },
   "idp": {
     "managed": "Roles are managed by the identity provider."
@@ -252,7 +299,18 @@
     "noReview": "No review yet.",
     "pages": "Overview pages",
     "noPages": "No overview pages yet.",
-    "reviewOf": "Review: {topic}"
+    "reviewOf": "Review: {topic}",
+    "root": "— top level —",
+    "new": "New topic",
+    "newShort": "New",
+    "edit": "Edit topic {title}",
+    "parentField": "Parent topic",
+    "description": "Description",
+    "newSubtopic": "New subtopic",
+    "newPage": "New page",
+    "editReview": "Edit review",
+    "writeReview": "Write review",
+    "confirmDelete": "Delete the topic {title} with its overview pages and review? Its news and analyses stay."
   },
   "filters": {
     "any": "any",
@@ -352,7 +410,21 @@
     "supersedes": "Supersedes",
     "supersededBy": "Superseded by",
     "sources": "Sources",
-    "news": "Linked news"
+    "news": "Linked news",
+    "new": "New analysis",
+    "edit": "Edit analysis {title}",
+    "confirmDelete": "Delete the analysis {title}?",
+    "topics": "Topics",
+    "keywordsHint": "Comma separated; used by search.",
+    "statusHint": "Superseded is set by the system when another analysis supersedes this one.",
+    "supersedesHint": "Slug of the analysis this one replaces.",
+    "sourceUrl": "URL",
+    "sourceTitle": "Title",
+    "sourceDate": "Published",
+    "addSource": "Add source",
+    "newsAdd": "Link news",
+    "newsAddHint": "News ID or link (/news/…)",
+    "newsInvalid": "Enter a news ID or a link to a news item."
   },
   "history": {
     "title": "Version history",
@@ -366,5 +438,83 @@
   "search": {
     "prompt": "Enter a text to search analyses, news and overview pages.",
     "none": "Nothing found."
+  },
+  "forms": {
+    "slug": "Slug",
+    "slugHint": "Lowercase letters, digits and hyphens; it cannot be changed later.",
+    "title": "Title",
+    "tags": "Tags",
+    "body": "Text",
+    "unsaved": "You have unsaved changes. Leave anyway?",
+    "unsavedMark": "Unsaved changes",
+    "moveUp": "Move up",
+    "moveDown": "Move down",
+    "remove": "Remove"
+  },
+  "editor": {
+    "toolbar": "Formatting",
+    "heading": "Block type",
+    "paragraph": "Paragraph",
+    "headingLevel": "Heading {level}",
+    "bold": "Bold",
+    "italic": "Italic",
+    "code": "Code",
+    "bulletList": "Bullet list",
+    "orderedList": "Numbered list",
+    "taskList": "Task list",
+    "blockquote": "Quote",
+    "codeBlock": "Code block",
+    "link": "Link",
+    "linkPrompt": "Link target (https://…, mailto:… or an app path such as /analyses/slug); empty removes the link:",
+    "linkInvalid": "Only http(s), mailto and app paths starting with a single / are allowed.",
+    "table": "Table",
+    "addRow": "+ row",
+    "addColumn": "+ column",
+    "deleteTable": "Delete table",
+    "undo": "Undo",
+    "redo": "Redo",
+    "empty": "Nothing to preview.",
+    "tabs": {
+      "wysiwyg": "Editor",
+      "raw": "Markdown",
+      "preview": "Preview"
+    }
+  },
+  "pages": {
+    "new": "New overview page in {topic}",
+    "edit": "Edit page {title}",
+    "confirmDelete": "Delete the page {title} with all its versions?",
+    "versionHint": "Saving a changed summary or text stores a new version."
+  },
+  "tags": {
+    "none": "No tags yet.",
+    "new": "New tag",
+    "edit": "Edit tag {name}",
+    "name": "Name",
+    "color": "Color",
+    "description": "Description",
+    "descriptionHint": "Markdown: tells the agent when to use the tag.",
+    "confirmDelete": "Delete the tag {name}? Records keep it and show it again if the tag is re-created."
+  },
+  "skills": {
+    "new": "New skill",
+    "edit": "Edit skill {name}",
+    "intro": "Procedures the agent loads over MCP (how to triage, how to write an analysis, …).",
+    "none": "No skills yet.",
+    "name": "Name",
+    "description": "Description",
+    "descriptionHint": "One line: when the agent should load it ({n}/{max}).",
+    "confirmDelete": "Delete the skill {name}?"
+  },
+  "warnings": {
+    "title": "Saved with warnings",
+    "unknown_tag": "{field}: the unknown tag {value} was dropped.",
+    "link_unknown": "{field}: the link {value} points to no record (yet).",
+    "fields": {
+      "tags": "Tags",
+      "body": "Text",
+      "summary": "Summary",
+      "article_markdown": "Article"
+    }
   }
 }

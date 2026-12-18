@@ -30,7 +30,9 @@
     "news": "Zprávy",
     "analyses": "Analýzy",
     "search": "Hledání",
-    "space": "Prostor"
+    "space": "Prostor",
+    "tags": "Štítky",
+    "skills": "Dovednosti"
   },
   "auth": {
     "login": "Přihlásit se",
@@ -146,7 +148,11 @@
     "total": "Celkem: {n}",
     "loadMore": "Načíst další",
     "refresh": "Obnovit",
-    "close": "Zavřít"
+    "close": "Zavřít",
+    "cancel": "Zrušit",
+    "confirm": "Potvrdit",
+    "edit": "Upravit",
+    "delete": "Smazat"
   },
   "errors": {
     "boot": "Aplikaci se nepodařilo načíst. Zkontrolujte připojení a obnovte stránku.",
@@ -160,7 +166,13 @@
     "bad_request": "Neplatný požadavek.",
     "fields": {
       "slug": {
-        "mismatch": "Slug nesouhlasí."
+        "mismatch": "Slug nesouhlasí.",
+        "taken": "Tento slug už je použitý.",
+        "required": "Zadejte slug.",
+        "invalid_chars": "Jen malá písmena, číslice a pomlčky.",
+        "too_short": "Slug je příliš krátký.",
+        "edge_hyphen": "Slug nesmí začínat ani končit pomlčkou.",
+        "too_long": "Slug je příliš dlouhý."
       },
       "email": {
         "invalid": "Zadejte platnou e-mailovou adresu."
@@ -207,19 +219,54 @@
       },
       "limit": {
         "out_of_range": "Velikost stránky je mimo rozsah."
+      },
+      "parent": {
+        "unknown": "Neznámé nadřazené téma.",
+        "too_deep": "Strom témat by byl hlubší než 8 úrovní."
+      },
+      "topics": {
+        "required": "Vyberte aspoň jedno téma.",
+        "unknown": "Vybrané téma neexistuje."
+      },
+      "supersedes": {
+        "unknown": "Analýza s tímto slugem neexistuje.",
+        "self": "Analýza nemůže nahradit sama sebe."
+      },
+      "news": {
+        "unknown": "Připojená zpráva neexistuje."
+      },
+      "color": {
+        "invalid": "Vyberte barvu ve tvaru #rrggbb."
+      },
+      "body": {
+        "required": "Napište text."
       }
     },
     "reasons": {
       "required": "Vyplňte povinné pole.",
       "too_long": "Hodnota je příliš dlouhá.",
       "invalid": "Neplatná hodnota.",
-      "unknown": "Neznámá hodnota."
+      "unknown": "Neznámá hodnota.",
+      "too_many": "Příliš mnoho položek.",
+      "too_short": "Hodnota je příliš krátká.",
+      "out_of_range": "Hodnota je mimo povolený rozsah.",
+      "self": "Nemůže odkazovat sama na sebe.",
+      "too_deep": "Příliš hluboké zanoření.",
+      "invalid_chars": "Hodnota obsahuje nepovolené znaky.",
+      "edge_hyphen": "Hodnota nesmí začínat ani končit pomlčkou.",
+      "taken": "Tato hodnota už je použitá."
     },
     "managed_by_idp": "Role spravuje poskytovatel identity.",
     "oidc_discovery_failed": "Poskytovatel identity na této adrese vydavatele neodpověděl na discovery.",
     "smtp_failed": "E-mail se přes SMTP server nepodařilo odeslat.",
     "smtp_not_configured": "SMTP server není nastaven.",
-    "no_email": "Váš účet nemá e-mailovou adresu ověřenou poskytovatelem identity."
+    "no_email": "Váš účet nemá e-mailovou adresu ověřenou poskytovatelem identity.",
+    "topic_has_children": "Téma má podtémata: nejdřív je přesuňte nebo smažte.",
+    "topic_cycle": "Téma nelze přesunout pod sebe ani pod svá podtémata.",
+    "supersede_cycle": "Analýzy by se nahrazovaly navzájem v kruhu.",
+    "conflict": "Někdo jiný to současně změnil. Načtěte stránku znovu a zkuste to znovu.",
+    "busy": "Server je vytížený. Zkuste to prosím znovu.",
+    "too_many_skills": "Prostor už má maximální počet dovedností."
   },
   "idp": {
     "managed": "Role spravuje poskytovatel identity."
@@ -252,7 +299,18 @@
     "noReview": "Shrnutí zatím není.",
     "pages": "Přehledové stránky",
     "noPages": "Zatím žádné přehledové stránky.",
-    "reviewOf": "Shrnutí: {topic}"
+    "reviewOf": "Shrnutí: {topic}",
+    "root": "— nejvyšší úroveň —",
+    "new": "Nové téma",
+    "newShort": "Nové",
+    "edit": "Upravit téma {title}",
+    "parentField": "Nadřazené téma",
+    "description": "Popis",
+    "newSubtopic": "Nové podtéma",
+    "newPage": "Nová stránka",
+    "editReview": "Upravit přehled",
+    "writeReview": "Napsat přehled",
+    "confirmDelete": "Smazat téma {title} i s jeho stránkami a přehledem? Jeho zprávy a analýzy zůstanou."
   },
   "filters": {
     "any": "vše",
@@ -352,7 +410,21 @@
     "supersedes": "Nahrazuje",
     "supersededBy": "Nahrazena",
     "sources": "Zdroje",
-    "news": "Propojené zprávy"
+    "news": "Propojené zprávy",
+    "new": "Nová analýza",
+    "edit": "Upravit analýzu {title}",
+    "confirmDelete": "Smazat analýzu {title}?",
+    "topics": "Témata",
+    "keywordsHint": "Oddělená čárkou; používá je vyhledávání.",
+    "statusHint": "Stav nahrazená nastaví systém, když ji nahradí jiná analýza.",
+    "supersedesHint": "Slug analýzy, kterou tato nahrazuje.",
+    "sourceUrl": "URL",
+    "sourceTitle": "Název",
+    "sourceDate": "Publikováno",
+    "addSource": "Přidat zdroj",
+    "newsAdd": "Připojit zprávu",
+    "newsAddHint": "ID zprávy nebo odkaz (/news/…)",
+    "newsInvalid": "Zadejte ID zprávy nebo odkaz na zprávu."
   },
   "history": {
     "title": "Historie verzí",
@@ -366,5 +438,83 @@
   "search": {
     "prompt": "Zadejte text a prohledejte analýzy, zprávy a přehledové stránky.",
     "none": "Nic nenalezeno."
+  },
+  "forms": {
+    "slug": "Slug",
+    "slugHint": "Malá písmena, číslice a pomlčky; později ho nelze změnit.",
+    "title": "Název",
+    "tags": "Štítky",
+    "body": "Text",
+    "unsaved": "Máte neuložené změny. Opravdu odejít?",
+    "unsavedMark": "Neuložené změny",
+    "moveUp": "Posunout nahoru",
+    "moveDown": "Posunout dolů",
+    "remove": "Odebrat"
+  },
+  "editor": {
+    "toolbar": "Formátování",
+    "heading": "Typ bloku",
+    "paragraph": "Odstavec",
+    "headingLevel": "Nadpis {level}",
+    "bold": "Tučně",
+    "italic": "Kurzíva",
+    "code": "Kód",
+    "bulletList": "Odrážky",
+    "orderedList": "Číslovaný seznam",
+    "taskList": "Seznam úkolů",
+    "blockquote": "Citace",
+    "codeBlock": "Blok kódu",
+    "link": "Odkaz",
+    "linkPrompt": "Cíl odkazu (https://…, mailto:… nebo cesta v aplikaci, např. /analyses/slug); prázdný odkaz odstraní:",
+    "linkInvalid": "Povolené jsou jen http(s), mailto a cesty v aplikaci začínající jedním /.",
+    "table": "Tabulka",
+    "addRow": "+ řádek",
+    "addColumn": "+ sloupec",
+    "deleteTable": "Smazat tabulku",
+    "undo": "Zpět",
+    "redo": "Znovu",
+    "empty": "Není co zobrazit.",
+    "tabs": {
+      "wysiwyg": "Editor",
+      "raw": "Markdown",
+      "preview": "Náhled"
+    }
+  },
+  "pages": {
+    "new": "Nová stránka v tématu {topic}",
+    "edit": "Upravit stránku {title}",
+    "confirmDelete": "Smazat stránku {title} se všemi jejími verzemi?",
+    "versionHint": "Uložení změněného shrnutí nebo textu vytvoří novou verzi."
+  },
+  "tags": {
+    "none": "Zatím žádné štítky.",
+    "new": "Nový štítek",
+    "edit": "Upravit štítek {name}",
+    "name": "Název",
+    "color": "Barva",
+    "description": "Popis",
+    "descriptionHint": "Markdown: říká agentovi, kdy štítek použít.",
+    "confirmDelete": "Smazat štítek {name}? Záznamy si ho ponechají a znovu ho ukážou, pokud štítek znovu vytvoříte."
+  },
+  "skills": {
+    "new": "Nová dovednost",
+    "edit": "Upravit dovednost {name}",
+    "intro": "Postupy, které si agent načítá přes MCP (jak třídit zprávy, jak psát analýzu, …).",
+    "none": "Zatím žádné dovednosti.",
+    "name": "Název",
+    "description": "Popis",
+    "descriptionHint": "Jeden řádek: kdy ji má agent načíst ({n}/{max}).",
+    "confirmDelete": "Smazat dovednost {name}?"
+  },
+  "warnings": {
+    "title": "Uloženo s upozorněními",
+    "unknown_tag": "{field}: neznámý štítek {value} byl vynechán.",
+    "link_unknown": "{field}: odkaz {value} (zatím) nevede na žádný záznam.",
+    "fields": {
+      "tags": "Štítky",
+      "body": "Text",
+      "summary": "Shrnutí",
+      "article_markdown": "Článek"
+    }
   }
 }

@@ -3,6 +3,7 @@ import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute } from "vue-router";
 import AppHeader from "@/components/layout/AppHeader.vue";
+import SaveNotice from "@/components/SaveNotice.vue";
 import TopicTree from "@/components/layout/TopicTree.vue";
 import { useContextStore } from "@/stores/context";
 import NoAccessView from "@/views/space/NoAccessView.vue";
@@ -37,7 +38,10 @@ watch(
       <main class="min-w-0 flex-1">
         <p v-if="context.failed" data-test="boot-error" class="error">{{ t("errors.boot") }}</p>
         <NoAccessView v-else-if="noAccess" />
-        <RouterView v-else />
+        <template v-else>
+          <SaveNotice />
+          <RouterView />
+        </template>
       </main>
     </div>
   </div>
