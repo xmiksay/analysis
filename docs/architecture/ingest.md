@@ -122,6 +122,13 @@ it can become a crate; a fuzz target is planned for then.
   enters through one choke point (`Emitter::text`) that normalises line endings (`\r\n`, a lone `\r` →
   `\n`: a `\r` would end a code block line without its `> ` / indent prefix) and drops NUL. `$` is not
   escaped (prices stay readable): **the UI renderer must not enable math** (`$…$`).
+- **Images** (`images`, `rewrite_images`): a post-pass over any markdown text (the converter's output or
+  an article written by hand), pulldown-cmark offsets: each absolute `http(s)` image (not one inside
+  another's alt text) is kept, rewritten as `![alt](dest)` (alt as plain text ≤ 100 characters, escaped
+  like text; title dropped; `growth_max` bounds the growth) or made a link by dropping its `!`, as a
+  callback decides; everything else is copied byte for byte. `media::rewrite` (outside the converter)
+  decides by the source's `images` setting and computes the keys; converted articles leave
+  `media::GROWTH_MAX` bytes of room under the 1 MiB cap for it.
 - **Invariants**: outside code no raw `<` and no raw HTML; links and images only with the allowed schemes,
   also through a GFM renderer (autolinks, tables, strikethrough: no tables or other tags appear); no CR or
   NUL;

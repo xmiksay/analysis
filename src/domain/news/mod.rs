@@ -201,6 +201,11 @@ pub struct NewsQuery {
     pub topic: Option<String>,
     /// Tag slug (it must exist in the space).
     pub tag: Option<String>,
+    /// Feed id: the items of that feed (it must exist in the space).
+    pub feed: Option<Uuid>,
+    /// Source domain, an exact match (normalized like a source's: lowercase,
+    /// no leading `www.`); subdomains are other sources.
+    pub domain: Option<String>,
     /// `published_at` (else `created_at`) ≥ since.
     pub since: Option<DateTime<Utc>>,
     /// `published_at` (else `created_at`) ≤ until.

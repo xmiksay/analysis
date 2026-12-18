@@ -33,6 +33,8 @@ concurrent writers are ordered.
   `news_space_domain (space_id, domain)` for a domain-wide refetch.
 - `m20261222_000001_mcp` (phase 5): `spaces.mcp_remove_tools` and `spaces.mcp_output_schemas` (both
   `boolean NOT NULL DEFAULT false`) and the table `skills` (below).
+- `m20261223_000001_media` (phase 6): the table `media` (below) and `sources.images` (`link | proxy`,
+  default `proxy`).
 - `m20261218_000001_auth_spaces` (uuid keys, `timestamptz`):
 
 | Table | Holds |
@@ -61,7 +63,7 @@ concurrent writers are ordered.
 |---|---|
 | `tags` | space-global: `(space_id, slug)` key (slug immutable, DB check of its shape, 1–40), `name`, `description` (≤ 4 KiB), `color` (`#rrggbb`) |
 | `topics` | tree: `parent_id` → `(space_id, id)` (`NO ACTION`: no delete with children), `slug` unique per space, `title`, `description`, `position`, `tags text[]` (GIN) |
-| `sources` | per exact source domain: `(space_id, domain)` key (normalized, ≤ 500 per space), `relevance`, `include` / `exclude` (`text[]`, ≤ 20 each; selectors parsed by the API), `try_md_variant`, `user_agent` (≤ 200) / `accept_language` (≤ 100; printable ASCII checks), `fetch_articles`, `created_at` / `updated_at` (phase 3 created it as `source_relevance`, with `topic_source_relevance` for topic overrides; phase 4b merged and dropped them) |
+| `sources` | per exact source domain: `(space_id, domain)` key (normalized, ≤ 500 per space), `relevance`, `include` / `exclude` (`text[]`, ≤ 20 each; selectors parsed by the API), `try_md_variant`, `user_agent` (≤ 200) / `accept_language` (≤ 100; printable ASCII checks), `fetch_articles`, `images` (`link` / `proxy`; phase 6), `created_at` / `updated_at` (phase 3 created it as `source_relevance`, with `topic_source_relevance` for topic overrides; phase 4b merged and dropped them) |
 | `news` | `url`, `canonical_url` (unique per space; both ≤ 2048 bytes, a `CHECK` that keeps the btree key small), `domain`, `title`, `summary`, `published_at`, `status`, article markdown / status / error / source, `article_lease_until` (phase 4), `feed_id` (FK to `feeds`, set null on delete) + `guid` (≤ 1024 bytes; unique per feed), `tags text[]` (GIN), `tsv` |
 | `feeds` | `url` unique per space (≤ 2048 bytes, ≤ 200 feeds per space), `title` (≤ 500, empty = from the feed), `poll_interval_minutes` (5–1440), `enabled`, `articles` (`auto` / `feed` / `fetch`), `etag` / `last_modified` (≤ 1024 bytes), `last_polled_at`, `next_poll_at` (due time), `poll_lease_until` (a poll in progress), `last_error` (≤ 1024 bytes) / `last_error_at`, `consecutive_failures` |
 | `news_topics` | triage links (cascade from both sides) |
@@ -69,6 +71,7 @@ concurrent writers are ordered.
 | `analysis_topics`, `analysis_sources` (ordered by `position`), `analysis_news` | an analysis' links, cascade with it |
 | `pages` | overview pages (`kind = 'page'`, `slug` unique per topic, `title`) and reviews (`kind = 'review'`, one per topic): `position`, the **current** `summary` / `body` (so the search index covers only current versions), `version_id` (deferred FK to its version) / `version_at`, `tags text[]` (GIN; on the page, not the version), `tsv` |
 | `skills` | phase 5: `(space_id, slug)` key (the topic slug shape), `name` (1–200), `description` (1–300, one line: a DB check), `body` (≤ 200 KiB), `created_at` / `updated_at`; ≤ 200 per space (an app rule) |
+| `media` | phase 6: the article images served by `/api/media/{key}`: `id`, `key` (16 hex digits + an image extension, DB check; unique per space), `url` (≤ 2048 bytes; unique per space), `created_at`. Registered with the article that shows it, never deleted with news (rows are shared by URL, nothing but the URL is stored) |
 | `page_versions` | every version: `summary`, `body`, author user / token id (no FK: history outlives them) + label, `created_at` |
 
   **Search**: `fts_unaccent(text)` (IMMUTABLE wrapper over `public.unaccent`) and `fts_doc(text | text[],
@@ -107,6 +110,7 @@ token and invitation creates. Writes of different records otherwise never wait f
 | tag upsert | `INSERT … ON CONFLICT DO NOTHING`; else the row `FOR NO KEY UPDATE`, update | the key decides created (201) vs replaced (200); a delete in between: another round (`UPSERT_ATTEMPTS`, then `409 conflict`) |
 | news upsert (manual) | the same on `(space_id, canonical_url)` | as tags |
 | feed ingest | its inserts: the rows sorted by canonical URL, `ON CONFLICT DO NOTHING` (any unique key) | a concurrent writer's entry is a duplicate, the counts come from `RETURNING id`; an insert holds the unique key of each row it stored until commit, and two feeds sharing entries take them in one order (the guid key is per feed, and one feed is polled under a lease) |
+| media registration (an article stored) | `INSERT … ON CONFLICT DO NOTHING` (any unique key), the rows sorted by URL, in the article's transaction | a URL registered concurrently is kept; shared URLs are taken in one order |
 | news triage / status / refetch | the item `FOR NO KEY UPDATE` (triage: its topics `FOR KEY SHARE` first) | status rules are read-modify-write of one row |
 | topic upsert / delete | the **spaces row** `FOR NO KEY UPDATE` | the tree rules (no cycle, delete without children) span rows |
 | writes linking topics (triage, analysis) | the topics `FOR KEY SHARE` while resolving the slugs | what the FK check takes, but before deciding: a topic delete waits for the write, or the write finds the topic gone (`422 unknown`); topic edits do not wait |

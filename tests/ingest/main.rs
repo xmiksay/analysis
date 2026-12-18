@@ -11,6 +11,8 @@ mod claims;
 mod content;
 mod controls;
 mod feeds;
+mod media;
+mod media_pages;
 mod pages;
 mod poll;
 mod server;

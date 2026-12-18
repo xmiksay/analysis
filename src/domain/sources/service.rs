@@ -77,6 +77,7 @@ pub async fn put(
         user_agent: v.user_agent,
         accept_language: v.accept_language,
         fetch_articles: merged.fetch_articles,
+        images: merged.images,
         created_at: existing.as_ref().map_or(now, |e| e.created_at),
         updated_at: now,
     };
@@ -121,6 +122,17 @@ pub async fn rules(
 ) -> Result<SiteRules, AppError> {
     let found = repo::find(db, space_id, domain).await?;
     Ok(found.map(SiteRules::from).unwrap_or_default())
+}
+
+/// Every setting of exactly the normalized `domain` (the defaults without a
+/// record).
+pub async fn settings(
+    db: &impl ConnectionTrait,
+    space_id: Uuid,
+    domain: &str,
+) -> Result<SourceSettings, AppError> {
+    let found = repo::find(db, space_id, domain).await?;
+    Ok(found.map(SourceSettings::from).unwrap_or_default())
 }
 
 /// The relevance of exactly the normalized `domain` (`normal` without a record).

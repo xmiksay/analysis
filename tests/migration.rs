@@ -75,16 +75,16 @@ async fn other_schemas_do_not_wait() {
     .expect("migrations");
 }
 
-/// The domain, ingest, sources and MCP migrations' `down()` undo them
-/// completely: they apply again.
+/// The domain, ingest, sources, MCP and media migrations' `down()` undo
+/// them completely: they apply again.
 #[tokio::test]
 async fn domain_migrations_roll_back() {
     let db = TestDb::new().await;
-    Migrator::down(&db.conn, Some(4)).await.expect("down");
+    Migrator::down(&db.conn, Some(5)).await.expect("down");
     let pending = Migrator::get_pending_migrations(&db.conn)
         .await
         .expect("pending");
-    assert_eq!(pending.len(), 4);
+    assert_eq!(pending.len(), 5);
     Migrator::up(&db.conn, None).await.expect("up again");
 }
 
@@ -95,8 +95,8 @@ async fn domain_migrations_roll_back() {
 async fn source_relevance_rows_become_sources() {
     let db = TestDb::new().await;
     let space = common::seed::Fixture::new(&db.conn, "mig").await.space.id;
-    // Back to before the sources migration (the MCP one comes after it).
-    Migrator::down(&db.conn, Some(2)).await.expect("down");
+    // Back to before the sources migration (the MCP and media ones come after it).
+    Migrator::down(&db.conn, Some(3)).await.expect("down");
     let topic = uuid::Uuid::new_v4();
     db.conn
         .execute_unprepared(&format!(
@@ -161,7 +161,7 @@ async fn source_relevance_rows_become_sources() {
         .expect("row");
     assert!(overrides.try_get::<bool>("", "gone").expect("gone"));
 
-    Migrator::down(&db.conn, Some(2)).await.expect("down again");
+    Migrator::down(&db.conn, Some(3)).await.expect("down again");
     let back = db
         .conn
         .query_one(Statement::from_string(

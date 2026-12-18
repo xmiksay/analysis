@@ -1,8 +1,11 @@
 //! News: upsert by canonical URL, the ignore rule, triage, status changes, filters.
 
 use axum::http::{Method, StatusCode};
+use sea_orm::ConnectionTrait;
 use serde_json::json;
 
+use crate::common::request::req;
+use crate::common::seed::Fixture;
 use crate::{Ctx, code, field, keys};
 
 #[tokio::test]
@@ -267,6 +270,73 @@ async fn list_filters() {
     );
     assert_eq!(
         c.get("/api/news?status=bogus").await.status,
+        StatusCode::BAD_REQUEST
+    );
+}
+
+#[tokio::test]
+async fn list_filters_by_feed_and_domain() {
+    let c = Ctx::new("newsfeed").await;
+    let res = c
+        .put("/api/feeds", json!({"url": "https://feeds.example/rss"}))
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.text());
+    let feed = res.json()["id"].as_str().expect("feed id").to_string();
+    let a = c.news("https://www.a.cz/one", "One").await;
+    let b = c.news("https://a.cz/two", "Two").await;
+    let sub = c.news("https://zpravy.a.cz/three", "Three").await;
+    c.db.conn
+        .execute_unprepared(&format!(
+            "UPDATE news SET feed_id = '{feed}' WHERE id IN ('{a}', '{sub}')"
+        ))
+        .await
+        .expect("link the feed");
+
+    let mut by_domain = keys(&c.json("/api/news?domain=WWW.A.cz.").await, "id");
+    by_domain.sort();
+    let mut want = vec![a.clone(), b.clone()];
+    want.sort();
+    assert_eq!(by_domain, want, "exact domain, normalized; no subdomains");
+    let mut by_feed = keys(&c.json(&format!("/api/news?feed={feed}")).await, "id");
+    by_feed.sort();
+    let mut want = vec![a.clone(), sub.clone()];
+    want.sort();
+    assert_eq!(by_feed, want);
+    assert_eq!(
+        keys(
+            &c.json(&format!("/api/news?feed={feed}&domain=a.cz")).await,
+            "id"
+        ),
+        std::slice::from_ref(&a),
+        "filters combine"
+    );
+
+    assert_eq!(
+        field(
+            &c.get(&format!("/api/news?feed={}", uuid::Uuid::new_v4()))
+                .await,
+            "feed"
+        ),
+        "unknown"
+    );
+    // Another space's feed is unknown here.
+    let other = Fixture::new(&c.db.conn, "newsfeed-other").await;
+    let res = req(Method::PUT, &other.host(), "/api/feeds")
+        .session(&other.editor.session)
+        .json(json!({"url": "https://feeds.example/other"}))
+        .send(&c.app)
+        .await;
+    let foreign = res.json()["id"].as_str().expect("feed id").to_string();
+    assert_eq!(
+        field(&c.get(&format!("/api/news?feed={foreign}")).await, "feed"),
+        "unknown"
+    );
+    assert_eq!(
+        field(&c.get("/api/news?domain=a%20b").await, "domain"),
+        "invalid"
+    );
+    assert_eq!(
+        c.get("/api/news?feed=nope").await.status,
         StatusCode::BAD_REQUEST
     );
 }

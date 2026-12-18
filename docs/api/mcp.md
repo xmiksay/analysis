@@ -50,7 +50,7 @@ the OpenAPI document; its output schema is the REST operation's `200` body, list
 | `list_topics` | viewer | | the topic tree, flat |
 | `get_topic` | viewer | `slug` | topic + overview page summaries + review + staleness |
 | `get_overview_page` | viewer | `topic`, `slug` | current version + staleness |
-| `list_news` | viewer | | filters `status`, `topic`, `tag`, `since`, `until`, `q`, `sort` |
+| `list_news` | viewer | | filters `status`, `topic`, `tag`, `feed`, `domain`, `since`, `until`, `q`, `sort` |
 | `get_news` | viewer | `id` | with article, topics, analyses |
 | `list_analyses` | viewer | | filters `topic`, `status`, `tag`, `relevance`, `impact`, `since`, `until`, `q` |
 | `get_analysis` | viewer | `slug` | with topics, sources, news, supersede links |

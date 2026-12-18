@@ -4,7 +4,7 @@
 //! `Accept-Language`, or no fetching at all). Keyed by the normalized domain
 //! and matched **exactly** (`news.example.com` does not use `example.com`'s
 //! record); a domain without a record has the defaults (`normal`, fetched, no
-//! selectors, no variant, no custom headers). `ignore` stores new news of the
+//! selectors, no variant, no custom headers, images proxied). `ignore` stores new news of the
 //! domain `ignored` and disables article fetching like `fetch_articles = false`.
 
 pub mod repo;
@@ -17,7 +17,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use crate::domain::kinds::SourceRelevance;
+use crate::domain::kinds::{SourceImages, SourceRelevance};
 use crate::domain::urls;
 use crate::error::AppError;
 use crate::patch::Patch;
@@ -78,6 +78,12 @@ pub struct SourceInput {
     #[serde(default)]
     #[schema(value_type = Option<bool>)]
     pub fetch_articles: Patch<bool>,
+    /// The images of the site's articles: `proxy` (default) — served through
+    /// `/api/media/{key}`, `link` — plain links. Applies to articles stored
+    /// later (a refetch re-applies it).
+    #[serde(default)]
+    #[schema(value_type = Option<SourceImages>)]
+    pub images: Patch<SourceImages>,
 }
 
 /// Every setting of a source record (a write's merged result, before [`validate`]).
@@ -90,6 +96,7 @@ pub struct SourceSettings {
     pub user_agent: Option<String>,
     pub accept_language: Option<String>,
     pub fetch_articles: bool,
+    pub images: SourceImages,
 }
 
 impl Default for SourceSettings {
@@ -102,6 +109,7 @@ impl Default for SourceSettings {
             user_agent: None,
             accept_language: None,
             fetch_articles: true,
+            images: SourceImages::Proxy,
         }
     }
 }
@@ -116,6 +124,7 @@ impl From<SourceModel> for SourceSettings {
             user_agent: m.user_agent,
             accept_language: m.accept_language,
             fetch_articles: m.fetch_articles,
+            images: m.images,
         }
     }
 }
@@ -135,6 +144,7 @@ impl SourceInput {
             fetch_articles: self
                 .fetch_articles
                 .or_default(Some(c.fetch_articles), || d.fetch_articles),
+            images: self.images.or_default(Some(c.images), || d.images),
         }
     }
 }
@@ -150,6 +160,7 @@ pub struct SourceView {
     pub user_agent: Option<String>,
     pub accept_language: Option<String>,
     pub fetch_articles: bool,
+    pub images: SourceImages,
     /// `false`: no stored record, every field is the default (and the times null).
     pub configured: bool,
     pub created_at: Option<DateTime<Utc>>,
@@ -167,6 +178,7 @@ impl From<SourceModel> for SourceView {
             user_agent: m.user_agent,
             accept_language: m.accept_language,
             fetch_articles: m.fetch_articles,
+            images: m.images,
             configured: true,
             created_at: Some(m.created_at),
             updated_at: Some(m.updated_at),
@@ -187,6 +199,7 @@ impl SourceView {
             user_agent: d.user_agent,
             accept_language: d.accept_language,
             fetch_articles: d.fetch_articles,
+            images: d.images,
             configured: false,
             created_at: None,
             updated_at: None,

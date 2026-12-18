@@ -16,6 +16,7 @@ pub mod ingest;
 mod layering;
 pub mod mail;
 pub mod mcp;
+pub mod media;
 pub mod migration;
 pub mod openapi;
 pub mod patch;

@@ -46,6 +46,11 @@ pub enum AppError {
     #[error("method not allowed")]
     MethodNotAllowed,
 
+    /// An upstream server (the image proxy's) failed or answered something
+    /// refused; the code is stable, the cause is never sent.
+    #[error("bad gateway: {0}")]
+    BadGateway(&'static str),
+
     /// A dependency (the database) is down; the cause is logged.
     #[error("service unavailable: {0:#}")]
     Unavailable(anyhow::Error),
@@ -68,7 +73,8 @@ pub struct ErrorBody {
     /// `managed_by_idp`, `topic_cycle`, `topic_has_children`, `supersede_cycle`,
     /// `news_analyzed`, `news_not_ignored`, `news_ignored`, `poll_in_progress`, or
     /// `conflict`: a concurrent change won) or the reason of a 422
-    /// (`oidc_discovery_failed`, `smtp_failed`, `smtp_not_configured`, `too_many_feeds`).
+    /// (`oidc_discovery_failed`, `smtp_failed`, `smtp_not_configured`, `too_many_feeds`),
+    /// or of a 502 (`media_unavailable`: the image proxy's upstream failed).
     pub code: &'static str,
     /// `validation` only: field name → reason code.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -90,6 +96,7 @@ impl AppError {
             Self::Conflict(_) => StatusCode::CONFLICT,
             Self::Validation(_) | Self::Unprocessable(_) => StatusCode::UNPROCESSABLE_ENTITY,
             Self::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
+            Self::BadGateway(_) => StatusCode::BAD_GATEWAY,
             Self::Unavailable(_) | Self::Busy(_) => StatusCode::SERVICE_UNAVAILABLE,
             Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
         }
@@ -101,7 +108,7 @@ impl AppError {
             Self::Unauthenticated => "unauthenticated",
             Self::Forbidden => "forbidden",
             Self::NotFound => "not_found",
-            Self::Conflict(code) | Self::Unprocessable(code) => code,
+            Self::Conflict(code) | Self::Unprocessable(code) | Self::BadGateway(code) => code,
             Self::Validation(_) => "validation",
             Self::MethodNotAllowed => "method_not_allowed",
             Self::Unavailable(_) => "unavailable",
@@ -253,6 +260,13 @@ mod tests {
         let (status, json) = body(AppError::Unprocessable("oidc_discovery_failed")).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
         assert_eq!(json, serde_json::json!({"code": "oidc_discovery_failed"}));
+    }
+
+    #[tokio::test]
+    async fn bad_gateway_carries_its_code() {
+        let (status, json) = body(AppError::BadGateway("media_unavailable")).await;
+        assert_eq!(status, StatusCode::BAD_GATEWAY);
+        assert_eq!(json, serde_json::json!({"code": "media_unavailable"}));
     }
 
     #[tokio::test]

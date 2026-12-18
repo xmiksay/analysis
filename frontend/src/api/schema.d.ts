@@ -244,6 +244,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/media/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_media"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/members": {
         parameters: {
             query?: never;
@@ -960,7 +976,8 @@ export interface components {
              *     `managed_by_idp`, `topic_cycle`, `topic_has_children`, `supersede_cycle`,
              *     `news_analyzed`, `news_not_ignored`, `news_ignored`, `poll_in_progress`, or
              *     `conflict`: a concurrent change won) or the reason of a 422
-             *     (`oidc_discovery_failed`, `smtp_failed`, `smtp_not_configured`, `too_many_feeds`).
+             *     (`oidc_discovery_failed`, `smtp_failed`, `smtp_not_configured`, `too_many_feeds`),
+             *     or of a 502 (`media_unavailable`: the image proxy's upstream failed).
              */
             code: string;
             /** @description `validation` only: field name → reason code. */
@@ -1341,6 +1358,7 @@ export interface components {
                 domain: string;
                 exclude: string[];
                 fetch_articles: boolean;
+                images: components["schemas"]["SourceImages"];
                 include: string[];
                 relevance: components["schemas"]["SourceRelevance"];
                 try_md_variant: boolean;
@@ -1655,6 +1673,13 @@ export interface components {
             smtp_set: boolean;
         };
         /**
+         * @description What becomes of the images of a source's articles: `link` — plain links
+         *     (the reader opens them itself), `proxy` — served through `/api/media/{key}`
+         *     (fetched on demand, nothing stored).
+         * @enum {string}
+         */
+        SourceImages: "link" | "proxy";
+        /**
          * @description A partial write: an omitted field is kept (the default for a new record),
          *     `null` resets it to the default (see [`Patch`]).
          */
@@ -1671,6 +1696,7 @@ export interface components {
             exclude?: string[] | null;
             /** @description `false`: articles of the site are never fetched (default `true`). */
             fetch_articles?: boolean | null;
+            images?: null | components["schemas"]["SourceImages"];
             /**
              * @description CSS selectors (≤ 20, each ≤ 200 characters): only the content of
              *     matching elements of a fetched page is kept (not applied to feed
@@ -1702,6 +1728,7 @@ export interface components {
             domain: string;
             exclude: string[];
             fetch_articles: boolean;
+            images: components["schemas"]["SourceImages"];
             include: string[];
             relevance: components["schemas"]["SourceRelevance"];
             try_md_variant: boolean;
@@ -2517,6 +2544,46 @@ export interface operations {
             };
         };
     };
+    get_media: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description An image of the space's articles (registered when the article was stored), fetched now through the egress rule: PNG, JPEG, GIF, WebP or AVIF by its bytes, typed as detected; `Cache-Control: private, max-age=86400` (viewer+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/*": string;
+                };
+            };
+            /** @description No such key in the space */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `media_unavailable`: the upstream failed, timed out (10 s), was refused by the egress rule, answered more than 5 MiB or not a raster image */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     list_members: {
         parameters: {
             query?: never;
@@ -2627,6 +2694,13 @@ export interface operations {
                 topic?: string;
                 /** @description Tag slug (it must exist in the space). */
                 tag?: string;
+                /** @description Feed id: the items of that feed (it must exist in the space). */
+                feed?: string;
+                /**
+                 * @description Source domain, an exact match (normalized like a source's: lowercase,
+                 *     no leading `www.`); subdomains are other sources.
+                 */
+                domain?: string;
                 /** @description `published_at` (else `created_at`) ≥ since. */
                 since?: string;
                 /** @description `published_at` (else `created_at`) ≤ until. */
@@ -2657,7 +2731,7 @@ export interface operations {
                     "application/json": components["schemas"]["Paged_NewsSummary"];
                 };
             };
-            /** @description `validation` (`limit`, `topic` / `tag` = `unknown`) */
+            /** @description `validation` (`limit`, `topic` / `tag` / `feed` = `unknown`, `domain` = `invalid`) */
             422: {
                 headers: {
                     [name: string]: unknown;

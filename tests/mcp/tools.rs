@@ -105,6 +105,16 @@ async fn every_tool_happy_path() {
             "/api/news?topic=chips".into(),
         ),
         (
+            "list_news",
+            json!({"domain": "WWW.News.example", "status": "triaged"}),
+            "/api/news?domain=news.example&status=triaged".into(),
+        ),
+        (
+            "list_news",
+            json!({"feed": feed["id"]}),
+            format!("/api/news?feed={}", feed["id"].as_str().expect("feed id")),
+        ),
+        (
             "get_skill",
             json!({"slug": "triage"}),
             "/api/skills/triage".into(),
@@ -198,6 +208,18 @@ async fn domain_errors_are_tool_errors() {
         .err("upsert_topic", json!({"slug": "a", "parent": "b"}))
         .await;
     assert_eq!(cycle, json!({"code": "topic_cycle"}));
+    let feed = e
+        .err("list_news", json!({"feed": uuid::Uuid::new_v4()}))
+        .await;
+    assert_eq!(
+        feed,
+        json!({"code": "validation", "fields": {"feed": "unknown"}})
+    );
+    let domain = e.err("list_news", json!({"domain": "a b"})).await;
+    assert_eq!(
+        domain,
+        json!({"code": "validation", "fields": {"domain": "invalid"}})
+    );
     let limit = e.err("list_news", json!({"limit": 500})).await;
     assert_eq!(limit["fields"]["limit"], "out_of_range");
 

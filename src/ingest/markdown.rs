@@ -41,7 +41,8 @@ pub fn article(
 ) -> Article {
     let limits = Limits {
         input_bytes: input_max,
-        output_bytes: ARTICLE_MAX_BYTES - TRUNCATED.len(),
+        // Room for the image rewrite at store time (`media::rewrite`).
+        output_bytes: ARTICLE_MAX_BYTES - TRUNCATED.len() - crate::media::GROWTH_MAX,
         ..Limits::default()
     };
     let mut out = convert::convert(text, format, Some(base), &limits, filter);

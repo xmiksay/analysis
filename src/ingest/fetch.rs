@@ -37,12 +37,17 @@ const MIB: usize = 1024 * 1024;
 pub const FEED_SLOTS: usize = 2;
 /// Article fetches + conversions at once in this process.
 pub const ARTICLE_SLOTS: usize = 4;
+/// Image proxy fetches (`/api/media`) at once in this process: each buffers
+/// up to [`Target::max_bytes`].
+pub const MEDIA_SLOTS: usize = 8;
 
 /// What is fetched: its body cap and `Accept` (its timeout: [`Timeouts`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
     Feed,
     Article,
+    /// An image for the `/api/media` proxy.
+    Media,
 }
 
 impl Target {
@@ -58,6 +63,7 @@ impl Target {
             }
             // Content negotiation: a site may answer with markdown for agents.
             Self::Article => "text/markdown, text/html;q=0.9, application/xhtml+xml;q=0.9",
+            Self::Media => "image/avif, image/webp, image/png, image/jpeg, image/gif",
         }
     }
 }
@@ -68,6 +74,8 @@ impl Target {
 pub struct Timeouts {
     pub feed: Duration,
     pub article: Duration,
+    /// The whole `/api/media` request, waiting for a slot included.
+    pub media: Duration,
     pub processing: Duration,
 }
 
@@ -76,6 +84,7 @@ impl Default for Timeouts {
         Self {
             feed: Duration::from_secs(20),
             article: Duration::from_secs(15),
+            media: Duration::from_secs(10),
             processing: Duration::from_secs(10),
         }
     }
@@ -183,6 +192,7 @@ pub struct Fetcher {
     pub timeouts: Timeouts,
     feed_slots: Arc<Semaphore>,
     article_slots: Arc<Semaphore>,
+    media_slots: Arc<Semaphore>,
 }
 
 impl Fetcher {
@@ -201,6 +211,9 @@ impl Fetcher {
         let mut builder = reqwest::Client::builder()
             .redirect(policy)
             .no_proxy()
+            // No cookie store (reqwest's `cookies` feature is off); no `Referer`
+            // on redirects either: a URL never leaks to the next host.
+            .referer(false)
             .user_agent(USER_AGENT)
             .connect_timeout(CONNECT_TIMEOUT);
         if !allow_private {
@@ -212,6 +225,7 @@ impl Fetcher {
             timeouts,
             feed_slots: Arc::new(Semaphore::new(FEED_SLOTS)),
             article_slots: Arc::new(Semaphore::new(ARTICLE_SLOTS)),
+            media_slots: Arc::new(Semaphore::new(MEDIA_SLOTS)),
         })
     }
 
@@ -236,6 +250,11 @@ impl Fetcher {
         acquire(&self.article_slots).await
     }
 
+    /// Waits for one of the [`MEDIA_SLOTS`]; held for an image fetch.
+    pub async fn media_slot(&self) -> Slot {
+        acquire(&self.media_slots).await
+    }
+
     /// `GET url` within `target`'s limits, with `headers`; `304` (only with
     /// validators) → [`Fetched::NotModified`], any other non-2xx →
     /// [`FetchError::Status`].
@@ -253,6 +272,7 @@ impl Fetcher {
         let timeout = match target {
             Target::Feed => self.timeouts.feed,
             Target::Article => self.timeouts.article,
+            Target::Media => self.timeouts.media,
         };
         let mut req = self
             .client

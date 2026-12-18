@@ -1,6 +1,6 @@
 use sea_orm::entity::prelude::*;
 
-use crate::domain::kinds::SourceRelevance;
+use crate::domain::kinds::{SourceImages, SourceRelevance};
 
 /// A source domain of a space (exact match): its relevance and what the
 /// article fetcher does for it.
@@ -20,6 +20,7 @@ pub struct Model {
     pub user_agent: Option<String>,
     pub accept_language: Option<String>,
     pub fetch_articles: bool,
+    pub images: SourceImages,
     pub created_at: DateTimeUtc,
     pub updated_at: DateTimeUtc,
 }

@@ -24,6 +24,13 @@ text_enum! {
 }
 
 text_enum! {
+    /// What becomes of the images of a source's articles: `link` — plain links
+    /// (the reader opens them itself), `proxy` — served through `/api/media/{key}`
+    /// (fetched on demand, nothing stored).
+    SourceImages { Link, Proxy }
+}
+
+text_enum! {
     /// `new → triaged | ignored → analyzed`.
     NewsStatus { New, Triaged, Ignored, Analyzed }
 }

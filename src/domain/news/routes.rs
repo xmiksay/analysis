@@ -57,8 +57,8 @@ pub async fn put(
     get, path = "/api/news", tag = "news", params(NewsQuery),
     responses(
         (status = 200, description = "Newest first (viewer+)", body = Paged<NewsSummary>),
-        (status = 422, description = "`validation` (`limit`, `topic` / `tag` = `unknown`)",
-            body = ErrorBody),
+        (status = 422, description = "`validation` (`limit`, `topic` / `tag` / `feed` = \
+            `unknown`, `domain` = `invalid`)", body = ErrorBody),
     )
 )]
 pub async fn list(

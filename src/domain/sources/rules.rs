@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use super::repo::SourceModel;
-use crate::domain::kinds::SourceRelevance;
+use crate::domain::kinds::{SourceImages, SourceRelevance};
 use crate::ingest::convert::{Filter, Selector};
 
 /// One record as the fetcher uses it (the defaults for a domain without one).
@@ -15,6 +15,7 @@ pub struct SiteRules {
     pub user_agent: Option<String>,
     pub accept_language: Option<String>,
     pub fetch_articles: bool,
+    pub images: SourceImages,
 }
 
 impl Default for SiteRules {
@@ -26,6 +27,7 @@ impl Default for SiteRules {
             user_agent: None,
             accept_language: None,
             fetch_articles: true,
+            images: SourceImages::Proxy,
         }
     }
 }
@@ -62,6 +64,7 @@ impl From<SourceModel> for SiteRules {
             user_agent: m.user_agent,
             accept_language: m.accept_language,
             fetch_articles: m.fetch_articles,
+            images: m.images,
         }
     }
 }

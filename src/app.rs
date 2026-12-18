@@ -20,7 +20,7 @@ use crate::host::Hosts;
 use crate::ingest::Fetcher;
 use crate::mail::Mailer;
 use crate::space::routes::{self as space_routes, invitations, members, settings, tokens};
-use crate::{auth, domain, health, mcp, openapi, spa};
+use crate::{auth, domain, health, mcp, media, openapi, spa};
 
 /// Log filter when `RUST_LOG` is unset: one INFO line per request
 /// (`tower_http`), migrations and the app's own events.
@@ -102,6 +102,7 @@ pub fn router(state: AppState) -> Router {
         .route("/tokens", get(tokens::list).post(tokens::create))
         .route("/tokens/{id}", axum::routing::delete(tokens::revoke))
         .merge(domain::router())
+        .route("/media/{key}", get(media::routes::get))
         .route("/mcp", any(mcp::serve))
         .route_layer(middleware::from_fn_with_state(state.clone(), auth::layer));
 
@@ -136,14 +137,14 @@ pub fn router(state: AppState) -> Router {
         .with_state(state)
 }
 
-/// Anti-framing (clickjacking) and sniffing protection on every response, the SPA included.
+/// Anti-framing (clickjacking) and sniffing protection on every response, the SPA included
+/// (a CSP a route set itself, which keeps `frame-ancestors 'none'`, stays).
 async fn harden(mut res: Response) -> Response {
     let h = res.headers_mut();
     h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
-    h.insert(
-        header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static("frame-ancestors 'none'"),
-    );
+    // A route's own policy (`media`: a stricter one) is kept.
+    h.entry(header::CONTENT_SECURITY_POLICY)
+        .or_insert(HeaderValue::from_static("frame-ancestors 'none'"));
     h.insert(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),

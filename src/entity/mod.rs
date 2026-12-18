@@ -8,6 +8,7 @@ pub mod api_token;
 pub mod feed;
 pub mod invitation;
 pub mod login_state;
+pub mod media;
 pub mod news;
 pub mod news_topic;
 pub mod owner_grant;
