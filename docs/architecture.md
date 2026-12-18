@@ -275,6 +275,11 @@ row like every analysis write; a member removal drops the member's tokens and in
 row (the `SET NULL (created_by)` finds none). The space delete (CLI only, `space delete <slug> --yes`)
 cascades to everything and is not ordered against live writers: run it on a space no one uses.
 
+**Reads after a commit**: a delete waiting on a writer's lock runs the moment the writer commits, so
+a response that must see the written rows is read inside the write's transaction (a page write
+reads its view before the commit). A read outside a transaction that finds one row and then misses
+its dependent (a page without its current version) treats it as deleted meanwhile: 404, not 500.
+
 A race no rule covers (a constraint changed under a writer) is still `409 conflict`; a deadlock or
 serialization failure (`40P01` / `40001`) remains the fallback as `503 busy` (retry), never a 500.
 

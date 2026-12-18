@@ -62,10 +62,10 @@ pub async fn targets(db: &DatabaseConnection, f: &Fixture) -> Targets {
         body: "Body".into(),
         tags: None,
     };
-    let (_, page, _, _) = pages::service::write(db, &scope, "t", Target::Page("p".into()), write())
+    let (page, _, _) = pages::service::write(db, &scope, "t", Target::Page("p".into()), write())
         .await
         .expect("page");
-    let (_, review, _, _) = pages::service::write(db, &scope, "t", Target::Review, write())
+    let (review, _, _) = pages::service::write(db, &scope, "t", Target::Review, write())
         .await
         .expect("review");
     let (n, _, _) = news::service::upsert(

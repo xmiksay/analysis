@@ -82,9 +82,12 @@ pub async fn view(
     t: &TopicModel,
     p: PageModel,
 ) -> Result<PageView, AppError> {
+    // The deferred foreign key keeps a page's current version while the page
+    // exists: a missing one means the page (or its topic) was deleted since it
+    // was read.
     let v = repo::version(db, p.space_id, None, p.version_id)
         .await?
-        .ok_or_else(|| anyhow::anyhow!("page {} without its current version", p.id))?;
+        .ok_or(AppError::NotFound)?;
     let target = (p.kind == PageKind::Page).then_some(p.id);
     let (stale, newer_analyses) = staleness::service::of(db, p.space_id, t.id, target).await?;
     Ok(PageView {
@@ -164,15 +167,17 @@ async fn actor(
 
 /// Writes a page / review; a new version only when summary or body changed
 /// (tags live on the page, not the version). Concurrent writes of one page
-/// take turns on its row (see [`lock_page`]): versions stay sequential. Returns the topic, the page,
-/// whether the page was created and the warnings for the dropped tags.
+/// take turns on its row (see [`lock_page`]): versions stay sequential. Returns the page's
+/// view, whether the page was created and the warnings for the dropped tags. The
+/// view is read before the commit: a topic delete waiting on the topic row would
+/// otherwise cascade the page away before it is read.
 pub async fn write(
     db: &DatabaseConnection,
     scope: &SpaceScope,
     topic_slug: &str,
     target: Target,
     w: Write,
-) -> Result<(TopicModel, PageModel, bool, Vec<Warning>), AppError> {
+) -> Result<(PageView, bool, Vec<Warning>), AppError> {
     let space_id = scope.space_id;
     if let Target::Page(slug) = &target {
         validate::slug("slug", slug)?;
@@ -253,8 +258,9 @@ pub async fn write(
         };
         repo::insert_version(&txn, version).await?;
     }
+    let item = view(&txn, &t, saved).await?;
     txn.commit().await?;
-    Ok((t, saved, created, warnings))
+    Ok((item, created, warnings))
 }
 
 /// Deletes an overview page with its versions; a concurrent write of it holds

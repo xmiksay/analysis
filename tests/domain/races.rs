@@ -54,12 +54,16 @@ async fn deleting_a_topic_races_its_referencing_writers_cleanly() {
             format!("/api/analyses/a{i}"),
             format!("/api/topics/{slug}/overview/p"),
             format!("/api/news/{news}/topics"),
+            format!("/api/topics/{slug}/overview/q"),
         ];
-        let (delete, analysis, page, triage) = tokio::join!(
+        let q = c.put(&paths[4], json!({"title": "Q", "body": "B"})).await;
+        assert_eq!(q.status, StatusCode::CREATED, "{}", q.text());
+        let (delete, analysis, page, triage, read) = tokio::join!(
             c.delete(&paths[0]),
             c.put(&paths[1], analysis_body(&["keep", &slug], &[])),
             c.put(&paths[2], json!({"title": "P", "body": "B"})),
             c.put(&paths[3], json!({"topics": [&slug]})),
+            c.get(&paths[4]),
         );
         assert_eq!(delete.status, StatusCode::NO_CONTENT, "{}", delete.text());
         // Each writer either ran before the delete or saw the topic gone.
@@ -74,6 +78,13 @@ async fn deleting_a_topic_races_its_referencing_writers_cleanly() {
             "{} {}",
             page.status,
             page.text()
+        );
+        // A read finds the page with its version or neither.
+        assert!(
+            [StatusCode::OK, StatusCode::NOT_FOUND].contains(&read.status),
+            "{} {}",
+            read.status,
+            read.text()
         );
         assert_eq!(
             c.get(&format!("/api/topics/{slug}")).await.status,
