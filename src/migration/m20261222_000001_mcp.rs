@@ -1,8 +1,10 @@
-//! Phase 5 (MCP): per-space skills and the `mcp_remove_tools` switch.
+//! Phase 5 (MCP): per-space skills and the MCP switches.
 //!
 //! - `spaces.mcp_remove_tools` (default `false`): whether the MCP server lists
 //!   and allows its `remove_*` tools in the space (REST deletes do not depend
 //!   on it).
+//! - `spaces.mcp_output_schemas` (default `false`): whether `tools/list`
+//!   carries each tool's `outputSchema` (about half of the list's size).
 //! - `skills`: procedures the agent loads, keyed `(space_id, slug)` (the topic
 //!   slug shape), `name` (1–200), `description` (one line, 1–300), `body`
 //!   (markdown, ≤ 200 KiB), timestamps. No versions. ≤ 200 per space (an app
@@ -24,6 +26,7 @@ impl MigrationName for Migration {
 enum Spaces {
     Table,
     McpRemoveTools,
+    McpOutputSchemas,
 }
 
 #[derive(DeriveIden, Clone, Copy)]
@@ -77,6 +80,12 @@ impl MigrationTrait for Migration {
                             .not_null()
                             .default(false),
                     )
+                    .add_column(
+                        ColumnDef::new(Spaces::McpOutputSchemas)
+                            .boolean()
+                            .not_null()
+                            .default(false),
+                    )
                     .take(),
             )
             .await?;
@@ -92,6 +101,7 @@ impl MigrationTrait for Migration {
                 Table::alter()
                     .table(Spaces::Table)
                     .drop_column(Spaces::McpRemoveTools)
+                    .drop_column(Spaces::McpOutputSchemas)
                     .take(),
             )
             .await

@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use super::catalog::{Access, TOOLS};
-use super::{schema, tool};
+use super::{build, schema};
 use crate::space::role::Role;
 
 #[test]
@@ -51,7 +51,7 @@ fn schemas_are_valid_json_schema() {
         } else {
             assert_eq!(t.access, Access::Remove, "{}: no output schema", t.name);
         }
-        let _ = tool(t);
+        assert!(build::tool(t, true).is_some(), "{}", t.name);
     }
 }
 
@@ -80,4 +80,56 @@ fn access_follows_role_and_switch() {
     assert!(!Remove.allows(Role::Owner, false));
     assert!(Remove.allows(Role::Editor, true));
     assert!(!Remove.allows(Role::Viewer, true));
+}
+
+#[test]
+fn annotations_follow_the_effect() {
+    let hints = |n: &str| {
+        let t = TOOLS.iter().find(|t| t.name == n).expect(n);
+        let a = build::annotations(t);
+        assert_eq!(a.open_world_hint, Some(false), "{n}");
+        (a.read_only_hint, a.destructive_hint, a.idempotent_hint)
+    };
+    for t in TOOLS {
+        let want = match t.access {
+            Access::Read => (Some(true), None, None),
+            Access::Write if t.name.starts_with("refetch_") => {
+                (Some(false), Some(true), Some(false))
+            }
+            Access::Write | Access::Remove => (Some(false), Some(true), Some(true)),
+        };
+        assert_eq!(hints(t.name), want, "{}", t.name);
+    }
+    // Pinned by name: the merges clear with `null` / `[]`.
+    for n in ["upsert_topic", "triage_news", "set_source", "upsert_news"] {
+        assert_eq!(hints(n), (Some(false), Some(true), Some(true)), "{n}");
+    }
+    assert_eq!(hints("refetch_article").2, Some(false));
+    assert_eq!(hints("list_news").0, Some(true));
+    assert_eq!(hints("remove_tag"), (Some(false), Some(true), Some(true)));
+}
+
+#[test]
+fn output_schemas_are_listed_only_when_asked() {
+    let size = |with: bool| -> usize {
+        TOOLS
+            .iter()
+            .filter_map(|t| build::tool(t, with))
+            .map(|t| serde_json::to_string(&t).expect("json").len())
+            .sum()
+    };
+    for t in TOOLS {
+        let without = build::tool(t, false).expect("built");
+        assert!(without.output_schema.is_none(), "{}", t.name);
+        let with = build::tool(t, true).expect("built");
+        assert_eq!(
+            with.output_schema,
+            super::output_schema(t.name),
+            "{}",
+            t.name
+        );
+        assert_eq!(with.input_schema, without.input_schema, "{}", t.name);
+    }
+    let (with, without) = (size(true), size(false));
+    assert!(without * 3 < with * 2, "with {with} B, without {without} B");
 }

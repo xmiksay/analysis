@@ -2,7 +2,7 @@
 
 Feeds, polling, the full-article fetcher, the per-site source records and the agent's triage workflow. Conventions (access, errors,
 isolation, lists) as in [`domain.md`](domain.md); hosts, authentication and the error format in
-[`../api.md`](../api.md). How the workers run: [`../architecture.md`](../architecture.md) (Ingest).
+[`../api.md`](../api.md). How the workers run: [`../architecture/ingest.md`](../architecture/ingest.md).
 
 ## Feeds
 

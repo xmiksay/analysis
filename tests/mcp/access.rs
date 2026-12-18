@@ -110,6 +110,57 @@ async fn tools_list_follows_role_and_switch() {
     };
     assert_eq!(read_only("get_topic"), true);
     assert_eq!(read_only("upsert_topic"), false);
+    let upsert = tools.iter().find(|t| t["name"] == "upsert_topic");
+    let hints = &upsert.expect("upsert_topic")["annotations"];
+    assert_eq!(
+        (&hints["destructiveHint"], &hints["idempotentHint"]),
+        (&json!(true), &json!(true)),
+        "a merge clears with null"
+    );
+}
+
+#[tokio::test]
+async fn output_schemas_follow_the_switch() {
+    let c = Ctx::new("mcp-schemas").await;
+    c.remove_tools(true).await;
+    let size = |tools: &[Value]| serde_json::to_string(tools).expect("json").len();
+    let without = c.editor().tools().await;
+    assert!(
+        without.iter().all(|t| t.get("outputSchema").is_none()),
+        "off by default"
+    );
+    // Results stay structured.
+    let listed = c.editor().ok("list_topics", json!({})).await;
+    assert_eq!(listed["total"], 0);
+
+    c.switch("mcp_output_schemas", true).await;
+    let with = c.editor().tools().await;
+    assert_eq!(with.len(), without.len());
+    for t in &with {
+        let name = t["name"].as_str().expect("name");
+        let built = analysis::mcp::output_schema(name).map(|s| Value::Object((*s).clone()));
+        assert_eq!(t.get("outputSchema").cloned(), built, "{name}");
+        assert_eq!(
+            name.starts_with("remove_"),
+            built.is_none(),
+            "{name}: only removes lack one"
+        );
+    }
+    let viewer = c.viewer().tools().await;
+    assert!(viewer.iter().all(|t| t.get("outputSchema").is_some()));
+    eprintln!(
+        "tools/list (editor, removes on): {} B with output schemas, {} B without",
+        size(&with),
+        size(&without)
+    );
+    assert!(size(&without) < size(&with));
+
+    c.switch("mcp_output_schemas", false).await;
+    let off = c.editor().tools().await;
+    assert!(
+        off.iter().all(|t| t.get("outputSchema").is_none()),
+        "read per request"
+    );
 }
 
 #[tokio::test]

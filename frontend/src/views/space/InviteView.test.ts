@@ -3,7 +3,7 @@ import { flushPromises } from "@vue/test-utils";
 import { calls, mockApi, mountApp, spaceCtx } from "@/test/helpers";
 
 const ACCEPTED = {
-  space: { slug: "acme", name: "Acme", managed_by_idp: false, mcp_remove_tools: false },
+  space: { slug: "acme", name: "Acme", managed_by_idp: false, mcp_remove_tools: false, mcp_output_schemas: false },
   role: "editor",
   url: "http://acme.analysis.localhost:5173",
 };

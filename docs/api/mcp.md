@@ -1,7 +1,7 @@
 # MCP server
 
 The agent's interface: an [MCP](https://modelcontextprotocol.io) server over the same services and rules as
-the REST API. Module: `src/mcp/` ([`../architecture.md`](../architecture.md)).
+the REST API. Module: `src/mcp/` ([`../architecture.md`](../architecture.md), module table).
 
 ## Endpoint
 
@@ -26,7 +26,8 @@ The request passes the same host classification and authentication as every `/ap
 | base host, unknown host, a session of a non-member | `404 {"code":"not_found"}` |
 | a member (any role) | the MCP protocol |
 
-The caller's role and the space's `mcp_remove_tools` switch are read once per request.
+The caller's role and the space's switches (`mcp_remove_tools`, `mcp_output_schemas`) are read once per
+request.
 
 ## Tools
 
@@ -38,7 +39,8 @@ Arguments are natural keys plus the fields of the REST operation's query string 
 validation, limits and defaults (lists: `limit` 1–200, default 50, `offset`; `search`: 1–50, default
 20). Writes **merge** ([`domain.md`](domain.md#merge-writes)): an omitted field keeps its value, `null`
 clears it (or resets it to its default), `[]` empties a list. The input schema of each tool is built from
-the OpenAPI document; its output schema is the REST operation's `200` body.
+the OpenAPI document; its output schema is the REST operation's `200` body, listed only while the space's
+`mcp_output_schemas` is on (see below). Both are built once per process.
 
 | Tool | Role | Keys | What (REST equivalent) |
 |---|---|---|---|
@@ -75,14 +77,23 @@ the OpenAPI document; its output schema is the REST operation's `200` body.
 | `remove_feed` | editor + switch | `url` | the feed of that URL (`DELETE /api/feeds/{id}`) |
 | `remove_source` | editor + switch | `domain` | `DELETE /api/sources/{domain}` |
 
-Tool annotations: read tools `readOnlyHint`, writes non-destructive, removes `destructiveHint` +
-`idempotentHint`; none is open-world.
+Tool annotations: read tools `readOnlyHint`; every write and remove `destructiveHint` (a merge clears data
+with `null` / `[]`) and `idempotentHint` (the same arguments twice leave the same state), except the two
+`refetch_*` (each call queues a fetch that replaces the stored article): not idempotent. None is
+open-world.
 
 ### The remove switch
 
 The `remove_*` tools exist only while the space's `mcp_remove_tools` is on (default **off**). Only a person
 with admin+ switches it (`PUT /api/space`, never an API token): an agent cannot enable its own deletes.
 REST deletes do not depend on it.
+
+### Output schemas
+
+`tools/list` carries each tool's `outputSchema` only while the space's `mcp_output_schemas` is on (default
+**off**; admin+, people only, `PUT /api/space`, like the remove switch). The list is about 23 KB without
+them and 51 KB with them (an editor with the remove tools; roughly 6k vs. 13k tokens): an agent that does
+not validate results saves half. Results are the same either way (`structuredContent` + the text).
 
 ### Skills
 
@@ -99,8 +110,8 @@ with `get_skill`.
 - **Domain error** (what REST answers with 4xx / 5xx): a tool result with `isError: true`, the REST error
   body (`{"code": …, "fields"?: …}`) as `structuredContent` and as text. Internal causes never leave the
   server (`{"code":"internal"}`).
-- **Unknown argument**: `isError`, `{"code":"validation","fields":{"<name>":"unknown"}}` — as REST's `422`
-  for an unknown body field.
+- **Unknown argument**: `isError`, `{"code":"validation","fields":{"<path>":"unknown"}}` — as REST's `422`
+  for an unknown body field (`nope`; inside a list item: `sources[0].nope`).
 - **Protocol error** (JSON-RPC): an unknown or hidden tool, a missing or non-string key, an argument of
   the wrong type → `-32602`.
 

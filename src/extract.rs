@@ -6,6 +6,7 @@ use axum::http::Uri;
 use axum::http::request::Parts;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+use serde_path_to_error::Segment;
 use uuid::Uuid;
 
 use crate::domain::validate;
@@ -31,7 +32,8 @@ impl<T: DeserializeOwned, S: Send + Sync> FromRequest<S> for Body<T> {
 /// Why a JSON value is not the expected input.
 #[derive(Debug)]
 pub enum Rejected {
-    /// A field the input does not have: `422 validation`, `fields.{name} = unknown`.
+    /// A field the input does not have: `422 validation`, `fields.{path} =
+    /// unknown` (`nope`; nested: `sources[0].nope`).
     Unknown(String),
     /// Anything else (a wrong type, a missing required key): `400 bad_request`.
     Malformed(serde_json::Error),
@@ -48,17 +50,19 @@ impl From<Rejected> for AppError {
 
 /// `value` as a `T` (the REST bodies and the MCP tool arguments).
 pub fn from_value<T: DeserializeOwned>(value: Value) -> Result<T, Rejected> {
-    serde_json::from_value(value).map_err(|e| match unknown_field(&e) {
-        Some(name) => Rejected::Unknown(name),
-        None => Rejected::Malformed(e),
+    serde_path_to_error::deserialize(value).map_err(|e| match unknown_field(&e) {
+        Some(path) => Rejected::Unknown(path),
+        None => Rejected::Malformed(e.into_inner()),
     })
 }
 
-/// The name in serde's `unknown field `x`, expected …` (its only signal of it).
-fn unknown_field(e: &serde_json::Error) -> Option<String> {
-    let msg = e.to_string();
-    let rest = msg.strip_prefix("unknown field `")?;
-    Some(rest[..rest.find('`')?].to_string())
+/// The path of an unknown field. serde fails on the map key itself, so the
+/// path ends with that key verbatim (whatever characters it holds); the
+/// message prefix is serde's only signal that the key was unknown.
+fn unknown_field(e: &serde_path_to_error::Error<serde_json::Error>) -> Option<String> {
+    let unknown = e.inner().to_string().starts_with("unknown field `");
+    let at_key = matches!(e.path().iter().next_back(), Some(Segment::Map { .. }));
+    (unknown && at_key).then(|| e.path().to_string())
 }
 
 /// `value` with C0 controls dropped from every string and key: Postgres
@@ -188,11 +192,31 @@ mod tests {
             #[allow(dead_code)]
             a: Option<u8>,
         }
-        assert!(from_value::<Input>(json!({"a": 1})).is_ok());
-        match from_value::<Input>(json!({"a": 1, "nope": 2})) {
-            Err(Rejected::Unknown(name)) => assert_eq!(name, "nope"),
-            other => panic!("{other:?}"),
+        #[derive(Debug, serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Outer {
+            #[allow(dead_code)]
+            items: Vec<Input>,
         }
+        assert!(from_value::<Input>(json!({"a": 1})).is_ok());
+        fn unknown<T: std::fmt::Debug>(r: Result<T, Rejected>) -> String {
+            match r {
+                Err(Rejected::Unknown(name)) => name,
+                other => panic!("{other:?}"),
+            }
+        }
+        assert_eq!(
+            unknown(from_value::<Input>(json!({"a": 1, "nope": 2}))),
+            "nope"
+        );
+        // Any character, a backtick too, and the path of a nested one.
+        assert_eq!(unknown(from_value::<Input>(json!({"x`y, z": 1}))), "x`y, z");
+        let nested = json!({"items": [{"a": 1}, {"a": 2, "b`": 3}]});
+        assert_eq!(unknown(from_value::<Outer>(nested)), "items[1].b`");
+        assert!(matches!(
+            from_value::<Outer>(json!({"items": [{"a": "x"}]})),
+            Err(Rejected::Malformed(_))
+        ));
         assert!(matches!(
             from_value::<Input>(json!({"a": "x"})),
             Err(Rejected::Malformed(_))

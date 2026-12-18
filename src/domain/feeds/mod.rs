@@ -129,6 +129,21 @@ impl From<FeedModel> for FeedView {
 /// and allowed by the egress rule (no credentials; an IP literal must be
 /// public unless `allow_private`). Names are checked when they resolve.
 pub fn feed_url(raw: &str, allow_private: bool) -> Result<String, AppError> {
+    let url = parsed(raw)?;
+    if !egress::fetch_url_allowed(&url, allow_private) {
+        return Err(AppError::field("url", "not_allowed"));
+    }
+    normal(url)
+}
+
+/// `raw` in the stored normal form, to look a feed up by: the shape of
+/// [`feed_url`] without the egress rule, so a feed stored while private
+/// endpoints were allowed can still be found (and removed).
+pub fn lookup_url(raw: &str) -> Result<String, AppError> {
+    normal(parsed(raw)?)
+}
+
+fn parsed(raw: &str) -> Result<Url, AppError> {
     let raw = raw.trim();
     if raw.len() > URL_MAX_BYTES {
         return Err(AppError::field("url", "too_long"));
@@ -137,9 +152,10 @@ pub fn feed_url(raw: &str, allow_private: bool) -> Result<String, AppError> {
     if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
         return Err(AppError::field("url", "invalid"));
     }
-    if !egress::fetch_url_allowed(&url, allow_private) {
-        return Err(AppError::field("url", "not_allowed"));
-    }
+    Ok(url)
+}
+
+fn normal(url: Url) -> Result<String, AppError> {
     let url = String::from(url);
     if url.len() > URL_MAX_BYTES {
         return Err(AppError::field("url", "too_long"));
@@ -190,6 +206,18 @@ mod tests {
         assert!(feed_url("http://127.0.0.1:8080/rss", true).is_ok());
         let long = format!("https://news.example/{}", "a".repeat(URL_MAX_BYTES));
         assert_eq!(reason(feed_url(&long, false)), "too_long");
+    }
+
+    #[test]
+    fn lookup_urls_skip_the_egress_rule() {
+        let private = "http://127.0.0.1:8080/rss";
+        assert_eq!(reason(feed_url(private, false)), "not_allowed");
+        assert_eq!(lookup_url(private).ok(), feed_url(private, true).ok());
+        assert_eq!(
+            lookup_url(" HTTPS://News.Example/rss ").ok().as_deref(),
+            Some("https://news.example/rss")
+        );
+        assert_eq!(reason(lookup_url("ftp://news.example/")), "invalid");
     }
 
     #[test]

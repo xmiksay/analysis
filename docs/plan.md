@@ -84,7 +84,7 @@ calls an LLM. Automatic jobs beyond feed polling (and possibly an in-system agen
   (e.g. out of a misconfigured `idp` mode); `space list`, `space delete <slug> --yes`.
 - **Roles** per space: `viewer < editor < admin < owner`. viewer reads; editor writes content (tags, topics,
   news, analyses, overview, review, feeds, sources, skills); admin manages members, invitations, API tokens
-  and the MCP switch (`mcp_remove_tools`);
+  and the MCP switches (`mcp_remove_tools`, `mcp_output_schemas`);
   owner can delete the space and manage its settings. A space may have **several owners**; ownership is just
   a role: an owner may raise a member up to owner, nobody sets a role above their own, admins cannot change
   or remove owners. A space always keeps at least one owner (demoting / removing the last owner, or the last
@@ -202,6 +202,9 @@ calls an LLM. Automatic jobs beyond feed polling (and possibly an in-system agen
     `remove_feed`, `remove_source` — listed and allowed only when the space's **`mcp_remove_tools`** is on
     (default **off**; admin+ sets it, people only, REST `PUT /api/space`). The system is primarily
     append-only and deleting is mainly the user's; REST deletes do not depend on the switch.
+  - output schemas (optional): `tools/list` carries each tool's `outputSchema` only when the space's
+    **`mcp_output_schemas`** is on (default **off**; set like the remove switch). The full list is ~13k
+    tokens and the output schemas are about half of it; results are `structuredContent` either way.
 - **UI** (Vue 3, cs + en): read everything (topic tree, overview pages with history, review, analyses timeline,
   news with article), manage topics, feeds, news (triage, restore, refetch) and sources, members,
   invitations, API tokens (+ "connect MCP" instructions). Analyses/overview/review are written mainly by the

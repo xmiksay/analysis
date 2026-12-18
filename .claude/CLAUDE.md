@@ -5,7 +5,9 @@ Multi-space (namespaces on subdomains, each with its own OIDC provider, SMTP and
 backend, Vue 3 SPA embedded in the binary. The system never calls an LLM.
 
 - Agreed scope, decisions and phases: [`docs/plan.md`](../docs/plan.md) — read before any feature work.
-- Architecture and module layout: [`docs/architecture.md`](../docs/architecture.md).
+- Architecture and module layout: [`docs/architecture.md`](../docs/architecture.md); database + concurrency
+  [`docs/architecture/data.md`](../docs/architecture/data.md), ingest workers + converter
+  [`docs/architecture/ingest.md`](../docs/architecture/ingest.md).
 - HTTP routes, access model, role rules: [`docs/api.md`](../docs/api.md); the content routes (tags, topics, news,
   analyses, overview, search): [`docs/api/domain.md`](../docs/api/domain.md); feeds, article fetching, sources (relevance + fetch settings), triage:
   [`docs/api/ingest.md`](../docs/api/ingest.md); the MCP server (`/api/mcp`, tools, connecting Claude Code):

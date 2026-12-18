@@ -4,7 +4,7 @@
 use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use crate::Ctx;
+use crate::{Client, Cred, Ctx};
 
 /// Fields that move between two reads of the same record.
 fn without(mut v: Value, keys: &[&str]) -> Value {
@@ -244,7 +244,11 @@ async fn unknown_fields_are_refused() {
             json!({"slug": "a", "sources": [{"url": "https://x.cz/", "nope": 1}]}),
         )
         .await;
-    assert_eq!(nested, unknown, "inside a cited source too");
+    assert_eq!(
+        nested,
+        json!({"code": "validation", "fields": {"sources[0].nope": "unknown"}}),
+        "inside a cited source: its path"
+    );
     assert_eq!(
         e.ok("list_topics", json!({})).await["total"],
         0,
@@ -282,4 +286,27 @@ async fn writes_merge() {
     assert_eq!(cleared["position"], 3);
     let rest = c.get("/api/topics/t").await;
     assert_eq!(rest["topic"]["title"], "T2");
+}
+
+#[tokio::test]
+async fn remove_feed_finds_a_feed_the_egress_rule_now_refuses() {
+    let c = Ctx::new("mcp-feed-egress").await;
+    c.remove_tools(true).await;
+    let url = "http://127.0.0.1:9/private.xml";
+    c.editor().ok("upsert_feed", json!({"url": url})).await;
+    // The same database, served with private endpoints refused.
+    let strict = c.db.app_strict();
+    let e = Client {
+        app: &strict,
+        host: c.f.host(),
+        cred: Cred::Bearer(c.f.editor_token.clone()),
+    };
+    let upsert = e.err("upsert_feed", json!({"url": url})).await;
+    assert_eq!(
+        upsert["fields"]["url"], "not_allowed",
+        "writes keep the rule"
+    );
+    let removed = e.ok("remove_feed", json!({"url": url})).await;
+    assert_eq!(removed, json!({"removed": true}));
+    assert_eq!(e.ok("list_feeds", json!({})).await["total"], 0);
 }

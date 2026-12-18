@@ -90,6 +90,8 @@ pub struct SpacePatch {
     pub name: Patch<String>,
     /// `null`: `false`.
     pub mcp_remove_tools: Patch<bool>,
+    /// `null`: `false`.
+    pub mcp_output_schemas: Patch<bool>,
 }
 
 /// Changes the fields sent, in one `UPDATE` of the given columns (no read:
@@ -104,13 +106,15 @@ pub async fn update(
         Patch::Null => return Err(AppError::field("name", "required")),
         Patch::Value(raw) => Some(extract::text("name", &raw, NAME_MAX)?),
     };
-    let mcp_remove_tools = match p.mcp_remove_tools {
+    // A switch: `null` is its default, `false`.
+    let switch = |p: Patch<bool>| match p {
         Patch::Missing => None,
         p => Some(p.or_empty(None)),
     };
     let update = SpaceUpdate {
         name,
-        mcp_remove_tools,
+        mcp_remove_tools: switch(p.mcp_remove_tools),
+        mcp_output_schemas: switch(p.mcp_output_schemas),
         ..Default::default()
     };
     Ok(repo::update(db, space_id, update).await?)

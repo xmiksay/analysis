@@ -140,12 +140,12 @@ on the others they get 403 (after the 401 / 404 checks).
 
 | Route | Host | Minimum | Notes |
 |---|---|---|---|
-| `GET /api/context` | any | — | base: `{kind}`; space: `{kind, user?, space?, role?}`, `space` (`{slug, name, managed_by_idp, mcp_remove_tools}`) / `role` only for members |
+| `GET /api/context` | any | — | base: `{kind}`; space: `{kind, user?, space?, role?}`, `space` (`{slug, name, managed_by_idp, mcp_remove_tools, mcp_output_schemas}`) / `role` only for members |
 | `GET /api/me` | space | user | `{id, email, name}` |
 | `GET /api/auth/login`, `GET /api/auth/callback` | space | — | see Login |
 | `POST /api/auth/logout` | space | — | `204` |
 | `POST /api/invitations/{token}/accept` | space | user | `{space, role, url}`; unknown / used / expired / of another space, or its creator no longer holds its role → 404; `idp` mode → 409 `managed_by_idp` (stays pending) |
-| `PUT /api/space` | space | admin, no token | `{name?, mcp_remove_tools?}`, a merge ([`api/domain.md`](api/domain.md#merge-writes)): `name` 1–100 chars (`null` → `422 required`), `mcp_remove_tools` (default `false`, `null` resets it): whether the MCP server lists and allows its `remove_*` tools — REST deletes do not depend on it → `{slug, name, managed_by_idp, mcp_remove_tools}`. People only: an agent's token cannot switch on its own remove tools |
+| `PUT /api/space` | space | admin, no token | `{name?, mcp_remove_tools?, mcp_output_schemas?}`, a merge ([`api/domain.md`](api/domain.md#merge-writes)): `name` 1–100 chars (`null` → `422 required`), `mcp_remove_tools` (default `false`, `null` resets it): whether the MCP server lists and allows its `remove_*` tools — REST deletes do not depend on it; `mcp_output_schemas` (default `false`, `null` resets it): whether the MCP `tools/list` carries each tool's `outputSchema` → `{slug, name, managed_by_idp, mcp_remove_tools, mcp_output_schemas}`. People only: an agent's token cannot switch on its own remove tools |
 | `DELETE /api/space` | space | owner, no token | `{slug}` must repeat the slug (`422 mismatch`); deletes everything in it |
 | `GET /api/space/settings` | space | owner, no token | `{oidc: {issuer, client_id, client_secret_set, redirect_uri}, smtp: {smtp_set, from}, access: {mode, default_role, allowed_email_domains}}` — never a secret |
 | `PUT /api/space/settings/oidc` | space | owner, no token | `{issuer, client_id, client_secret?}` (omitted / empty secret = keep); issuer and discovery endpoints per the SSRF rule above; saved only after discovery succeeds (`422 oidc_discovery_failed`) → settings. A changed issuer deletes the sessions of the old issuer's users, the caller's own too |

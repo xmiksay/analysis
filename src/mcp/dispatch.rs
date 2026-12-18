@@ -182,8 +182,7 @@ pub async fn call(state: &AppState, scope: &SpaceScope, name: &str, mut a: Args)
         "remove_feed" => {
             let editor = need(s)?;
             let url = a.key("url")?;
-            let allow = state.allow_private_endpoints;
-            let f = feeds::service::find_by_url(&state.db, s.space_id, &url, allow).await?;
+            let f = feeds::service::find_by_url(&state.db, s.space_id, &url).await?;
             out(feeds::routes::delete(st(), editor, Path(f.id.to_string())).await)
         }
         "remove_source" => {

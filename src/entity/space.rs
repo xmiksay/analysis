@@ -27,6 +27,8 @@ pub struct Model {
     pub created_at: DateTimeUtc,
     /// The MCP server lists and allows its `remove_*` tools (default `false`).
     pub mcp_remove_tools: bool,
+    /// The MCP server's `tools/list` carries output schemas (default `false`).
+    pub mcp_output_schemas: bool,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

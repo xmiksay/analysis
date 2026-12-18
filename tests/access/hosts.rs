@@ -62,7 +62,7 @@ async fn context_describes_host_user_and_membership() {
     assert_eq!(
         space["space"],
         json!({"slug": "acme", "name": "Space acme", "managed_by_idp": false,
-                    "mcp_remove_tools": false})
+                    "mcp_remove_tools": false, "mcp_output_schemas": false})
     );
     assert_eq!(space["role"], "admin");
 

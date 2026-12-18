@@ -5,7 +5,7 @@ use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
 use uuid::Uuid;
 
 use super::repo::{self, FeedModel, FeedUpdate};
-use super::{FeedInput, MAX_FEEDS, feed_url};
+use super::{FeedInput, MAX_FEEDS, feed_url, lookup_url};
 use crate::domain::news;
 use crate::error::AppError;
 use crate::space;
@@ -24,14 +24,14 @@ pub async fn find(
         .ok_or(AppError::NotFound)
 }
 
-/// The feed of `raw` (normalized like an upsert's URL; MCP keys feeds by URL), or 404.
+/// The feed of `raw` (normalized like an upsert's URL, without the egress
+/// rule: a lookup only; MCP keys feeds by URL), or 404.
 pub async fn find_by_url(
     db: &impl ConnectionTrait,
     space_id: Uuid,
     raw: &str,
-    allow_private: bool,
 ) -> Result<FeedModel, AppError> {
-    let url = feed_url(raw, allow_private)?;
+    let url = lookup_url(raw)?;
     repo::by_url(db, space_id, &url)
         .await?
         .ok_or(AppError::NotFound)

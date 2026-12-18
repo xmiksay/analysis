@@ -34,7 +34,7 @@ has every request / response shape.
   `keywords` ≤ 100 as sent (≤ 30 after deduplication), `topics` ≤ 100 (analyses, news triage), analysis
   `sources` ≤ 200 and `news` ≤ 200.
 - **Concurrency**: each write runs in one transaction; the database orders concurrent writers by row
-  locks and unique keys only ([architecture: Concurrency](../architecture.md#concurrency)): writes of
+  locks and unique keys only ([architecture: Concurrency](../architecture/data.md#concurrency)): writes of
   different records wait for each other only on the space row of a space-wide rule (topic writes,
   feed / source / skill creates, every analysis write, member and token / invitation changes). Upserts by natural key insert `ON CONFLICT DO NOTHING` or
   update the row locked by key, so concurrent upserts of one key all succeed on one row (one `201`, the
@@ -70,7 +70,8 @@ The service reads the current row under its lock, merges, then validates the **m
 update never needs to resend a required field, and a create without one answers `422 required`, not 400),
 all in the write's transaction. A body without any field (`{}`) is valid: on an existing record it changes
 nothing but `updated_at`. A body field the input does not have → `422 validation` with
-`fields: {"<name>": "unknown"}` (also inside an analysis' `sources[i]`; and as a tool error over MCP).
+`fields: {"<path>": "unknown"}`: the field's name (`nope`), or its path inside a list (an analysis' cited source:
+`sources[0].nope`); the same as a tool error over MCP.
 
 | Record | Field: `null` means |
 |---|---|
@@ -84,7 +85,7 @@ nothing but `updated_at`. A body field the input does not have → `422 validati
 | skill | `name`, `description`, `body` *required* |
 | feed (keyed by `url`) | `title` → empty (filled from the feed at the next poll); `poll_interval_minutes` → 60; `enabled` → `true`; `articles` → `auto` |
 | source | `relevance` → `normal`; `include`, `exclude` → none; `try_md_variant` → `false`; `user_agent`, `accept_language` → none; `fetch_articles` → `true` |
-| space (`PUT /api/space`) | `name` *required*; `mcp_remove_tools` → `false` |
+| space (`PUT /api/space`) | `name` *required*; `mcp_remove_tools`, `mcp_output_schemas` → `false` |
 
 An omitted analysis `status` keeps `retracted` and otherwise asks for `active` (a stored `superseded` is
 the system's: it stays while another analysis holds it). Omitted link sets of an analysis (topics,

@@ -33,6 +33,11 @@ pub struct SpaceInput {
     #[serde(default)]
     #[schema(value_type = Option<bool>)]
     pub mcp_remove_tools: Patch<bool>,
+    /// Whether the MCP server's `tools/list` carries output schemas (`null`:
+    /// `false`, the default).
+    #[serde(default)]
+    #[schema(value_type = Option<bool>)]
+    pub mcp_output_schemas: Patch<bool>,
 }
 
 #[utoipa::path(
@@ -53,6 +58,7 @@ pub async fn update(
     let patch = service::SpacePatch {
         name: body.name,
         mcp_remove_tools: body.mcp_remove_tools,
+        mcp_output_schemas: body.mcp_output_schemas,
     };
     let s = service::update(&state.db, scope.space_id, patch).await?;
     Ok(Json(SpaceInfo::from(&s)))

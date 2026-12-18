@@ -68,9 +68,14 @@ impl Ctx {
 
     /// `PUT /api/space` as the admin: the remove tools' switch.
     pub async fn remove_tools(&self, on: bool) {
+        self.switch("mcp_remove_tools", on).await;
+    }
+
+    /// `PUT /api/space` as the admin: an MCP switch of the space.
+    pub async fn switch(&self, name: &str, on: bool) {
         let res = req(Method::PUT, &self.f.host(), "/api/space")
             .session(&self.f.admin.session)
-            .json(json!({"mcp_remove_tools": on}))
+            .json(json!({name: on}))
             .send(&self.app)
             .await;
         assert_eq!(res.status, StatusCode::OK, "{}", res.text());
@@ -143,7 +148,8 @@ impl Client<'_> {
     }
 
     /// A successful call: its `structuredContent`, checked against the tool's
-    /// output schema and equal to the text content.
+    /// full output schema (whether `tools/list` carries it or not) and equal
+    /// to the text content.
     pub async fn ok(&self, name: &str, args: Value) -> Value {
         let r = self.call(name, args).await;
         assert_eq!(r["isError"], false, "{name}: {r}");
@@ -155,11 +161,19 @@ impl Client<'_> {
         );
         let tools = self.tools().await;
         let tool = tools.iter().find(|t| t["name"] == name).expect("listed");
-        if let Some(schema) = tool.get("outputSchema") {
-            let v = jsonschema::validator_for(schema).expect("output schema");
-            let errors: Vec<String> = v.iter_errors(&structured).map(|e| e.to_string()).collect();
-            assert!(errors.is_empty(), "{name}: {errors:?}\n{structured}");
-        }
+        let schema = analysis::mcp::output_schema(name).map(|s| Value::Object((*s).clone()));
+        assert_eq!(
+            tool.get("outputSchema").or(schema.as_ref()),
+            schema.as_ref()
+        );
+        // A remove has none: `{"removed": true}`.
+        let Some(schema) = schema else {
+            assert_eq!(structured, json!({"removed": true}), "{name}");
+            return structured;
+        };
+        let v = jsonschema::validator_for(&schema).expect("output schema");
+        let errors: Vec<String> = v.iter_errors(&structured).map(|e| e.to_string()).collect();
+        assert!(errors.is_empty(), "{name}: {errors:?}\n{structured}");
         structured
     }
 

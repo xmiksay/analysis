@@ -30,6 +30,9 @@ pub struct SpaceInfo {
     /// The MCP server lists and allows its `remove_*` tools (set by admins;
     /// REST deletes do not depend on it).
     pub mcp_remove_tools: bool,
+    /// The MCP server's `tools/list` carries each tool's `outputSchema`
+    /// (results are structured either way).
+    pub mcp_output_schemas: bool,
 }
 
 impl From<&SpaceModel> for SpaceInfo {
@@ -39,6 +42,7 @@ impl From<&SpaceModel> for SpaceInfo {
             name: s.name.clone(),
             managed_by_idp: s.access_mode == access::AccessMode::Idp,
             mcp_remove_tools: s.mcp_remove_tools,
+            mcp_output_schemas: s.mcp_output_schemas,
         }
     }
 }

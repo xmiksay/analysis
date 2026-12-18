@@ -1,0 +1,140 @@
+# Analysis — database and concurrency
+
+Part of the architecture ([`../architecture.md`](../architecture.md)): the schema, its migrations and how
+concurrent writers are ordered.
+
+## Database
+
+- Migrations run on `serve` start and with `analysis migrate`. They are append-only once released (a `v*`
+  tag, or deployed anywhere). Before the first release a migration may be rewritten in place only if
+  `pg_dump --schema-only` of a migrated database stays identical, or the migration is not on `master` yet; a
+  local dev database that applied the earlier version is then reset with `make db-reset`.
+- `migration::up_locked` runs them on a dedicated connection holding the session advisory lock
+  `hashtext('analysis:migrate:' || current_schema())`, so concurrently starting replicas and migrate jobs
+  wait for each other instead of racing. The key is per schema: parallel test schemas do not serialize.
+  Closing the connection releases the lock, also after a failed migration.
+- `m20261217_000001_unaccent`: `CREATE EXTENSION unaccent` in schema `public` (a trusted extension: the
+  database owner may create it). Pinned to `public` so phase 3 can call `public.unaccent` whatever the
+  `search_path`; created under an advisory lock because parallel test schemas share one database. Its
+  `down()` is a no-op: the extension is shared by every schema of the database.
+- Migrations are written with the schema builder (`Table::create`, `ColumnDef` with checks and defaults,
+  composite `ForeignKey`s, `Index::create` incl. GIN, partial and expression indexes, generated `tsv` columns
+  via `.generated(…)`); constraint names are Postgres' defaults, standalone index names explicit. Raw SQL only
+  where the builder has no form: `CREATE EXTENSION`, the full-text functions and text search configuration,
+  `ON DELETE SET NULL (col)` foreign keys and the `DEFERRABLE` page → version key.
+- `m20261220_000001_ingest`: `feeds` (below); `news (space_id, feed_id) → feeds` with `ON DELETE SET NULL
+  (feed_id)` (deleting a feed keeps its news); the partial unique index `news_feed_guid (space_id, feed_id,
+  guid) WHERE feed_id IS NOT NULL AND guid IS NOT NULL`; `news.article_lease_until` (the article fetcher's
+  lease), `news.article_source` (`html | markdown | feed`) and the partial index `news_article_pending (created_at) WHERE article_status = 'pending'`;
+  `feeds_due (next_poll_at) WHERE enabled` for the poller's claim.
+- `m20261221_000001_sources`: renames `source_relevance` to `sources` (rows and their relevance kept,
+  constraints renamed to the `sources_*` defaults of Postgres 17), adds the fetch settings columns with their defaults
+  (`created_at` of a kept row = its `updated_at`), drops `topic_source_relevance` and adds the index
+  `news_space_domain (space_id, domain)` for a domain-wide refetch.
+- `m20261222_000001_mcp` (phase 5): `spaces.mcp_remove_tools` and `spaces.mcp_output_schemas` (both
+  `boolean NOT NULL DEFAULT false`) and the table `skills` (below).
+- `m20261218_000001_auth_spaces` (uuid keys, `timestamptz`):
+
+| Table | Holds |
+|---|---|
+| `spaces` | `slug` (unique, DB check of the label shape), `name`; `mcp_remove_tools`, `mcp_output_schemas` (phase 5: the MCP server's `remove_*` tools on; `tools/list` with output schemas); OIDC `oidc_issuer`, `oidc_client_id`, `oidc_client_secret` (encrypted); `smtp_url` (encrypted) + `smtp_from` (both or neither); `access_mode` (`invite_only` / `open` / `idp`), `default_role` (viewer / editor), `allowed_email_domains` (`text[]`) |
+| `users` | per space: `(space_id, issuer, subject)` unique = the identity; e-mail, `email_verified`, name refreshed on each login; `last_login_at` (each successful login); `role` (`NULL` = logged in, no access) |
+| `sessions` | `user_id`, `token_digest` (SHA-256 of the cookie), `created_at` (the login: `idp` mode's 24 h limit), `last_seen_at`, `expires_at` |
+| `login_states` | pending OIDC logins: `state` (key), `space_id`, nonce, PKCE verifier, `return_to`, 10-minute expiry |
+| `owner_grants` | `(space_id, email)` (lowercase), `created_at`: pending CLI owner grants, consumed by a verified login within 7 days of `created_at` (renewed by granting again), purged after |
+| `invitations` | `space_id`, e-mail, role, `token_digest`, `created_by`, `expires_at` (7 days) |
+| `api_tokens` | `space_id`, name, role (DB check: never `owner`), `prefix` (unique), `token_digest`, `created_by`, `last_used_at` |
+
+  Our credentials exist only as digests; the spaces' own secrets only encrypted. `created_by` of
+  invitations and tokens is a composite FK `(space_id, created_by) → users (space_id, id)` (`ON DELETE SET
+  NULL (created_by)`): the creator is a user of the same space, so a row can never point into another space.
+  Deleting a space cascades to all of it; removing a member deletes their user row (and sessions).
+  Demoting or removing a member — also by the IdP at login in `idp` mode — deletes their pending
+  invitations and API tokens above the new role (all on removal / no role) first, in the same transaction.
+- `m20261219_000001_domain`: every table has `space_id`, every cross-row reference is a composite
+  `(space_id, id)` foreign key (no link can cross spaces), enumerations are `text` + `CHECK`, slugs have a DB
+  check of their shape. Tags are the exception: `tags text[]` (≤ 20 slugs) on topics, news, analyses and
+  pages are soft references without a foreign key — writers keep only existing slugs, a tag delete leaves
+  the arrays alone, reads resolve them against `tags`.
+
+| Table | Holds |
+|---|---|
+| `tags` | space-global: `(space_id, slug)` key (slug immutable, DB check of its shape, 1–40), `name`, `description` (≤ 4 KiB), `color` (`#rrggbb`) |
+| `topics` | tree: `parent_id` → `(space_id, id)` (`NO ACTION`: no delete with children), `slug` unique per space, `title`, `description`, `position`, `tags text[]` (GIN) |
+| `sources` | per exact source domain: `(space_id, domain)` key (normalized, ≤ 500 per space), `relevance`, `include` / `exclude` (`text[]`, ≤ 20 each; selectors parsed by the API), `try_md_variant`, `user_agent` (≤ 200) / `accept_language` (≤ 100; printable ASCII checks), `fetch_articles`, `created_at` / `updated_at` (phase 3 created it as `source_relevance`, with `topic_source_relevance` for topic overrides; phase 4b merged and dropped them) |
+| `news` | `url`, `canonical_url` (unique per space; both ≤ 2048 bytes, a `CHECK` that keeps the btree key small), `domain`, `title`, `summary`, `published_at`, `status`, article markdown / status / error / source, `article_lease_until` (phase 4), `feed_id` (FK to `feeds`, set null on delete) + `guid` (≤ 1024 bytes; unique per feed), `tags text[]` (GIN), `tsv` |
+| `feeds` | `url` unique per space (≤ 2048 bytes, ≤ 200 feeds per space), `title` (≤ 500, empty = from the feed), `poll_interval_minutes` (5–1440), `enabled`, `articles` (`auto` / `feed` / `fetch`), `etag` / `last_modified` (≤ 1024 bytes), `last_polled_at`, `next_poll_at` (due time), `poll_lease_until` (a poll in progress), `last_error` (≤ 1024 bytes) / `last_error_at`, `consecutive_failures` |
+| `news_topics` | triage links (cascade from both sides) |
+| `analyses` | `slug` unique per space, texts, `status`, `supersedes_id` (`ON DELETE SET NULL`), `relevance`, `impact`, `confidence`, `tags text[]` (GIN), `keywords text[]` (≤ 30), `tsv` |
+| `analysis_topics`, `analysis_sources` (ordered by `position`), `analysis_news` | an analysis' links, cascade with it |
+| `pages` | overview pages (`kind = 'page'`, `slug` unique per topic, `title`) and reviews (`kind = 'review'`, one per topic): `position`, the **current** `summary` / `body` (so the search index covers only current versions), `version_id` (deferred FK to its version) / `version_at`, `tags text[]` (GIN; on the page, not the version), `tsv` |
+| `skills` | phase 5: `(space_id, slug)` key (the topic slug shape), `name` (1–200), `description` (1–300, one line: a DB check), `body` (≤ 200 KiB), `created_at` / `updated_at`; ≤ 200 per space (an app rule) |
+| `page_versions` | every version: `summary`, `body`, author user / token id (no FK: history outlives them) + label, `created_at` |
+
+  **Search**: `fts_unaccent(text)` (IMMUTABLE wrapper over `public.unaccent`) and `fts_doc(text | text[],
+  weight)` = `setweight(to_tsvector('simple', fts_unaccent(…)), weight)` feed the stored generated `tsv`
+  columns (GIN): analyses title A, summary B, keywords B, body C (tags are filters, not indexed); news title A, summary B, article C (first
+  200 000 chars: a tsvector is capped at 1 MB); pages title A, summary B, body C. Queries use
+  `websearch_to_tsquery('simple', fts_unaccent(q))`. The text search configuration `fts_headline` (simple +
+  the unaccent dictionary) is used only by `ts_headline`, so snippets keep the original diacritics and
+  still highlight unaccented matches. Nothing here blocks a later pgvector column. Later, if search over
+  large spaces gets slow: `btree_gin` indexes on `(space_id, tsv)` (now the space filter runs after the
+  GIN match).
+
+## Concurrency
+
+Concurrent writers — replicas, the CLI, the workers — are ordered by the database alone, inside each
+write's transaction (READ COMMITTED): row locks and unique keys, no advisory locks and no in-process
+mutexes (they would not span replicas or the CLI). The only advisory locks left are the migration runner's
+and the `unaccent` migration's (Database above): schema DDL, not data. A row lock is taken before the read
+that decides the write, so the decision holds until commit.
+
+**Lock order** (a transaction takes its locks in this order, each set of rows of one table in one
+statement in one global order — `ORDER BY id`, or the canonical URL for an ingest's inserts): **spaces
+row → topics → feed (its delete) → news → analyses → pages** (tags, sources and skills stand alone: no write
+locks them together with another kind). Two rules keep a write from locking rows after others it already
+holds, the classic deadlock: a multi-row statement takes its rows in that one order, and a write whose
+row set depends on rows other writers change (the supersede edges) takes the space row instead of the
+rows. Whatever a `DELETE` cascades to (`SET NULL` / `CASCADE` over many rows, in scan order) is locked in
+id order first, or is guarded by a lock taken before it (below).
+
+**What waits on the spaces row** (`FOR NO KEY UPDATE`): topic upserts and deletes, feed, source and skill
+creates, every analysis upsert and delete, member role changes and removals (also a demotion at login),
+token and invitation creates. Writes of different records otherwise never wait for each other.
+
+| Write | Locks | Why it is enough |
+|---|---|---|
+| tag upsert | `INSERT … ON CONFLICT DO NOTHING`; else the row `FOR NO KEY UPDATE`, update | the key decides created (201) vs replaced (200); a delete in between: another round (`UPSERT_ATTEMPTS`, then `409 conflict`) |
+| news upsert (manual) | the same on `(space_id, canonical_url)` | as tags |
+| feed ingest | its inserts: the rows sorted by canonical URL, `ON CONFLICT DO NOTHING` (any unique key) | a concurrent writer's entry is a duplicate, the counts come from `RETURNING id`; an insert holds the unique key of each row it stored until commit, and two feeds sharing entries take them in one order (the guid key is per feed, and one feed is polled under a lease) |
+| news triage / status / refetch | the item `FOR NO KEY UPDATE` (triage: its topics `FOR KEY SHARE` first) | status rules are read-modify-write of one row |
+| topic upsert / delete | the **spaces row** `FOR NO KEY UPDATE` | the tree rules (no cycle, delete without children) span rows |
+| writes linking topics (triage, analysis) | the topics `FOR KEY SHARE` while resolving the slugs | what the FK check takes, but before deciding: a topic delete waits for the write, or the write finds the topic gone (`422 unknown`); topic edits do not wait |
+| analysis upsert / delete | the **spaces row** `FOR NO KEY UPDATE`; then (upsert) its topics `FOR KEY SHARE`, its news `FOR NO KEY UPDATE` (gone: `422 news unknown`); no analysis row lock | which analysis rows a write touches (the record, the one it supersedes, its target, the ones superseding it — a delete nulls their `supersedes_id`) depends on the supersede edges other writers change: locked row by row, a row found later would be locked after rows held, out of order. Analysis writes of a space run one at a time, so the edges, the statuses (`held`, restore) and the cycle check hold; a news delete waits or makes it a 422 |
+| page / review write | the page `FOR NO KEY UPDATE`; a new one: the topic `FOR NO KEY UPDATE` first, then look again | versions of a page are sequential; creates of a topic take turns (key, next position); a deleted topic is a 404 |
+| feed / source / skill upsert | the row by key `FOR NO KEY UPDATE`; a new one: the **spaces row** first, then look again and count | the caps (200 feeds, 500 sources, 200 skills) are exact |
+| member role change / removal, a demotion at login | the **spaces row** `FOR NO KEY UPDATE` | "at least one owner" spans the members' rows; chosen over locking the owner rows: one row whatever the members, and the set of owner rows itself changes under a promotion |
+| token / invitation create | the **spaces row** `FOR NO KEY UPDATE`, then the creator's role re-read and the cap checked against it | a demotion drops the grants above the new role under the same lock: a create in flight waits for it and is refused, never left above the role |
+| feed delete | the feed `FOR UPDATE` (an ingest's inserts of it wait), its news `ORDER BY id FOR NO KEY UPDATE`, then the delete | the FK's `SET NULL (feed_id)` would update the news in scan order, against writers holding them in id order |
+| domain-wide refetch, an analysis marking news `analyzed` | the news rows `ORDER BY id FOR NO KEY UPDATE` | multi-row updates in id order |
+| feed / article claims | `FOR UPDATE SKIP LOCKED` + leases (Ingest) | |
+
+`FOR NO KEY UPDATE` on the spaces row excludes the other lockers of the space row but not the `KEY SHARE`
+of the foreign key checks: ordinary inserts of the space never wait for it.
+
+**Deletes and their cascades**: a single-row delete is ordered by its own row lock; what it cascades to
+must not be taken in scan order against writers that lock those rows in id order. The feed delete
+locks its news first (table above). The others need nothing more: a topic delete holds the spaces row,
+and its writers lock the topic first (`KEY SHARE` of a link, a new page) or hold one page only; a news
+delete cascades to link rows whose writers lock the item first; an analysis delete holds the spaces
+row like every analysis write; a member removal drops the member's tokens and invitations before the
+row (the `SET NULL (created_by)` finds none). The space delete (CLI only, `space delete <slug> --yes`)
+cascades to everything and is not ordered against live writers: run it on a space no one uses.
+
+**Reads after a commit**: a delete waiting on a writer's lock runs the moment the writer commits, so
+a response that must see the written rows is read inside the write's transaction (a page write
+reads its view before the commit). A read outside a transaction that finds one row and then misses
+its dependent (a page without its current version) treats it as deleted meanwhile: 404, not 500.
+
+A race no rule covers (a constraint changed under a writer) is still `409 conflict`; a deadlock or
+serialization failure (`40P01` / `40001`) remains the fallback as `503 busy` (retry), never a 500.

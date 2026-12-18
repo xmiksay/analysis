@@ -23,7 +23,7 @@ async fn rename_validates_the_name() {
     assert_eq!(
         ok.json(),
         json!({"slug": "acme", "name": "Acme Corp", "managed_by_idp": false,
-               "mcp_remove_tools": false})
+               "mcp_remove_tools": false, "mcp_output_schemas": false})
     );
     for (bad, reason) in [(" ".to_string(), "required"), ("x".repeat(101), "too_long")] {
         let res = rename(bad).send(&app).await;
@@ -47,7 +47,7 @@ async fn rename_validates_the_name() {
 }
 
 #[tokio::test]
-async fn mcp_remove_tools_is_off_by_default_and_merged() {
+async fn mcp_switches_are_off_by_default_and_merged() {
     let db = TestDb::new().await;
     let app = db.app();
     let f = Fixture::new(&db.conn, "acme").await;
@@ -57,29 +57,43 @@ async fn mcp_remove_tools_is_off_by_default_and_merged() {
             .json(body)
     };
     let context = || req(Method::GET, &f.host(), "/api/context").session(&f.viewer.session);
-    let ctx = context().send(&app).await.json();
-    assert_eq!(ctx["space"]["mcp_remove_tools"], false, "default off");
+    for (switch, other) in [
+        ("mcp_remove_tools", "mcp_output_schemas"),
+        ("mcp_output_schemas", "mcp_remove_tools"),
+    ] {
+        let ctx = context().send(&app).await.json();
+        assert_eq!(ctx["space"][switch], false, "{switch}: default off");
 
-    let on = put(json!({"mcp_remove_tools": true})).send(&app).await;
-    assert_eq!(on.status, StatusCode::OK);
-    assert_eq!(on.json()["mcp_remove_tools"], true);
-    assert_eq!(on.json()["name"], "Space acme", "an omitted name is kept");
-    let ctx = context().send(&app).await.json();
-    assert_eq!(ctx["space"]["mcp_remove_tools"], true, "viewers read it");
+        let on = put(json!({switch: true})).send(&app).await;
+        assert_eq!(on.status, StatusCode::OK);
+        assert_eq!(on.json()[switch], true);
+        assert_eq!(on.json()[other], false, "{switch}: the other switch kept");
+        assert_eq!(on.json()["name"], "Space acme", "an omitted name is kept");
+        let ctx = context().send(&app).await.json();
+        assert_eq!(ctx["space"][switch], true, "viewers read it");
 
-    let renamed = put(json!({"name": "Acme"})).send(&app).await.json();
-    assert_eq!(
-        renamed["mcp_remove_tools"], true,
-        "an omitted switch is kept"
-    );
-    let reset = put(json!({"mcp_remove_tools": null}))
-        .send(&app)
-        .await
-        .json();
-    assert_eq!(
-        (reset["mcp_remove_tools"].clone(), reset["name"].clone()),
-        (json!(false), json!("Acme"))
-    );
+        let renamed = put(json!({"name": "Acme"})).send(&app).await.json();
+        assert_eq!(renamed[switch], true, "an omitted switch is kept");
+        let reset = put(json!({switch: null, "name": "Space acme"}))
+            .send(&app)
+            .await
+            .json();
+        assert_eq!(reset[switch], false, "{switch}: null is the default");
+
+        // An editor and any API token (even an admin's) cannot switch it.
+        let editor = req(Method::PUT, &f.host(), "/api/space")
+            .session(&f.editor.session)
+            .json(json!({switch: true}))
+            .send(&app)
+            .await;
+        assert_eq!(editor.status, StatusCode::FORBIDDEN, "{switch}");
+        let token = req(Method::PUT, &f.host(), "/api/space")
+            .bearer(&f.admin_token)
+            .json(json!({switch: true}))
+            .send(&app)
+            .await;
+        assert_eq!(token.status, StatusCode::FORBIDDEN, "{switch}");
+    }
     let empty = put(json!({})).send(&app).await;
     assert_eq!(empty.status, StatusCode::OK, "nothing to change");
     let unknown = put(json!({"nope": 1})).send(&app).await;
@@ -88,14 +102,6 @@ async fn mcp_remove_tools_is_off_by_default_and_merged() {
         unknown.json(),
         json!({"code": "validation", "fields": {"nope": "unknown"}})
     );
-
-    // An editor (and any API token) cannot switch it.
-    let editor = req(Method::PUT, &f.host(), "/api/space")
-        .session(&f.editor.session)
-        .json(json!({"mcp_remove_tools": true}))
-        .send(&app)
-        .await;
-    assert_eq!(editor.status, StatusCode::FORBIDDEN);
 }
 
 #[tokio::test]

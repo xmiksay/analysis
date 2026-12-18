@@ -1716,6 +1716,11 @@ export interface components {
              */
             managed_by_idp: boolean;
             /**
+             * @description The MCP server's `tools/list` carries each tool's `outputSchema`
+             *     (results are structured either way).
+             */
+            mcp_output_schemas: boolean;
+            /**
              * @description The MCP server lists and allows its `remove_*` tools (set by admins;
              *     REST deletes do not depend on it).
              */
@@ -1725,6 +1730,11 @@ export interface components {
         };
         /** @description A partial write of the space: an omitted field is kept. */
         SpaceInput: {
+            /**
+             * @description Whether the MCP server's `tools/list` carries output schemas (`null`:
+             *     `false`, the default).
+             */
+            mcp_output_schemas?: boolean | null;
             /**
              * @description Whether the MCP server lists and allows its `remove_*` tools (`null`:
              *     `false`, the default).
