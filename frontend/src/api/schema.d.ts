@@ -3462,7 +3462,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Deleted with its links, overrides, overview pages and review; never the linked news / analyses (editor+) */
+            /** @description Deleted with its links, overview pages and review; never the linked news / analyses (editor+) */
             204: {
                 headers: {
                     [name: string]: unknown;
