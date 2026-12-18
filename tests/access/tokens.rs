@@ -1,7 +1,11 @@
 //! API token lifecycle: create (secret once, role caps), use, list, revoke.
 
+use std::time::Duration;
+
 use axum::http::{Method, StatusCode};
-use sea_orm::EntityTrait;
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, QueryFilter, Statement, TransactionTrait,
+};
 use serde_json::json;
 
 use crate::common::TestDb;
@@ -146,4 +150,72 @@ async fn tokens_of_another_space_cannot_be_revoked() {
         .send(&app)
         .await;
     assert_eq!(still.status, StatusCode::OK);
+}
+
+/// A token or invitation created while a demotion of its creator is in flight
+/// (the demotion holds the space row) is capped by the new role: it waits for
+/// the demotion and is refused, never left above the role.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn grants_wait_for_a_demotion_in_flight() {
+    let db = TestDb::new().await;
+    let app = db.app();
+    let f = Fixture::new(&db.conn, "acme").await;
+    let grants = [
+        ("/api/tokens", json!({"name": "t", "role": "admin"})),
+        (
+            "/api/invitations",
+            json!({"email": "new@acme.example", "role": "admin"}),
+        ),
+    ];
+    for (path, body) in grants {
+        // What a demotion does in its transaction: the space row, then the role.
+        let txn = db.conn.begin().await.expect("begin");
+        for (sql, id) in [
+            (
+                "SELECT 1 FROM spaces WHERE id = $1 FOR NO KEY UPDATE",
+                f.space.id,
+            ),
+            (
+                "UPDATE users SET role = 'editor' WHERE id = $1",
+                f.admin.user.id,
+            ),
+        ] {
+            txn.execute(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                sql,
+                [id.into()],
+            ))
+            .await
+            .expect(sql);
+        }
+        let create = req(Method::POST, &f.host(), path)
+            .session(&f.admin.session)
+            .json(body)
+            .send(&app);
+        tokio::pin!(create);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(300), &mut create)
+                .await
+                .is_err(),
+            "{path}: did not wait for the demotion"
+        );
+        txn.commit().await.expect("demote");
+        let res = create.await;
+        assert_eq!(res.status, StatusCode::FORBIDDEN, "{path}: {}", res.text());
+        // Restore the admin for the next round.
+        db.conn
+            .execute(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "UPDATE users SET role = 'admin' WHERE id = $1",
+                [f.admin.user.id.into()],
+            ))
+            .await
+            .expect("restore");
+    }
+    let left = api_token::Entity::find()
+        .filter(api_token::Column::CreatedBy.eq(f.admin.user.id))
+        .all(&db.conn)
+        .await
+        .expect("tokens");
+    assert!(left.is_empty(), "a token above the new role: {left:?}");
 }

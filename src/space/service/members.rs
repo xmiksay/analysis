@@ -13,17 +13,29 @@ use uuid::Uuid;
 
 use crate::error::AppError;
 use crate::space::access;
-use crate::space::repo::{UserModel, invitations, tokens, users};
+use crate::space::repo::{SpaceModel, UserModel, invitations, tokens, users};
 use crate::space::role::{self, Role};
 
 /// Locks the space row and returns `user_id`'s role as of now (it may have
 /// changed since the extractor read it); refuses in `idp` mode.
 async fn lock(txn: &impl ConnectionTrait, space_id: Uuid, user_id: Uuid) -> Result<Role, AppError> {
-    access::check_managed_here(super::lock(txn, space_id).await?.access_mode)?;
-    target(txn, space_id, user_id)
-        .await?
-        .role
-        .ok_or(AppError::NotFound)
+    let (space, user) = lock_member(txn, space_id, user_id).await?;
+    access::check_managed_here(space.access_mode)?;
+    user.role.ok_or(AppError::NotFound)
+}
+
+/// Locks the space row and returns it with the member `user_id` as of now
+/// (404 when no longer a member). What a member grants (tokens, invitations)
+/// is capped by their role under this lock: a demotion, which takes it too
+/// and drops the grants above the new role ([`drop_grants`]), cannot miss one
+/// created against the old role.
+pub(crate) async fn lock_member(
+    txn: &impl ConnectionTrait,
+    space_id: Uuid,
+    user_id: Uuid,
+) -> Result<(SpaceModel, UserModel), AppError> {
+    let space = super::lock(txn, space_id).await?;
+    Ok((space, target(txn, space_id, user_id).await?))
 }
 
 /// What `user_id` granted must not outlive the role it was granted under: their

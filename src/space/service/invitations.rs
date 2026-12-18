@@ -16,7 +16,7 @@ use crate::space::access;
 use crate::space::repo::invitations::{self as repo, InvitationModel, NewInvitation};
 use crate::space::repo::{SpaceModel, users};
 use crate::space::role::{self, Role};
-use crate::space::service::load;
+use crate::space::service::{load, members};
 use crate::token;
 
 pub const TTL: TimeDelta = TimeDelta::days(7);
@@ -49,21 +49,23 @@ pub async fn insert(
     Ok((model, token))
 }
 
-/// `user_id` (of `actor` role) invites `email` as `role`; returns the space,
-/// the invitation and its secret token.
+/// `user_id` invites `email` as `role`, capped by their role as of now (see
+/// [`members::lock_member`]); returns the space, the invitation and its
+/// secret token.
 pub async fn create(
     db: &DatabaseConnection,
     space_id: Uuid,
     user_id: Uuid,
-    actor: Role,
     email: &str,
     role: Role,
 ) -> Result<(SpaceModel, InvitationModel, String), AppError> {
     let email = extract::email(email)?;
-    role::check_invite(actor, role)?;
-    let space = load(db, space_id).await?;
+    let txn = db.begin().await?;
+    let (space, me) = members::lock_member(&txn, space_id, user_id).await?;
     access::check_managed_here(space.access_mode)?;
-    let (inv, token) = insert(db, space.id, email, role, Some(user_id)).await?;
+    role::check_invite(me.role.ok_or(AppError::NotFound)?, role)?;
+    let (inv, token) = insert(&txn, space.id, email, role, Some(user_id)).await?;
+    txn.commit().await?;
     Ok((space, inv, token))
 }
 

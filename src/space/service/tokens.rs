@@ -12,7 +12,7 @@ use std::collections::HashMap;
 
 use anyhow::Context as _;
 use chrono::{DateTime, TimeDelta, Utc};
-use sea_orm::DatabaseConnection;
+use sea_orm::{DatabaseConnection, TransactionTrait};
 use uuid::Uuid;
 
 use crate::auth::Actor;
@@ -23,6 +23,7 @@ use crate::space::access::AccessMode;
 use crate::space::repo::tokens::{self as repo, NewToken, TokenModel};
 use crate::space::repo::{UserModel, users};
 use crate::space::role::{self, Role};
+use crate::space::service::members;
 use crate::token;
 
 pub const NAME_MAX: usize = 100;
@@ -90,18 +91,20 @@ pub async fn authenticate(
     Ok(Some(actor))
 }
 
-/// `user_id` (of `actor` role) creates a token; returns it, its creator and the secret.
+/// `user_id` creates a token, capped by their role as of now (see
+/// [`members::lock_member`]); returns it, its creator and the secret.
 pub async fn create(
     db: &DatabaseConnection,
     space_id: Uuid,
     user_id: Uuid,
-    actor: Role,
     name: &str,
     role: Role,
 ) -> Result<(TokenModel, Option<UserModel>, String), AppError> {
     let name = extract::text("name", name, NAME_MAX)?;
-    role::check_token_role(actor, role)?;
     let (prefix, secret) = token::new_api_token()?;
+    let txn = db.begin().await?;
+    let (_, me) = members::lock_member(&txn, space_id, user_id).await?;
+    role::check_token_role(me.role.ok_or(AppError::NotFound)?, role)?;
     let new = NewToken {
         space_id,
         name,
@@ -110,9 +113,9 @@ pub async fn create(
         token_digest: token::digest(&secret),
         created_by: Some(user_id),
     };
-    let t = repo::insert(db, new).await?;
-    let me = users::by_id(db, user_id).await?;
-    Ok((t, me, secret))
+    let t = repo::insert(&txn, new).await?;
+    txn.commit().await?;
+    Ok((t, Some(me), secret))
 }
 
 /// The tokens of the space, newest first, with their creators.
