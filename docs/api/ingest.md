@@ -199,7 +199,8 @@ a block closes an open `p`, the next `li` an open `li` — ends there, an exclud
   element matched — or only elements without any text, such as the empty container of a page rendered by
   JavaScript —, the whole page is converted with the exclude selectors only and stored `ok` with
   `article_error: "include selector matched nothing; full page stored"` (fix the selector, then refetch).
-- Applied to fetched HTML pages and to HTML feed content taken as the article (for `auto`, the 1500
+- Applied to fetched HTML pages; HTML feed content taken as the article gets the **exclude** selectors
+  only (a feed's fragment rarely holds the page's container an include names; for `auto`, the 1500
   characters count the filtered text); never to markdown answers (the `.md` variant included) or summaries.
 
 ### `.md` variant

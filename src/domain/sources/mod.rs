@@ -54,7 +54,7 @@ pub struct SourceInput {
     #[serde(default = "normal")]
     pub relevance: SourceRelevance,
     /// CSS selectors (≤ 20, each ≤ 200 characters): only the content of
-    /// matching elements is kept.
+    /// matching elements of a fetched page is kept (not applied to feed content).
     #[serde(default)]
     pub include: Vec<String>,
     /// CSS selectors (≤ 20, each ≤ 200 characters): the content of matching

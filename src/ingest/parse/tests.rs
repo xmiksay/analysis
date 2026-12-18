@@ -288,23 +288,28 @@ fn with_sites(xml: &str, articles: FeedArticles, sites: &Sites) -> FeedItem {
 fn source_settings_filter_content_and_disable_fetching() {
     let html = "<nav>Menu</nav><div class=story><p>Story</p><aside>Ad</aside></div>";
     let xml = content_feed(html, Some("S"));
-    let s = sites("c.example", &[".story"], &["aside"], true);
+    // Feed content gets the exclude selectors only: a fragment rarely holds
+    // the page's include container, so no "full page stored" note either.
+    let s = sites("c.example", &[".story"], &["aside", "nav"], true);
     let e = with_sites(&xml, FeedArticles::Feed, &s);
     assert_eq!(e.article, FeedArticle::Content("Story".into()));
     assert_eq!(e.article_note, None);
-    // Nothing included: the whole content (without the excluded) and a note.
     let s = sites("c.example", &["main"], &["aside"], true);
     let e = with_sites(&xml, FeedArticles::Feed, &s);
     assert_eq!(e.article, FeedArticle::Content("Menu\n\nStory".into()));
-    assert_eq!(e.article_note, Some(markdown::INCLUDE_MISSED));
+    assert_eq!(e.article_note, None);
     // Another domain's record does not apply, nor a parent domain's.
     for other in ["b.example", "example"] {
         let e = with_sites(
             &xml,
             FeedArticles::Feed,
-            &sites(other, &["main"], &[], true),
+            &sites(other, &[], &["nav", "aside"], true),
         );
-        assert!(e.article_note.is_none(), "{other}");
+        assert_eq!(
+            e.article,
+            FeedArticle::Content("Menu\n\nStory\n\nAd".into()),
+            "{other}"
+        );
     }
     // Fetching disabled: no article unless the content is taken.
     let off = sites("c.example", &[], &[], false);

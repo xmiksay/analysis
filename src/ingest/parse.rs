@@ -14,7 +14,8 @@
 //! become its article, per the feed's `articles` setting ([`FeedArticles`]):
 //! `auto` takes it from [`FEED_ARTICLE_MIN_CHARS`] characters of text on.
 //! The source record of the entry's exact domain ([`Sites`]) filters HTML
-//! content by its selectors and may disable fetching (`fetch_articles =
+//! content by its exclude selectors (include ones apply to fetched pages
+//! only) and may disable fetching (`fetch_articles =
 //! false` or `ignore`: the item then has no article unless its content is
 //! taken).
 
@@ -105,8 +106,11 @@ fn text_markdown(content: &str, html: bool, page: &Url) -> String {
 
 /// An entry's full content as an article (≤ the article cap), HTML reduced
 /// by `filter`.
+/// Feed content as the article, by the exclude selectors only: a feed's
+/// fragment rarely holds the page's container an include selector names.
 fn content_article(content: &str, html: bool, page: &Url, filter: &Filter) -> Article {
-    markdown::article(content, format(html), page, CONTENT_INPUT_MAX, filter)
+    let filter = filter.exclude_only();
+    markdown::article(content, format(html), page, CONTENT_INPUT_MAX, &filter)
 }
 
 /// The entry's id as stored: controls dropped, trimmed, `None` when empty, hashed (`sha256:…`)

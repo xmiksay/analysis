@@ -47,11 +47,7 @@ pub fn article(
     let mut out = convert::convert(text, format, Some(base), &limits, filter);
     let mut note = None;
     if !out.stats.include_matched {
-        let exclude_only = Filter {
-            include: Vec::new(),
-            exclude: filter.exclude.clone(),
-        };
-        out = convert::convert(text, format, Some(base), &limits, &exclude_only);
+        out = convert::convert(text, format, Some(base), &limits, &filter.exclude_only());
         note = Some(INCLUDE_MISSED);
     }
     let mut markdown = out.markdown;

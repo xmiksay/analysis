@@ -42,6 +42,14 @@ impl Filter {
     pub fn is_empty(&self) -> bool {
         self.include.is_empty() && self.exclude.is_empty()
     }
+
+    /// The exclude selectors alone.
+    pub fn exclude_only(&self) -> Self {
+        Self {
+            include: Vec::new(),
+            exclude: self.exclude.clone(),
+        }
+    }
 }
 
 /// One parsed selector.

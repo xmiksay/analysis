@@ -144,8 +144,8 @@ calls an LLM. Automatic jobs beyond feed polling (and possibly an in-system agen
     to the page; not for a URL with a query string or a path already ending in `.md`), a custom
     `user_agent` / `accept_language` (article fetches only), `fetch_articles = false` (never fetched:
     `none`, feed content still taken per the feed's `articles`). Defaults: no selectors, no variant, no
-    custom headers, fetched. Applied to fetched HTML and HTML feed content, never to markdown answers or
-    summaries; looked up when an article is fetched, so a change applies to later fetches. A domain-wide
+    custom headers, fetched. Selectors apply to fetched HTML, HTML feed content gets the exclude ones only;
+    never to markdown answers or summaries; looked up when an article is fetched, so a change applies to later fetches. A domain-wide
     refetch queues the articles of every non-ignored item of exactly that domain.
 - **Analysis** — ADR-like markdown record, unique `slug` per space; upsert / get / remove.
   - `status`: `active | superseded | retracted`; `supersedes` (another analysis) — writing an analysis that
