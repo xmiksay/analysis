@@ -30,6 +30,9 @@ use repo::ShareModel;
 pub const MAX_SHARES: u64 = 1000;
 /// Images frozen per snapshot; the rest are dropped with a warning.
 pub const MAX_IMAGES: usize = 100;
+/// Bytes of the images frozen per snapshot (and read per PDF); the images
+/// past it are dropped with `too_many_images`.
+pub const MAX_IMAGE_BYTES: usize = 50 * 1024 * 1024;
 /// The document format of the PDF (`share_documents.format`).
 pub const PDF: &str = "pdf";
 
@@ -93,7 +96,7 @@ pub struct ShareSummary {
     /// A news item's original URL.
     pub source_url: Option<String>,
     pub snapshot_at: DateTime<Utc>,
-    /// `null`: never expires. An expired share answers 404 and is deleted by the daily cleanup.
+    /// `null`: never expires. An expired share answers 404 and is deleted by the hourly cleanup.
     pub expires_at: Option<DateTime<Utc>>,
     /// The last public view or download (updated at most once a minute).
     pub last_used_at: Option<DateTime<Utc>>,
@@ -119,7 +122,7 @@ pub enum ShareWarningCode {
     ImageUnavailable,
     /// Not an image of the space (an external or other URL); its alt text was kept.
     ImageExternal,
-    /// Over 100 images: the rest were left out.
+    /// Over 100 images or 50 MiB of them: the rest were left out.
     TooManyImages,
     /// No blob storage: images cannot be frozen.
     StorageNotConfigured,

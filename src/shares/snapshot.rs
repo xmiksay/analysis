@@ -9,7 +9,7 @@
 
 use std::ops::Range;
 
-use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
 use url::Url;
 use uuid::Uuid;
 
@@ -83,11 +83,37 @@ pub fn public_link(dest: &str) -> bool {
     })
 }
 
+/// `raw` as a link destination safe inside `<…>` (an autolink or an
+/// angle-bracket destination): an absolute `http(s)` URL in its serialized
+/// (percent-encoded) form, with `\`, `<`, `>`, spaces and controls encoded
+/// too — a raw URL (REST / MCP input) could otherwise close the brackets and
+/// inject markdown. `None` for anything else.
+pub fn safe_url(raw: &str) -> Option<String> {
+    let u = Url::parse(raw.trim()).ok()?;
+    if !matches!(u.scheme(), "http" | "https") || !u.has_host() {
+        return None;
+    }
+    let mut out = String::with_capacity(u.as_str().len());
+    // The serialization is ASCII (punycode host, percent-encoded rest).
+    for c in u.as_str().chars() {
+        match c {
+            c if matches!(c, '\\' | '<' | '>' | ' ') || c.is_ascii_control() => {
+                out.push_str(&format!("%{:02X}", u32::from(c)));
+            }
+            c => out.push(c),
+        }
+    }
+    Some(out)
+}
+
 /// One change of the text.
 #[derive(Debug)]
 enum Edit<R> {
     /// Dropped (a link's brackets and destination).
     Delete(Range<usize>),
+    /// Replaced by escaped text (a de-linked autolink: its text as written
+    /// is a URL, not markdown, and could re-form an image without `<>`).
+    Replace(Range<usize>, String),
     /// An image: frozen (`src`, if its destination is found) or its alt text.
     Image {
         range: Range<usize>,
@@ -99,7 +125,7 @@ enum Edit<R> {
 impl<R> Edit<R> {
     fn start(&self) -> usize {
         match self {
-            Self::Delete(r) | Self::Image { range: r, .. } => r.start,
+            Self::Delete(r) | Self::Replace(r, _) | Self::Image { range: r, .. } => r.start,
         }
     }
 }
@@ -118,6 +144,8 @@ struct OpenLink {
     range: Range<usize>,
     label: Option<Range<usize>>,
     plain: bool,
+    /// An autolink (`<scheme:…>`, `<a@b.cz>`), its text collected.
+    auto: Option<String>,
 }
 
 /// Reads `md`: its links and its images (outside other images), each image
@@ -141,14 +169,23 @@ pub fn plan<R>(md: &str, classify: impl Fn(&str) -> Option<R>) -> Plan<R> {
             label.end = label.end.max(range.end);
         }
         match event {
-            Event::Start(Tag::Link { dest_url, .. }) if depth == 0 => links.push(OpenLink {
+            Event::Start(Tag::Link {
+                link_type,
+                dest_url,
+                ..
+            }) if depth == 0 => links.push(OpenLink {
                 range,
                 label: None,
                 plain: !public_link(&dest_url),
+                auto: matches!(link_type, LinkType::Autolink | LinkType::Email).then(String::new),
             }),
             Event::End(TagEnd::Link) if depth == 0 => {
                 let Some(link) = links.pop() else { continue };
                 if !link.plain {
+                    continue;
+                }
+                if let Some(text) = link.auto {
+                    edits.push(Edit::Replace(link.range, escape(&text)));
                     continue;
                 }
                 match link.label {
@@ -180,6 +217,11 @@ pub fn plan<R>(md: &str, classify: impl Fn(&str) -> Option<R>) -> Plan<R> {
             Event::Text(t) | Event::Code(t) => {
                 if let Some((_, _, alt)) = &mut image {
                     alt.push_str(&t);
+                } else if let Some(OpenLink {
+                    auto: Some(text), ..
+                }) = links.last_mut()
+                {
+                    text.push_str(&t);
                 }
             }
             Event::SoftBreak | Event::HardBreak => {
@@ -199,7 +241,7 @@ impl<R> Plan<R> {
     pub fn images(&self) -> impl Iterator<Item = &R> {
         self.edits.iter().filter_map(|e| match e {
             Edit::Image { src, .. } => src.as_ref(),
-            Edit::Delete(_) => None,
+            Edit::Delete(_) | Edit::Replace(..) => None,
         })
     }
 
@@ -218,6 +260,10 @@ impl<R> Plan<R> {
             out.push_str(self.md.get(copied..start).unwrap_or_default());
             match edit {
                 Edit::Delete(r) => copied = r.end,
+                Edit::Replace(r, text) => {
+                    out.push_str(&text);
+                    copied = r.end;
+                }
                 Edit::Image { range, alt, src } => {
                     match src.as_ref().and_then(&mut dest) {
                         Some(d) => {
@@ -236,6 +282,26 @@ impl<R> Plan<R> {
         out.push_str(self.md.get(copied..).unwrap_or_default());
         out
     }
+}
+
+/// Passes of [`settle`] before it gives up on a text.
+const SETTLE_PASSES: usize = 8;
+
+/// A written text read again until nothing changes: dropping a link's
+/// syntax joins its neighbours, which can form new constructs (`![a][](/x)(img/…)`
+/// becomes an image). Every image whose destination `keep` refuses becomes
+/// its alt text, every non-public link its label. Each pass only shortens
+/// the text; one that still changes after [`SETTLE_PASSES`] is written as
+/// plain text.
+pub fn settle(mut md: String, keep: impl Fn(&str) -> bool) -> String {
+    for _ in 0..SETTLE_PASSES {
+        let next = plan(&md, |src| keep(src).then(|| src.to_string())).apply(|d| Some(d.clone()));
+        if next == md {
+            return md;
+        }
+        md = next;
+    }
+    escape(&md)
 }
 
 /// `text` as literal markdown inline text: every ASCII punctuation

@@ -7,7 +7,7 @@ use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use axum::extract::{Multipart, State};
+use axum::extract::{Multipart, Path, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -18,6 +18,8 @@ use mdcast_client::mdcast_api::wire::{MissingBlob, MissingBlobsError, RenderMark
 pub const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR stub png";
 pub const GIF: &[u8] = b"GIF89a\x01\0\x01\0 stub gif";
 pub const TOKEN: &str = "stub-token";
+/// Bytes of a `/big/{n}.png` image (under the image proxy's 5 MiB).
+pub const BIG: usize = 5_000_000;
 
 #[derive(Default)]
 pub struct Seen {
@@ -29,6 +31,10 @@ pub struct Seen {
     pub image_hits: AtomicUsize,
     /// Answer renders with a 500 naming internals.
     pub fail: AtomicBool,
+    /// Hold each render: `entered` is notified, then it waits for `release`.
+    pub hold: AtomicBool,
+    pub entered: tokio::sync::Notify,
+    pub release: tokio::sync::Notify,
 }
 
 pub struct Stub {
@@ -45,6 +51,7 @@ impl Stub {
                 "/img.gif",
                 get(|| async { ([(header::CONTENT_TYPE, "image/gif")], GIF) }),
             )
+            .route("/big/{n}", get(big))
             .route("/v1/render", post(render))
             .route("/v1/blobs", post(blobs))
             .with_state(seen.clone());
@@ -82,6 +89,14 @@ async fn png(State(seen): State<Arc<Seen>>) -> impl IntoResponse {
     ([(header::CONTENT_TYPE, "image/png")], PNG)
 }
 
+/// A distinct PNG of [`BIG`] bytes per `n`.
+async fn big(Path(n): Path<String>) -> impl IntoResponse {
+    let mut body = PNG.to_vec();
+    body.extend_from_slice(n.as_bytes());
+    body.resize(BIG, b'.');
+    ([(header::CONTENT_TYPE, "image/png")], body)
+}
+
 async fn render(
     State(seen): State<Arc<Seen>>,
     headers: HeaderMap,
@@ -92,6 +107,10 @@ async fn render(
         .and_then(|v| v.to_str().ok());
     if bearer != Some(&format!("Bearer {TOKEN}")) {
         return (StatusCode::UNAUTHORIZED, "no").into_response();
+    }
+    if seen.hold.load(Ordering::SeqCst) {
+        seen.entered.notify_one();
+        seen.release.notified().await;
     }
     if seen.fail.load(Ordering::SeqCst) {
         let body = serde_json::json!({"code": "internal", "message": "panic at /srv/secret.rs"});

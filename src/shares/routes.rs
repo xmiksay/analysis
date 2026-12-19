@@ -38,10 +38,15 @@ fn view(state: &AppState, s: super::repo::ShareModel) -> ShareView {
     ShareView::new(s, &state.hosts.base_url())
 }
 
+/// The file name of a PDF of `title`: always ending in `.pdf`.
+fn pdf_name(title: &str) -> String {
+    let base: String = title.replace(['/', '\\'], "-").chars().take(200).collect();
+    format!("{}.pdf", file::filename(&base, "document"))
+}
+
 /// A PDF download named after `title`: sandboxed, never sniffed.
 pub(crate) fn pdf_response(title: &str, pdf: Bytes, cache: &'static str) -> Response {
-    let base: String = title.replace(['/', '\\'], "-").chars().take(200).collect();
-    let name = format!("{}.pdf", file::filename(&base, "document"));
+    let name = pdf_name(title);
     let mut res = pdf.into_response();
     let h = res.headers_mut();
     h.insert(
@@ -67,8 +72,8 @@ pub(crate) fn pdf_response(title: &str, pdf: Bytes, cache: &'static str) -> Resp
     operation_id = "list_shares",
     get, path = "/api/shares", tag = "shares", params(SharesQuery),
     responses(
-        (status = 200, description = "Newest first, expired ones too until the daily cleanup \
-            (viewer+)", body = Paged<ShareSummary>),
+        (status = 200, description = "Newest first, not the expired ones (deleted by the \
+            hourly cleanup) (viewer+)", body = Paged<ShareSummary>),
         (status = 422, description = "`validation` (`limit`; `kind` = `required` with `key`; \
             `key` = `invalid`)", body = ErrorBody),
     )
@@ -116,7 +121,7 @@ pub async fn create(
     get, path = "/api/shares/{id}", tag = "shares", params(("id" = Uuid, Path)),
     responses(
         (status = 200, description = "The share with its snapshot (viewer+)", body = ShareView),
-        (status = 404, description = "No such share", body = ErrorBody),
+        (status = 404, description = "No such share (or expired)", body = ErrorBody),
     )
 )]
 pub async fn get_one(
@@ -213,4 +218,26 @@ pub async fn export_pdf(
     )
     .await?;
     Ok(pdf_response(&doc.title, doc.pdf, "no-store"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pdf_is_named_safely_and_always_pdf() {
+        let title = "x filename*=UTF-8''evil.html; y";
+        assert_eq!(pdf_name(title), "x filename*=UTF-8''evil.html; y.pdf");
+        let res = pdf_response(title, Bytes::from_static(b"%PDF-"), "no-store");
+        let d = res.headers()[header::CONTENT_DISPOSITION]
+            .to_str()
+            .expect("ascii");
+        assert_eq!(
+            d,
+            "attachment; filename=\"x filename__UTF-8__evil.html_ y.pdf\"; \
+             filename*=UTF-8''x%20filename%2A%3DUTF-8%27%27evil.html%3B%20y.pdf"
+        );
+        assert_eq!(pdf_name(" / "), "-.pdf");
+        assert_eq!(pdf_name(""), "document.pdf");
+    }
 }

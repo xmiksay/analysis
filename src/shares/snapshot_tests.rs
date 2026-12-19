@@ -148,3 +148,44 @@ fn public_links() {
         assert!(!public_link(bad), "{bad}");
     }
 }
+
+#[test]
+fn a_delinked_autolink_cannot_form_an_image() {
+    let md = format!("<ab:![x](img/{SHA}.png)> and <https://x.cz/a>");
+    let out = freeze_all(&md);
+    assert!(!out.contains("](img/"), "{out}");
+    assert_eq!(
+        out,
+        format!("ab\\:\\!\\[x\\]\\(img\\/{SHA}\\.png\\) and <https://x.cz/a>")
+    );
+    let images = plan(&out, |s| local_image(s).map(|_| ())).images().count();
+    assert_eq!(images, 0);
+}
+
+#[test]
+fn settle_drops_images_joined_by_a_removed_link() {
+    // `[](/x)` is deleted and joins `![a]` and `(img/…)` into an image.
+    let md = format!("![a][](/x)(img/{SHA}.png)");
+    let once = freeze_all(&md);
+    assert_eq!(once, format!("![a](img/{SHA}.png)"));
+    assert_eq!(settle(once.clone(), |_| false), "a");
+    // A frozen image of the share stays, and a settled text is unchanged.
+    assert_eq!(settle(once.clone(), |d| local_image(d).is_some()), once);
+    let text = "Kept ![b](img/1.png) [w](https://x.cz) `code` \\*x\\*".to_string();
+    assert_eq!(settle(text.clone(), |_| true), text);
+}
+
+#[test]
+fn safe_urls_cannot_close_their_brackets() {
+    assert_eq!(
+        safe_url(" https://x.cz/a>b\n# H\\c ").as_deref(),
+        Some("https://x.cz/a%3Eb#%20H%5Cc")
+    );
+    assert_eq!(
+        safe_url("https://x.cz/p?q=<x> y").as_deref(),
+        Some("https://x.cz/p?q=%3Cx%3E%20y")
+    );
+    for bad in ["/analyses/a", "javascript:alert(1)", "mailto:a@b.cz", "x"] {
+        assert_eq!(safe_url(bad), None, "{bad}");
+    }
+}

@@ -8,7 +8,7 @@ use crate::domain::kinds::ShareKind;
 use crate::domain::pages::{self, Target};
 use crate::domain::{analyses, news, validate};
 use crate::error::AppError;
-use crate::shares::snapshot::escape;
+use crate::shares::snapshot::{escape, safe_url};
 
 /// A record's current content (its text not yet made public).
 #[derive(Clone, Debug)]
@@ -97,8 +97,11 @@ pub fn analysis_text(summary: &str, body: &str, sources: &[(String, String)]) ->
     if !sources.is_empty() {
         list.push_str("## Sources\n");
         for (title, url) in sources {
-            let label = if title.trim().is_empty() { url } else { title };
-            list.push_str(&format!("\n- [{}](<{url}>)", escape(label)));
+            let label = escape(if title.trim().is_empty() { url } else { title });
+            match safe_url(url) {
+                Some(url) => list.push_str(&format!("\n- [{label}](<{url}>)")),
+                None => list.push_str(&format!("\n- {label}")),
+            }
         }
     }
     join(&[summary, body, &list])
@@ -119,5 +122,20 @@ mod tests {
             "Sum.\n\nBody\n\n## Sources\n\n- [A \\[1\\]](<https://x.cz/a>)\n- [https\\:\\/\\/y\\.cz\\/b](<https://y.cz/b>)"
         );
         assert_eq!(analysis_text("", "Body", &[]), "Body");
+    }
+
+    #[test]
+    fn a_source_url_cannot_inject_markdown() {
+        let sources = vec![
+            (
+                "A".to_string(),
+                "https://x.cz/a>)\n# H ![i](img/x.png)".to_string(),
+            ),
+            ("B".to_string(), "javascript:alert(1)".to_string()),
+        ];
+        assert_eq!(
+            analysis_text("", "Body", &sources),
+            "Body\n\n## Sources\n\n- [A](<https://x.cz/a%3E)#%20H%20![i](img/x.png)>)\n- B"
+        );
     }
 }

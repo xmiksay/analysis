@@ -359,13 +359,14 @@ Phase 9 = **A** backend (shares, public pages, PDFs through mdcast, direct expor
   image proxy's path (egress rule, slots, raster only), figures `/api/attachments/{id}/figures/{sha}` from
   their blob; written as blobs (row, then object) and referenced by `share_images` in the share's
   transaction (the blob GC counts them); in the markdown as `img/{sha256}.{ext}`, served at
-  `/s/{token}/img/{sha256}`. At most 100 per snapshot. An image that cannot be read, an external image
+  `/s/{token}/img/{sha256}`. At most 100 and 50 MiB per snapshot. An image that cannot be read, an external image
   (CSP `img-src 'self'`) and every image without a blob storage become their alt text with a warning in
   the create / refresh answer (`image_unavailable`, `image_external`, `too_many_images`,
   `storage_not_configured`).
 - **PDF** through **mdcast-client 0.4.2 → mdcast-server** (the deployed 0.4.2 protocol;
   `ANALYSIS__MDCAST_URL`, `ANALYSIS__MDCAST_TOKEN`, `ANALYSIS__MDCAST_CONCURRENCY` default 4 renders per
-  process, 10 s queue wait): default mdcast layout, no branding; title and date as document metadata, a
+  process for members, anonymous share downloads in their own `max(1, n / 2)` slots, 10 s queue wait, 60 s
+  per render in all; a failed share render answers 503 without rendering for 5 minutes per snapshot): default mdcast layout, no branding; title and date as document metadata, a
   header (title, kind, snapshot date, a news item's source URL; labels in English — one stored document
   per share), images as an asset bundle (AVIF, which typst cannot draw, as alt text). mdcast is
   operator-set (in-cluster `http://mdcast.services`): the egress rule of fetched content does not apply
@@ -383,7 +384,7 @@ Phase 9 = **A** backend (shares, public pages, PDFs through mdcast, direct expor
   strict CSP; `noindex`; OG title / description; labels cs / en by `Accept-Language`; a PDF link),
   `/s/{token}/pdf`, `/s/{token}/img/{sha256}`. On a space host (or an unknown one) they answer a JSON 404
   and never reach the SPA. Traefik rate-limits `/s/` per IP (60/min, burst 30): frozen images are cached
-  `public, max-age=31536000, immutable`, the PDF `private, max-age=300`.
+  `private, max-age=86400` (a shared cache must not outlive a revoke), the PDF `private, max-age=300`.
 - **UI** (part B): on an analysis, a news item, an overview page and a review every member gets **Share**
   and **Export PDF** (the direct export downloaded; `pdf_unavailable` explained). Share opens a dialog: a
   new link with an expiry (7 / **30** (preselected) / 90 days, a custom day valid through its end, never),

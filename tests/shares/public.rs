@@ -1,6 +1,6 @@
 //! `/s/{token}…` on the base host: the escaped page, its headers and labels,
 //! unknown / expired / revoked links, the images' caching, last use, and no
-//! answer (nor the SPA) on space hosts.
+//! answer (nor the SPA) on space hosts nor on unmatched paths under `/s`.
 
 use axum::http::{Method, StatusCode};
 
@@ -104,6 +104,41 @@ async fn share_routes_exist_on_the_base_host_only() {
         .send(&c.app)
         .await;
     assert_eq!(post.status, StatusCode::METHOD_NOT_ALLOWED);
+
+    // Unmatched paths under `/s`: a JSON 404 on every host, never the SPA.
+    for host in [crate::common::BASE_HOST.to_string(), c.f.host()] {
+        for p in ["/s", "/s/", "/s/x/", "/s/x/y/z", &format!("{path}/img/")] {
+            let res = req(Method::GET, &host, p).send(&c.app).await;
+            assert_eq!(res.status, StatusCode::NOT_FOUND, "{host}{p}");
+            assert_eq!(res.json()["code"], "not_found", "{host}{p}");
+            assert_eq!(res.header("x-robots-tag"), "noindex, nofollow");
+        }
+    }
+}
+
+#[tokio::test]
+async fn no_pdf_link_without_a_pdf_service() {
+    let c = Ctx::new("nolink").await;
+    c.analysis("a", "Text").await;
+    let created = c.share("analysis", "a").await;
+    assert!(
+        c.public(&page_path(&created))
+            .await
+            .text()
+            .contains("/pdf\"")
+    );
+    let mut state = crate::common::state(c.db.conn.clone(), crate::common::PUBLIC_URL, None);
+    state.storage = Some(c.scratch.storage());
+    let app = analysis::app::router(state);
+    let html = req(Method::GET, crate::common::BASE_HOST, &page_path(&created))
+        .send(&app)
+        .await
+        .text();
+    assert!(html.contains("Analysis a"), "{html}");
+    assert!(
+        !html.contains("/pdf") && !html.contains("Download PDF"),
+        "{html}"
+    );
 }
 
 #[tokio::test]
@@ -131,10 +166,8 @@ async fn images_are_cached_for_good_and_use_is_recorded() {
         .await;
     assert_eq!(res.status, StatusCode::OK);
     assert_eq!(res.header("content-type"), "image/gif");
-    assert_eq!(
-        res.header("cache-control"),
-        "public, max-age=31536000, immutable"
-    );
+    // Browsers only: a shared cache would outlive a revoke.
+    assert_eq!(res.header("cache-control"), "private, max-age=86400");
     assert_eq!(res.header("x-content-type-options"), "nosniff");
     // The page shows it at its share-local path.
     let html = c.public(&page_path(&created)).await.text();

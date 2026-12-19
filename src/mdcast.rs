@@ -1,7 +1,10 @@
 //! PDF documents through an mdcast-server (`ANALYSIS__MDCAST_*`): the
 //! markdown, its metadata and its images (an asset bundle, negotiated by
 //! digest) in, the PDF out. At most `concurrency` renders at once in this
-//! process; a render waits at most [`QUEUE_WAIT`] for its turn. Every
+//! process for members ([`Lane::Member`]); anonymous downloads of shares
+//! ([`Lane::Public`]) have their own `max(1, concurrency / 2)` slots, so they
+//! cannot starve the members' exports. A render waits at most
+//! [`QUEUE_WAIT`] for its turn and takes at most [`TIMEOUT`] in all. Every
 //! failure — not configured, busy, unreachable, refused, a render error — is
 //! `503 pdf_unavailable` with the cause only logged (mdcast's messages may
 //! name internals).
@@ -22,8 +25,8 @@ use crate::error::AppError;
 pub const UNAVAILABLE: &str = "pdf_unavailable";
 /// The longest wait for a free render slot.
 pub const QUEUE_WAIT: Duration = Duration::from_secs(10);
-/// One render's HTTP exchange (blob negotiation included).
-const TIMEOUT: Duration = Duration::from_secs(60);
+/// One render in all: its HTTP exchanges (blob negotiation included).
+pub const TIMEOUT: Duration = Duration::from_secs(60);
 
 /// A document to render.
 #[derive(Clone, Debug)]
@@ -36,11 +39,35 @@ pub struct Document {
     pub images: Vec<(String, Bytes)>,
 }
 
+/// Whose render: its slots.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lane {
+    /// A member's export.
+    Member,
+    /// An anonymous download of a share.
+    Public,
+}
+
+/// A failed render: `503 pdf_unavailable`.
+#[derive(Debug)]
+pub struct Failed {
+    /// No slot was free in time (nothing was rendered).
+    pub busy: bool,
+    error: AppError,
+}
+
+impl From<Failed> for AppError {
+    fn from(f: Failed) -> Self {
+        f.error
+    }
+}
+
 /// The mdcast client and the render slots of this process.
 #[derive(Clone, Debug)]
 pub struct Renderer {
     client: Client,
     slots: Arc<Semaphore>,
+    public_slots: Arc<Semaphore>,
 }
 
 impl Renderer {
@@ -62,15 +89,35 @@ impl Renderer {
         Ok(Self {
             client,
             slots: Arc::new(Semaphore::new(slots)),
+            public_slots: Arc::new(Semaphore::new(public_slots(slots))),
         })
     }
 
-    /// `doc` as a PDF in one of the render slots.
-    pub async fn pdf(&self, doc: Document) -> Result<Bytes, AppError> {
-        let _slot = tokio::time::timeout(QUEUE_WAIT, self.slots.acquire())
+    /// `doc` as a PDF in one of the render slots of `lane`.
+    pub async fn pdf(&self, doc: Document, lane: Lane) -> Result<Bytes, Failed> {
+        let slots = match lane {
+            Lane::Member => &self.slots,
+            Lane::Public => &self.public_slots,
+        };
+        let busy = |cause| Failed {
+            busy: true,
+            error: down(cause),
+        };
+        let _slot = tokio::time::timeout(QUEUE_WAIT, slots.acquire())
             .await
-            .map_err(|_| down(anyhow!("no render slot free within {QUEUE_WAIT:?}")))?
-            .map_err(|e| down(e.into()))?;
+            .map_err(|_| {
+                busy(anyhow!(
+                    "no {lane:?} render slot free within {QUEUE_WAIT:?}"
+                ))
+            })?
+            .map_err(|e| busy(e.into()))?;
+        self.render(doc).await.map_err(|cause| Failed {
+            busy: false,
+            error: down(cause),
+        })
+    }
+
+    async fn render(&self, doc: Document) -> anyhow::Result<Bytes> {
         let mut req = request::markdown(doc.markdown, Target::Pdf);
         req.meta = DocMeta {
             title: Some(doc.title),
@@ -81,19 +128,23 @@ impl Renderer {
         for (key, bytes) in doc.images {
             bundle.insert(key, bytes);
         }
-        let artifact = self
-            .client
-            .render(req, &bundle)
+        let artifact = tokio::time::timeout(TIMEOUT, self.client.render(req, &bundle))
             .await
-            .map_err(|e| down(anyhow!(e).context("mdcast render")))?;
+            .map_err(|_| anyhow!("mdcast render took over {TIMEOUT:?}"))?
+            .map_err(|e| anyhow!(e).context("mdcast render"))?;
         if !artifact.bytes.starts_with(b"%PDF-") {
-            return Err(down(anyhow!(
+            return Err(anyhow!(
                 "mdcast answered {} (not a PDF)",
                 artifact.content_type
-            )));
+            ));
         }
         Ok(artifact.bytes)
     }
+}
+
+/// The public slots of `slots` member slots.
+fn public_slots(slots: usize) -> usize {
+    (slots / 2).max(1)
 }
 
 /// `503 pdf_unavailable`, the cause logged.
@@ -136,7 +187,31 @@ mod tests {
             markdown: "# T".into(),
             images: Vec::new(),
         };
-        let e = r.pdf(doc).await.expect_err("unreachable");
-        assert_eq!(e.code(), UNAVAILABLE);
+        let e = r.pdf(doc, Lane::Public).await.expect_err("unreachable");
+        assert!(!e.busy);
+        assert_eq!(AppError::from(e).code(), UNAVAILABLE);
+    }
+
+    #[test]
+    fn public_downloads_get_half_the_slots() {
+        assert_eq!(public_slots(1), 1);
+        assert_eq!(public_slots(4), 2);
+        assert_eq!(public_slots(5), 2);
+        assert_eq!(public_slots(64), 32);
+    }
+
+    #[tokio::test]
+    async fn the_public_lane_cannot_starve_members() {
+        let mut c = cfg("http://127.0.0.1:1");
+        c.concurrency = 4;
+        let r = Renderer::new(&c).expect("renderer");
+        let _held = r
+            .public_slots
+            .clone()
+            .acquire_many_owned(2)
+            .await
+            .expect("public");
+        assert_eq!(r.public_slots.available_permits(), 0);
+        assert_eq!(r.slots.available_permits(), 4);
     }
 }

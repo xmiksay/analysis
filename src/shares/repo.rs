@@ -2,9 +2,9 @@
 //! expiry and use are the database's `now()`.
 
 use chrono::{DateTime, Utc};
-use sea_orm::sea_query::{LockType, OnConflict};
+use sea_orm::sea_query::{Expr, LockType, OnConflict};
 use sea_orm::{
-    ActiveEnum, ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait,
+    ActiveEnum, ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait,
     FromQueryResult, IntoActiveModel, PaginatorTrait, QueryFilter, QuerySelect, Set,
 };
 use uuid::Uuid;
@@ -17,11 +17,20 @@ use crate::repo_util::Sql;
 /// A `shares` row.
 pub type ShareModel = share::Model;
 
-/// A share's row in its space.
+/// A share's row in its space, unless it expired (an expired share is
+/// gone for everyone, only not purged yet).
 fn by_id(space_id: Uuid, id: Uuid) -> sea_orm::Select<share::Entity> {
     share::Entity::find()
         .filter(Column::SpaceId.eq(space_id))
         .filter(Column::Id.eq(id))
+        .filter(live())
+}
+
+/// Not expired (by the database's clock).
+fn live() -> Condition {
+    Condition::any()
+        .add(Column::ExpiresAt.is_null())
+        .add(Expr::col(Column::ExpiresAt).gt(Expr::cust("now()")))
 }
 
 pub async fn find(
@@ -88,7 +97,7 @@ pub async fn count(db: &impl ConnectionTrait, space_id: Uuid) -> Result<u64, DbE
         .await
 }
 
-/// One page of the space's shares, newest first (their markdown left
+/// One page of the space's live shares, newest first (their markdown left
 /// empty), and their number.
 pub async fn list(
     db: &impl ConnectionTrait,
@@ -99,7 +108,10 @@ pub async fn list(
     offset: u64,
 ) -> anyhow::Result<(Vec<ShareModel>, u64)> {
     let mut q = Sql::new("");
-    let mut cond = format!("space_id = {}", q.bind(space_id));
+    let mut cond = format!(
+        "space_id = {} AND (expires_at IS NULL OR expires_at > now())",
+        q.bind(space_id)
+    );
     if let Some(kind) = kind {
         cond += &format!(" AND kind = {}", q.bind(kind.to_value()));
     }
@@ -194,6 +206,22 @@ pub async fn replace_images(
         .exec(db)
         .await?;
     Ok(())
+}
+
+/// The SHA-256s of the share's images.
+pub async fn images(
+    db: &impl ConnectionTrait,
+    space_id: Uuid,
+    share_id: Uuid,
+) -> Result<Vec<String>, DbErr> {
+    Ok(share_image::Entity::find()
+        .filter(share_image::Column::SpaceId.eq(space_id))
+        .filter(share_image::Column::ShareId.eq(share_id))
+        .all(db)
+        .await?
+        .into_iter()
+        .map(|i| i.sha256)
+        .collect())
 }
 
 /// The image `sha256` is one of the share's.

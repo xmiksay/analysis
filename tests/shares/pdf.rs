@@ -1,7 +1,8 @@
 //! PDFs through the stub mdcast-server: a share's PDF rendered once and kept
 //! (concurrent first downloads store one), dropped on refresh; the members'
-//! export (rendered each time, nothing stored); failures as `503
-//! pdf_unavailable` without detail; the operator-set mdcast URL on a private
+//! export (rendered each time, nothing stored); a missing stored PDF, a
+//! refresh during a download; failures as `503 pdf_unavailable` without
+//! detail, remembered per snapshot; the operator-set mdcast URL on a private
 //! address works without `ANALYSIS__ALLOW_PRIVATE_ENDPOINTS`.
 
 use axum::http::{Method, StatusCode};
@@ -196,4 +197,103 @@ async fn a_private_mdcast_url_needs_no_private_endpoints_flag() {
     .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.text());
     assert_eq!(c.stub.renders(), 1);
+}
+
+/// The SHA-256 of the share's stored PDF.
+async fn stored_pdf(c: &Ctx) -> String {
+    use sea_orm::ConnectionTrait;
+    let row =
+        c.db.conn
+            .query_one(sea_orm::Statement::from_string(
+                c.db.conn.get_database_backend(),
+                "SELECT sha256 FROM share_documents",
+            ))
+            .await
+            .expect("query")
+            .expect("a document");
+    row.try_get("", "sha256").expect("sha256")
+}
+
+#[tokio::test]
+async fn a_missing_stored_pdf_is_rendered_again() {
+    let c = Ctx::new("lost").await;
+    c.analysis("a", "Text").await;
+    let created = c.share("analysis", "a").await;
+    let pdf = format!("{}/pdf", page_path(&created));
+    assert_eq!(c.public(&pdf).await.status, StatusCode::OK);
+    let first = stored_pdf(&c).await;
+    let key = analysis::storage::blob_key(c.f.space.id, &first);
+    c.scratch.storage().delete(&key).await.expect("delete");
+
+    let res = c.public(&pdf).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.text());
+    assert!(res.body.starts_with(b"%PDF-"));
+    assert_eq!(c.stub.renders(), 2);
+    // The new rendering replaced the record; served from the storage again.
+    assert_ne!(stored_pdf(&c).await, first);
+    assert_eq!(c.public(&pdf).await.body, res.body);
+    assert_eq!(c.stub.renders(), 2);
+}
+
+#[tokio::test]
+async fn a_refresh_during_the_first_download_records_nothing() {
+    use std::sync::atomic::Ordering;
+    let c = Ctx::new("midway").await;
+    c.analysis("a", "Text").await;
+    let created = c.share("analysis", "a").await;
+    let id = created["share"]["id"].as_str().expect("id");
+    let pdf = format!("{}/pdf", page_path(&created));
+    c.stub.seen.hold.store(true, Ordering::SeqCst);
+    let refresh = async {
+        // The download is rendering the old snapshot now.
+        c.stub.seen.entered.notified().await;
+        c.stub.seen.hold.store(false, Ordering::SeqCst);
+        let r = c
+            .call(Method::POST, &format!("/api/shares/{id}/refresh"), None)
+            .await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.text());
+        c.stub.seen.release.notify_one();
+    };
+    let (res, ()) = tokio::join!(c.public(&pdf), refresh);
+    // The download gets its bytes; they are not kept for the new snapshot.
+    assert_eq!(res.status, StatusCode::OK);
+    assert_eq!(
+        c.count("SELECT count(*) AS n FROM share_documents").await,
+        0
+    );
+    assert_eq!(c.public(&pdf).await.status, StatusCode::OK);
+    assert_eq!(c.stub.renders(), 2);
+    assert_eq!(
+        c.count("SELECT count(*) AS n FROM share_documents").await,
+        1
+    );
+}
+
+#[tokio::test]
+async fn a_failed_render_is_not_retried_for_a_while() {
+    use std::sync::atomic::Ordering;
+    let c = Ctx::new("memo").await;
+    c.analysis("a", "Text").await;
+    let created = c.share("analysis", "a").await;
+    let pdf = format!("{}/pdf", page_path(&created));
+    c.stub.seen.fail.store(true, Ordering::SeqCst);
+    assert_eq!(c.public(&pdf).await.status, StatusCode::SERVICE_UNAVAILABLE);
+    // mdcast works again, but the snapshot's failure is remembered: no render.
+    c.stub.seen.fail.store(false, Ordering::SeqCst);
+    let res = c.public(&pdf).await;
+    assert_eq!(res.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(res.json(), json!({"code": "pdf_unavailable"}));
+    assert_eq!(c.stub.renders(), 0);
+    // Members' exports are not affected; a refresh (new snapshot) renders.
+    let export = c
+        .call(Method::GET, "/api/export/pdf?kind=analysis&key=a", None)
+        .await;
+    assert_eq!(export.status, StatusCode::OK);
+    let id = created["share"]["id"].as_str().expect("id");
+    let r = c
+        .call(Method::POST, &format!("/api/shares/{id}/refresh"), None)
+        .await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(c.public(&pdf).await.status, StatusCode::OK);
+    assert_eq!(c.stub.renders(), 2);
 }

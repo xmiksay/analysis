@@ -12,7 +12,7 @@ use super::freeze::{self, Sources};
 use super::origin;
 use crate::domain::kinds::ShareKind;
 use crate::error::AppError;
-use crate::mdcast::Renderer;
+use crate::mdcast::{Lane, Renderer};
 
 /// An exported document.
 pub struct Exported {
@@ -48,7 +48,7 @@ pub async fn pdf(
         &images,
     );
     Ok(Exported {
-        pdf: renderer.pdf(doc).await?,
+        pdf: renderer.pdf(doc, Lane::Member).await?,
         title: o.title,
     })
 }

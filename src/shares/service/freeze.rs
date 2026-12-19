@@ -2,9 +2,9 @@
 //! image from its stored blob or fetched through the image proxy's path
 //! (egress rule, slots, raster only), a figure from its blob — and pointed
 //! to share-local destinations; whatever cannot be read is left out with a
-//! warning.
+//! warning, as is every image past [`MAX_IMAGES`] or [`MAX_IMAGE_BYTES`].
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use bytes::Bytes;
 use futures_util::StreamExt as _;
@@ -16,7 +16,7 @@ use crate::attachments;
 use crate::ingest::Fetcher;
 use crate::media::{self, service::Served, slots::Slots};
 use crate::shares::snapshot::{self, ImageRef};
-use crate::shares::{MAX_IMAGES, ShareWarning, ShareWarningCode};
+use crate::shares::{MAX_IMAGE_BYTES, MAX_IMAGES, ShareWarning, ShareWarningCode};
 use crate::storage::{self, Storage};
 
 /// Images read at once for one snapshot.
@@ -86,32 +86,48 @@ pub async fn public(src: Sources<'_>, space_id: Uuid, md: &str, images: bool) ->
             ));
         }
     }
-    let read: Vec<(ImageRef, Option<Frozen>)> = stream::iter(wanted)
+    let mut reads = stream::iter(wanted.clone())
         .map(|r| async move {
             let got = read(src, space_id, &r).await;
             (r, got)
         })
-        .buffered(PARALLEL)
-        .collect()
-        .await;
+        .buffered(PARALLEL);
     let mut found: HashMap<ImageRef, String> = HashMap::new();
     let mut frozen: Vec<Frozen> = Vec::new();
-    for (r, got) in read {
-        match got {
-            Some(f) => {
-                found.insert(r, f.dest());
-                if !frozen.iter().any(|x| x.sha256 == f.sha256) {
-                    frozen.push(f);
-                }
-            }
-            None => warnings.push(ShareWarning::new(
+    let mut total = 0usize;
+    let mut done = 0usize;
+    while let Some((r, got)) = reads.next().await {
+        let Some(f) = got else {
+            warnings.push(ShareWarning::new(
                 ShareWarningCode::ImageUnavailable,
                 &path(&r),
-            )),
+            ));
+            done += 1;
+            continue;
+        };
+        if let Some(same) = frozen.iter().find(|x| x.sha256 == f.sha256) {
+            found.insert(r, same.dest());
+            done += 1;
+            continue;
         }
+        if total + f.bytes.len() > MAX_IMAGE_BYTES {
+            // This one and every later one: the in-flight reads are dropped.
+            break;
+        }
+        total += f.bytes.len();
+        found.insert(r, f.dest());
+        frozen.push(f);
+        done += 1;
     }
+    drop(reads);
+    for r in wanted.get(done..).unwrap_or_default() {
+        warnings.push(ShareWarning::new(ShareWarningCode::TooManyImages, &path(r)));
+    }
+    let markdown = plan.apply(|r| found.get(r).cloned());
+    // Only the images frozen here may stay images (`snapshot::settle`).
+    let dests: HashSet<String> = frozen.iter().map(Frozen::dest).collect();
     Public {
-        markdown: plan.apply(|r| found.get(r).cloned()),
+        markdown: snapshot::settle(markdown, |d| dests.contains(d)),
         images: frozen,
         warnings,
     }

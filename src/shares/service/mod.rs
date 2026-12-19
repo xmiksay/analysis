@@ -171,7 +171,8 @@ pub async fn update(
     Ok(s)
 }
 
-/// Revokes the share at once (its images and documents go with it).
+/// Revokes the share at once (its images and documents go with it); an
+/// expired one not purged yet is deleted too.
 pub async fn delete(db: &DatabaseConnection, space_id: Uuid, id: Uuid) -> Result<(), AppError> {
     match repo::delete(db, space_id, id).await? {
         0 => Err(AppError::NotFound),
@@ -189,8 +190,8 @@ pub async fn get(
         .ok_or(AppError::NotFound)
 }
 
-/// The space's shares, newest first (expired ones too, until purged); `key`
-/// needs `kind`.
+/// The space's shares, newest first (not the expired ones: they are gone,
+/// only not purged yet); `key` needs `kind`.
 pub async fn list(
     db: &DatabaseConnection,
     space_id: Uuid,
@@ -221,7 +222,7 @@ pub async fn list(
     Ok(Paged { items, total })
 }
 
-/// Deletes the expired shares of every space (the daily cleanup); how many.
+/// Deletes the expired shares of every space (the hourly cleanup); how many.
 pub async fn purge_expired(db: &DatabaseConnection) -> anyhow::Result<u64> {
     repo::delete_expired(db).await
 }

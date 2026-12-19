@@ -1,34 +1,46 @@
 //! The public share routes on the base host only (any other host: 404,
 //! never the SPA): `GET /s/{token}` (the page), `/s/{token}/pdf`,
-//! `/s/{token}/img/{sha256}`. No login; `noindex` everywhere. Traefik
-//! rate-limits `/s/` per client IP, so the frozen images (content-addressed)
-//! are cached for good and the PDF for a while.
+//! `/s/{token}/img/{sha256}`; every other path under `/s` is a 404 too, on
+//! any host. No login; `noindex` everywhere. Traefik rate-limits `/s/` per
+//! client IP, so the frozen images are cached a day (privately: a revoke
+//! must not outlive a shared cache) and the PDF for a while.
 
 use axum::Router;
 use axum::extract::{Path, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{any, get};
 
 use super::html::{self, Lang, Page};
 use super::routes::pdf_response;
-use super::service::public;
+use super::service::public::{self, Pdf};
 use crate::app::AppState;
 use crate::error::AppError;
 use crate::host::Site;
 
-/// A frozen image never changes under its SHA-256.
-const CACHE_IMAGE: &str = "public, max-age=31536000, immutable";
+/// A frozen image never changes under its SHA-256, but a revoke must take
+/// effect: browsers only, for a day.
+const CACHE_IMAGE: &str = "private, max-age=86400";
 /// The PDF changes only with a refresh.
 const CACHE_PDF: &str = "private, max-age=300";
 
 pub fn router(state: AppState) -> Router<AppState> {
+    let s = Router::new()
+        .route("/{token}", get(page))
+        .route("/{token}/pdf", get(pdf))
+        .route("/{token}/img/{sha256}", get(image))
+        // Never the SPA under `/s` (`/s/x/`, `/s/x/y/z`; `/s/` below: a
+        // nested router does not see it).
+        .fallback(not_found);
     Router::new()
-        .route("/s/{token}", get(page))
-        .route("/s/{token}/pdf", get(pdf))
-        .route("/s/{token}/img/{sha256}", get(image))
-        .route_layer(middleware::from_fn_with_state(state, base_only))
+        .route("/s/", any(not_found))
+        .nest("/s", s)
+        .layer(middleware::from_fn_with_state(state, base_only))
+}
+
+async fn not_found() -> AppError {
+    AppError::NotFound
 }
 
 /// 404 on every host but the base host; `noindex` on every answer.
@@ -107,6 +119,7 @@ async fn page(
             markdown: &s.markdown,
             source_url: s.source_url.as_deref(),
             snapshot_at: s.snapshot_at,
+            pdf: state.pdf.is_some(),
         },
         lang,
     );
@@ -118,7 +131,13 @@ async fn pdf(
     Path(token): Path<String>,
 ) -> Result<Response, AppError> {
     let s = public::open(&state.db, &token).await?;
-    let bytes = public::pdf(&state.db, state.storage.as_ref(), state.pdf.as_ref(), &s).await?;
+    let p = Pdf {
+        db: &state.db,
+        storage: state.storage.as_ref(),
+        renderer: state.pdf.as_ref(),
+        failures: &state.share_pdf_failures,
+    };
+    let bytes = public::pdf(p, &s).await?;
     Ok(pdf_response(&s.title, bytes, CACHE_PDF))
 }
 

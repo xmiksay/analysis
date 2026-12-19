@@ -6,6 +6,7 @@
 mod common;
 
 mod api;
+mod limits;
 mod pdf;
 mod public;
 mod stub;

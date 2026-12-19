@@ -96,6 +96,8 @@ pub struct Page<'a> {
     pub markdown: &'a str,
     pub source_url: Option<&'a str>,
     pub snapshot_at: DateTime<Utc>,
+    /// A PDF can be rendered (`ANALYSIS__MDCAST_URL` set): its link shown.
+    pub pdf: bool,
 }
 
 const CSS: &str = "body{margin:0;font:16px/1.6 system-ui,sans-serif;color:#1f2328;background:#fff}\
@@ -141,12 +143,19 @@ pub fn render(page: &Page, lang: Lang) -> String {
 <meta property=\"og:type\" content=\"article\"><meta property=\"og:title\" content=\"{title}\">\
 <meta property=\"og:description\" content=\"{description}\"><style>{CSS}</style></head>\
 <body><main><header><p class=\"meta\">{kind} · {snapshot} {date}</p><h1>{title}</h1>{source}\
-<p><a href=\"/s/{token}/pdf\">{pdf}</a></p></header><article>{body}</article></main></body></html>\n",
+{pdf}</header><article>{body}</article></main></body></html>\n",
         code = lang.code(),
         kind = lang.kind(page.kind),
         snapshot = lang.snapshot(),
-        token = escape(page.token),
-        pdf = lang.pdf(),
+        pdf = if page.pdf {
+            format!(
+                "<p><a href=\"/s/{}/pdf\">{}</a></p>",
+                escape(page.token),
+                lang.pdf()
+            )
+        } else {
+            String::new()
+        },
         body = body(page.markdown, page.token),
     )
 }

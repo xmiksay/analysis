@@ -11,7 +11,7 @@ use chrono::{DateTime, Utc};
 
 use crate::domain::kinds::ShareKind;
 use crate::mdcast::Document;
-use crate::shares::snapshot::{self, escape};
+use crate::shares::snapshot::{self, escape, safe_url};
 
 fn kind_label(kind: ShareKind) -> &'static str {
     match kind {
@@ -54,8 +54,10 @@ pub fn build(s: &Source, images: &HashMap<String, Bytes>) -> Document {
         escape(s.title),
         kind_label(s.kind)
     );
-    if let Some(url) = s.source_url {
-        md.push_str(&format!("\nSource: <{url}>\n"));
+    match s.source_url.map(|u| (u, safe_url(u))) {
+        Some((_, Some(url))) => md.push_str(&format!("\nSource: <{url}>\n")),
+        Some((raw, None)) => md.push_str(&format!("\nSource: {}\n", escape(raw))),
+        None => {}
     }
     md.push('\n');
     md.push_str(&body);
@@ -99,5 +101,31 @@ mod tests {
         );
         assert_eq!(d.images.len(), 1);
         assert_eq!(d.images[0].0, format!("img/{a}.png"));
+    }
+
+    #[test]
+    fn a_source_url_cannot_inject_markdown() {
+        let at = Utc::now();
+        let doc = |url| {
+            build(
+                &Source {
+                    kind: ShareKind::News,
+                    title: "T",
+                    at,
+                    source_url: Some(url),
+                    markdown: "Body",
+                },
+                &HashMap::new(),
+            )
+            .markdown
+        };
+        let md = doc("https://x.cz/a>\n# Head ![i](img/x.png)");
+        assert!(
+            md.contains("\nSource: <https://x.cz/a%3E#%20Head%20![i](img/x.png)>\n"),
+            "{md}"
+        );
+        assert!(!md.contains("\n# Head"), "{md}");
+        let md = doc("not a url ![i](img/x.png)");
+        assert!(md.contains("Source: not a url \\!\\[i\\]"), "{md}");
     }
 }

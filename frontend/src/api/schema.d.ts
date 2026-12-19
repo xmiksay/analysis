@@ -1690,7 +1690,7 @@ export interface components {
                 created_by: components["schemas"]["Author"];
                 /**
                  * Format: date-time
-                 * @description `null`: never expires. An expired share answers 404 and is deleted by the daily cleanup.
+                 * @description `null`: never expires. An expired share answers 404 and is deleted by the hourly cleanup.
                  */
                 expires_at?: string | null;
                 /** Format: uuid */
@@ -2112,7 +2112,7 @@ export interface components {
             created_by: components["schemas"]["Author"];
             /**
              * Format: date-time
-             * @description `null`: never expires. An expired share answers 404 and is deleted by the daily cleanup.
+             * @description `null`: never expires. An expired share answers 404 and is deleted by the hourly cleanup.
              */
             expires_at?: string | null;
             /** Format: uuid */
@@ -4073,7 +4073,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Newest first, expired ones too until the daily cleanup (viewer+) */
+            /** @description Newest first, not the expired ones (deleted by the hourly cleanup) (viewer+) */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -4146,7 +4146,7 @@ export interface operations {
                     "application/json": components["schemas"]["ShareView"];
                 };
             };
-            /** @description No such share */
+            /** @description No such share (or expired) */
             404: {
                 headers: {
                     [name: string]: unknown;

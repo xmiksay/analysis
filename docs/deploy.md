@@ -53,7 +53,7 @@ The Secret / ConfigMap keys ([`architecture.md`](architecture.md) → Configurat
 | `ANALYSIS__TEMP_DIR` | — | unset (= `/tmp`, the `emptyDir` below); set it only if the volume is mounted elsewhere |
 | `ANALYSIS__MDCAST_URL` | ConfigMap | `http://mdcast.services` (phase 9: share PDFs and exports; in-cluster — the egress rule does not apply to it; unset = PDFs answer `503 pdf_unavailable`) |
 | `ANALYSIS__MDCAST_TOKEN` | Secret | mdcast-server's Bearer token (as invoiceapp's) |
-| `ANALYSIS__MDCAST_CONCURRENCY` | — | unset (= 4 renders at once per pod) |
+| `ANALYSIS__MDCAST_CONCURRENCY` | — | unset (= 4 member renders at once per pod, + 2 for anonymous share downloads) |
 | `ANALYSIS__ALLOW_PRIVATE_ENDPOINTS` | — | **unset**: it would let space members point OIDC, SMTP or feeds at in-cluster addresses |
 
 PgBouncer works because the app keeps no session state: migrations run in one transaction under a

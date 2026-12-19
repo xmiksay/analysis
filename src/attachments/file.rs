@@ -86,13 +86,15 @@ const ATTR: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'|')
     .remove(b'~');
 
-/// `attachment; filename="…"; filename*=UTF-8''…`: an ASCII fallback (other
-/// characters, quotes and backslashes as `_`) and the exact name encoded.
+/// `attachment; filename="…"; filename*=UTF-8''…`: an ASCII fallback of
+/// letters, digits, space and `-_.()` (anything else as `_`: a name like
+/// `x filename*=UTF-8''evil.html; y` must not read as a parameter to a naive
+/// parser) and the exact name percent-encoded.
 pub fn disposition(name: &str) -> String {
     let ascii: String = name
         .chars()
         .map(|c| match c {
-            ' '..='~' if c != '"' && c != '\\' => c,
+            c if c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.' | '(' | ')') => c,
             _ => '_',
         })
         .collect();
@@ -149,7 +151,12 @@ mod tests {
         );
         assert_eq!(
             disposition("a;b\\c.txt"),
-            "attachment; filename=\"a;b_c.txt\"; filename*=UTF-8''a%3Bb%5Cc.txt"
+            "attachment; filename=\"a_b_c.txt\"; filename*=UTF-8''a%3Bb%5Cc.txt"
+        );
+        assert_eq!(
+            disposition("x filename*=UTF-8''evil.html; y (1).pdf"),
+            "attachment; filename=\"x filename__UTF-8__evil.html_ y (1).pdf\"; \
+             filename*=UTF-8''x%20filename%2A%3DUTF-8%27%27evil.html%3B%20y%20%281%29.pdf"
         );
     }
 }

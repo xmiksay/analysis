@@ -15,6 +15,7 @@ fn page(title: &str, md: &str) -> String {
             .with_ymd_and_hms(2026, 12, 19, 10, 0, 0)
             .single()
             .expect("date"),
+        pdf: true,
     };
     render(&p, Lang::En)
 }
@@ -121,7 +122,14 @@ fn language_by_accept_language() {
         markdown: "",
         source_url: None,
         snapshot_at: Utc::now(),
+        pdf: true,
     };
     let cs = render(&p, Lang::Cs);
     assert!(cs.contains("lang=\"cs\"") && cs.contains("Stáhnout PDF") && cs.contains("Zpráva"));
+    // No PDF service: no link to a download that would answer 503.
+    let none = render(&Page { pdf: false, ..p }, Lang::En);
+    assert!(
+        !none.contains("/pdf") && !none.contains("Download PDF"),
+        "{none}"
+    );
 }
