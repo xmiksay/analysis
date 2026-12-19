@@ -28,5 +28,9 @@
   },
   "image": "Image",
   "attachment": "Attachment link",
-  "attachmentSearch": "Search attachments"
+  "attachmentSearch": "Search attachments",
+  "chart": "Chart",
+  "diagram": "Diagram",
+  "insertChart": "Insert a chart of time series (a ```chart block)",
+  "insertDiagram": "Insert a mermaid diagram (a ```mermaid block)"
 }

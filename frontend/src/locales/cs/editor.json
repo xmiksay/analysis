@@ -28,5 +28,9 @@
   },
   "image": "Obrázek",
   "attachment": "Odkaz na přílohu",
-  "attachmentSearch": "Hledat přílohy"
+  "attachmentSearch": "Hledat přílohy",
+  "chart": "Graf",
+  "diagram": "Diagram",
+  "insertChart": "Vložit graf časových řad (blok ```chart)",
+  "insertDiagram": "Vložit diagram mermaid (blok ```mermaid)"
 }

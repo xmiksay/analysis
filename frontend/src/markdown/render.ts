@@ -138,6 +138,24 @@ md.renderer.rules.image_link = (tokens, idx, opts, env, self) => {
 md.renderer.rules.image_text = (tokens, idx, opts, env, self) =>
   md.utils.escapeHtml(self.renderInlineAsText(tokens[idx]!.children ?? [], opts, env));
 
+/** The block a fence's info string names (its first word, exactly as the server's `RenderKind::of_info`). */
+export function renderKindOf(info: string): "chart" | "mermaid" | null {
+  const word = info.trim().split(/\s+/)[0];
+  return word === "chart" || word === "mermaid" ? word : null;
+}
+
+/**
+ * A ```` ```chart ```` / ```` ```mermaid ```` fence becomes a placeholder holding its source as a hidden code
+ * block: `Markdown.vue` fills it with the server's SVG after render (`hydrateBlocks`), raw HTML staying off.
+ */
+const fence = md.renderer.rules.fence!;
+md.renderer.rules.fence = (tokens, idx, opts, env, self) => {
+  const tok = tokens[idx]!;
+  const kind = renderKindOf(tok.info);
+  if (!kind) return fence(tokens, idx, opts, env, self);
+  return `<div class="md-render not-prose" data-render="${kind}"><pre hidden><code>${md.utils.escapeHtml(tok.content)}</code></pre></div>\n`;
+};
+
 /** Markdown → HTML for `v-html`. */
 export function renderMarkdown(source: string, options: RenderOptions = {}): string {
   const news = new Map<string, string>();

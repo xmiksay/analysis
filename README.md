@@ -9,14 +9,14 @@ Rust (Axum, SeaORM, PostgreSQL 17) with the Vue 3 SPA embedded in the binary. Sc
 [`docs/plan.md`](docs/plan.md); module layout, env vars and tests: [`docs/architecture.md`](docs/architecture.md);
 HTTP routes and the access model: [`docs/api.md`](docs/api.md); deployment: [`docs/deploy.md`](docs/deploy.md).
 
-Status: phase 8 (media: blob storage, attachments, their UI) complete — spaces on subdomains (created by the CLI), each autonomous: its own OIDC
+Status: phases 1–10 complete (the latest, 10: time series, charts and mermaid diagrams with their UI) — spaces on subdomains (created by the CLI), each autonomous: its own OIDC
 provider, SMTP, users and access policy (invite only / open / roles from the IdP); sessions, members and
 roles, invitations, API tokens; UI for all of it. The content REST API (in the UI: dashboard,
 topic tree sidebar, news, analyses timeline, overview pages and reviews with version diffs, search; editors
 write topics, overview pages, reviews, analyses, tags and skills with a markdown editor, triage news inline and
 in bulk, add news by hand, manage feeds and sources, upload attachments (or add them from a URL), read their
 extracted markdown with its figures and link them from any text; every member shares an analysis, news item,
-overview page or review as a public link (expiry, refresh, revoke; a Shares page lists them all) and exports it as a PDF; admins switch the MCP remove tools and output schemas;
+overview page or review as a public link (expiry, refresh, revoke; a Shares page lists them all) and exports it as a PDF; editors keep time series (a list, a page per series with its chart and points, CSV import, the series of a topic on its page) and every text draws ```` ```chart ```` and ```` ```mermaid ```` blocks inline; admins switch the MCP remove tools and output schemas;
 the tokens page shows how to connect Claude Code over MCP): topic tree,
 sources (relevance per exact domain), news, analyses with supersede, versioned overview pages and reviews with
 staleness, the agent's work queue and full-text search ([`docs/api/domain.md`](docs/api/domain.md)); RSS /
@@ -25,6 +25,8 @@ on the source record (CSS selectors, `.md` variant, headers, fetching off), arti
 phase 8 — stored in an S3 / directory blob storage with a daily GC ([`docs/api/ingest.md`](docs/api/ingest.md));
 attachments: files of a space (≤ 50 MiB, deduplicated), PDF text extracted to markdown with its figures, fetched
 PDF articles stored as attachments ([`docs/api/attachments.md`](docs/api/attachments.md));
+time series with bucketed reads and queries, chart / mermaid blocks drawn as sanitized SVG on the server
+([`docs/api/series.md`](docs/api/series.md));
 skills (procedures for the agent) and merge semantics for every upsert (omitted kept, `null` cleared, `[]`
 emptied); the MCP server for the agent at `/api/mcp` on a space host ([`docs/api/mcp.md`](docs/api/mcp.md):
 tools, auth, connecting Claude Code).

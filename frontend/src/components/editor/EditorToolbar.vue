@@ -2,7 +2,7 @@
 import type { Editor } from "@tiptap/core";
 import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
-import { isEditorLink } from "./extensions";
+import { BLOCK_TEMPLATES, isEditorLink } from "./extensions";
 
 const props = defineProps<{ editor: Editor }>();
 const { t } = useI18n();
@@ -34,6 +34,13 @@ function onHeading(event: Event) {
   const level = Number((event.target as HTMLSelectElement).value);
   if (level) chain().setHeading({ level: level as Level }).run();
   else chain().setParagraph().run();
+}
+
+/** A chart / diagram block (a fenced code block with its info string) from a template, after a code block the cursor is in. */
+function insertBlock(language: keyof typeof BLOCK_TEMPLATES) {
+  const block = { type: "codeBlock", attrs: { language }, content: [{ type: "text", text: BLOCK_TEMPLATES[language] }] };
+  if (props.editor.isActive("codeBlock")) chain().insertContentAt(props.editor.state.selection.$from.after(), block).run();
+  else chain().insertContent(block).run();
 }
 
 /** Asks for the target; empty removes the link, anything off the renderer's allow-list is refused. */
@@ -104,6 +111,12 @@ function link() {
         @click="chain().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()"
       >
         {{ t("editor.table") }}
+      </button>
+      <button type="button" class="btn px-2" :title="t('editor.insertChart')" data-test="tb-chart" @click="insertBlock('chart')">
+        {{ t("editor.chart") }}
+      </button>
+      <button type="button" class="btn px-2" :title="t('editor.insertDiagram')" data-test="tb-mermaid" @click="insertBlock('mermaid')">
+        {{ t("editor.diagram") }}
       </button>
       <template v-if="inTable">
         <button type="button" class="btn px-2" data-test="tb-row" @click="chain().addRowAfter().run()">

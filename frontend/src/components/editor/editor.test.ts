@@ -8,7 +8,7 @@ import { i18n, setLocale } from "@/i18n";
 import { attachmentSummary, attachmentView } from "@/test/content";
 import { calls, mockApi } from "@/test/helpers";
 import { createAppRouter } from "@/router";
-import { editorExtensions, isEditorLink } from "./extensions";
+import { BLOCK_TEMPLATES, editorExtensions, isEditorLink } from "./extensions";
 import MarkdownEditor from "./MarkdownEditor.vue";
 import WysiwygEditor from "./WysiwygEditor.vue";
 
@@ -187,6 +187,35 @@ describe("MarkdownEditor", () => {
     await wrapper.find("[data-test=tb-table]").trigger("click");
     expect(wrapper.find(".ProseMirror table").exists()).toBe(true);
     expect(value.value).toContain("| --- |");
+  });
+});
+
+describe("chart and diagram blocks", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    document.body.innerHTML = "";
+  });
+
+  const BLOCKS = "Text\n\n```chart\nseries: a, b\nfrom: -1y # last year\n```\n\n```mermaid\ngraph TD\n  A-->B\n```";
+
+  it("round-trip as fenced code blocks with their info string", () => {
+    const ed = headless(BLOCKS);
+    expect(ed.getJSON().content?.filter((n) => n.type === "codeBlock").map((n) => n.attrs?.language)).toEqual(["chart", "mermaid"]);
+    expect(ed.getMarkdown()).toBe(BLOCKS);
+  });
+
+  it("are inserted from the toolbar (after a code block the cursor is in) and drawn in the preview", async () => {
+    mockApi({ "POST /api/render": { text: '<svg xmlns="http://www.w3.org/2000/svg"><title>T</title></svg>' } });
+    const { wrapper, value } = mountEditor("");
+    await flushPromises();
+    await wrapper.find("[data-test=tb-chart]").trigger("click");
+    expect(value.value).toBe(`\`\`\`chart\n${BLOCK_TEMPLATES.chart}\n\`\`\``);
+    await wrapper.find("[data-test=tb-mermaid]").trigger("click");
+    expect(value.value).toBe(`\`\`\`chart\n${BLOCK_TEMPLATES.chart}\n\`\`\`\n\n\`\`\`mermaid\n${BLOCK_TEMPLATES.mermaid}\n\`\`\``);
+
+    await wrapper.find("[data-test=tab-preview]").trigger("click");
+    await flushPromises();
+    expect(wrapper.findAll("[data-test=preview] [data-render] svg[role=img]")).toHaveLength(2);
   });
 });
 

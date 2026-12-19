@@ -430,6 +430,16 @@ the UI (charts inline in the reader and editor preview, series pages). Reference
   (`img/{sha}.svg`, `share_images`, counted with the images), served by `/s/{token}/img/{sha}` as
   `image/svg+xml` (CSP unchanged) and given to mdcast as assets; a failed block → its message as text + a
   `render_failed` warning.
+- **UI** (part B): a **Series** section (list with unit, topics, point count and last point; a page per series
+  with its metadata, a chart with period `-1m` / `-6m` / `-1y` / `-5y` / all and bucket, the points newest
+  first page by page; editors: metadata form (a merge), delete a period or the series, confirmed); **CSV
+  import** (editor+: header `date,<slug>,…`, `,` or `;` separator from the header, decimal point only, empty
+  cells skipped; a preview with the errors per line, nothing written while any is left; unknown series
+  created on request (named by the slug) or skipped; batches of ≤ 10 000 points, progress, a result per
+  series); the topic page lists its series with the last point and a chart of the last year (editors link /
+  unlink); chart and mermaid fences in every rendered text and the editor preview are drawn inline (the SVG
+  inserted as a DOM node, markdown-it's HTML stays off; identical blocks share one request; loading / error
+  states; `role="img"` + a label); the WYSIWYG toolbar inserts a chart or diagram template block.
 - Later: **connectors** (below).
 
 ## Phases

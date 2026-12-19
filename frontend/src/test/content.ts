@@ -7,6 +7,8 @@ import type {
   NewsSummary,
   NewsView,
   PageView,
+  Series,
+  SeriesSummary,
   ShareSummary,
   ShareView,
   SourceView,
@@ -220,3 +222,22 @@ export const share = (id: string, o: Partial<ShareSummary> = {}): ShareSummary =
 export const shareView = (id: string, o: Partial<ShareSummary> = {}): ShareView => ({ ...share(id, o), markdown: "# Snapshot" });
 
 export const page = <T>(items: T[]) => ({ items, total: items.length });
+
+export const seriesSummary = (slug: string, o: Partial<SeriesSummary> = {}): SeriesSummary => ({
+  slug,
+  name: `Series ${slug}`,
+  unit: "CZK",
+  topics: [],
+  point_count: 0,
+  updated_at: AT,
+  ...o,
+});
+
+export const series = (slug: string, o: Partial<Series> = {}): Series => ({
+  ...seriesSummary(slug),
+  description: "",
+  first: null,
+  last: null,
+  created_at: AT,
+  ...o,
+});
