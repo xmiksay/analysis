@@ -173,16 +173,16 @@ async fn a_failed_run_leaves_no_trace() {
         .expect("the real migrations still apply");
 }
 
-/// The domain, ingest, sources, MCP, media, links, blobs, attachments and
-/// shares migrations' `down()` undo them completely: they apply again.
+/// The domain, ingest, sources, MCP, media, links, blobs, attachments,
+/// shares and series migrations' `down()` undo them completely: they apply again.
 #[tokio::test]
 async fn domain_migrations_roll_back() {
     let db = TestDb::new().await;
-    Migrator::down(&db.conn, Some(9)).await.expect("down");
+    Migrator::down(&db.conn, Some(10)).await.expect("down");
     let pending = Migrator::get_pending_migrations(&db.conn)
         .await
         .expect("pending");
-    assert_eq!(pending.len(), 9);
+    assert_eq!(pending.len(), 10);
     Migrator::up(&db.conn, None).await.expect("up again");
 }
 
@@ -193,9 +193,9 @@ async fn domain_migrations_roll_back() {
 async fn source_relevance_rows_become_sources() {
     let db = TestDb::new().await;
     let space = common::seed::Fixture::new(&db.conn, "mig").await.space.id;
-    // Back to before the sources migration (the MCP, media, links, blobs, attachments and
-    // shares ones come after it).
-    Migrator::down(&db.conn, Some(7)).await.expect("down");
+    // Back to before the sources migration (the MCP, media, links, blobs, attachments,
+    // shares and series ones come after it).
+    Migrator::down(&db.conn, Some(8)).await.expect("down");
     let topic = uuid::Uuid::new_v4();
     db.conn
         .execute_unprepared(&format!(
@@ -260,7 +260,7 @@ async fn source_relevance_rows_become_sources() {
         .expect("row");
     assert!(overrides.try_get::<bool>("", "gone").expect("gone"));
 
-    Migrator::down(&db.conn, Some(7)).await.expect("down again");
+    Migrator::down(&db.conn, Some(8)).await.expect("down again");
     let back = db
         .conn
         .query_one(Statement::from_string(
@@ -289,8 +289,8 @@ async fn store_sources_become_proxy_on_rollback() {
         ))
         .await
         .expect("a store source");
-    // The attachments and shares migrations come after it.
-    Migrator::down(&db.conn, Some(3)).await.expect("down");
+    // The attachments, shares and series migrations come after it.
+    Migrator::down(&db.conn, Some(4)).await.expect("down");
     let row = db
         .conn
         .query_one(Statement::from_string(
@@ -328,8 +328,8 @@ async fn pdf_articles_lose_their_source_on_rollback() {
         ))
         .await
         .expect("a PDF article");
-    // The shares migration comes after it.
-    Migrator::down(&db.conn, Some(2)).await.expect("down");
+    // The shares and series migrations come after it.
+    Migrator::down(&db.conn, Some(3)).await.expect("down");
     let row = db
         .conn
         .query_one(Statement::from_string(
@@ -373,7 +373,8 @@ async fn shares_roll_back() {
         ))
         .await
         .expect("a share");
-    Migrator::down(&db.conn, Some(1)).await.expect("down");
+    // The series migration comes after it.
+    Migrator::down(&db.conn, Some(2)).await.expect("down");
     let row = db
         .conn
         .query_one(Statement::from_string(

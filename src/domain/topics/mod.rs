@@ -16,6 +16,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::domain::links::Backlink;
+use crate::domain::series::SeriesRef;
 use crate::domain::tags::{Lookup, TagRef};
 use crate::patch::Patch;
 use repo::TopicModel;
@@ -59,12 +60,20 @@ pub struct Topic {
     pub position: i32,
     /// The existing tags, in stored order.
     pub tags: Vec<TagRef>,
+    /// Slugs of the linked time series, alphabetical.
+    pub series: Vec<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
 
-/// The views of `models`, parent slugs resolved within `all`, tags within `tags`.
-pub fn views(models: &[TopicModel], all: &[TopicModel], tags: &Lookup) -> Vec<Topic> {
+/// The views of `models`, parent slugs resolved within `all`, tags within
+/// `tags`, series slugs from `series` (per topic id).
+pub fn views(
+    models: &[TopicModel],
+    all: &[TopicModel],
+    tags: &Lookup,
+    series: &HashMap<Uuid, Vec<String>>,
+) -> Vec<Topic> {
     let slugs: HashMap<Uuid, &str> = all.iter().map(|t| (t.id, t.slug.as_str())).collect();
     models
         .iter()
@@ -79,6 +88,7 @@ pub fn views(models: &[TopicModel], all: &[TopicModel], tags: &Lookup) -> Vec<To
             description: t.description.clone(),
             position: t.position,
             tags: tags.refs(&t.tags),
+            series: series.get(&t.id).cloned().unwrap_or_default(),
             created_at: t.created_at,
             updated_at: t.updated_at,
         })
@@ -118,6 +128,8 @@ pub struct TopicDetail {
     /// Overview pages by position.
     pub pages: Vec<PageSummary>,
     pub review: ReviewState,
+    /// The time series linked to the topic itself, by slug.
+    pub series: Vec<SeriesRef>,
     /// The records whose current text links to `/topics/{slug}` (not to its
     /// pages or review): by kind, title, key; at most 100.
     pub backlinks: Vec<Backlink>,

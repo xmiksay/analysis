@@ -36,9 +36,17 @@ The snapshot is the record's text made public:
   parsed URL's percent-encoded form (`\` too) in `<…>`: a `>` or a line break in a stored URL cannot
   close the brackets and inject markdown; a URL that does not parse as `http(s)` is plain escaped text.
 
+- **Charts and diagrams** (phase 10, [`series.md`](series.md)): every ```` ```chart ```` and
+  ```` ```mermaid ```` block is drawn when the snapshot is taken (and for a direct export), its sanitized
+  SVG frozen like an image — `img/{sha256}.svg`, a `share_images` row, counted against the 100 images /
+  50 MiB — and the block replaced by `![Chart](img/…)` / `![Diagram](img/…)`. A chart shows the data of
+  the snapshot time (a refresh draws it again). A block that cannot be drawn becomes its message as text
+  (`[Chart unavailable: unknown series …]`) with a `render_failed` warning. A path `/api/render/{sha}.svg`
+  written by hand is not an image (`image_unavailable`).
+
 `warnings` of a create / refresh: `{code, value}` with `value` = the image source as written (≤ 300
-characters) and `code` one of `image_unavailable`, `image_external`, `too_many_images`,
-`storage_not_configured`.
+characters; `render_failed`: the block's kind and message) and `code` one of `image_unavailable`,
+`image_external`, `too_many_images`, `storage_not_configured`, `render_failed`.
 
 ## Routes (space hosts)
 
@@ -67,7 +75,7 @@ blob GC collects the blobs a day later).
 |---|---|
 | `GET /s/{token}` | the page (below); unknown, revoked or expired: a small `404` HTML page |
 | `GET /s/{token}/pdf` | the PDF (`attachment`, named after the title); `Cache-Control: private, max-age=300` |
-| `GET /s/{token}/img/{sha256}` | a frozen image of the share (typed by its bytes, `nosniff`, sandbox CSP); `Cache-Control: private, max-age=86400` (browsers only: a shared cache must not outlive a revoke) |
+| `GET /s/{token}/img/{sha256}` | a frozen image of the share (typed by its bytes — a frozen chart / diagram as `image/svg+xml`, safe in the page's `<img>` and under the sandbox CSP —, `nosniff`, sandbox CSP); `Cache-Control: private, max-age=86400` (browsers only: a shared cache must not outlive a revoke) |
 
 On a space host or an unknown host they answer a JSON `404`, as does every other path under `/s` (`/s/`,
 `/s/x/`, `/s/x/y/z`) on any host — never the SPA. Every answer carries `X-Robots-Tag: noindex,
@@ -90,7 +98,7 @@ Rendered by an mdcast-server through `mdcast-client` 0.4.2 (`ANALYSIS__MDCAST_UR
 `…_CONCURRENCY`; [`../architecture.md`](../architecture.md#configuration-env)): mdcast's default layout,
 title and date as document metadata, a header (title, kind, date, a news item's `Source:`; labels in
 English), the text, its images as an asset bundle (negotiated by digest; AVIF, which typst cannot draw,
-as alt text). At most `…_CONCURRENCY` renders at once per process for members' exports; anonymous
+as alt text; frozen charts and diagrams as `.svg` assets, which typst draws). At most `…_CONCURRENCY` renders at once per process for members' exports; anonymous
 share downloads have their own `max(1, …_CONCURRENCY / 2)` slots, so they cannot starve the members. A
 render waits at most 10 s for its turn and takes at most 60 s in all (every HTTP exchange of it). Not
 configured, busy, unreachable, refused or failing: `503 pdf_unavailable`, the cause only logged. A share

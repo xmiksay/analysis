@@ -22,7 +22,7 @@ use crate::ingest::Fetcher;
 use crate::mail::Mailer;
 use crate::space::routes::{self as space_routes, invitations, members, settings, tokens};
 use crate::storage::Storage;
-use crate::{attachments, auth, domain, health, mcp, media, openapi, shares, spa};
+use crate::{attachments, auth, domain, health, mcp, media, openapi, render, shares, spa};
 
 /// Log filter when `RUST_LOG` is unset: one INFO line per request
 /// (`tower_http`), migrations and the app's own events.
@@ -49,6 +49,8 @@ pub struct AppState {
     pub uploads: Arc<Semaphore>,
     /// The PDF renderer of shares and exports (`ANALYSIS__MDCAST_URL`), if configured.
     pub pdf: Option<crate::mdcast::Renderer>,
+    /// Chart / mermaid blocks to sanitized SVG, with their cache.
+    pub render: Arc<crate::render::Renderer>,
     /// The share snapshots whose PDF failed to render lately (not retried for a while).
     pub share_pdf_failures: Arc<shares::service::public::Failures>,
     /// Tests: delivers the mail of every space that has SMTP configured instead of SMTP.
@@ -73,6 +75,7 @@ impl AppState {
             storage: None,
             uploads: Arc::new(Semaphore::new(attachments::routes::upload::UPLOADS)),
             pdf: None,
+            render: Arc::default(),
             share_pdf_failures: Arc::default(),
             mail_override: None,
         })
@@ -122,6 +125,7 @@ pub fn router(state: AppState) -> Router {
         .route("/media/{key}", get(media::routes::get))
         .merge(attachments::routes::router())
         .merge(shares::routes::router())
+        .route("/render", post(render::routes::render))
         .route("/mcp", any(mcp::serve))
         .route_layer(middleware::from_fn_with_state(state.clone(), auth::layer));
 
@@ -158,10 +162,14 @@ pub fn router(state: AppState) -> Router {
         .with_state(state)
 }
 
-/// The CSP of every response without its own: no framing, and images only
-/// from the app itself (the article image proxy) — a third-party image in a
-/// text, whatever slipped past the rewrite, is never loaded.
-pub const CSP: &str = "frame-ancestors 'none'; img-src 'self' data:";
+/// The CSP of every response without its own: no framing; images only from
+/// the app itself (the article image proxy) — a third-party image in a text,
+/// whatever slipped past the rewrite, is never loaded; scripts only the SPA's
+/// own files (no inline script, no `eval`), no plugins, no `<base>` elsewhere —
+/// the line behind the server-sanitized inline SVG of charts and diagrams.
+/// Styles stay open: Vue and inline SVG set them.
+pub const CSP: &str = "frame-ancestors 'none'; img-src 'self' data:; script-src 'self'; \
+                       object-src 'none'; base-uri 'self'";
 
 /// Anti-framing (clickjacking) and sniffing protection on every response, the SPA included
 /// (a CSP a route set itself stays: it must keep `frame-ancestors 'none'`, unit-tested).
@@ -227,6 +235,22 @@ fn log_path(path: &str) -> std::borrow::Cow<'_, str> {
 #[cfg(test)]
 mod tests {
     use super::{CSP, is_api, log_path};
+
+    #[test]
+    fn the_default_policy_restricts_scripts() {
+        let directives: Vec<&str> = CSP.split(';').map(str::trim).collect();
+        for d in [
+            "frame-ancestors 'none'",
+            "img-src 'self' data:",
+            "script-src 'self'",
+            "object-src 'none'",
+            "base-uri 'self'",
+        ] {
+            assert!(directives.contains(&d), "{d}: {CSP}");
+        }
+        assert!(!CSP.contains("unsafe"), "{CSP}");
+        assert!(!CSP.contains("style-src"), "{CSP}");
+    }
 
     #[test]
     fn every_policy_forbids_framing() {

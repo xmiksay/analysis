@@ -67,6 +67,7 @@ dependencies = [
  "jsonwebtoken",
  "lettre",
  "mdcast-client",
+ "mermaid-svg",
  "mime_guess",
  "object_store",
  "pdf2md",
@@ -74,6 +75,7 @@ dependencies = [
  "percent-encoding",
  "proptest",
  "pulldown-cmark",
+ "quick-xml 0.42.0",
  "reqwest",
  "rmcp",
  "rpassword",
@@ -2072,6 +2074,15 @@ checksum = "f48c6352cc1185740af256ccc396af598d2366bfd90a34f5afe48744bf06a5b5"
 dependencies = [
  "fearless_simd",
  "fearless_simd_macros",
+]
+
+[[package]]
+name = "mermaid-svg"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "385c3195b4fe882d9f2f383060c9b1cb46511dfc5e2762dc617f132f2bb13543"
+dependencies = [
+ "thiserror 2.0.21",
 ]
 
 [[package]]

@@ -17,6 +17,7 @@ const topic = (id: string, parent_id: string | null, position = 0, title = id): 
   title,
   description: "",
   tags: [],
+  series: [],
   created_at: "2026-12-01T10:00:00Z",
   updated_at: "2026-12-01T10:00:00Z",
 });

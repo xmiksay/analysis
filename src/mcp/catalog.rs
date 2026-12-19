@@ -40,6 +40,7 @@ const TOPIC: (&str, &str) = ("topic", "Topic slug");
 const PAGE: (&str, &str) = ("slug", "Overview page slug");
 const NEWS_ID: (&str, &str) = ("id", "News id (UUID)");
 const ATTACHMENT_ID: (&str, &str) = ("id", "Attachment id (UUID)");
+const SERIES: (&str, &str) = ("slug", "Series slug");
 const DOMAIN: (&str, &str) = ("domain", "Exact domain, e.g. `www.example.com`");
 const FEED_URL: (&str, &str) = ("url", "Feed URL");
 
@@ -177,6 +178,34 @@ pub static TOOLS: &[ToolDef] = &[
         &[DOMAIN],
         Some("get_source"),
     ),
+    tool(
+        "list_series",
+        Read,
+        "Time series (slug, name, unit, topics, point count); `topic` filter incl. subtopics.",
+        &[],
+        Some("list_series"),
+    ),
+    tool(
+        "get_series",
+        Read,
+        "A time series with its topics, point count and first / last point.",
+        &[SERIES],
+        Some("get_series"),
+    ),
+    tool(
+        "get_points",
+        Read,
+        "A series' points in a period (from/to: date, RFC 3339, now, -30d/-6m/-1y), raw or bucketed (day/week/month, fn); latest `limit`.",
+        &[SERIES],
+        Some("get_points"),
+    ),
+    tool(
+        "query_series",
+        Read,
+        "One number over a period (fn: avg/min/max/first/last/change/change_pct) with the first/last (and min/max) point it rests on, to cite.",
+        &[SERIES],
+        Some("query_series"),
+    ),
     // Write
     tool(
         "upsert_tag",
@@ -255,8 +284,36 @@ pub static TOOLS: &[ToolDef] = &[
         &[DOMAIN],
         Some("refetch_source_articles"),
     ),
+    tool(
+        "upsert_series",
+        Write,
+        "Create or update a time series (merge). `name` is required for a new series; `topics` replaces the links.",
+        &[SERIES],
+        Some("upsert_series"),
+    ),
+    tool(
+        "write_points",
+        Write,
+        "Upsert up to 10000 points `{ts, value}` of a series by time (ts: RFC 3339 or YYYY-MM-DD = 00:00 UTC).",
+        &[SERIES],
+        Some("write_points"),
+    ),
     // Remove
     tool("remove_tag", Remove, "Delete a tag.", &[SLUG], None),
+    tool(
+        "remove_series",
+        Remove,
+        "Delete a time series with all its points.",
+        &[SERIES],
+        None,
+    ),
+    tool(
+        "delete_points",
+        Remove,
+        "Delete a series' points in a period (`from` and/or `to`).",
+        &[SERIES],
+        Some("delete_points"),
+    ),
     tool(
         "remove_topic",
         Remove,

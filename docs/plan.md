@@ -209,12 +209,13 @@ calls an LLM. Automatic jobs beyond feed polling (and possibly an in-system agen
   - read: `list_skills`, `get_skill`, `list_tags`, `list_topics` (tree), `get_topic` (topic + overview page
     summaries + review + staleness), `get_overview_page`, `list_news`, `get_news`, `list_analyses`,
     `get_analysis`, `search`, `work_queue` (untriaged news, stale pages / reviews), `list_feeds`,
-    `list_sources`, `get_source`
+    `list_sources`, `get_source`; phase 10: `list_series`, `get_series`, `get_points`, `query_series`
   - write: `upsert_tag`, `upsert_topic`, `triage_news` (topics, tags and / or status `ignored` / back to
     `new` in one call), `upsert_news`, `refetch_article`, `upsert_analysis`, `upsert_overview_page`,
-    `upsert_review`, `upsert_feed`, `set_source`, `refetch_source_articles`
+    `upsert_review`, `upsert_feed`, `set_source`, `refetch_source_articles`; phase 10: `upsert_series`,
+    `write_points`
   - remove (optional): `remove_tag`, `remove_topic`, `remove_analysis`, `remove_overview_page`,
-    `remove_feed`, `remove_source` — listed and allowed only when the space's **`mcp_remove_tools`** is on
+    `remove_feed`, `remove_source`; phase 10: `remove_series`, `delete_points` — listed and allowed only when the space's **`mcp_remove_tools`** is on
     (default **off**; admin+ sets it, people only, REST `PUT /api/space`). The system is primarily
     append-only and deleting is mainly the user's; REST deletes do not depend on the switch.
   - output schemas (optional): `tools/list` carries each tool's `outputSchema` only when the space's
@@ -392,6 +393,45 @@ Phase 9 = **A** backend (shares, public pages, PDFs through mdcast, direct expor
   The space menu's **Shares** page lists every share of the space (record link, kind, public link,
   created, expiry / expired, last opened) with the same per-link actions.
 
+### Time series, charts and diagrams (phase 10)
+
+Phase 10 = **A** backend (series, points, queries, chart / mermaid rendering, sanitizer, CSP, shares), **B**
+the UI (charts inline in the reader and editor preview, series pages). Reference:
+[`api/series.md`](api/series.md).
+
+- **Series**: space-global, unique `slug`; `name`, `unit` (free text: `CZK`, `%`, `USD bn`), `description`;
+  **M:N to topics**. Upsert by slug, a merge like every write. Delete cascades points and topic links.
+  **1000 series per space**. Topic detail and listing show their series.
+- **Points** = (series, `timestamptz`, `f64`): input an RFC 3339 timestamp or a plain date (00:00 UTC);
+  several per day allowed; upsert by (series, ts); delete by period (`from` / `to`). **10 000 points per
+  write, 1 000 000 per series**; NaN / infinity refused (and |value| ≤ 1e300, so sums cannot overflow).
+- **Reads**: `get_points(slug, from, to, bucket = none | day | week | month, fn = avg | min | max | first |
+  last | sum, limit)`; `query_series(slug, fn = avg | min | max | first | last | change | change_pct, from,
+  to)` → the number **and the points it rests on** (first / last, the min / max point), so the agent cites
+  dates. Periods: dates, RFC 3339, `now`, relative `-30d` / `-6m` / `-1y` (h, d, w, m, y), inclusive.
+- **REST** (reads viewer+, writes editor+, tokens allowed) and **MCP**: `list_series`, `get_series`,
+  `get_points`, `query_series`, `upsert_series`, `write_points`; `delete_points` and `remove_series`
+  behind `mcp_remove_tools` (deleting stays mainly the user's).
+- **Chart block** in any markdown: a fence ```` ```chart ```` with `series`, `from`, `to`, `bucket`
+  (`auto` keeps ≤ ~1000 points per series), `fn`, `title`, `area`; ≤ 8 series, ≤ 2 units (left / right
+  axis). **Our own SVG line chart** in Rust (axes with nice ticks, date labels, legend, units, title, empty
+  state; deterministic, snapshot-tested), no JS chart library. Unknown series / bad syntax → an error box,
+  never a 500.
+- **Mermaid**: ```` ```mermaid ```` → **mermaid-svg 0.8** (pure Rust, as mdcast) on the server; untrusted
+  input: ≤ 64 KiB, `spawn_blocking` with a timeout and `catch_unwind`, errors → error box.
+- **SVG sanitizer** (server, allowlist, quick-xml) on every SVG sent: allowlisted elements and attributes,
+  no scripts / `foreignObject` / `style` elements / handlers / `class`, links only `http(s)` or the app's
+  record paths, `url(#id)` only, ids prefixed per document.
+- **`POST /api/render`** `{kind, source}` (viewer+) → sanitized `image/svg+xml`, cached in memory (mermaid
+  a day, charts 60 s); the SPA inlines it (part B).
+- **SPA CSP**: `script-src 'self'; object-src 'none'; base-uri 'self'` added to the default policy (the
+  built SPA has no inline script or `eval`); styles stay unrestricted.
+- **Shares / PDF**: a snapshot (and a direct export) draws the blocks and freezes them as images
+  (`img/{sha}.svg`, `share_images`, counted with the images), served by `/s/{token}/img/{sha}` as
+  `image/svg+xml` (CSP unchanged) and given to mdcast as assets; a failed block → its message as text + a
+  `render_failed` warning.
+- Later: **connectors** (below).
+
 ## Phases
 
 | # | Phase | Content |
@@ -407,6 +447,7 @@ Phase 9 = **A** backend (shares, public pages, PDFs through mdcast, direct expor
 | 7 | Deploy | chart + Application in `Sourcelab/deploy`, DB + Secrets in `ansible`, first release; Traefik rate-limit middleware on `/api/auth/*` |
 | 8 | Media | A: blob storage (S3 / fs, `object_store`), `blobs` table, sources' `images: store` + the image store worker, `GET /api/media` from the storage, the daily GC + `analysis gc`; B: attachments (upload / download, PDF extraction, fetched PDFs); C: their UI (Media above) |
 | 9 | Share & export | A: shares (frozen snapshots, frozen images, expiry, refresh, revoke, 1000 per space), the public page `/s/{token}` on the base host, PDFs through mdcast (stored per share, direct export for members), cleanup + GC; B: their UI (Share & export above) |
+| 10 | Time series, charts, diagrams | A: series + points (merge upsert, caps, period delete), bucketed reads and queries citing their points, REST + MCP, ```` ```chart ```` blocks with our SVG line chart, ```` ```mermaid ```` through mermaid-svg, the SVG sanitizer, `POST /api/render` with its cache, the SPA CSP, blocks frozen in shares / PDFs; B: the UI (Time series above) |
 
 Later (not planned in detail): semantic search, OAuth for MCP, scheduled jobs / in-system agent, notifications.
 
@@ -427,16 +468,12 @@ Later (not planned in detail): semantic search, OAuth for MCP, scheduled jobs / 
 - Export: per-space PDF design (phase 9 ships PDF with the default mdcast design)
   ([#19](https://github.com/xmiksay/analysis/issues/19)).
 
-### Later: time series (charts)
+### Later: time series connectors
 
-Agreed direction only, to be detailed (grilled) before the phase starts:
-
-- A topic has **time series** (NVIDIA share price, NVIDIA debt, …), shown as charts in the UI.
-- Every series has a **connector** — the adapter that fetches its data points from an external source
-  (market data API, financial statements, …) on its own schedule.
-- Simple **queries** over a series for a function and a period (e.g. `avg / min / max / last / change` over
-  the last 30 days), exposed over REST and MCP so the agent can ground its analyses in numbers.
-- Not part of phases 1–7.
+Series, points, queries and charts are phase 10 (Time series above). Still later, to be grilled first:
+every series may get a **connector** — the adapter that fetches its points from an external source
+(market data API, financial statements, …) on its own schedule. Until then the agent writes the points
+over MCP.
 
 ### Later: site settings
 

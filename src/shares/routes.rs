@@ -31,6 +31,7 @@ pub(crate) fn sources(state: &AppState) -> Sources<'_> {
         fetcher: &state.fetcher,
         slots: &state.media_slots,
         storage: state.storage.as_ref(),
+        render: &state.render,
     }
 }
 

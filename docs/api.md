@@ -11,6 +11,7 @@ configuration: [`architecture.md`](architecture.md).
 | [`api/attachments.md`](api/attachments.md) | files of a space (phase 8): upload, download from a URL, the stored file, PDF extraction and figures, "keep only the markdown" |
 | [`api/mcp.md`](api/mcp.md) | the MCP server `/api/mcp`: auth, tools per role, the remove switch, results and errors, connecting Claude Code |
 | [`api/shares.md`](api/shares.md) | shares and export (phase 9): frozen snapshots, their REST routes, the public page `/s/{token}` on the base host, PDFs through mdcast, the direct export |
+| [`api/series.md`](api/series.md) | time series (phase 10): series, points, bucketed reads and queries, the time grammar; ```` ```chart ```` / ```` ```mermaid ```` blocks, `POST /api/render`, the SVG sanitizer |
 | [`api/ingest.md`](api/ingest.md) | feeds, poll now, the full-article fetcher and refetch, article images, the image proxy `GET /api/media/{key}` and their stored copies (blob storage, GC), sources (relevance + per-site selectors, `.md` variant, headers, images), the agent's triage workflow |
 
 ## Hosts
@@ -57,9 +58,12 @@ is `http://{slug}.analysis.localhost:5173`.
   must carry `Origin` equal to the request's own space origin (scheme + host + port), else `403 forbidden`.
   Bearer requests skip the check (no ambient credential).
 - Every response (API and SPA) carries `X-Frame-Options: DENY`, `Content-Security-Policy: frame-ancestors
-  'none'; img-src 'self' data:` (images only from the app itself — the article image proxy —: a third-party
-  image in a text is never loaded; `/api/media` sets a stricter policy of its own), `X-Content-Type-Options:
-  nosniff` and `Referrer-Policy: same-origin`.
+  'none'; img-src 'self' data:; script-src 'self'; object-src 'none'; base-uri 'self'` (images only from the
+  app itself — the article image proxy —: a third-party image in a text is never loaded; scripts only the
+  SPA's own files — no inline script, no `eval` —, behind the server-sanitized inline SVG of charts and
+  diagrams; styles are not restricted: Vue and inline SVG set them; `/api/media`, `/api/render` and the
+  share page set stricter policies of their own), `X-Content-Type-Options: nosniff` and
+  `Referrer-Policy: same-origin`.
 
 ### Login (OIDC authorization code + PKCE, on the space host)
 
@@ -132,7 +136,8 @@ With the flag, plain-http issuers are allowed on loopback only.
 | 409 | `conflict` | a concurrent write changed a row the request depends on (a constraint it would now break); retry after re-reading |
 | 422 | `validation` | `fields: {field: reason}` (`required`, `too_long`, `invalid`, `mismatch`, `owner_not_allowed`; `unknown`: a body field the input does not have, on the content writes and `PUT /api/space`; content routes add more, see [`api/domain.md`](api/domain.md)) |
 | 410 | `file_deleted` | `GET /api/attachments/{id}/file` after "keep only the markdown" |
-| 422 | `too_many_feeds`, `too_many_sources`, `too_many_skills`, `too_many_attachments`, `too_many_shares` | a new record beyond the space's cap (200 feeds, 500 sources, 200 skills, 1000 attachments, 1000 shares) |
+| 422 | `too_many_feeds`, `too_many_sources`, `too_many_skills`, `too_many_attachments`, `too_many_shares`, `too_many_series` | a new record beyond the space's cap (200 feeds, 500 sources, 200 skills, 1000 attachments, 1000 shares, 1000 series) |
+| 422 | `too_many_points` | a points write would take a series past 1 000 000 points ([`api/series.md`](api/series.md)) |
 | 422 | `oidc_discovery_failed` | the new issuer did not answer OIDC discovery as itself (cause logged) |
 | 422 | `smtp_not_configured`, `smtp_failed`, `no_email` | test mail: no SMTP; delivery or settings failed, or the SMTP host was refused (cause logged); the caller has no e-mail verified by the provider |
 | 502 | `download_failed` | `POST /api/attachments/from-url`: the server failed, timed out or the connection broke (cause logged) |
@@ -179,10 +184,11 @@ on the others they get 403 (after the 401 / 404 checks).
 An id of another space (member, invitation, token) is `404`, exactly like a nonexistent one.
 
 The content routes (`/api/tags…`, `/api/topics…`, `/api/sources…`,
-`/api/news…`, `/api/analyses…`, `/api/feeds…`, `/api/skills…`, `/api/work-queue`, `/api/search`) need `viewer` to read and
+`/api/news…`, `/api/analyses…`, `/api/feeds…`, `/api/skills…`, `/api/series…`, `/api/work-queue`, `/api/search`) need `viewer` to read and
 `editor` to write (`POST /api/feeds/{id}/poll`, `POST /api/news/{id}/refetch` and `POST
 /api/sources/{domain}/refetch` included), API tokens allowed: see
-[`api/domain.md`](api/domain.md) and [`api/ingest.md`](api/ingest.md).
+[`api/domain.md`](api/domain.md), [`api/ingest.md`](api/ingest.md) and [`api/series.md`](api/series.md). `POST /api/render`
+(charts and diagrams as SVG) needs `viewer`.
 
 ## Role rules
 
