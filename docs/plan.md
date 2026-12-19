@@ -270,11 +270,10 @@ calls an LLM. Automatic jobs beyond feed polling (and possibly an in-system agen
     `<release>-env` (`ANALYSIS__DATABASE_URL` through PgBouncer
     `postgres.services.svc.cluster.local:5432`, `ANALYSIS__SECRET_KEY`), ConfigMap `<release>`
     (`ANALYSIS__PUBLIC_URL`, `RUST_LOG`); `ANALYSIS__ALLOW_PRIVATE_ENDPOINTS` unset.
-  - **Certificates per host over HTTP-01** (the web4u zones can't take DNS-01's `_acme-challenge` CNAMEs
-    for now): prod base host and every space host by cert-manager, test's base host on the existing
-    `wildcard-sc-l.eu`; a space's slug goes into `spaces` of its Application in Sourcelab/deploy, and the
-    space is reachable once its certificate is issued. A DNS-01 wildcard per instance (acme_dns, apex) replaces
-    them once DNS access returns ([`deploy.md`](deploy.md) → DNS-01 wildcard).
+  - **Certificates: one DNS-01 wildcard per instance** (acme_dns, `apex: true`, the shared acme-dns account;
+    `wildcard-analysis.sourcelab.cz` / `wildcard-analysis.sc-l.eu`, the chart's `wildcardSecret`): base host
+    and every space; a new space needs no deploy or DNS change ([`deploy.md`](deploy.md) → Certificates and
+    DNS). Until #17 they were HTTP-01 per host, each space slug listed in its Application.
   - Traefik rate limit on `/api/auth/*`: 10/min average, burst 20, per client IP.
 - Toolchain pinned: `rust-toolchain.toml` = CI = Dockerfile; Node from `frontend/.nvmrc`.
 - Default branch `master`; one PR per phase, the next phase starts after the previous one is merged.
@@ -422,8 +421,8 @@ Later (not planned in detail): semantic search, OAuth for MCP, scheduled jobs / 
   is released ([#14](https://github.com/xmiksay/analysis/issues/14)).
 - Deploy: move from namespace `sites` to `sourcelab` ([#15](https://github.com/xmiksay/analysis/issues/15)).
 - Deploy: a space on the main domain ([#16](https://github.com/xmiksay/analysis/issues/16)).
-- Deploy: DNS-01 wildcard certificates once a web4you DNS API key is available
-  ([#17](https://github.com/xmiksay/analysis/issues/17)).
+- ~~Deploy: DNS-01 wildcard certificates~~ — done: `_acme-challenge.analysis` CNAMEs to the shared acme-dns
+  account instead of a web4you DNS API key ([#17](https://github.com/xmiksay/analysis/issues/17)).
 - Export: DOCX ([#18](https://github.com/xmiksay/analysis/issues/18)).
 - Export: per-space PDF design (phase 9 ships PDF with the default mdcast design)
   ([#19](https://github.com/xmiksay/analysis/issues/19)).
