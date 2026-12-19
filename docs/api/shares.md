@@ -1,0 +1,90 @@
+# Shares and export (phase 9)
+
+Part of the API reference ([`../api.md`](../api.md)). Decisions: [`../plan.md`](../plan.md) → Share &
+export (phase 9). The data are public (news) or analyses of them: a share's token is stored readable and
+its link can be shown any time.
+
+## Model
+
+A **share** is a frozen markdown snapshot of one record of the space, opened without login by its token
+on the base host. Any member (viewer+, API tokens too) creates, lists, refreshes, changes the expiry of
+and revokes shares. No MCP tools.
+
+| Kind | `key` | Title | Text |
+|---|---|---|---|
+| `analysis` | slug | the analysis' title | summary, body, `## Sources` (its cited sources as links) |
+| `news` | id | the item's title | the article markdown (the summary without one); `source_url` = its URL |
+| `overview_page` | `{topic}/{page}` | the page's title | summary, body |
+| `review` | topic slug | the topic's title | summary, body |
+
+The snapshot is the record's text made public:
+
+- **Links**: absolute `http(s)` and `mailto:` links stay; every other link (record paths `/analyses/…`,
+  `/news/…`, `/topics/…`, `/attachments/…`, app paths, fragments, relative URLs) becomes its label as
+  plain text. Raw HTML is defused (shown as text).
+- **Images**: `/api/media/{key}` (its stored blob, else fetched through the image proxy's path: egress
+  rule, slots, 10 s, 5 MiB, raster only) and attachment figures `/api/attachments/{id}/figures/{sha256}`
+  are **frozen** into blobs of the share and written `![alt](img/{sha256}.{ext})`. Every other image
+  (external URLs: the page's CSP allows only its own), one that cannot be read, those beyond 100, and
+  every image without a blob storage become their alt text, each with a warning.
+
+`warnings` of a create / refresh: `{code, value}` with `value` = the image source as written (≤ 300
+characters) and `code` one of `image_unavailable`, `image_external`, `too_many_images`,
+`storage_not_configured`.
+
+## Routes (space hosts)
+
+| Route | Answer |
+|---|---|
+| `GET /api/shares?kind=&key=&limit=&offset=` | `Paged<ShareSummary>`, newest first; `key` needs `kind` (422 `kind` = `required`; a news `key` not a UUID: `invalid`); expired shares are listed until the cleanup deletes them |
+| `POST /api/shares` `{kind, key, expires_at?}` | `201 {share: ShareView, warnings}`; 422 `key` = `unknown` (no such record) / `too_large` (snapshot over 2 MiB), `expires_at` = `in_past`, `too_many_shares` (1000 per space) |
+| `GET /api/shares/{id}` | `ShareView` (with `markdown`) |
+| `PUT /api/shares/{id}` `{expires_at?}` | a merge: omitted kept, `null` never expires, a time in the past 422 `in_past` |
+| `POST /api/shares/{id}/refresh` | `200 {share, warnings}`: a new snapshot of the record's current version, same token; the previous images and the stored PDF are dropped; `409 origin_gone` when the record was deleted |
+| `DELETE /api/shares/{id}` | `204`: revoked, the link answers 404 at once |
+| `GET /api/export/pdf?kind=&key=` | the record's current version as a PDF download, made public as a snapshot (images in memory), rendered on each request, nothing stored; `Cache-Control: no-store`; 404 no such record; `503 pdf_unavailable` |
+
+`ShareSummary`: `id`, `token`, `url` (`{base origin}/s/{token}`), `kind`, `key`, `origin_path` (the
+record's path in the app), `title`, `source_url`, `snapshot_at`, `expires_at`, `last_used_at` (the last
+public view or download, moved at most once a minute), `created_by` (`user_id` / `token_id` / `label`),
+`created_at`. `ShareView` adds `markdown`.
+
+**Expiry**: optional; an expired share answers 404 in public and the hourly cleanup deletes it (its
+images and documents cascade, the blob GC collects the blobs a day later).
+
+## Public routes (base host only)
+
+| Route | Answer |
+|---|---|
+| `GET /s/{token}` | the page (below); unknown, revoked or expired: a small `404` HTML page |
+| `GET /s/{token}/pdf` | the PDF (`attachment`, named after the title); `Cache-Control: private, max-age=300` |
+| `GET /s/{token}/img/{sha256}` | a frozen image of the share (typed by its bytes, `nosniff`, sandbox CSP); `Cache-Control: public, max-age=31536000, immutable` |
+
+On a space host or an unknown host they answer a JSON `404` — never the SPA. Every answer carries
+`X-Robots-Tag: noindex, nofollow`. **Traefik rate-limits `/s/` per client IP (60/min, burst 30)**, the
+images included: their long caching keeps page reloads within it.
+
+The page is server-rendered HTML (pulldown-cmark): raw HTML escaped, links only to `http(s)` /
+`mailto:` (`rel="nofollow noopener noreferrer"`), images only the share's own frozen ones (lazy); minimal
+inline CSS (light / dark) allowed by its SHA-256 in `Content-Security-Policy: default-src 'none'; img-src
+'self'; style-src 'sha256-…'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`; `<meta
+name="robots" content="noindex, nofollow">`, OG `title` / `description` (the text's first 200
+characters); a header with the kind, the snapshot date, a news item's source and the PDF link. Labels in
+Czech or English by `Accept-Language` (English by default). `Cache-Control: no-store`.
+
+## PDF
+
+Rendered by an mdcast-server through `mdcast-client` 0.4.2 (`ANALYSIS__MDCAST_URL`, `…_TOKEN`,
+`…_CONCURRENCY`; [`../architecture.md`](../architecture.md#configuration-env)): mdcast's default layout,
+title and date as document metadata, a header (title, kind, date, a news item's `Source:`; labels in
+English), the text, its images as an asset bundle (negotiated by digest; AVIF, which typst cannot draw,
+as alt text). At most `…_CONCURRENCY` renders at once per process, a render waits at most 10 s for its
+turn and takes at most 60 s. Not configured, busy, unreachable, refused or failing: `503
+pdf_unavailable`, the cause only logged. mdcast is operator-set (in-cluster): the egress rule of fetched
+content does not apply to it.
+
+A share's PDF is rendered on its first download, stored as a blob (`{space_id}/blobs/{sha256}`) and
+recorded per share and format (`share_documents`, `format` = `pdf`); later downloads are served from
+the storage (a missing object is rendered again). Concurrent first downloads may each render; one is
+recorded (`ON CONFLICT DO NOTHING`), the others serve their own bytes; a refresh meanwhile records
+nothing. Refresh, revoke and expiry drop it. Without a blob storage it is rendered on every download.

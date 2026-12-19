@@ -10,12 +10,14 @@ configuration: [`architecture.md`](architecture.md).
 | [`api/domain.md`](api/domain.md) | the content of a space: merge writes, tags, topics, sources (relevance), news, analyses, overview pages, reviews, skills, staleness and the work queue, search |
 | [`api/attachments.md`](api/attachments.md) | files of a space (phase 8): upload, download from a URL, the stored file, PDF extraction and figures, "keep only the markdown" |
 | [`api/mcp.md`](api/mcp.md) | the MCP server `/api/mcp`: auth, tools per role, the remove switch, results and errors, connecting Claude Code |
+| [`api/shares.md`](api/shares.md) | shares and export (phase 9): frozen snapshots, their REST routes, the public page `/s/{token}` on the base host, PDFs through mdcast, the direct export |
 | [`api/ingest.md`](api/ingest.md) | feeds, poll now, the full-article fetcher and refetch, article images, the image proxy `GET /api/media/{key}` and their stored copies (blob storage, GC), sources (relevance + per-site selectors, `.md` variant, headers, images), the agent's triage workflow |
 
 ## Hosts
 
 `ANALYSIS__PUBLIC_URL`'s host is the **base host** (a static landing page; its only application route is
-`GET /api/context` → `{"kind":"base"}`; it ignores any credential); `{slug}.{base}` is a **space host**, where
+`GET /api/context` → `{"kind":"base"}`; it ignores any credential; outside `/api` it also serves the public
+shares `/s/{token}…`, [`api/shares.md`](api/shares.md), which no other host answers); `{slug}.{base}` is a **space host**, where
 everything else lives. Hosts compare as `host[:port]`, lowercase, the scheme's default port dropped; the port
 must equal `PUBLIC_URL`'s. Any other host — another domain, a deeper subdomain, an invalid or reserved slug —
 gets `404 not_found` on every `/api` route except the probes (`/api/live`, `/api/health`,
@@ -126,15 +128,17 @@ With the flag, plain-http issuers are allowed on loopback only.
 | 409 | `managed_by_idp` | member / invitation change in a space whose roles come from the IdP (`idp` mode) |
 | 409 | `topic_cycle`, `topic_has_children`, `supersede_cycle`, `news_analyzed`, `news_not_ignored`, `news_ignored` | content rules, see [`api/domain.md`](api/domain.md) |
 | 409 | `storage_not_configured`, `not_a_pdf`, `file_deleted`, `extraction_not_ok` | attachment rules, see [`api/attachments.md`](api/attachments.md) |
+| 409 | `origin_gone` | `POST /api/shares/{id}/refresh`: the shared record was deleted |
 | 409 | `conflict` | a concurrent write changed a row the request depends on (a constraint it would now break); retry after re-reading |
 | 422 | `validation` | `fields: {field: reason}` (`required`, `too_long`, `invalid`, `mismatch`, `owner_not_allowed`; `unknown`: a body field the input does not have, on the content writes and `PUT /api/space`; content routes add more, see [`api/domain.md`](api/domain.md)) |
 | 410 | `file_deleted` | `GET /api/attachments/{id}/file` after "keep only the markdown" |
-| 422 | `too_many_feeds`, `too_many_sources`, `too_many_skills`, `too_many_attachments` | a new record beyond the space's cap (200 feeds, 500 sources, 200 skills, 1000 attachments) |
+| 422 | `too_many_feeds`, `too_many_sources`, `too_many_skills`, `too_many_attachments`, `too_many_shares` | a new record beyond the space's cap (200 feeds, 500 sources, 200 skills, 1000 attachments, 1000 shares) |
 | 422 | `oidc_discovery_failed` | the new issuer did not answer OIDC discovery as itself (cause logged) |
 | 422 | `smtp_not_configured`, `smtp_failed`, `no_email` | test mail: no SMTP; delivery or settings failed, or the SMTP host was refused (cause logged); the caller has no e-mail verified by the provider |
 | 502 | `download_failed` | `POST /api/attachments/from-url`: the server failed, timed out or the connection broke (cause logged) |
 | 502 | `media_unavailable` | `GET /api/media/{key}`: the image's server failed, timed out, was refused by the egress rule, answered over 5 MiB or not a raster image (cause logged, never sent) |
 | 503 | `unavailable` | the database is down; a provider's discovery failed at login; a space's stored secret cannot be decrypted (`ANALYSIS__SECRET_KEY` lost or changed: ERROR log naming the space and field, never the value — re-enter the secret, see Recovery in `architecture.md`) |
+| 503 | `pdf_unavailable` | a share PDF or export: no PDF service configured (`ANALYSIS__MDCAST_URL`), no render slot within 10 s, or mdcast failed (cause logged, never sent) |
 | 503 | `busy` | a transient database conflict (deadlock, serialization failure) between concurrent writes; no attachment upload slot free within 30 s; retry |
 
 C0 control characters other than `\t` / `\n` (Postgres cannot store `\0`) are dropped from every JSON body

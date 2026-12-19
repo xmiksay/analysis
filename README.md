@@ -120,6 +120,11 @@ extracts PDFs: `libpdfium.so` must be on the loader's search path — the image 
 and a daily GC deletes the blobs nothing references (`analysis gc [--dry-run]` runs it now); without it
 `store` behaves like `proxy` and attachments are off.
 
+PDFs of shares and exports go through an mdcast-server: `ANALYSIS__MDCAST_URL` (+ `ANALYSIS__MDCAST_TOKEN`,
+`ANALYSIS__MDCAST_CONCURRENCY`, default 4); unset, they answer `503 pdf_unavailable`. Shares
+([`docs/api/shares.md`](docs/api/shares.md)) are public on the base host at `/s/{token}`; their images and
+stored PDFs need the blob storage.
+
 The image `ghcr.io/xmiksay/analysis` is built after the CI gate passes: `X.Y.Z` (+ `latest`) from a tag
 `vX.Y.Z`, `master` + `master-<YYYYMMDDHHmmss>` from every push to master (never `latest`). It runs
 `analysis serve` on port 3000 as a non-root user. `serve` and `analysis migrate` apply all pending
