@@ -24,6 +24,7 @@ mod m20261223_000001_media;
 mod m20261224_000001_links;
 mod m20261225_000001_blobs;
 mod m20261226_000001_attachments;
+mod m20261227_000001_shares;
 
 pub struct Migrator;
 
@@ -41,6 +42,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261224_000001_links::Migration),
             Box::new(m20261225_000001_blobs::Migration),
             Box::new(m20261226_000001_attachments::Migration),
+            Box::new(m20261227_000001_shares::Migration),
         ]
     }
 }

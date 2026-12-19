@@ -173,16 +173,16 @@ async fn a_failed_run_leaves_no_trace() {
         .expect("the real migrations still apply");
 }
 
-/// The domain, ingest, sources, MCP, media, links, blobs and attachments
-/// migrations' `down()` undo them completely: they apply again.
+/// The domain, ingest, sources, MCP, media, links, blobs, attachments and
+/// shares migrations' `down()` undo them completely: they apply again.
 #[tokio::test]
 async fn domain_migrations_roll_back() {
     let db = TestDb::new().await;
-    Migrator::down(&db.conn, Some(8)).await.expect("down");
+    Migrator::down(&db.conn, Some(9)).await.expect("down");
     let pending = Migrator::get_pending_migrations(&db.conn)
         .await
         .expect("pending");
-    assert_eq!(pending.len(), 8);
+    assert_eq!(pending.len(), 9);
     Migrator::up(&db.conn, None).await.expect("up again");
 }
 
@@ -193,9 +193,9 @@ async fn domain_migrations_roll_back() {
 async fn source_relevance_rows_become_sources() {
     let db = TestDb::new().await;
     let space = common::seed::Fixture::new(&db.conn, "mig").await.space.id;
-    // Back to before the sources migration (the MCP, media, links, blobs and attachments
-    // ones come after it).
-    Migrator::down(&db.conn, Some(6)).await.expect("down");
+    // Back to before the sources migration (the MCP, media, links, blobs, attachments and
+    // shares ones come after it).
+    Migrator::down(&db.conn, Some(7)).await.expect("down");
     let topic = uuid::Uuid::new_v4();
     db.conn
         .execute_unprepared(&format!(
@@ -260,7 +260,7 @@ async fn source_relevance_rows_become_sources() {
         .expect("row");
     assert!(overrides.try_get::<bool>("", "gone").expect("gone"));
 
-    Migrator::down(&db.conn, Some(6)).await.expect("down again");
+    Migrator::down(&db.conn, Some(7)).await.expect("down again");
     let back = db
         .conn
         .query_one(Statement::from_string(
@@ -289,8 +289,8 @@ async fn store_sources_become_proxy_on_rollback() {
         ))
         .await
         .expect("a store source");
-    // The attachments migration comes after it.
-    Migrator::down(&db.conn, Some(2)).await.expect("down");
+    // The attachments and shares migrations come after it.
+    Migrator::down(&db.conn, Some(3)).await.expect("down");
     let row = db
         .conn
         .query_one(Statement::from_string(
@@ -328,7 +328,8 @@ async fn pdf_articles_lose_their_source_on_rollback() {
         ))
         .await
         .expect("a PDF article");
-    Migrator::down(&db.conn, Some(1)).await.expect("down");
+    // The shares migration comes after it.
+    Migrator::down(&db.conn, Some(2)).await.expect("down");
     let row = db
         .conn
         .query_one(Statement::from_string(
@@ -346,5 +347,43 @@ async fn pdf_articles_lose_their_source_on_rollback() {
         "text"
     );
     assert_eq!(row.try_get::<i64>("", "links").expect("links"), 0);
+    Migrator::up(&db.conn, None).await.expect("up again");
+}
+
+/// `m20261227_000001_shares` rolled back drops the shares with their images
+/// and documents; the blobs stay for the GC.
+#[tokio::test]
+async fn shares_roll_back() {
+    let db = TestDb::new().await;
+    let space = common::seed::Fixture::new(&db.conn, "mig-shares")
+        .await
+        .space
+        .id;
+    let (share, sha) = (uuid::Uuid::new_v4(), "a".repeat(64));
+    db.conn
+        .execute_unprepared(&format!(
+            "INSERT INTO blobs (space_id, sha256, size, content_type) \
+               VALUES ('{space}', '{sha}', 1, 'image/png'); \
+             INSERT INTO shares (id, space_id, token, kind, origin, title, markdown, created_by_label) \
+               VALUES ('{share}', '{space}', '{}', 'analysis', 'a', 'A', 'x', 'seed'); \
+             INSERT INTO share_images (space_id, share_id, sha256) VALUES ('{space}', '{share}', '{sha}'); \
+             INSERT INTO share_documents (space_id, share_id, format, sha256) \
+               VALUES ('{space}', '{share}', 'pdf', '{sha}')",
+            "t".repeat(43)
+        ))
+        .await
+        .expect("a share");
+    Migrator::down(&db.conn, Some(1)).await.expect("down");
+    let row = db
+        .conn
+        .query_one(Statement::from_string(
+            db.conn.get_database_backend(),
+            "SELECT to_regclass('shares') IS NULL AS gone, (SELECT count(*) FROM blobs) AS blobs",
+        ))
+        .await
+        .expect("query")
+        .expect("row");
+    assert!(row.try_get::<bool>("", "gone").expect("gone"));
+    assert_eq!(row.try_get::<i64>("", "blobs").expect("blobs"), 1);
     Migrator::up(&db.conn, None).await.expect("up again");
 }

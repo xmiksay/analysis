@@ -9,14 +9,18 @@ use uuid::Uuid;
 
 use crate::repo_util::Sql;
 
-/// A blob that no row references: no media row, attachment (its file) or
-/// attachment figure.
+/// A blob that no row references: no media row, attachment (its file),
+/// attachment figure, share image or share document.
 const UNREFERENCED: &str = "NOT EXISTS (SELECT 1 FROM media m \
      WHERE m.space_id = b.space_id AND m.blob_sha256 = b.sha256) \
      AND NOT EXISTS (SELECT 1 FROM attachments a \
      WHERE a.space_id = b.space_id AND a.blob_sha256 = b.sha256) \
      AND NOT EXISTS (SELECT 1 FROM attachment_figures f \
-     WHERE f.space_id = b.space_id AND f.sha256 = b.sha256)";
+     WHERE f.space_id = b.space_id AND f.sha256 = b.sha256) \
+     AND NOT EXISTS (SELECT 1 FROM share_images si \
+     WHERE si.space_id = b.space_id AND si.sha256 = b.sha256) \
+     AND NOT EXISTS (SELECT 1 FROM share_documents sd \
+     WHERE sd.space_id = b.space_id AND sd.sha256 = b.sha256)";
 
 /// The `content_type` of the GC's claim row ([`claim_orphan`]): it is
 /// rolled back in the transaction that inserted it, so no committed row

@@ -223,3 +223,43 @@ fn temp_dir_defaults_to_the_system_one() {
     let cfg = load(&with(&[(TEMP_DIR, " /scratch ")])).expect("valid");
     assert_eq!(cfg.temp_dir, std::path::PathBuf::from("/scratch"));
 }
+
+#[test]
+fn mdcast_is_optional_with_a_default_concurrency() {
+    assert_eq!(load(&valid()).expect("valid").mdcast, None);
+    let cfg = load(&with(&[
+        ("ANALYSIS__MDCAST_URL", "https://mdcast.example.com"),
+        ("ANALYSIS__MDCAST_TOKEN", "s3cret"),
+    ]))
+    .expect("mdcast");
+    let m = cfg.mdcast.expect("configured");
+    assert_eq!(m.url.as_str(), "https://mdcast.example.com/");
+    assert_eq!(m.token.as_ref().map(Secret::expose), Some("s3cret"));
+    assert_eq!(m.concurrency, DEFAULT_MDCAST_CONCURRENCY);
+    assert!(!format!("{m:?}").contains("s3cret"));
+    let cfg = load(&with(&[
+        ("ANALYSIS__MDCAST_URL", "http://mdcast:8080"),
+        ("ANALYSIS__MDCAST_CONCURRENCY", "2"),
+    ]))
+    .expect("mdcast");
+    assert_eq!(cfg.mdcast.expect("configured").concurrency, 2);
+}
+
+#[test]
+fn mdcast_problems_are_listed_without_values() {
+    for (url, concurrency) in [
+        ("ftp://mdcast", "4"),
+        ("https://user:pw@mdcast", "4"),
+        ("not a url", "4"),
+        ("https://mdcast", "0"),
+        ("https://mdcast", "65"),
+        ("https://mdcast", "x"),
+    ] {
+        let e = err(&with(&[
+            ("ANALYSIS__MDCAST_URL", url),
+            ("ANALYSIS__MDCAST_CONCURRENCY", concurrency),
+        ]));
+        assert!(e.contains("ANALYSIS__MDCAST_"), "{url} {concurrency}: {e}");
+        assert!(!e.contains("pw@"), "{e}");
+    }
+}

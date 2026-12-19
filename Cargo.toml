@@ -39,8 +39,11 @@ pdf2md = { git = "https://github.com/xmiksay/pdfparser", tag = "v0.1.0", default
 pdfium-render = "0.9"
 # Attachment file names: from a URL path, and `filename*` of a download (already in the tree through `url`).
 percent-encoding = "2"
-# Markdown articles (`Accept: text/markdown`): its events drive the same converter (no HTML rendering).
-pulldown-cmark = { version = "0.13", default-features = false }
+# PDF of shares and exports through mdcast-server (0.4.x: the protocol of the deployed server).
+mdcast-client = "0.4.2"
+# Markdown articles (`Accept: text/markdown`): its events drive the same converter; `html`: the
+# public share page (`shares::html`, raw HTML escaped).
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 reqwest = { version = "0.13", default-features = false, features = ["json", "form", "rustls", "gzip"] }
 rpassword = "7"
 # The MCP server (`/api/mcp`): Streamable HTTP, stateless, JSON responses.

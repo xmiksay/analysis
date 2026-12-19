@@ -1,0 +1,160 @@
+//! A record's text made public ([`snapshot`]): its images read — a media
+//! image from its stored blob or fetched through the image proxy's path
+//! (egress rule, slots, raster only), a figure from its blob — and pointed
+//! to share-local destinations; whatever cannot be read is left out with a
+//! warning.
+
+use std::collections::HashMap;
+
+use bytes::Bytes;
+use futures_util::StreamExt as _;
+use futures_util::stream;
+use sea_orm::DatabaseConnection;
+use uuid::Uuid;
+
+use crate::attachments;
+use crate::ingest::Fetcher;
+use crate::media::{self, service::Served, slots::Slots};
+use crate::shares::snapshot::{self, ImageRef};
+use crate::shares::{MAX_IMAGES, ShareWarning, ShareWarningCode};
+use crate::storage::{self, Storage};
+
+/// Images read at once for one snapshot.
+const PARALLEL: usize = 4;
+
+/// What reading images needs.
+#[derive(Clone, Copy)]
+pub struct Sources<'a> {
+    pub db: &'a DatabaseConnection,
+    pub fetcher: &'a Fetcher,
+    pub slots: &'a Slots,
+    pub storage: Option<&'a Storage>,
+}
+
+/// An image of a snapshot, in memory.
+#[derive(Clone, Debug)]
+pub struct Frozen {
+    pub sha256: String,
+    pub content_type: &'static str,
+    pub bytes: Bytes,
+}
+
+impl Frozen {
+    /// Its share-local destination (`img/{sha256}.{ext}`).
+    pub fn dest(&self) -> String {
+        snapshot::local_dest(&self.sha256, snapshot::extension(self.content_type))
+    }
+}
+
+/// A record's text made public and its images.
+#[derive(Debug, Default)]
+pub struct Public {
+    pub markdown: String,
+    /// Distinct, in text order.
+    pub images: Vec<Frozen>,
+    pub warnings: Vec<ShareWarning>,
+}
+
+/// `md` (a record text of the space) made public; `images: false` leaves
+/// every image out (no blob storage to keep them: `storage_not_configured`).
+pub async fn public(src: Sources<'_>, space_id: Uuid, md: &str, images: bool) -> Public {
+    let plan = snapshot::plan(md, snapshot::record_image);
+    let mut warnings: Vec<ShareWarning> = plan
+        .dropped
+        .iter()
+        .map(|raw| ShareWarning::new(ShareWarningCode::ImageExternal, raw))
+        .collect();
+    let mut wanted: Vec<ImageRef> = Vec::new();
+    for r in plan.images() {
+        if !wanted.contains(r) {
+            wanted.push(r.clone());
+        }
+    }
+    if !images {
+        warnings.extend(
+            wanted
+                .iter()
+                .map(|r| ShareWarning::new(ShareWarningCode::StorageNotConfigured, &path(r))),
+        );
+        wanted.clear();
+    }
+    if wanted.len() > MAX_IMAGES {
+        for r in wanted.split_off(MAX_IMAGES) {
+            warnings.push(ShareWarning::new(
+                ShareWarningCode::TooManyImages,
+                &path(&r),
+            ));
+        }
+    }
+    let read: Vec<(ImageRef, Option<Frozen>)> = stream::iter(wanted)
+        .map(|r| async move {
+            let got = read(src, space_id, &r).await;
+            (r, got)
+        })
+        .buffered(PARALLEL)
+        .collect()
+        .await;
+    let mut found: HashMap<ImageRef, String> = HashMap::new();
+    let mut frozen: Vec<Frozen> = Vec::new();
+    for (r, got) in read {
+        match got {
+            Some(f) => {
+                found.insert(r, f.dest());
+                if !frozen.iter().any(|x| x.sha256 == f.sha256) {
+                    frozen.push(f);
+                }
+            }
+            None => warnings.push(ShareWarning::new(
+                ShareWarningCode::ImageUnavailable,
+                &path(&r),
+            )),
+        }
+    }
+    Public {
+        markdown: plan.apply(|r| found.get(r).cloned()),
+        images: frozen,
+        warnings,
+    }
+}
+
+/// The image's path as a record text writes it.
+fn path(r: &ImageRef) -> String {
+    match r {
+        ImageRef::Media(key) => format!("{}{key}", media::PATH),
+        ImageRef::Figure { attachment, sha256 } => attachments::figure_path(*attachment, sha256),
+    }
+}
+
+/// The bytes of image `r` (`None`: logged).
+async fn read(src: Sources<'_>, space_id: Uuid, r: &ImageRef) -> Option<Frozen> {
+    let got = match r {
+        ImageRef::Media(key) => media::service::image(
+            src.db,
+            src.fetcher,
+            src.slots,
+            src.storage,
+            space_id,
+            key,
+            &[],
+        )
+        .await
+        .and_then(|served| match served {
+            Served::Image(img) => Ok((img.bytes, img.content_type)),
+            Served::NotModified { .. } => Err(crate::error::AppError::NotFound),
+        }),
+        ImageRef::Figure { attachment, sha256 } => {
+            attachments::service::figure(src.db, src.storage, space_id, *attachment, sha256).await
+        }
+    };
+    match got {
+        Ok((bytes, content_type)) => Some(Frozen {
+            sha256: storage::sha256_hex(&bytes),
+            content_type,
+            bytes,
+        }),
+        Err(e) => {
+            tracing::info!(code = e.code(), "share: image left out");
+            None
+        }
+    }
+}

@@ -52,7 +52,7 @@ mod tokens;
 use url::Url;
 
 use self::emit::Emitter;
-pub use self::images::{ALT_MAX, ImageAction, growth_max, rewrite_images};
+pub use self::images::{ALT_MAX, ImageAction, defuse_html, growth_max, rewrite_images};
 pub use self::select::{Filter, Selector, SelectorError};
 
 /// What the input is.
