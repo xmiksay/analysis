@@ -73,6 +73,17 @@ use utoipa::OpenApi;
         crate::domain::skills::routes::get,
         crate::domain::skills::routes::put,
         crate::domain::skills::routes::delete,
+        crate::domain::series::routes::list,
+        crate::domain::series::routes::get,
+        crate::domain::series::routes::put,
+        crate::domain::series::routes::create,
+        crate::domain::series::routes::link_topic,
+        crate::domain::series::routes::unlink_topic,
+        crate::domain::series::routes::delete,
+        crate::domain::series::routes::get_points,
+        crate::domain::series::routes::write_points,
+        crate::domain::series::routes::delete_points,
+        crate::domain::series::routes::query,
         crate::domain::staleness::routes::get_work_queue,
         crate::domain::search::routes::get_search,
         crate::media::routes::get,
@@ -93,6 +104,7 @@ use utoipa::OpenApi;
         crate::shares::routes::delete,
         crate::shares::routes::refresh,
         crate::shares::routes::export_pdf,
+        crate::render::routes::render,
     ),
     components(schemas(crate::error::ErrorBody))
 )]
@@ -156,6 +168,7 @@ mod tests {
             ("SpaceInput", &[]),
             ("AttachmentInput", &[]),
             ("ShareInput", &[]),
+            ("SeriesInput", &[]),
         ];
         let null = serde_json::json!("null");
         for (name, keys) in inputs {

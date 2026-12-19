@@ -31,7 +31,7 @@ pub async fn pdf(
 ) -> Result<Exported, AppError> {
     let renderer = crate::mdcast::configured(renderer)?;
     let o = origin::load(src.db, space_id, kind, key).await?;
-    let public = freeze::public(src, space_id, &o.markdown, true).await;
+    let public = freeze::public(src, space_id, &o.markdown, true).await?;
     let images: HashMap<String, bytes::Bytes> = public
         .images
         .into_iter()

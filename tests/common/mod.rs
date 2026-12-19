@@ -56,7 +56,16 @@ pub fn state(db: DatabaseConnection, public_url: &str, mail: Option<Arc<dyn Mail
     let url = url::Url::parse(public_url).expect("public url");
     let mut state = AppState::new(db, &url, key(), true).expect("app state");
     state.mail_override = mail;
+    state.render = std::sync::Arc::new(analysis::render::Renderer::new(mermaid(
+        analysis::render::mermaid::Limits::default(),
+    )));
     state
+}
+
+/// Mermaid renders through the app binary (`render-mermaid`), as in production:
+/// a test binary is not one.
+pub fn mermaid(limits: analysis::render::mermaid::Limits) -> analysis::render::mermaid::Mermaid {
+    analysis::render::mermaid::Mermaid::new(env!("CARGO_BIN_EXE_analysis").into(), limits)
 }
 
 pub fn test_database_url() -> String {

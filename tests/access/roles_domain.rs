@@ -1,7 +1,8 @@
 //! The phase 3 rows of the role table: content routes, `viewer` to read and
 //! `editor` to write, API tokens allowed. Every cell gets a tag `x`, a topic
 //! `t` (with a page `p` and a review), a source record for `hn.cz`, an
-//! analysis `a`, an untriaged news item, a feed and a skill `s`.
+//! analysis `a`, an untriaged news item, a feed, a skill `s` and a series `v`
+//! with one point (phase 10, with `POST /api/render`).
 
 use axum::http::{Method, StatusCode};
 use sea_orm::DatabaseConnection;
@@ -11,7 +12,7 @@ use super::Route;
 use crate::common::seed::Fixture;
 use analysis::domain::kinds::{AnalysisRelevance, Confidence, Impact, SourceRelevance};
 use analysis::domain::pages::{self, Target, Write};
-use analysis::domain::{analyses, feeds, news, skills, sources, tags, topics};
+use analysis::domain::{analyses, feeds, news, series, skills, sources, tags, topics};
 use analysis::patch::Patch;
 use analysis::space::role::Role;
 use analysis::space::scope::{ActorId, SpaceScope};
@@ -49,6 +50,22 @@ pub async fn targets(db: &DatabaseConnection, f: &Fixture) -> Targets {
     skills::service::upsert(db, space, "s", skill)
         .await
         .expect("skill");
+    let v = series::SeriesInput {
+        name: Patch::Value("V".into()),
+        ..series::SeriesInput::default()
+    };
+    series::service::upsert(db, space, "v", v)
+        .await
+        .expect("series");
+    let point = series::PointsInput {
+        points: vec![series::PointInput {
+            ts: "2026-01-01".into(),
+            value: 1.0,
+        }],
+    };
+    series::service::points::write(db, space, "v", &point)
+        .await
+        .expect("point");
     topics::service::upsert(db, space, "t", input("T"))
         .await
         .expect("topic");
@@ -328,6 +345,11 @@ pub fn routes() -> Vec<Route> {
             None,
             S::NO_CONTENT,
         ),
+        Route {
+            method: M::POST,
+            body: Some(json!({"kind": "chart", "source": "series: v"})),
+            ..read("/api/render", |_| "/api/render".into())
+        },
         read("/api/work-queue", |_| "/api/work-queue".into()),
         read("/api/search", |_| "/api/search?q=body".into()),
         Route {

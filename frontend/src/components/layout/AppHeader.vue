@@ -23,6 +23,7 @@ const SECTIONS = [
   { name: "attachments", path: "/attachments" },
   { name: "feeds", path: "/feeds" },
   { name: "sources", path: "/sources" },
+  { name: "series", path: "/series" },
   { name: "search", path: "/search" },
   { name: "tags", path: "/tags" },
   { name: "skills", path: "/skills" },

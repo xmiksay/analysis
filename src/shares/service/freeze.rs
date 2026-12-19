@@ -13,11 +13,16 @@ use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
 use crate::attachments;
+use crate::error::AppError;
 use crate::ingest::Fetcher;
 use crate::media::{self, service::Served, slots::Slots};
+use crate::render::{RenderKind, Renderer, fences};
 use crate::shares::snapshot::{self, ImageRef};
 use crate::shares::{MAX_IMAGE_BYTES, MAX_IMAGES, ShareWarning, ShareWarningCode};
 use crate::storage::{self, Storage};
+
+/// The code of a snapshot refused for a block that failed for a moment (503).
+pub const RENDER_BUSY: &str = "render_busy";
 
 /// Images read at once for one snapshot.
 const PARALLEL: usize = 4;
@@ -29,6 +34,8 @@ pub struct Sources<'a> {
     pub fetcher: &'a Fetcher,
     pub slots: &'a Slots,
     pub storage: Option<&'a Storage>,
+    /// Draws the text's chart / mermaid blocks.
+    pub render: &'a Renderer,
 }
 
 /// An image of a snapshot, in memory.
@@ -57,13 +64,21 @@ pub struct Public {
 
 /// `md` (a record text of the space) made public; `images: false` leaves
 /// every image out (no blob storage to keep them: `storage_not_configured`).
-pub async fn public(src: Sources<'_>, space_id: Uuid, md: &str, images: bool) -> Public {
-    let plan = snapshot::plan(md, snapshot::record_image);
-    let mut warnings: Vec<ShareWarning> = plan
-        .dropped
-        .iter()
-        .map(|raw| ShareWarning::new(ShareWarningCode::ImageExternal, raw))
-        .collect();
+/// A block that failed for a moment (renderer busy, timed out, the database
+/// down) is not frozen as its message: `503 render_busy`, try again.
+pub async fn public(
+    src: Sources<'_>,
+    space_id: Uuid,
+    md: &str,
+    images: bool,
+) -> Result<Public, AppError> {
+    let (md, rendered, mut warnings) = blocks(src, space_id, md).await?;
+    let plan = snapshot::plan(&md, snapshot::record_image);
+    warnings.extend(
+        plan.dropped
+            .iter()
+            .map(|raw| ShareWarning::new(ShareWarningCode::ImageExternal, raw)),
+    );
     let mut wanted: Vec<ImageRef> = Vec::new();
     for r in plan.images() {
         if !wanted.contains(r) {
@@ -87,8 +102,8 @@ pub async fn public(src: Sources<'_>, space_id: Uuid, md: &str, images: bool) ->
         }
     }
     let mut reads = stream::iter(wanted.clone())
-        .map(|r| async move {
-            let got = read(src, space_id, &r).await;
+        .map(|r| async {
+            let got = read(src, space_id, &r, &rendered).await;
             (r, got)
         })
         .buffered(PARALLEL);
@@ -126,11 +141,11 @@ pub async fn public(src: Sources<'_>, space_id: Uuid, md: &str, images: bool) ->
     let markdown = plan.apply(|r| found.get(r).cloned());
     // Only the images frozen here may stay images (`snapshot::settle`).
     let dests: HashSet<String> = frozen.iter().map(Frozen::dest).collect();
-    Public {
+    Ok(Public {
         markdown: snapshot::settle(markdown, |d| dests.contains(d)),
         images: frozen,
         warnings,
-    }
+    })
 }
 
 /// The image's path as a record text writes it.
@@ -138,12 +153,70 @@ fn path(r: &ImageRef) -> String {
     match r {
         ImageRef::Media(key) => format!("{}{key}", media::PATH),
         ImageRef::Figure { attachment, sha256 } => attachments::figure_path(*attachment, sha256),
+        ImageRef::Rendered(sha256) => snapshot::rendered_path(sha256),
     }
 }
 
-/// The bytes of image `r` (`None`: logged).
-async fn read(src: Sources<'_>, space_id: Uuid, r: &ImageRef) -> Option<Frozen> {
+/// The text's chart / mermaid blocks drawn (sanitized SVG, keyed by its
+/// SHA-256) and replaced by placeholder images ([`snapshot::rendered_path`]);
+/// a block that cannot be drawn becomes its error as text, with a warning;
+/// one that failed for a moment fails the snapshot.
+async fn blocks(
+    src: Sources<'_>,
+    space_id: Uuid,
+    md: &str,
+) -> Result<(String, HashMap<String, Bytes>, Vec<ShareWarning>), AppError> {
+    let found = fences::find(md, snapshot::options());
+    let mut drawn = Vec::with_capacity(found.len());
+    for f in &found {
+        let r = src.render.render(src.db, space_id, f.kind, &f.body).await;
+        if r.temporary {
+            let why = r.error.as_deref().unwrap_or_default().to_string();
+            return Err(AppError::ServiceDown(
+                RENDER_BUSY,
+                anyhow::anyhow!("{:?} block: {why}", f.kind),
+            ));
+        }
+        drawn.push(r);
+    }
+    let mut rendered = HashMap::new();
+    let mut warnings = Vec::new();
+    let text = fences::replace(md, &found, |i, f| {
+        let what = match f.kind {
+            RenderKind::Chart => "Chart",
+            RenderKind::Mermaid => "Diagram",
+        };
+        let Some(r) = drawn.get(i) else {
+            return String::new();
+        };
+        if let Some(why) = &r.error {
+            warnings.push(ShareWarning::new(
+                ShareWarningCode::RenderFailed,
+                &format!("{what}: {why}"),
+            ));
+            return snapshot::escape(&format!("[{what} unavailable: {why}]"));
+        }
+        let bytes = Bytes::from(r.svg.as_bytes().to_vec());
+        let sha = storage::sha256_hex(&bytes);
+        let path = snapshot::rendered_path(&sha);
+        rendered.insert(sha, bytes);
+        format!("![{what}]({path})")
+    });
+    Ok((text, rendered, warnings))
+}
+
+/// The bytes of image `r` (`None`: logged); a rendered block from `rendered`.
+async fn read(
+    src: Sources<'_>,
+    space_id: Uuid,
+    r: &ImageRef,
+    rendered: &HashMap<String, Bytes>,
+) -> Option<Frozen> {
     let got = match r {
+        ImageRef::Rendered(sha) => rendered
+            .get(sha)
+            .map(|b| (b.clone(), "image/svg+xml"))
+            .ok_or(crate::error::AppError::NotFound),
         ImageRef::Media(key) => media::service::image(
             src.db,
             src.fetcher,

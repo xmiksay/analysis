@@ -484,6 +484,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/render": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["render_block"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/search": {
         parameters: {
             query?: never;
@@ -495,6 +511,86 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/series": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_series"];
+        put?: never;
+        post: operations["create_series"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/series/{slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_series"];
+        put: operations["upsert_series"];
+        post?: never;
+        delete: operations["remove_series"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/series/{slug}/points": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_points"];
+        put?: never;
+        post: operations["write_points"];
+        delete: operations["delete_points"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/series/{slug}/query": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["query_series"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/series/{slug}/topics/{topic}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["link_series_topic"];
+        post?: never;
+        delete: operations["unlink_series_topic"];
         options?: never;
         head?: never;
         patch?: never;
@@ -951,6 +1047,11 @@ export interface components {
             default_role: components["schemas"]["Role"];
             mode: components["schemas"]["AccessMode"];
         };
+        /**
+         * @description How the points of a bucket become one.
+         * @enum {string}
+         */
+        Agg: "avg" | "min" | "max" | "first" | "last" | "sum";
         /** @description A partial write: an omitted field or link set is kept (see [`Patch`]). */
         AnalysisInput: {
             /**
@@ -1161,6 +1262,11 @@ export interface components {
             /** @description The record's title (a review: its topic's title). */
             title: string;
         };
+        /**
+         * @description The time grouping of a points read (ordered from fine to coarse).
+         * @enum {string}
+         */
+        Bucket: "none" | "day" | "week" | "month";
         /** @description A source an analysis cites, with its domain's relevance. */
         CitedSource: {
             domain: string;
@@ -1227,9 +1333,10 @@ export interface components {
              *     (408: an upload's body not received in 5 minutes), `validation`
              *     (422), `unavailable` / `busy` (503: the database is down / a transient conflict
              *     such as a deadlock, retry), `pdf_unavailable` (503: the PDF service is not configured,
-             *     busy or failing), `internal` (500); the rule of a 409 (`last_owner`,
+             *     busy or failing), `render_busy` (503: a share / export block failed for a moment, retry),
+             *     `internal` (500); the rule of a 409 (`last_owner`,
              *     `managed_by_idp`, `topic_cycle`, `topic_has_children`, `supersede_cycle`,
-             *     `news_analyzed`, `news_not_ignored`, `news_ignored`, `poll_in_progress`,
+             *     `news_analyzed`, `news_not_ignored`, `news_ignored`, `poll_in_progress`, `exists`,
              *     `storage_not_configured`, `not_a_pdf`, `file_deleted`, `extraction_not_ok`, or
              *     `conflict`: a concurrent change won), of a 410 (`file_deleted`), the reason of a 422
              *     (`oidc_discovery_failed`, `smtp_failed`, `smtp_not_configured`, `too_many_feeds`,
@@ -1683,6 +1790,22 @@ export interface components {
             total: number;
         };
         /** @description One page of a list and the number of all matching items. */
+        Paged_SeriesSummary: {
+            items: {
+                last?: null | components["schemas"]["Point"];
+                name: string;
+                /** Format: int64 */
+                point_count: number;
+                slug: string;
+                topics: string[];
+                unit: string;
+                /** Format: date-time */
+                updated_at: string;
+            }[];
+            /** Format: int64 */
+            total: number;
+        };
+        /** @description One page of a list and the number of all matching items. */
         Paged_ShareSummary: {
             items: {
                 /** Format: date-time */
@@ -1782,6 +1905,8 @@ export interface components {
                 parent_id?: string | null;
                 /** Format: int32 */
                 position: number;
+                /** @description Slugs of the linked time series, alphabetical. */
+                series: string[];
                 slug: string;
                 /** @description The existing tags, in stored order. */
                 tags: components["schemas"]["TagRef"][];
@@ -1805,6 +1930,70 @@ export interface components {
             }[];
             /** Format: int64 */
             total: number;
+        };
+        /** @description One value of a series at one instant. */
+        Point: {
+            /** Format: date-time */
+            ts: string;
+            /** Format: double */
+            value: number;
+        };
+        /** @description One point to write. */
+        PointInput: {
+            /** @description RFC 3339, or `YYYY-MM-DD` (00:00 UTC). */
+            ts: string;
+            /**
+             * Format: double
+             * @description Finite, |value| ≤ 1e300.
+             */
+            value: number;
+        };
+        /** @description The points of a period, oldest first. */
+        Points: {
+            bucket: components["schemas"]["Bucket"];
+            fn?: null | components["schemas"]["Agg"];
+            /**
+             * Format: date-time
+             * @description The period as resolved (`null`: open).
+             */
+            from?: string | null;
+            /** @description A bucket's `ts` is its start. */
+            points: components["schemas"]["Point"][];
+            series: string;
+            /** Format: date-time */
+            to?: string | null;
+            /** @description More points (or buckets) lie before the first one returned (`limit`). */
+            truncated: boolean;
+            unit: string;
+        };
+        PointsDeleted: {
+            /** Format: int64 */
+            deleted: number;
+            /** Format: int64 */
+            point_count: number;
+        };
+        /** @description `POST /api/series/{slug}/points`. */
+        PointsInput: {
+            /** @description 1–10000 points; a time sent twice: the last one wins. Upserted by time. */
+            points: components["schemas"]["PointInput"][];
+        };
+        /** @description A points write. */
+        PointsWritten: {
+            /**
+             * Format: int64
+             * @description Of them new (the rest replaced a value).
+             */
+            created: number;
+            /**
+             * Format: int64
+             * @description The series' points after the write.
+             */
+            point_count: number;
+            /**
+             * Format: int64
+             * @description Distinct times written.
+             */
+            written: number;
         };
         PollResult: {
             /**
@@ -1830,6 +2019,38 @@ export interface components {
              */
             skipped: number;
         };
+        /**
+         * @description What a query computes over a period.
+         * @enum {string}
+         */
+        QueryFn: "avg" | "min" | "max" | "first" | "last" | "change" | "change_pct";
+        /** @description One number over a period and the points it rests on (to cite). */
+        QueryResult: {
+            at?: null | components["schemas"]["Point"];
+            /**
+             * Format: int64
+             * @description Points in the period.
+             */
+            count: number;
+            first?: null | components["schemas"]["Point"];
+            fn: components["schemas"]["QueryFn"];
+            /**
+             * Format: date-time
+             * @description The period as resolved (`null`: open).
+             */
+            from?: string | null;
+            last?: null | components["schemas"]["Point"];
+            series: string;
+            /** Format: date-time */
+            to?: string | null;
+            unit: string;
+            /**
+             * Format: double
+             * @description `null`: no point in the period, or no finite value (`change_pct` from 0
+             *     or beyond f64).
+             */
+            value?: number | null;
+        };
         RefetchQueued: {
             /**
              * Format: int64
@@ -1837,6 +2058,17 @@ export interface components {
              */
             count: number;
         };
+        /** @description `POST /api/render`. */
+        RenderInput: {
+            kind: components["schemas"]["RenderKind"];
+            /** @description The block's body (without the fences), ≤ 64 KiB. */
+            source: string;
+        };
+        /**
+         * @description What a block draws.
+         * @enum {string}
+         */
+        RenderKind: "chart" | "mermaid";
         /** @description A partial write of the review, as [`PageInput`]. */
         ReviewInput: {
             /**
@@ -2039,6 +2271,8 @@ export interface components {
             parent_id?: string | null;
             /** Format: int32 */
             position: number;
+            /** @description Slugs of the linked time series, alphabetical. */
+            series: string[];
             slug: string;
             /** @description The existing tags, in stored order. */
             tags: components["schemas"]["TagRef"][];
@@ -2068,6 +2302,67 @@ export interface components {
          * @enum {string}
          */
         SearchKind: "analysis" | "news" | "overview" | "attachment";
+        /** @description A series as read. */
+        Series: {
+            /** Format: date-time */
+            created_at: string;
+            /** @description Markdown. */
+            description: string;
+            first?: null | components["schemas"]["Point"];
+            last?: null | components["schemas"]["Point"];
+            name: string;
+            /** Format: int64 */
+            point_count: number;
+            slug: string;
+            /** @description Slugs of the linked topics, alphabetical. */
+            topics: string[];
+            /** @description Free text; empty: none. */
+            unit: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        /** @description `POST /api/series`: a new series only (its slug taken: 409 `exists`). */
+        SeriesCreate: {
+            description?: string | null;
+            /** @description ≤ 200 characters (missing / `null`: 422 `required`). */
+            name?: string | null;
+            /** @description The new series' slug. */
+            slug: string;
+            /** @description Topic slugs (≤ 100; unknown: 422). */
+            topics?: string[] | null;
+            /** @description As in [`SeriesInput`]. */
+            unit?: string | null;
+        };
+        /** @description A partial write: an omitted field is kept (see [`Patch`]). */
+        SeriesInput: {
+            /** @description Markdown, ≤ 2000 characters (`null`: empty). */
+            description?: string | null;
+            /** @description ≤ 200 characters; required for a new series (`null`: 422 `required`). */
+            name?: string | null;
+            /** @description Topic slugs (≤ 100; unknown: 422; `null` / `[]`: none). */
+            topics?: string[] | null;
+            /** @description Free text, one line, ≤ 40 characters (`CZK`, `%`, `USD bn`; `null`: none). */
+            unit?: string | null;
+        };
+        /** @description A series linked to a topic (the topic detail). */
+        SeriesRef: {
+            last?: null | components["schemas"]["Point"];
+            name: string;
+            slug: string;
+            unit: string;
+        };
+        /** @description A list item: no description, no points. */
+        SeriesSummary: {
+            last?: null | components["schemas"]["Point"];
+            name: string;
+            /** Format: int64 */
+            point_count: number;
+            slug: string;
+            topics: string[];
+            unit: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
         SetOidc: {
             client_id: string;
             /** @description Omitted or empty: keep the stored secret. */
@@ -2155,7 +2450,7 @@ export interface components {
          * @description Why a snapshot left something out.
          * @enum {string}
          */
-        ShareWarningCode: "image_unavailable" | "image_external" | "too_many_images" | "storage_not_configured";
+        ShareWarningCode: "image_unavailable" | "image_external" | "too_many_images" | "storage_not_configured" | "render_failed";
         /** @enum {string} */
         SiteKind: "base" | "space";
         Skill: {
@@ -2371,6 +2666,8 @@ export interface components {
             parent_id?: string | null;
             /** Format: int32 */
             position: number;
+            /** @description Slugs of the linked time series, alphabetical. */
+            series: string[];
             slug: string;
             /** @description The existing tags, in stored order. */
             tags: components["schemas"]["TagRef"][];
@@ -2394,6 +2691,8 @@ export interface components {
             /** @description Overview pages by position. */
             pages: components["schemas"]["PageSummary"][];
             review: components["schemas"]["ReviewState"];
+            /** @description The time series linked to the topic itself, by slug. */
+            series: components["schemas"]["SeriesRef"][];
             topic: components["schemas"]["Topic"];
         };
         /** @description A partial write: an omitted field is kept (see [`Patch`]). */
@@ -4007,6 +4306,39 @@ export interface operations {
             };
         };
     };
+    render_block: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RenderInput"];
+            };
+        };
+        responses: {
+            /** @description The block as sanitized SVG (viewer+); a block that cannot be drawn (bad syntax, unknown series, over 64 KiB, a broken diagram) is an error box SVG with `X-Render-Status: error` (else `ok`). Charts read the space's series and are cached 60 s, diagrams a day. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/svg+xml": string;
+                };
+            };
+            /** @description Not the expected JSON */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     search: {
         parameters: {
             query?: {
@@ -4048,6 +4380,403 @@ export interface operations {
             };
             /** @description `validation` (`q` = `required`, `limit` (1–50), `topic` / `tag` = `unknown`) */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_series: {
+        parameters: {
+            query?: {
+                /** @description Only series linked to this topic or one of its subtopics (unknown → 422). */
+                topic?: string;
+                /** @description 1–200, default 50. */
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Series by slug (viewer+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Paged_SeriesSummary"];
+                };
+            };
+            /** @description `validation` (`topic` = `unknown`, `limit`) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    create_series: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SeriesCreate"];
+            };
+        };
+        responses: {
+            /** @description Created (editor+); never changes an existing series */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Series"];
+                };
+            };
+            /** @description `exists`: a series of that slug exists (nothing changed) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description As `PUT /api/series/{slug}` for a new series */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_series: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The series with its topics, point count and first / last point (viewer+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Series"];
+                };
+            };
+        };
+    };
+    upsert_series: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SeriesInput"];
+            };
+        };
+        responses: {
+            /** @description Updated the fields sent (omitted: kept) (editor+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Series"];
+                };
+            };
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Series"];
+                };
+            };
+            /** @description `validation` (`slug`, `name` = `required` / `too_long`, `unit` / `description` = `too_long`, `topics` = `unknown` / `too_many`); `too_many_series` (a new series beyond 1000 per space) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    remove_series: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted with its points and topic links (editor+) */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such series */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_points: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Period start (inclusive): RFC 3339, `YYYY-MM-DD`, `now` or relative
+                 *     (`-30d`, `-6m`, `-1y`; units h, d, w, m, y). Omitted: from the first point.
+                 */
+                from?: string;
+                /**
+                 * @description Period end (inclusive; a date covers its whole day), same grammar.
+                 *     Omitted: up to the last point.
+                 */
+                to?: string;
+                /** @description `none` (default: every point), `day`, `week`, `month` (UTC). */
+                bucket?: components["schemas"]["Bucket"];
+                /** @description A bucket's value (with `bucket`): `avg` (default), `min`, `max`, `first`, `last`, `sum`. */
+                fn?: components["schemas"]["Agg"];
+                /** @description 1–10000, default 1000: the latest points (or buckets) of the period. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The latest `limit` points (or buckets) of the period, oldest first (viewer+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Points"];
+                };
+            };
+            /** @description `validation` (`from` / `to` = `invalid`, `to` = `before_from`, `limit` = `out_of_range`) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    write_points: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PointsInput"];
+            };
+        };
+        responses: {
+            /** @description Upserted by time (editor+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PointsWritten"];
+                };
+            };
+            /** @description `validation` (`points` = `required` / `too_many`, `points[i].ts` = `invalid`, `points[i].value` = `out_of_range`); `too_many_points` (the series would hold over 1 000 000) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_points: {
+        parameters: {
+            query?: {
+                /** @description As in `GET …/points`; `from` or `to` is required. */
+                from?: string;
+                to?: string;
+            };
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The points of the period deleted (editor+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PointsDeleted"];
+                };
+            };
+            /** @description `validation` (`from` = `required` (neither bound) / `invalid`, `to` = `invalid` / `before_from`) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    query_series: {
+        parameters: {
+            query: {
+                fn: components["schemas"]["QueryFn"];
+                /** @description As in `GET …/points`. */
+                from?: string;
+                to?: string;
+            };
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One number over the period with the first / last (and for min / max the extreme) point it rests on (viewer+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QueryResult"];
+                };
+            };
+            /** @description `validation` (`from` / `to`) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    link_series_topic: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                /** @description A topic slug */
+                topic: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Linked (editor+; already linked: unchanged) */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such series or topic */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `validation` (`topics` = `too_many`: the series has 100) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    unlink_series_topic: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                /** @description A topic slug */
+                topic: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Unlinked (editor+; not linked: unchanged) */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such series or topic */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -54,6 +54,10 @@ mod attachments;
 #[path = "roles_shares.rs"]
 mod shares;
 
+/// The series routes of phase 10.
+#[path = "roles_series.rs"]
+mod series;
+
 /// Ids a route's path or body refers to, created per cell.
 struct Targets {
     member: String,
@@ -93,6 +97,7 @@ const NOT_SPACE_ROUTES: &[(&str, &str)] = &[
 fn routes() -> Vec<Route> {
     let mut table = space::routes();
     table.extend(domain::routes());
+    table.extend(series::routes());
     table.extend(attachments::routes());
     table.extend(shares::routes());
     table

@@ -39,7 +39,10 @@ type Op<P extends keyof paths, M extends Method> = NonNullable<paths[P][M]>;
 type SendOptions<P extends keyof paths, M extends Mutation> = ([ParamNames<P>] extends [never]
   ? { params?: undefined }
   : { params: Record<ParamNames<P>, string> }) &
-  (JsonBody<Op<P, M>> extends undefined ? { body?: undefined } : { body: JsonBody<Op<P, M>> });
+  (JsonBody<Op<P, M>> extends undefined ? { body?: undefined } : { body: JsonBody<Op<P, M>> }) & {
+    /** Empty strings and `undefined` are left out of the URL (`DELETE …/points?from=&to=`). */
+    query?: QueryOf<Op<P, M>>;
+  };
 
 /** Options are only required when the path has placeholders or the operation takes a body. */
 type SendArgs<P extends keyof paths, M extends Mutation> =
@@ -167,7 +170,7 @@ export async function sendStatus<P extends keyof paths, M extends MethodsOf<P>>(
   path: P,
   ...[options]: SendArgs<P, M>
 ): Promise<Sent<JsonOk<Op<P, M>>>> {
-  const url = fillPath(path, options?.params);
+  const url = withQuery(fillPath(path, options?.params), options?.query);
   const body = options?.body === undefined ? undefined : JSON.stringify(options.body);
   return (await request(url, { method: method.toUpperCase(), body })) as Sent<JsonOk<Op<P, M>>>;
 }
@@ -187,4 +190,17 @@ export async function send<P extends keyof paths, M extends MethodsOf<P>>(
  */
 export async function sendForm<P extends keyof paths>(path: P, form: FormData, signal?: AbortSignal): Promise<Sent<JsonOk<Op<P, "post">>>> {
   return (await request(path, { method: "POST", body: form, signal })) as Sent<JsonOk<Op<P, "post">>>;
+}
+
+/**
+ * `POST` a JSON body to an operation that answers a non-JSON body (`POST /api/render`: an SVG): its text and
+ * headers. A failure is an `ApiError` (its body is JSON); `signal` aborts it (code `aborted`).
+ */
+export async function postText<P extends keyof paths>(
+  path: P,
+  body: JsonBody<Op<P, "post">>,
+  { accept = "*/*", signal }: { accept?: string; signal?: AbortSignal } = {},
+): Promise<{ text: string; headers: Headers }> {
+  const res = await fetchOk(path, { method: "POST", body: JSON.stringify(body), headers: { Accept: accept }, signal });
+  return { text: await res.text(), headers: res.headers };
 }

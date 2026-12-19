@@ -1,6 +1,8 @@
 //! Topic reads and writes: the tree rules, upsert by slug, delete without
 //! subtopics, and the detail view with overview pages, review and staleness.
 
+use std::collections::HashMap;
+
 use chrono::Utc;
 use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
 use uuid::Uuid;
@@ -11,7 +13,7 @@ use super::{PageSummary, ReviewState, Topic, TopicDetail, TopicInput, views};
 use crate::domain::kinds::{LinkTo, PageKind};
 use crate::domain::links::{self, Target};
 use crate::domain::tags::{self, Warning};
-use crate::domain::{pages, staleness, validate};
+use crate::domain::{pages, series, staleness, validate};
 use crate::error::AppError;
 use crate::patch::Patch;
 use crate::space;
@@ -79,14 +81,16 @@ fn named(
 pub async fn list(db: &impl ConnectionTrait, space_id: Uuid) -> Result<Vec<Topic>, AppError> {
     let all = all(db, space_id).await?;
     let tags = tags::service::lookup(db, space_id).await?;
-    Ok(views(&all, &all, &tags))
+    let series = series::service::by_topic(db, space_id).await?;
+    Ok(views(&all, &all, &tags, &series))
 }
 
 /// The view of one topic.
 pub async fn view(db: &impl ConnectionTrait, t: &TopicModel) -> Result<Topic, AppError> {
     let all = all(db, t.space_id).await?;
     let tags = tags::service::lookup_of(db, t.space_id, &t.tags).await?;
-    let topic = views(std::slice::from_ref(t), &all, &tags)
+    let series = series::service::by_topic(db, t.space_id).await?;
+    let topic = views(std::slice::from_ref(t), &all, &tags, &series)
         .pop()
         .ok_or_else(|| anyhow::anyhow!("topic view"))?;
     Ok(topic)
@@ -236,7 +240,9 @@ pub async fn detail(
         .filter(|c| c.parent_id == Some(t.id))
         .map(|c| c.slug.clone())
         .collect();
-    let topic = views(std::slice::from_ref(&t), &all, &tags)
+    let linked = series::service::of_topic(db, space_id, t.id).await?;
+    let by_topic = HashMap::from([(t.id, linked.iter().map(|s| s.slug.clone()).collect())]);
+    let topic = views(std::slice::from_ref(&t), &all, &tags, &by_topic)
         .pop()
         .ok_or_else(|| anyhow::anyhow!("topic view"))?;
     let target = Target::new(LinkTo::Topic, t.slug.clone());
@@ -247,6 +253,7 @@ pub async fn detail(
         children,
         pages,
         review,
+        series: linked,
         backlinks,
         backlinks_total,
     })

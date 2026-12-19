@@ -74,7 +74,8 @@
     },
     "topics": {
       "required": "Vyberte aspoň jedno téma.",
-      "unknown": "Vybrané téma neexistuje."
+      "unknown": "Vybrané téma neexistuje.",
+      "too_many": "Řada může být propojena nejvýše se 100 tématy."
     },
     "supersedes": {
       "unknown": "Analýza s tímto slugem neexistuje.",
@@ -125,6 +126,14 @@
     "key": {
       "unknown": "Záznam už neexistuje.",
       "too_large": "Text je pro sdílení příliš velký (víc než 2 MiB)."
+    },
+    "unit": {
+      "too_long": "Jednotka je příliš dlouhá (nejvýše 40 znaků).",
+      "invalid": "Jednotka musí být na jednom řádku."
+    },
+    "points": {
+      "too_many": "Nejvýše 10 000 bodů v jednom zápisu.",
+      "required": "Žádné body k zapsání."
     }
   },
   "reasons": {
@@ -170,5 +179,7 @@
   "http_413": "Soubor je příliš velký (nejvýše 50 MiB).",
   "pdf_unavailable": "Export do PDF teď není k dispozici (služba PDF není nastavená, je přetížená nebo selhává). Zkuste to prosím později.",
   "origin_gone": "Záznam byl smazán: odkaz si ponechá poslední kopii, dokud ho nezrušíte.",
-  "too_many_shares": "Prostor už má maximum 1000 veřejných odkazů: nejdřív některé zrušte."
+  "too_many_shares": "Prostor už má maximum 1000 veřejných odkazů: nejdřív některé zrušte.",
+  "too_many_series": "Prostor už má nejvyšší povolený počet 1000 řad: nejdřív některé smažte.",
+  "too_many_points": "Řada by měla víc než 1 000 000 bodů: nic se nezapsalo."
 }

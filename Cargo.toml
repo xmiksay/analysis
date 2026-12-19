@@ -39,11 +39,15 @@ pdf2md = { git = "https://github.com/xmiksay/pdfparser", tag = "v0.1.0", default
 pdfium-render = "0.9"
 # Attachment file names: from a URL path, and `filename*` of a download (already in the tree through `url`).
 percent-encoding = "2"
+# Mermaid diagrams (```mermaid fences) to SVG, pure Rust (the same renderer mdcast uses).
+mermaid-svg = "0.8"
 # PDF of shares and exports through mdcast-server (0.4.x: the protocol of the deployed server).
 mdcast-client = "0.4.2"
 # Markdown articles (`Accept: text/markdown`): its events drive the same converter; `html`: the
 # public share page (`shares::html`, raw HTML escaped).
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
+# The SVG sanitizer's tokenizer (`render::sanitize`; already in the tree through feed-rs).
+quick-xml = "0.42"
 reqwest = { version = "0.13", default-features = false, features = ["json", "form", "rustls", "gzip"] }
 rpassword = "7"
 # The MCP server (`/api/mcp`): Streamable HTTP, stateless, JSON responses.
@@ -56,13 +60,15 @@ serde_json = "1"
 serde_path_to_error = "0.1"
 sha2 = "0.10"
 thiserror = "2"
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "sync", "time"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "sync", "time", "process", "io-util"] }
 tower-http = { version = "0.6", features = ["trace"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 url = "2"
 utoipa = { version = "5", features = ["uuid", "chrono"] }
 uuid = { version = "1", features = ["v4", "serde"] }
+# Hard memory / CPU limits of the mermaid child process (`render-mermaid`), without unsafe code.
+rlimit = "0.12"
 
 [dev-dependencies]
 # A second, GFM renderer of the converter's output (differential property test).

@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use crate::app::AppState;
 use crate::attachments;
 use crate::domain::{
-    analyses, feeds, news, pages, search, skills, sources, staleness, tags, topics,
+    analyses, feeds, news, pages, search, series, skills, sources, staleness, tags, topics,
 };
 use crate::error::AppError;
 use crate::extract::{self, Body, Params, Rejected};
@@ -141,6 +141,16 @@ pub async fn call(state: &AppState, scope: &SpaceScope, name: &str, mut a: Args)
         "list_feeds" => out(feeds::routes::list(st(), need(s)?).await),
         "list_sources" => out(sources::routes::list(st(), need(s)?, Params(a.rest()?)).await),
         "get_source" => out(sources::routes::get(st(), need(s)?, Path(a.key("domain")?)).await),
+        "list_series" => out(series::routes::list(st(), need(s)?, Params(a.rest()?)).await),
+        "get_series" => out(series::routes::get(st(), need(s)?, Path(a.key("slug")?)).await),
+        "get_points" => {
+            let slug = Path(a.key("slug")?);
+            out(series::routes::get_points(st(), need(s)?, slug, Params(a.rest()?)).await)
+        }
+        "query_series" => {
+            let slug = Path(a.key("slug")?);
+            out(series::routes::query(st(), need(s)?, slug, Params(a.rest()?)).await)
+        }
 
         "upsert_tag" => {
             let slug = Path(a.key("slug")?);
@@ -176,6 +186,14 @@ pub async fn call(state: &AppState, scope: &SpaceScope, name: &str, mut a: Args)
         "refetch_source_articles" => {
             out(sources::routes::refetch(st(), need(s)?, Path(a.key("domain")?)).await)
         }
+        "upsert_series" => {
+            let slug = Path(a.key("slug")?);
+            out(series::routes::put(st(), need(s)?, slug, Body(a.rest()?)).await)
+        }
+        "write_points" => {
+            let slug = Path(a.key("slug")?);
+            out(series::routes::write_points(st(), need(s)?, slug, Body(a.rest()?)).await)
+        }
 
         "remove_tag" => out(tags::routes::delete(st(), need(s)?, Path(a.key("slug")?)).await),
         "remove_topic" => out(topics::routes::delete(st(), need(s)?, Path(a.key("slug")?)).await),
@@ -191,6 +209,11 @@ pub async fn call(state: &AppState, scope: &SpaceScope, name: &str, mut a: Args)
             let url = a.key("url")?;
             let f = feeds::service::find_by_url(&state.db, s.space_id, &url).await?;
             out(feeds::routes::delete(st(), editor, Path(f.id.to_string())).await)
+        }
+        "remove_series" => out(series::routes::delete(st(), need(s)?, Path(a.key("slug")?)).await),
+        "delete_points" => {
+            let slug = Path(a.key("slug")?);
+            out(series::routes::delete_points(st(), need(s)?, slug, Params(a.rest()?)).await)
         }
         "remove_source" => {
             out(sources::routes::delete(st(), need(s)?, Path(a.key("domain")?)).await)

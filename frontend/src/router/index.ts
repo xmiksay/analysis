@@ -51,6 +51,8 @@ const spaceRoutes: RouteRecordRaw[] = [
     component: () => import("@/views/attachments/AttachmentView.vue"),
     props: true,
   },
+  { path: "/series", name: "series", component: () => import("@/views/series/SeriesListView.vue") },
+  { path: "/series/:slug", name: "series-item", component: () => import("@/views/series/SeriesView.vue"), props: true },
   { path: "/search", name: "search", component: () => import("@/views/SearchView.vue") },
   { path: "/tags", name: "tags", component: () => import("@/views/tags/TagsView.vue") },
   { path: "/skills", name: "skills", component: () => import("@/views/skills/SkillsView.vue") },
@@ -89,6 +91,10 @@ const spaceRoutes: RouteRecordRaw[] = [
     },
     { path: "/new/skill", name: "skill-new", component: () => import("@/views/skills/SkillForm.vue") },
     { path: "/skills/:slug/edit", name: "skill-edit", component: () => import("@/views/skills/SkillForm.vue"), props: true },
+    { path: "/new/series", name: "series-new", component: () => import("@/views/series/SeriesForm.vue") },
+    { path: "/series/:slug/edit", name: "series-edit", component: () => import("@/views/series/SeriesForm.vue"), props: true },
+    // Not under /series: a series may be called `import`.
+    { path: "/import/series", name: "series-import", component: () => import("@/views/series/SeriesImport.vue") },
     {
       path: "/attachments/:id/edit",
       name: "attachment-edit",

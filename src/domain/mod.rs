@@ -1,6 +1,6 @@
 //! The content of a space: tags, topics, sources, feeds, news, analyses,
-//! overview pages and reviews, the links between them, skills, staleness and
-//! search. Each module has a `repo` (the only data access), a `service`
+//! overview pages and reviews, the links between them, skills, time series,
+//! staleness and search. Each module has a `repo` (the only data access), a `service`
 //! (rules, transactions, locks: functions over a connection and a space id, so
 //! the MCP tools of phase 5 call the same code) and thin `routes`. Reads need
 //! `viewer`, writes `editor`; API tokens act with their role.
@@ -13,6 +13,7 @@ pub mod news;
 pub mod pages;
 pub mod paging;
 pub mod search;
+pub mod series;
 pub mod skills;
 pub mod sources;
 pub mod staleness;
@@ -99,6 +100,27 @@ pub fn router() -> Router<AppState> {
             get(skills::routes::get)
                 .put(skills::routes::put)
                 .delete(skills::routes::delete),
+        )
+        .route(
+            "/series",
+            get(series::routes::list).post(series::routes::create),
+        )
+        .route(
+            "/series/{slug}",
+            get(series::routes::get)
+                .put(series::routes::put)
+                .delete(series::routes::delete),
+        )
+        .route(
+            "/series/{slug}/points",
+            get(series::routes::get_points)
+                .post(series::routes::write_points)
+                .delete(series::routes::delete_points),
+        )
+        .route("/series/{slug}/query", get(series::routes::query))
+        .route(
+            "/series/{slug}/topics/{topic}",
+            put(series::routes::link_topic).delete(series::routes::unlink_topic),
         )
         .route("/work-queue", get(staleness::routes::get_work_queue))
         .route("/search", get(search::routes::get_search))
