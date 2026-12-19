@@ -45,6 +45,15 @@ enum Command {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Internal: one mermaid diagram (stdin → SVG on stdout) under hard memory / CPU limits;
+    /// the server runs it as a child process.
+    #[command(hide = true)]
+    RenderMermaid {
+        #[arg(long)]
+        memory_mb: u64,
+        #[arg(long)]
+        cpu_secs: u64,
+    },
 }
 
 /// Thread stack of the runtime (workers and blocking threads): a backstop for
@@ -54,16 +63,25 @@ enum Command {
 const THREAD_STACK: usize = 16 * 1024 * 1024;
 
 fn main() -> Result<()> {
+    let cli = Cli::parse();
+    // Before any runtime: its threads would count against the child's address-space limit.
+    if let Command::RenderMermaid {
+        memory_mb,
+        cpu_secs,
+    } = cli.command
+    {
+        std::process::exit(analysis::render::mermaid::child::run(memory_mb, cpu_secs));
+    }
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .thread_stack_size(THREAD_STACK)
         .build()
         .context("build the Tokio runtime")?
-        .block_on(run())
+        .block_on(run(cli))
 }
 
-async fn run() -> Result<()> {
-    match Cli::parse().command {
+async fn run(cli: Cli) -> Result<()> {
+    match cli.command {
         Command::Serve => {
             init_tracing();
             serve().await
@@ -88,6 +106,7 @@ async fn run() -> Result<()> {
             init_tracing();
             collect(dry_run).await
         }
+        Command::RenderMermaid { .. } => unreachable!("handled before the runtime starts"),
     }
 }
 
@@ -134,6 +153,9 @@ async fn serve() -> Result<()> {
         cfg.secret_key.clone(),
         cfg.allow_private_endpoints,
     )?;
+    state.render = std::sync::Arc::new(analysis::render::Renderer::for_this_binary(
+        cfg.mermaid_memory_mb,
+    )?);
     cleanup::spawn(db.clone());
     match &cfg.storage {
         Some(c) => {

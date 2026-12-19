@@ -6,6 +6,7 @@
 mod common;
 
 mod api;
+mod blocks;
 mod limits;
 mod pdf;
 mod public;
@@ -13,6 +14,7 @@ mod stub;
 
 use analysis::config::{MdcastConfig, Secret};
 use analysis::mdcast::Renderer;
+use analysis::render::mermaid::Mermaid;
 use axum::Router;
 use axum::http::{Method, StatusCode};
 use common::request::req;
@@ -42,6 +44,11 @@ pub fn renderer(stub: &Stub) -> Renderer {
 
 impl Ctx {
     pub async fn new(slug: &str) -> Self {
+        Self::with_mermaid(slug, None).await
+    }
+
+    /// `mermaid`: in place of the app binary's renderer.
+    pub async fn with_mermaid(slug: &str, mermaid: Option<Mermaid>) -> Self {
         let db = TestDb::new().await;
         let f = Fixture::new(&db.conn, slug).await;
         let stub = Stub::start().await;
@@ -49,6 +56,9 @@ impl Ctx {
         let mut state = common::state(db.conn.clone(), PUBLIC_URL, None);
         state.storage = Some(scratch.storage());
         state.pdf = Some(renderer(&stub));
+        if let Some(m) = mermaid {
+            state.render = std::sync::Arc::new(analysis::render::Renderer::new(m));
+        }
         let app = analysis::app::router(state);
         Self {
             db,

@@ -1,7 +1,7 @@
 # Analysis — domain API (phases 3–5, 8)
 
 The content of a space: tags, topics, sources (relevance), news, analyses, overview pages, reviews, skills,
-attachments (phase 8: [`attachments.md`](attachments.md)), staleness and search. Feeds, polling, article fetching and the triage workflow: [`ingest.md`](ingest.md). Hosts,
+attachments (phase 8: [`attachments.md`](attachments.md)), time series (phase 10: [`series.md`](series.md)), staleness and search. Feeds, polling, article fetching and the triage workflow: [`ingest.md`](ingest.md). Hosts,
 authentication, the error format and the access model are in [`../api.md`](../api.md); the OpenAPI document
 has every request / response shape.
 
@@ -86,6 +86,7 @@ nothing but `updated_at`. A body field the input does not have → `422 validati
 | overview page | `title`, `body` *required*; `summary` → empty; `position` → last (the topic's other pages' highest + 1); `tags` → none |
 | review | `body` *required*; `summary` → empty; `tags` → none |
 | skill | `name`, `description`, `body` *required* |
+| series (`PUT /api/series/{slug}`, phase 10: [`series.md`](series.md)) | `name` *required*; `unit`, `description` → empty; `topics` → none |
 | attachment (`PUT /api/attachments/{id}`, update only) | `title` *required*; `description` → empty; `tags` → none |
 | feed (keyed by `url`) | `title` → empty (filled from the feed at the next poll); `poll_interval_minutes` → 60; `enabled` → `true`; `articles` → `auto` |
 | source | `relevance` → `normal`; `include`, `exclude` → none; `try_md_variant` → `false`; `user_agent`, `accept_language` → none; `fetch_articles` → `true` |
@@ -137,8 +138,8 @@ A tree per space: `parent_id` (same space), max depth 8 (a root is depth 1), `ti
 
 | Route | Min | Notes |
 |---|---|---|
-| `GET /api/topics` | viewer | `{items: [Topic], total}`, the whole tree as a flat list by `position`, then `title`; each has `id`, `parent_id`, `parent` (slug) and `tags` (objects) |
-| `GET /api/topics/{slug}` | viewer | `{topic, children: [slug], pages: [{slug, title, summary, position, tags, updated_at, stale, newer_analyses}], review: {exists, summary, tags, updated_at, stale, newer_analyses}, backlinks, backlinks_total}` (the links to `/topics/{slug}` itself, [Links](#links)) |
+| `GET /api/topics` | viewer | `{items: [Topic], total}`, the whole tree as a flat list by `position`, then `title`; each has `id`, `parent_id`, `parent` (slug), `tags` (objects) and `series` (slugs of its linked time series, phase 10: [`series.md`](series.md)) |
+| `GET /api/topics/{slug}` | viewer | `{topic, children: [slug], pages: [{slug, title, summary, position, tags, updated_at, stale, newer_analyses}], review: {exists, summary, tags, updated_at, stale, newer_analyses}, series: [{slug, name, unit}], backlinks, backlinks_total}` (the links to `/topics/{slug}` itself, [Links](#links)) |
 | `PUT /api/topics/{slug}` | editor | `{title?, description?, parent?, position?, tags?}` — a merge (`title` required for a new topic; `parent: null` moves it to the root; a new topic: root, position 0, no tags); answers `Topic` + `warnings`. Parent under the topic itself or its subtree → `409 topic_cycle`; deeper than 8 levels (the moved subtree counted) → `422 parent too_deep`; unknown parent → `422 parent unknown` |
 | `DELETE /api/topics/{slug}` | editor | `204`; a topic with subtopics → `409 topic_has_children`. Deletes its news / analysis links, its overview pages and review; never the news or analyses (an analysis may be left without topics until its next write) |
 

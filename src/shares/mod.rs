@@ -126,6 +126,8 @@ pub enum ShareWarningCode {
     TooManyImages,
     /// No blob storage: images cannot be frozen.
     StorageNotConfigured,
+    /// A chart or mermaid block could not be drawn; its message is in the text instead.
+    RenderFailed,
 }
 
 /// One image left out of a snapshot.

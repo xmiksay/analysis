@@ -41,7 +41,10 @@ are stored as skills: start with `list_skills` and load the relevant one with \
 `get_skill`. Writes merge: an omitted field keeps its value, `null` clears it. \
 Link records in markdown with these relative paths: `/analyses/{slug}`, `/news/{id}`, \
 `/topics/{slug}`, `/topics/{slug}/overview/{page}`, `/topics/{slug}/review`, \
-`/attachments/{id}` (checked on write, shown as backlinks).";
+`/attachments/{id}` (checked on write, shown as backlinks). Numbers over time live in \
+series (`list_series`, `query_series` to cite a value with its dates); draw them in markdown \
+with a ```chart block (`series: a, b`, `from: -1y`, `to`, `bucket`, `fn`, `title`), \
+diagrams with ```mermaid.";
 
 /// As much as the REST JSON bodies (axum's default limit).
 const MAX_BODY: usize = 2 * 1024 * 1024;

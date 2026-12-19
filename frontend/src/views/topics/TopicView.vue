@@ -15,6 +15,7 @@ import { useContextStore } from "@/stores/context";
 import { useTopicsStore } from "@/stores/topics";
 import PageOrder from "./PageOrder.vue";
 import TopicActions from "./TopicActions.vue";
+import TopicSeries from "./TopicSeries.vue";
 
 const props = defineProps<{ slug: string }>();
 const { t, locale } = useI18n();
@@ -83,6 +84,8 @@ watch(() => props.slug, (slug) => void load.run(() => store.loadDetail(slug)), {
         </ul>
         <p v-else class="text-sm text-slate-500">{{ t("topics.noPages") }}</p>
       </section>
+
+      <TopicSeries :topic="slug" :series="d.series" />
 
       <Backlinks :backlinks="d.backlinks" :total="d.backlinks_total" />
     </article>

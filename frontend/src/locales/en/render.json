@@ -1,0 +1,6 @@
+{
+  "chart": "Chart",
+  "mermaid": "Diagram",
+  "loading": "Drawing…",
+  "failed": "The drawing could not be loaded."
+}

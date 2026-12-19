@@ -43,7 +43,7 @@ fn check_expiry(at: Option<DateTime<Utc>>) -> Result<(), AppError> {
 
 /// The record's text made public, its images written as blobs.
 async fn take(src: Sources<'_>, space_id: Uuid, markdown: &str) -> Result<Public, AppError> {
-    let public = freeze::public(src, space_id, markdown, src.storage.is_some()).await;
+    let public = freeze::public(src, space_id, markdown, src.storage.is_some()).await?;
     if public.markdown.len() > MARKDOWN_MAX {
         return Err(AppError::field("key", "too_large"));
     }

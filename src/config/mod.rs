@@ -27,6 +27,9 @@ const PUBLIC_URL: &str = "ANALYSIS__PUBLIC_URL";
 const SECRET_KEY: &str = "ANALYSIS__SECRET_KEY";
 const ALLOW_PRIVATE_ENDPOINTS: &str = "ANALYSIS__ALLOW_PRIVATE_ENDPOINTS";
 const TEMP_DIR: &str = "ANALYSIS__TEMP_DIR";
+const MERMAID_MEMORY_MB: &str = "ANALYSIS__MERMAID_MEMORY_MB";
+/// The smallest / largest `ANALYSIS__MERMAID_MEMORY_MB`.
+const MERMAID_MEMORY_RANGE: std::ops::RangeInclusive<u64> = 128..=8192;
 
 /// A credential: `Debug` never prints it.
 #[derive(Clone, PartialEq, Eq)]
@@ -72,6 +75,9 @@ pub struct Config {
     /// `ANALYSIS__MDCAST_*`: the PDF service of shares and exports (`None`:
     /// PDFs answer `503 pdf_unavailable`).
     pub mdcast: Option<MdcastConfig>,
+    /// `ANALYSIS__MERMAID_MEMORY_MB` (default 512, 128–8192): the address
+    /// space of one mermaid render's child process.
+    pub mermaid_memory_mb: u64,
 }
 
 /// Configuration of `analysis space …`: no listener.
@@ -100,6 +106,7 @@ impl Config {
         let private = collect(flag(get, ALLOW_PRIVATE_ENDPOINTS), &mut errors);
         let storage = collect(storage::storage(get), &mut errors);
         let mdcast = collect(mdcast::mdcast(get), &mut errors);
+        let mermaid = collect(mermaid_memory_mb(get), &mut errors);
         match (
             database_url,
             listen,
@@ -108,6 +115,7 @@ impl Config {
             private,
             storage,
             mdcast,
+            mermaid,
         ) {
             (
                 Some(database_url),
@@ -117,6 +125,7 @@ impl Config {
                 Some(allow_private_endpoints),
                 Some(storage),
                 Some(mdcast),
+                Some(mermaid_memory_mb),
             ) => Ok(Self {
                 database_url,
                 listen,
@@ -126,6 +135,7 @@ impl Config {
                 storage,
                 temp_dir: value(get, TEMP_DIR).map_or_else(std::env::temp_dir, PathBuf::from),
                 mdcast,
+                mermaid_memory_mb,
             }),
             _ => bail!("invalid configuration:\n  - {}", errors.join("\n  - ")),
         }
@@ -210,6 +220,22 @@ fn database_url(get: Lookup) -> Result<Secret, String> {
             "{DATABASE_URL} must be a postgres:// or postgresql:// URL with a host"
         )),
     }
+}
+
+fn mermaid_memory_mb(get: Lookup) -> Result<u64, String> {
+    let Some(raw) = value(get, MERMAID_MEMORY_MB) else {
+        return Ok(crate::render::mermaid::DEFAULT_MEMORY_MB);
+    };
+    raw.parse::<u64>()
+        .ok()
+        .filter(|n| MERMAID_MEMORY_RANGE.contains(n))
+        .ok_or_else(|| {
+            format!(
+                "{MERMAID_MEMORY_MB} must be a whole number of MiB from {} to {}",
+                MERMAID_MEMORY_RANGE.start(),
+                MERMAID_MEMORY_RANGE.end()
+            )
+        })
 }
 
 fn listen(get: Lookup) -> Result<SocketAddr, String> {

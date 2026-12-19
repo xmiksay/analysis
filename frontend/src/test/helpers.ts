@@ -28,7 +28,8 @@ export function spaceCtx(role: Role | null, { loggedIn = true, managedByIdp = fa
   };
 }
 
-export type Reply = { status?: number; body?: unknown };
+/** `text`: a non-JSON body (an SVG of `POST /api/render`) sent with `headers`. */
+export type Reply = { status?: number; body?: unknown; text?: string; headers?: Record<string, string> };
 
 /** Requests the layout makes on every member page: the sidebar's topic tree. */
 export const LAYOUT_CALLS = ["GET /api/topics"];
@@ -47,6 +48,7 @@ export function mockApi(replies: Record<string, Reply | ((body: unknown) => Repl
     const reply = typeof entry === "function" ? entry(body) : (entry ?? { status: 404, body: { code: "not_found" } });
     return Promise.resolve(reply).then((r) => {
       const status = r.status ?? 200;
+      if (r.text !== undefined) return new Response(r.text, { status, headers: { "Content-Type": "image/svg+xml", ...r.headers } });
       const payload = status === 204 ? null : JSON.stringify(r.body ?? null);
       return new Response(payload, { status, headers: { "Content-Type": "application/json" } });
     });

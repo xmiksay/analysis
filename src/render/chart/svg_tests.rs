@@ -1,0 +1,175 @@
+//! Snapshots of the chart renderer (`snapshots/*.svg`; `UPDATE_SNAPSHOTS=1`
+//! rewrites them — look at the result before committing it) and its rules.
+
+use chrono::{DateTime, Duration, Utc};
+
+use super::*;
+use crate::render::sanitize::sanitize;
+
+fn at(s: &str) -> DateTime<Utc> {
+    DateTime::parse_from_rfc3339(s)
+        .expect(s)
+        .with_timezone(&Utc)
+}
+
+fn series(start: &str, days: i64, f: impl Fn(i64) -> f64) -> Vec<Point> {
+    (0..days)
+        .map(|i| Point {
+            ts: at(start) + Duration::days(i),
+            value: f(i),
+        })
+        .collect()
+}
+
+fn line(name: &str, unit: &str, axis: Axis, points: Vec<Point>) -> Line {
+    Line {
+        name: name.into(),
+        unit: unit.into(),
+        axis,
+        points,
+    }
+}
+
+fn snapshot(name: &str, svg: &str) {
+    let path = format!(
+        "{}/src/render/chart/snapshots/{name}.svg",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    if std::env::var_os("UPDATE_SNAPSHOTS").is_some() {
+        std::fs::write(&path, svg).expect("write snapshot");
+        return;
+    }
+    let want = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    assert_eq!(
+        svg, want,
+        "{name}: run with UPDATE_SNAPSHOTS=1 and review the diff"
+    );
+}
+
+fn two_axes() -> Chart {
+    Chart {
+        title: Some("EUR & CZK <rates>".into()),
+        lines: vec![
+            line(
+                "EUR buy",
+                "CZK",
+                Axis::Left,
+                series("2026-01-01T00:00:00Z", 90, |i| {
+                    24.0 + (i as f64 / 9.0).sin()
+                }),
+            ),
+            line(
+                "EUR sell",
+                "CZK",
+                Axis::Left,
+                series("2026-01-01T00:00:00Z", 90, |i| {
+                    24.6 + (i as f64 / 9.0).sin()
+                }),
+            ),
+            line(
+                "Inflation",
+                "%",
+                Axis::Right,
+                series("2026-01-01T00:00:00Z", 3, |i| 2.0 + i as f64 * 0.4),
+            ),
+        ],
+        area: false,
+    }
+}
+
+#[test]
+fn snapshots() {
+    snapshot("two_axes", &draw(&two_axes()));
+    let area = Chart {
+        title: None,
+        lines: vec![line(
+            "Debt",
+            "USD bn",
+            Axis::Left,
+            series("2020-01-01T00:00:00Z", 400, |i| {
+                ((i * 7 % 300) as f64 + 1000.0) * 1e6
+            }),
+        )],
+        area: true,
+    };
+    snapshot("area", &draw(&area));
+    let empty = Chart {
+        title: Some("Nothing yet".into()),
+        lines: vec![line("A", "", Axis::Left, Vec::new())],
+        area: false,
+    };
+    snapshot("empty", &draw(&empty));
+    let single = Chart {
+        title: None,
+        lines: vec![line(
+            "One",
+            "",
+            Axis::Left,
+            series("2026-05-05T12:00:00Z", 1, |_| -3.5),
+        )],
+        area: true,
+    };
+    snapshot("single", &draw(&single));
+}
+
+#[test]
+fn output_is_deterministic_and_safe() {
+    let a = draw(&two_axes());
+    assert_eq!(a, draw(&two_axes()));
+    assert!(a.contains("EUR &amp; CZK &lt;rates&gt;"), "{a}");
+    assert!(!a.contains("<rates>"));
+    // The sanitizer keeps all of it (ids aside, the chart has none).
+    assert_eq!(sanitize(&a).expect("sanitized"), a);
+    for c in [
+        Chart::default(),
+        Chart {
+            title: None,
+            lines: vec![line("A", "", Axis::Left, Vec::new())],
+            area: false,
+        },
+    ] {
+        let svg = draw(&c);
+        assert!(svg.contains(">No data<"), "{svg}");
+        assert_eq!(sanitize(&svg).expect("sanitized"), svg);
+    }
+}
+
+#[test]
+fn units_and_legend() {
+    let svg = draw(&two_axes());
+    // Both units name their axis; each line has a legend entry.
+    assert!(
+        svg.contains(">CZK</text>") && svg.contains(">%</text>"),
+        "{svg}"
+    );
+    for l in ["EUR buy (CZK)", "EUR sell (CZK)", "Inflation (%)"] {
+        assert!(svg.contains(&format!(">{l}</text>")), "{l}");
+    }
+    assert_eq!(svg.matches("<path d=\"M").count(), 3);
+    // Eight long names wrap into more than one legend row.
+    let many = Chart {
+        title: None,
+        lines: (0..8)
+            .map(|i| {
+                line(
+                    &format!("A rather long series name {i}"),
+                    "",
+                    Axis::Left,
+                    series("2026-01-01T00:00:00Z", 2, |d| d as f64),
+                )
+            })
+            .collect(),
+        area: false,
+    };
+    let (_, rows) = legend_layout(&many.lines);
+    assert!(rows > 1, "{rows}");
+    assert!(draw(&many).contains(PALETTE[7]));
+}
+
+#[test]
+fn numbers_are_compact() {
+    assert_eq!(n(1.0), "1");
+    assert_eq!(n(1.256), "1.26");
+    assert_eq!(n(-0.001), "0");
+    assert_eq!(n(10.10), "10.1");
+}

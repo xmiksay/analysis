@@ -98,7 +98,11 @@ pub async fn image(
         Err(storage::Error::NotFound) => return Err(AppError::NotFound),
         Err(e) => return Err(read_failed(e)),
     };
-    let content_type = crate::media::sniff(&bytes).ok_or(AppError::NotFound)?;
+    // A share's frozen SVG is a rendered block (the sanitizer writes this root).
+    let svg = bytes.starts_with(b"<svg xmlns=\"http://www.w3.org/2000/svg\"");
+    let content_type = crate::media::sniff(&bytes)
+        .or(svg.then_some("image/svg+xml"))
+        .ok_or(AppError::NotFound)?;
     Ok((bytes, content_type))
 }
 

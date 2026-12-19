@@ -7,6 +7,7 @@ mod common;
 mod access;
 mod attachments;
 mod links;
+mod series;
 mod tools;
 
 use axum::Router;

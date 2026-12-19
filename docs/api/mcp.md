@@ -60,6 +60,10 @@ the OpenAPI document; its output schema is the REST operation's `200` body, list
 | `list_feeds` | viewer | | every feed with its poll state |
 | `list_sources` | viewer | | source records (`relevance` filter) |
 | `get_source` | viewer | `domain` | the record or its defaults |
+| `list_series` | viewer | | time series (`topic` filter incl. subtopics; [`series.md`](series.md)) |
+| `get_series` | viewer | `slug` | a series with topics, point count, first / last point |
+| `get_points` | viewer | `slug` | `GET /api/series/{slug}/points`: `from`, `to` (dates, RFC 3339, `now`, `-30d` / `-6m` / `-1y`), `bucket`, `fn`, `limit` |
+| `query_series` | viewer | `slug` | `GET /api/series/{slug}/query`: one number (`fn`) over a period with the first / last (min / max) point it rests on |
 | `upsert_tag` | editor | `slug` | `PUT /api/tags/{slug}` |
 | `upsert_topic` | editor | `slug` | `PUT /api/topics/{slug}` |
 | `triage_news` | editor | `id` | topics, tags and / or status (`ignored`, `new` = restore): `PUT /api/news/{id}/topics` |
@@ -71,12 +75,16 @@ the OpenAPI document; its output schema is the REST operation's `200` body, list
 | `upsert_feed` | editor | (`url` in the body) | `PUT /api/feeds` |
 | `set_source` | editor | `domain` | `PUT /api/sources/{domain}` |
 | `refetch_source_articles` | editor | `domain` | `POST /api/sources/{domain}/refetch` |
+| `upsert_series` | editor | `slug` | `PUT /api/series/{slug}` |
+| `write_points` | editor | `slug` | `POST /api/series/{slug}/points` (≤ 10 000 points, upserted by time) |
 | `remove_tag` | editor + switch | `slug` | `DELETE /api/tags/{slug}` |
 | `remove_topic` | editor + switch | `slug` | `DELETE /api/topics/{slug}` |
 | `remove_analysis` | editor + switch | `slug` | `DELETE /api/analyses/{slug}` |
 | `remove_overview_page` | editor + switch | `topic`, `slug` | `DELETE /api/topics/{topic}/overview/{slug}` |
 | `remove_feed` | editor + switch | `url` | the feed of that URL (`DELETE /api/feeds/{id}`) |
 | `remove_source` | editor + switch | `domain` | `DELETE /api/sources/{domain}` |
+| `remove_series` | editor + switch | `slug` | `DELETE /api/series/{slug}` (with its points) |
+| `delete_points` | editor + switch | `slug` | `DELETE /api/series/{slug}/points` (`from` / `to`): a deletion, so behind the switch like the removes; it answers `{deleted, point_count}` |
 
 Tool annotations: read tools `readOnlyHint`; every write and remove `destructiveHint` (a merge clears data
 with `null` / `[]`) and `idempotentHint` (the same arguments twice leave the same state), except the two
@@ -85,7 +93,7 @@ open-world.
 
 ### The remove switch
 
-The `remove_*` tools exist only while the space's `mcp_remove_tools` is on (default **off**). Only a person
+The `remove_*` tools and `delete_points` exist only while the space's `mcp_remove_tools` is on (default **off**). Only a person
 with admin+ switches it (`PUT /api/space`, never an API token): an agent cannot enable its own deletes.
 REST deletes do not depend on it.
 
@@ -101,8 +109,10 @@ not validate results saves half. Results are the same either way (`structuredCon
 The space's procedures for the agent (how to triage, how to write an analysis, …) are stored as skills,
 written by editors over REST / UI. The server's `instructions` (in `initialize`) say what the system is,
 that it never runs an LLM, that writes merge, to start with `list_skills` and load the relevant one
-with `get_skill`, and to link records in markdown by their relative paths, `/attachments/{id}` included
-([`domain.md`](domain.md#links)).
+with `get_skill`, to link records in markdown by their relative paths, `/attachments/{id}` included
+([`domain.md`](domain.md#links)), and that numbers over time live in series (`query_series` to cite a value
+with its dates), drawn in markdown with ```` ```chart ```` blocks, diagrams with ```` ```mermaid ````
+([`series.md`](series.md)).
 
 ## Results and errors
 

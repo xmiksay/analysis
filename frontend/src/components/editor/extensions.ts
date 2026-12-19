@@ -14,6 +14,15 @@ export function isEditorLink(url: string): boolean {
 }
 
 /**
+ * The toolbar's chart and diagram blocks (docs/api/series.md → Chart blocks): fenced code blocks whose info string
+ * the reader draws; tiptap's code block keeps it (`language`) both ways.
+ */
+export const BLOCK_TEMPLATES = {
+  chart: "series: series-slug\nfrom: -1y\nbucket: auto\ntitle: Title",
+  mermaid: "graph TD\n  A[Start] --> B[End]",
+} as const;
+
+/**
  * The parser of the editor's markdown, its own instance (tiptap would otherwise configure the global one). Raw
  * HTML is no markup here, as in the reading renderer (`html: false`): without its block / inline HTML rules,
  * `<div>` or `<b>` stays literal text instead of being parsed into the schema or dropped.

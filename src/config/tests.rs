@@ -263,3 +263,16 @@ fn mdcast_problems_are_listed_without_values() {
         assert!(!e.contains("pw@"), "{e}");
     }
 }
+
+#[test]
+fn mermaid_memory_defaults_and_is_bounded() {
+    assert_eq!(load(&valid()).expect("valid").mermaid_memory_mb, 512);
+    let cfg = load(&with(&[(MERMAID_MEMORY_MB, "1024")])).expect("valid");
+    assert_eq!(cfg.mermaid_memory_mb, 1024);
+    for bad in ["64", "9000", "lots"] {
+        assert!(
+            err(&with(&[(MERMAID_MEMORY_MB, bad)])).contains(MERMAID_MEMORY_MB),
+            "{bad}"
+        );
+    }
+}

@@ -28,11 +28,28 @@ pub enum ImageRef {
     Media(String),
     /// `/api/attachments/{id}/figures/{sha256}`: a figure of an extracted PDF.
     Figure { attachment: Uuid, sha256: String },
+    /// A chart / mermaid block the snapshot rendered (`RENDERED` + `{sha256}.svg`).
+    Rendered(String),
+}
+
+/// Where a snapshot puts a rendered block before freezing it (never served:
+/// a text naming one whose SHA-256 the snapshot did not render loses it).
+pub const RENDERED: &str = "/api/render/";
+
+/// The placeholder of a rendered block of SVG `sha256`.
+pub fn rendered_path(sha256: &str) -> String {
+    format!("{RENDERED}{sha256}.svg")
 }
 
 /// What an image source of a record text is ([`plan`]'s classifier of
 /// record texts): a media or figure path, else `None` (dropped).
 pub fn record_image(src: &str) -> Option<ImageRef> {
+    if let Some(sha) = src
+        .strip_prefix(RENDERED)
+        .and_then(|r| r.strip_suffix(".svg"))
+    {
+        return is_sha256(sha).then(|| ImageRef::Rendered(sha.to_string()));
+    }
     if let Some(key) = src.strip_prefix(crate::media::PATH) {
         let ok = !key.is_empty() && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.');
         return ok.then(|| ImageRef::Media(key.to_string()));
@@ -62,13 +79,15 @@ pub fn local_image(src: &str) -> Option<(&str, &str)> {
     (is_sha256(sha) && ext_ok).then_some((sha, ext))
 }
 
-/// The file extension of a raster image type ([`crate::media::sniff`]).
+/// The file extension of an image type ([`crate::media::sniff`], or a
+/// rendered block's `image/svg+xml`).
 pub fn extension(content_type: &str) -> &'static str {
     match content_type {
         "image/png" => "png",
         "image/jpeg" => "jpg",
         "image/gif" => "gif",
         "image/webp" => "webp",
+        "image/svg+xml" => "svg",
         _ => "avif",
     }
 }
