@@ -5,8 +5,8 @@ import { useAction } from "@/composables/useAction";
 import { formatPointTime, formatValue } from "@/content/series";
 import { useSeriesStore } from "@/stores/series";
 
-/** The open series' points, newest first, a page at a time ("older points"); reloaded after each write. */
-const props = defineProps<{ slug: string; unit: string; revision?: number }>();
+/** The open series' points, newest first, a page at a time ("older points"); a period delete reloads them. */
+const props = defineProps<{ slug: string; unit: string }>();
 const { t, locale } = useI18n();
 const store = useSeriesStore();
 const id = useId();
@@ -15,7 +15,7 @@ const more = useAction();
 
 const rows = computed(() => (store.points?.slug === props.slug ? store.points : null));
 
-watch([() => props.slug, () => props.revision], ([slug]) => void load.run(() => store.loadPoints(slug)), { immediate: true });
+watch(() => props.slug, (slug) => void load.run(() => store.loadPoints(slug)), { immediate: true });
 </script>
 
 <template>

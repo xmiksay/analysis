@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { useRouter } from "vue-router";
 import type { LinkedNews } from "@/api/types";
+import { useInternalLinks } from "@/composables/useInternalLinks";
 import { hydrateBlocks } from "@/markdown/blocks";
 import { renderMarkdown } from "@/markdown/render";
 import { useBlockLabels } from "@/markdown/useBlockLabels";
@@ -13,7 +13,6 @@ import { useBlockLabels } from "@/markdown/useBlockLabels";
  */
 const props = defineProps<{ source: string; linkedNews?: readonly LinkedNews[]; images?: boolean; figures?: string | null }>();
 const { t } = useI18n();
-const router = useRouter();
 
 const html = computed(() =>
   renderMarkdown(props.source, {
@@ -38,17 +37,7 @@ onMounted(hydrate);
 watch(html, hydrate, { flush: "post" });
 onBeforeUnmount(() => release());
 
-/** App links in the rendered text navigate in the SPA; modified clicks (new tab, …) stay the browser's. */
-function onClick(event: MouseEvent) {
-  if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
-    return;
-  }
-  const link = (event.target as Element | null)?.closest?.("a[data-internal]");
-  const href = link?.getAttribute("href");
-  if (!href) return;
-  event.preventDefault();
-  void router.push(href);
-}
+const onClick = useInternalLinks();
 </script>
 
 <template>

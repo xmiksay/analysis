@@ -33,7 +33,8 @@ async function onConfirm() {
   deleted.value = null;
   await form.run(async () => {
     deleted.value = (await store.deletePoints(props.slug, from.value.trim(), to.value.trim())).deleted;
-    await store.loadDetail(props.slug);
+    // The counts and the points table: the server's answer is all that changed.
+    await Promise.all([store.loadDetail(props.slug), store.loadPoints(props.slug)]);
   });
 }
 </script>

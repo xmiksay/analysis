@@ -9,15 +9,11 @@ export type ChartBucket = (typeof BUCKETS)[number];
 
 export const seriesPath = (slug: string) => `/series/${slug}`;
 
-/**
- * The ```` ```chart ```` source drawing `slugs` over `period`. `revision` > 0 adds a comment line: the server
- * caches a chart 60 s per source, so after a write of its points a new source draws the new data at once.
- */
-export function chartSource(slugs: readonly string[], { period = "-1y", bucket = "auto", revision = 0 }: { period?: Period; bucket?: ChartBucket; revision?: number } = {}): string {
+/** The ```` ```chart ```` source drawing `slugs` over `period`. */
+export function chartSource(slugs: readonly string[], { period = "-1y", bucket = "auto" }: { period?: Period; bucket?: ChartBucket } = {}): string {
   const lines = [`series: ${slugs.join(", ")}`];
   if (period !== "all") lines.push(`from: ${period}`);
   if (bucket !== "auto") lines.push(`bucket: ${bucket}`);
-  if (revision > 0) lines.push(`# revision ${revision}`);
   return `${lines.join("\n")}\n`;
 }
 

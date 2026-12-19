@@ -1,8 +1,8 @@
 import { defineStore } from "pinia";
 import { ref } from "vue";
 import { get, send, sendStatus } from "@/api/client";
-import type { Point, PointInput, PointsDeleted, PointsWritten, Series, SeriesInput, SeriesQuery } from "@/api/types";
-import { runBulk } from "@/forms/bulk";
+import type { Point, PointInput, PointsDeleted, PointsWritten, Series, SeriesCreate, SeriesInput, SeriesQuery } from "@/api/types";
+import { forgetCharts } from "@/markdown/blocks";
 import type { Patch } from "@/forms/patch";
 import { latestOnly, pagedList } from "./paged";
 
@@ -10,43 +10,22 @@ import { latestOnly, pagedList } from "./paged";
 export const POINTS_PAGE = 100;
 
 /**
- * The series list, the open series with a page-wise table of its points, the last point of listed / linked series,
- * and the writes (docs/api/series.md).
+ * The series list, the open series with a page-wise table of its points, and the writes (docs/api/series.md).
+ * Every write drops the client's cached charts (the server drops the space's at once).
  */
 export const useSeriesStore = defineStore("series", () => {
   const list = pagedList((query: SeriesQuery) => get("/api/series", { query }), (s) => s.slug);
   const detail = ref<Series | null>(null);
-  /** The last point of a series shown in a list (`null`: it has none); the list items do not carry it. */
-  const lasts = ref<Record<string, Point | null>>({});
-  /** Bumped by every points write of a series: its charts draw from a new source (`chartSource`). */
+  /** Bumped by every points write of a series: its shown charts draw again. */
   const revisions = ref<Record<string, number>>({});
   /** The open series' points, newest first; `more`: older ones exist. */
   const points = ref<{ slug: string; items: Point[]; more: boolean } | null>(null);
   const latest = latestOnly();
   const latestPoints = latestOnly();
 
-  /** The list from its first page; the last points are fetched afresh for it. */
-  async function load(query: SeriesQuery): Promise<void> {
-    lasts.value = {};
-    await list.load(query);
-  }
-
-  /** Fills `lasts` for the series not known yet, 4 requests at a time; a failed one stays unknown. */
-  async function loadLasts(slugs: readonly string[]): Promise<void> {
-    const missing = [...new Set(slugs)].filter((s) => !(s in lasts.value));
-    await runBulk(missing, async (slug) => {
-      const s = await get("/api/series/{slug}", { params: { slug } });
-      lasts.value = { ...lasts.value, [slug]: s.last ?? null };
-      return "done";
-    });
-  }
-
   async function loadDetail(slug: string): Promise<void> {
     if (detail.value?.slug !== slug) detail.value = null;
-    await latest(get("/api/series/{slug}", { params: { slug } }), (s) => {
-      detail.value = s;
-      lasts.value = { ...lasts.value, [slug]: s.last ?? null };
-    });
+    await latest(get("/api/series/{slug}", { params: { slug } }), (s) => (detail.value = s));
   }
 
   /** The latest page of the open series' points; `older` appends the page before the oldest one shown. */
@@ -63,9 +42,17 @@ export const useSeriesStore = defineStore("series", () => {
     });
   }
 
+  /** Create only: a series of that slug exists → `409 exists`, nothing changed (the CSV import). */
+  async function create(body: SeriesCreate): Promise<Series> {
+    const created = await send("post", "/api/series", { body });
+    forgetCharts();
+    return created;
+  }
+
   /** `created`: the upsert answered 201. */
   async function save(slug: string, body: Patch<SeriesInput>): Promise<{ saved: Series; created: boolean }> {
     const { status, body: saved } = await sendStatus("put", "/api/series/{slug}", { params: { slug }, body });
+    forgetCharts();
     if (detail.value?.slug === slug || status === 201) detail.value = saved;
     list.items.value = list.items.value.map((s) => (s.slug === slug ? { ...s, ...saved } : s));
     return { saved, created: status === 201 };
@@ -73,6 +60,7 @@ export const useSeriesStore = defineStore("series", () => {
 
   async function remove(slug: string): Promise<void> {
     await send("delete", "/api/series/{slug}", { params: { slug } });
+    forgetCharts();
     const before = list.items.value.length;
     list.items.value = list.items.value.filter((s) => s.slug !== slug);
     if (list.items.value.length < before) list.total.value = Math.max(0, list.total.value - 1);
@@ -80,11 +68,14 @@ export const useSeriesStore = defineStore("series", () => {
     if (points.value?.slug === slug) points.value = null;
   }
 
-  /** A points write changed `slug`: its last point, counts and charts are reloaded / redrawn. */
+  /** Links / unlinks one topic (idempotent, no read-modify-write of `topics`). */
+  async function setTopic(slug: string, topic: string, on: boolean): Promise<void> {
+    await send(on ? "put" : "delete", "/api/series/{slug}/topics/{topic}", { params: { slug, topic } });
+  }
+
+  /** A points write changed `slug`: its shown charts draw again. */
   function changed(slug: string): void {
-    const rest = { ...lasts.value };
-    delete rest[slug];
-    lasts.value = rest;
+    forgetCharts();
     revisions.value = { ...revisions.value, [slug]: (revisions.value[slug] ?? 0) + 1 };
   }
 
@@ -102,5 +93,5 @@ export const useSeriesStore = defineStore("series", () => {
     return deleted;
   }
 
-  return { ...list, load, detail, lasts, revisions, points, loadLasts, loadDetail, loadPoints, save, remove, writePoints, deletePoints };
+  return { ...list, detail, revisions, points, loadDetail, loadPoints, create, save, remove, setTopic, writePoints, deletePoints };
 });

@@ -1,6 +1,6 @@
 {
   "title": "Import bodů z CSV",
-  "intro": "Hlavička date,<slug řady>,… a pak jeden řádek na čas. date: YYYY-MM-DD (00:00 UTC) nebo čas RFC 3339; prázdná buňka = žádný bod; desetinná tečka . (bez oddělovačů tisíců); oddělovač , nebo ; (podle hlavičky). Body se stejným časem se přepíší.",
+  "intro": "Hlavička date,<slug řady>,… a pak jeden řádek na čas. date: YYYY-MM-DD (00:00 UTC) nebo čas RFC 3339; prázdná buňka = žádný bod; desetinná tečka . (s oddělovačem ; i desetinná čárka), bez oddělovačů tisíců; oddělovač , nebo ; (podle hlavičky). Body se stejným časem se přepíší.",
   "file": "Soubor CSV",
   "fromFile": "Načteno ze souboru {name}.",
   "pasteInstead": "Raději vložit text",
@@ -33,7 +33,10 @@
     "quote": "Neuzavřené uvozovky.",
     "date": "„{text}“ není datum (YYYY-MM-DD) ani čas RFC 3339.",
     "value": "„{text}“ není číslo.",
-    "decimal_comma": "„{text}“: použijte desetinnou tečku, ne čárku.",
+    "decimal_comma": "„{text}“: použijte desetinnou tečku, ne čárku (nebo oddělovač ;).",
     "out_of_range": "„{text}“ je mimo rozsah (nejvýše 1e300)."
-  }
+  },
+  "tooLarge": "Soubor je větší než 50 MiB: rozdělte ho.",
+  "existed": "už existovala (vznikla mezitím), body přidány do ní",
+  "refused": "Bod {ts} ({value}) byl odmítnut: {message}"
 }

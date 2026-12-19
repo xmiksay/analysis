@@ -6,7 +6,7 @@ import Markdown from "@/components/content/Markdown.vue";
 import RenderedBlock from "@/components/content/RenderedBlock.vue";
 import { i18n, setLocale } from "@/i18n";
 import { mockApi, type Reply } from "@/test/helpers";
-import { clearRenderCache, svgElement } from "./blocks";
+import { acquire, clearRenderCache, forgetCharts } from "./blocks";
 import { renderKindOf, renderMarkdown } from "./render";
 
 const SVG = (title: string) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><title>${title}</title><rect width="10" height="10"/></svg>`;
@@ -129,16 +129,128 @@ describe("chart and mermaid fences", () => {
   });
 });
 
-describe("svgElement", () => {
-  it("drops scripts, foreign content and handlers once more; refuses what is not an SVG", () => {
-    const svg = svgElement(
-      '<svg xmlns="http://www.w3.org/2000/svg" onload="x()"><script>x()</script><foreignObject><p>x</p></foreignObject><a href="#a" onclick="y()"><text>t</text></a></svg>',
-      "Chart",
-    )!;
-    expect(svg.outerHTML).not.toMatch(/script|foreignObject|onload|onclick/);
-    expect(svg.querySelector("text")?.textContent).toBe("t");
-    expect(svg.getAttribute("aria-label")).toBe("Chart");
-    expect(svgElement("<html><body>x</body></html>", "Chart")).toBeNull();
-    expect(svgElement("not xml <", "Chart")).toBeNull();
+describe("render cache", () => {
+  beforeEach(() => clearRenderCache());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  /** Acquires and lets go of `source`'s answer (settled, so prunable). */
+  async function draw(source: string, kind: "chart" | "mermaid" = "chart") {
+    const { promise, release } = acquire(kind, source);
+    await promise;
+    release();
+  }
+
+  it("keeps a chart 60 s and a diagram an hour", async () => {
+    const fn = renderApi(() => ({ text: SVG("x") }));
+    const now = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+    await draw("c");
+    await draw("m", "mermaid");
+    now.mockReturnValue(1_000_000 + 60_000);
+    await draw("c");
+    expect(renders(fn)).toHaveLength(2);
+    now.mockReturnValue(1_000_000 + 61_000);
+    await draw("c");
+    await draw("m", "mermaid");
+    expect(renders(fn)).toHaveLength(3);
+    now.mockReturnValue(1_000_000 + 3_601_000);
+    await draw("m", "mermaid");
+    expect(renders(fn)).toHaveLength(4);
+  });
+
+  it("drops the least recently used answer past 200, a reuse counting as use", async () => {
+    const fn = renderApi(() => ({ text: SVG("x") }));
+    for (let i = 0; i < 200; i++) await draw(`s${i}`);
+    await draw("s0");
+    await draw("s200");
+    expect(renders(fn)).toHaveLength(201);
+    await draw("s0");
+    expect(renders(fn)).toHaveLength(201);
+    await draw("s1");
+    expect(renders(fn)).toHaveLength(202);
+  });
+
+  it("keeps at most 16 MiB of answers; an answer in use stays", async () => {
+    const big = `<svg xmlns="http://www.w3.org/2000/svg"><desc>${"x".repeat(6 * 1024 * 1024)}</desc></svg>`;
+    const fn = renderApi(() => ({ text: big }));
+    const held = acquire("chart", "a");
+    await held.promise;
+    await draw("b");
+    await draw("c");
+    await draw("d");
+    expect(renders(fn)).toHaveLength(4);
+    await draw("a");
+    await draw("d");
+    expect(renders(fn)).toHaveLength(4);
+    await draw("b");
+    expect(renders(fn)).toHaveLength(5);
+    held.release();
+  });
+
+  it("forgets the charts after a write, not the diagrams", async () => {
+    const fn = renderApi(() => ({ text: SVG("x") }));
+    await draw("c");
+    await draw("m", "mermaid");
+    forgetCharts();
+    await draw("c");
+    await draw("m", "mermaid");
+    expect(renders(fn).map(([, init]) => JSON.parse(String(init?.body)).kind)).toEqual(["chart", "mermaid", "chart"]);
+  });
+});
+
+describe("RenderedBlock", () => {
+  beforeEach(() => clearRenderCache());
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("keeps a request another block shares when its source changes", async () => {
+    let signal: AbortSignal | null | undefined;
+    let answer: (r: Response) => void = () => {};
+    const fn = mockApi({});
+    fn.mockImplementation((_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as { source: string };
+      if (body.source === "series: b\n") return Promise.resolve(new Response(SVG("b"), { headers: { "Content-Type": "image/svg+xml" } }));
+      signal = init?.signal;
+      return new Promise<Response>((resolve) => (answer = resolve));
+    });
+    const global = setup().global;
+    const one = mount(RenderedBlock, { props: { kind: "chart", source: "series: a\n" }, global });
+    const two = mount(RenderedBlock, { props: { kind: "chart", source: "series: a\n" }, global });
+    await flushPromises();
+    await one.setProps({ source: "series: b\n" });
+    await flushPromises();
+    expect(signal?.aborted).toBe(false);
+    answer(new Response(SVG("a"), { headers: { "Content-Type": "image/svg+xml" } }));
+    await flushPromises();
+    expect(one.find("svg").attributes("aria-label")).toBe("b");
+    expect(two.find("svg").attributes("aria-label")).toBe("a");
+    expect(renders(fn)).toHaveLength(2);
+  });
+
+  it("draws again on a new revision, its status cleared while it loads", async () => {
+    let n = 0;
+    const fn = renderApi(() => ({ text: SVG(`v${++n}`) }));
+    const wrapper = mount(RenderedBlock, { props: { kind: "chart", source: "series: a\n" }, global: setup().global });
+    await flushPromises();
+    expect(wrapper.attributes("data-render-status")).toBe("ok");
+    forgetCharts();
+    await wrapper.setProps({ revision: 1 });
+    expect(wrapper.attributes("data-render-status")).toBeUndefined();
+    expect(wrapper.attributes("aria-busy")).toBe("true");
+    await flushPromises();
+    expect(renders(fn)).toHaveLength(2);
+    expect(wrapper.find("svg").attributes("aria-label")).toBe("v2");
+  });
+
+  it("routes an app link of the drawing through the router", async () => {
+    renderApi(() => ({ text: '<svg xmlns="http://www.w3.org/2000/svg"><a href="/topics/t"><text>t</text></a></svg>' }));
+    const plugins = setup().global.plugins;
+    const router = plugins[1] as ReturnType<typeof createRouter>;
+    const wrapper = mount(RenderedBlock, { props: { kind: "mermaid", source: "graph TD\n" }, global: { plugins } });
+    await flushPromises();
+    await wrapper.find("text").trigger("click");
+    await flushPromises();
+    expect(router.currentRoute.value.path).toBe("/topics/t");
   });
 });

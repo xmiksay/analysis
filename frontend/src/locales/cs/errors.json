@@ -74,7 +74,8 @@
     },
     "topics": {
       "required": "Vyberte aspoň jedno téma.",
-      "unknown": "Vybrané téma neexistuje."
+      "unknown": "Vybrané téma neexistuje.",
+      "too_many": "Řada může být propojena nejvýše se 100 tématy."
     },
     "supersedes": {
       "unknown": "Analýza s tímto slugem neexistuje.",

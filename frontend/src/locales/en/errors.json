@@ -74,7 +74,8 @@
     },
     "topics": {
       "required": "Pick at least one topic.",
-      "unknown": "An unknown topic is selected."
+      "unknown": "An unknown topic is selected.",
+      "too_many": "A series can be linked to at most 100 topics."
     },
     "supersedes": {
       "unknown": "No analysis has this slug.",

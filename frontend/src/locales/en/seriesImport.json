@@ -1,6 +1,6 @@
 {
   "title": "Import points from CSV",
-  "intro": "A header date,<series slug>,… then one row per time. date: YYYY-MM-DD (00:00 UTC) or an RFC 3339 time; an empty cell is no point; decimal point . only (no thousands separators); separator , or ; (detected from the header). Points of an existing time are replaced.",
+  "intro": "A header date,<series slug>,… then one row per time. date: YYYY-MM-DD (00:00 UTC) or an RFC 3339 time; an empty cell is no point; decimal point . (with the ; separator also a decimal comma), no thousands separators; separator , or ; (detected from the header). Points of an existing time are replaced.",
   "file": "CSV file",
   "fromFile": "Read from {name}.",
   "pasteInstead": "Paste text instead",
@@ -33,7 +33,10 @@
     "quote": "A quote is not closed.",
     "date": "\"{text}\" is not a date (YYYY-MM-DD) or an RFC 3339 time.",
     "value": "\"{text}\" is not a number.",
-    "decimal_comma": "\"{text}\": use a decimal point, not a comma.",
+    "decimal_comma": "\"{text}\": use a decimal point, not a comma (or the ; separator).",
     "out_of_range": "\"{text}\" is out of range (at most 1e300)."
-  }
+  },
+  "tooLarge": "The file is larger than 50 MiB: split it.",
+  "existed": "already existed (created meanwhile), points added to it",
+  "refused": "The point {ts} ({value}) was refused: {message}"
 }

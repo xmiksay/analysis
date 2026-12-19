@@ -73,7 +73,7 @@ watch(() => props.slug, (slug) => void load.run(() => store.loadDetail(slug)), {
       </div>
       <Markdown v-if="s.description" :source="s.description" data-test="description" />
       <SeriesChart :slug="slug" :revision="revision" />
-      <PointsTable :slug="slug" :unit="s.unit" :revision="revision" />
+      <PointsTable :slug="slug" :unit="s.unit" />
       <DeletePoints v-if="context.can('editor')" :slug="slug" />
     </article>
   </LoadState>

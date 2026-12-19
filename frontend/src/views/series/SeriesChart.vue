@@ -4,7 +4,7 @@ import { useI18n } from "vue-i18n";
 import RenderedBlock from "@/components/content/RenderedBlock.vue";
 import { BUCKETS, chartSource, PERIODS, type ChartBucket, type Period } from "@/content/series";
 
-/** A series' chart (the server's chart block) with its period and bucket pickers. */
+/** A series' chart (the server's chart block) with its period and bucket pickers; `revision`: draw it again. */
 const props = defineProps<{ slug: string; revision?: number }>();
 const { t } = useI18n();
 const id = useId();
@@ -14,7 +14,7 @@ const bucket = ref<ChartBucket>("auto");
 /** Message keys cannot start with `-`. */
 const periodKey = (p: Period) => (p === "all" ? p : `last${p.slice(1)}`);
 
-const source = computed(() => chartSource([props.slug], { period: period.value, bucket: bucket.value, revision: props.revision }));
+const source = computed(() => chartSource([props.slug], { period: period.value, bucket: bucket.value }));
 </script>
 
 <template>
@@ -34,6 +34,6 @@ const source = computed(() => chartSource([props.slug], { period: period.value, 
         </select>
       </label>
     </div>
-    <RenderedBlock kind="chart" :source="source" />
+    <RenderedBlock kind="chart" :source="source" :revision="revision" />
   </section>
 </template>

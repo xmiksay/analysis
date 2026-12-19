@@ -1,34 +1,56 @@
 import { postText } from "@/api/client";
 import type { RenderKind } from "@/api/types";
+import { svgElement } from "./svg";
 
 /** A drawn block: the server's sanitized SVG; `ok: false` = its error box (`X-Render-Status: error`). */
 export type Rendered = { svg: string; ok: boolean };
 
 /** Diagrams never change; charts follow their data, which the server caches for 60 s as well. */
 const TTL: Record<RenderKind, number> = { chart: 60_000, mermaid: 3_600_000 };
-/** Settled answers kept at most; the oldest unused go first. */
+/** Settled answers kept at most (count and SVG text length); the least recently used unused ones go first. */
 const MAX_ENTRIES = 200;
+const MAX_BYTES = 16 * 1024 * 1024;
 
 interface Entry {
+  kind: RenderKind;
   promise: Promise<Rendered>;
   controller: AbortController;
   /** Mounted blocks waiting for or showing this answer. */
   refs: number;
   settled: boolean;
   at: number;
+  /** The answer's text length (0 while in flight). */
+  bytes: number;
 }
 
+/** In least recently used order: a reuse moves its entry to the end. */
 const cache = new Map<string, Entry>();
+let bytes = 0;
+
+function drop(key: string, e: Entry): void {
+  if (cache.get(key) !== e) return;
+  cache.delete(key);
+  bytes -= e.bytes;
+}
 
 /** Forgets every answer (tests; a request in flight finishes for its own blocks). */
 export function clearRenderCache(): void {
   cache.clear();
+  bytes = 0;
+}
+
+/**
+ * Forgets every chart: called after this client wrote a series (the server drops the space's charts then too),
+ * so the next draw asks again. Blocks showing one keep it; a request in flight finishes for its own blocks.
+ */
+export function forgetCharts(): void {
+  for (const [key, e] of cache) if (e.kind === "chart") drop(key, e);
 }
 
 function prune(): void {
   for (const [key, e] of cache) {
-    if (cache.size <= MAX_ENTRIES) return;
-    if (e.settled && e.refs === 0) cache.delete(key);
+    if (cache.size <= MAX_ENTRIES && bytes <= MAX_BYTES) return;
+    if (e.settled && e.refs === 0) drop(key, e);
   }
 }
 
@@ -41,20 +63,28 @@ export function acquire(kind: RenderKind, source: string): { promise: Promise<Re
   const key = `${kind}\n${source}`;
   let entry = cache.get(key);
   if (entry?.settled && Date.now() - entry.at > TTL[kind]) {
-    cache.delete(key);
+    drop(key, entry);
     entry = undefined;
   }
-  if (!entry) {
+  if (entry) {
+    cache.delete(key);
+    cache.set(key, entry);
+  } else {
     const controller = new AbortController();
-    const e: Entry = { controller, refs: 0, settled: false, at: Date.now(), promise: Promise.resolve({ svg: "", ok: false }) };
+    const e: Entry = { kind, controller, refs: 0, settled: false, at: Date.now(), bytes: 0, promise: Promise.resolve({ svg: "", ok: false }) };
     e.promise = postText("/api/render", { kind, source }, { accept: "image/svg+xml", signal: controller.signal }).then(
       ({ text, headers }) => {
         e.settled = true;
         e.at = Date.now();
+        if (cache.get(key) === e) {
+          e.bytes = text.length;
+          bytes += e.bytes;
+          prune();
+        }
         return { svg: text, ok: headers.get("X-Render-Status") !== "error" };
       },
       (err: unknown) => {
-        if (cache.get(key) === e) cache.delete(key);
+        drop(key, e);
         throw err;
       },
     );
@@ -73,32 +103,10 @@ export function acquire(kind: RenderKind, source: string): { promise: Promise<Re
       mine.refs--;
       if (mine.refs === 0 && !mine.settled) {
         mine.controller.abort();
-        if (cache.get(key) === mine) cache.delete(key);
+        drop(key, mine);
       }
     },
   };
-}
-
-const SVG_NS = "http://www.w3.org/2000/svg";
-
-/**
- * The SVG text as an element of this document, labelled for assistive technology (its `<title>`, else `label`).
- * The server sanitized it already (docs/api/series.md → The SVG sanitizer); scripts, foreign content and event
- * handlers are dropped here once more as defence in depth. `null`: not an SVG document.
- */
-export function svgElement(text: string, label: string): SVGSVGElement | null {
-  const doc = new DOMParser().parseFromString(text, "image/svg+xml");
-  const root = doc.documentElement;
-  if (root.namespaceURI !== SVG_NS || root.localName !== "svg" || doc.getElementsByTagName("parsererror").length) return null;
-  for (const el of Array.from(root.querySelectorAll("script, foreignObject, iframe"))) el.remove();
-  for (const el of [root, ...Array.from(root.querySelectorAll("*"))]) {
-    for (const attr of Array.from(el.attributes)) if (/^on/i.test(attr.name)) el.removeAttribute(attr.name);
-  }
-  const title = root.querySelector("title")?.textContent?.trim();
-  root.setAttribute("role", "img");
-  root.setAttribute("aria-label", title || label);
-  root.setAttribute("style", "max-width: 100%; height: auto");
-  return document.importNode(root, true) as unknown as SVGSVGElement;
 }
 
 /** The texts a block shows: its kind's name (the SVG's label without a title), loading, failure. */
@@ -115,6 +123,7 @@ export function mountBlock(el: HTMLElement, kind: RenderKind, source: string, la
   status.setAttribute("data-test", "render-status");
   status.textContent = labels.loading;
   el.append(status);
+  el.removeAttribute("data-render-status");
   el.setAttribute("aria-busy", "true");
   const { promise, release } = acquire(kind, source);
   let gone = false;

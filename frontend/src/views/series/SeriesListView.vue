@@ -22,11 +22,8 @@ const more = useAction();
 
 const fields = computed<FilterField[]>(() => [{ key: "topic", label: t("filters.topic"), options: topicOptions.value }]);
 
-/** The last points are not in the list items: fetched per shown row (failures leave a dash). */
-const lasts = () => void store.loadLasts(store.items.map((s) => s.slug)).catch(() => undefined);
-
-onFilters((f) => void load.run(() => store.load(f as SeriesQuery)).then(lasts));
-const loadMore = () => void more.run(store.more).then(lasts);
+onFilters((f) => void load.run(() => store.load(f as SeriesQuery)));
+const loadMore = () => void more.run(store.more);
 </script>
 
 <template>
@@ -64,9 +61,9 @@ const loadMore = () => void more.run(store.more).then(lasts);
             <td class="py-2 pr-3"><TopicLinks :slugs="s.topics" /></td>
             <td class="py-2 pr-3 text-right tabular-nums" data-test="count">{{ s.point_count.toLocaleString(locale) }}</td>
             <td class="py-2 tabular-nums" data-test="last">
-              <template v-if="store.lasts[s.slug]">
-                {{ formatValue(store.lasts[s.slug]!.value, locale, s.unit) }}
-                <span class="block text-xs text-slate-500">{{ formatPointTime(store.lasts[s.slug]!.ts) }}</span>
+              <template v-if="s.last">
+                {{ formatValue(s.last.value, locale, s.unit) }}
+                <span class="block text-xs text-slate-500">{{ formatPointTime(s.last.ts) }}</span>
               </template>
               <span v-else class="text-slate-500">–</span>
             </td>

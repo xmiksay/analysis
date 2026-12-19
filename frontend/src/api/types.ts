@@ -61,6 +61,7 @@ export type PointsDeleted = Schemas["PointsDeleted"];
 export type PointsWritten = Schemas["PointsWritten"];
 export type RenderKind = Schemas["RenderKind"];
 export type Series = Schemas["Series"];
+export type SeriesCreate = Schemas["SeriesCreate"];
 export type SeriesInput = Schemas["SeriesInput"];
 export type SeriesRef = Schemas["SeriesRef"];
 export type SeriesSummary = Schemas["SeriesSummary"];

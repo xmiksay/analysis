@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, useId, watch } from "vue";
+import { ref, useId } from "vue";
 import { useI18n } from "vue-i18n";
 import { get } from "@/api/client";
 import type { SeriesRef, SeriesSummary } from "@/api/types";
@@ -12,7 +12,7 @@ import { useTopicsStore } from "@/stores/topics";
 
 /**
  * The series linked to a topic: each with its last point and a chart of the last year. Editors link a series (by
- * slug, suggestions from the space's series) or unlink one: a merge write of that series' `topics`.
+ * slug, suggestions from the space's series) or unlink one (`PUT` / `DELETE /api/series/{slug}/topics/{topic}`).
  */
 const props = defineProps<{ topic: string; series: readonly SeriesRef[] }>();
 const { t, locale } = useI18n();
@@ -24,23 +24,15 @@ const link = useAction();
 const slug = ref("");
 const options = ref<SeriesSummary[]>([]);
 
-watch(
-  () => props.series.map((s) => s.slug),
-  (slugs) => void store.loadLasts(slugs).catch(() => undefined),
-  { immediate: true },
-);
-
 /** Suggestions for the link input: the first page of the space's series (a slug not among them still works). */
 async function loadOptions() {
   if (options.value.length) return;
   options.value = (await get("/api/series", { query: { limit: 200 } })).items;
 }
 
-/** Reads the series' current topics and writes them with this topic added / removed, then reloads the topic. */
+/** Links / unlinks this topic, then reloads the topic (its series list). */
 async function setLinked(series: string, on: boolean) {
-  const current = await get("/api/series/{slug}", { params: { slug: series } });
-  const next = on ? [...new Set([...current.topics, props.topic])] : current.topics.filter((s) => s !== props.topic);
-  await store.save(series, { topics: next });
+  await store.setTopic(series, props.topic, on);
   await topics.loadDetail(props.topic);
 }
 
@@ -58,9 +50,9 @@ async function onLink() {
       <li v-for="s in series" :key="s.slug" class="space-y-2 rounded border border-slate-200 p-3 dark:border-slate-800" :data-test="`series-${s.slug}`">
         <div class="flex flex-wrap items-baseline gap-2">
           <RouterLink :to="seriesPath(s.slug)" class="font-medium hover:underline">{{ s.name }}</RouterLink>
-          <span v-if="store.lasts[s.slug]" class="tabular-nums" data-test="last">
-            {{ formatValue(store.lasts[s.slug]!.value, locale, s.unit) }}
-            <span class="text-xs text-slate-500">{{ formatPointTime(store.lasts[s.slug]!.ts) }}</span>
+          <span v-if="s.last" class="tabular-nums" data-test="last">
+            {{ formatValue(s.last.value, locale, s.unit) }}
+            <span class="text-xs text-slate-500">{{ formatPointTime(s.last.ts) }}</span>
           </span>
           <button
             v-if="context.can('editor')"
@@ -73,7 +65,7 @@ async function onLink() {
             {{ t("series.unlink") }}
           </button>
         </div>
-        <RenderedBlock kind="chart" :source="chartSource([s.slug], { period: '-1y', revision: store.revisions[s.slug] ?? 0 })" />
+        <RenderedBlock kind="chart" :source="chartSource([s.slug], { period: '-1y' })" />
       </li>
     </ul>
     <p v-else class="text-sm text-slate-500">{{ t("series.noneLinked") }}</p>

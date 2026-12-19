@@ -24,12 +24,15 @@ describe("series list", () => {
   it("lists the series with unit, topics, point count and last point; a viewer gets no write actions", async () => {
     const fn = mockApi({
       "GET /api/topics": { body: page([topic("t")]) },
-      "GET /api/series": { body: page([seriesSummary("a", { topics: ["t"], point_count: 1234 }), seriesSummary("b", { unit: "" })]) },
-      "GET /api/series/a": { body: series("a", { last: { ts: "2026-03-01T00:00:00Z", value: 24.5 } }) },
-      "GET /api/series/b": { body: series("b") },
+      "GET /api/series": {
+        body: page([
+          seriesSummary("a", { topics: ["t"], point_count: 1234, last: { ts: "2026-03-01T00:00:00Z", value: 24.5 } }),
+          seriesSummary("b", { unit: "", last: null }),
+        ]),
+      },
     });
     const { wrapper } = await mountApp("/series", spaceCtx("viewer"));
-    expect(listCalls(fn)).toEqual(["GET /api/series?offset=0&limit=50", "GET /api/series/a", "GET /api/series/b"]);
+    expect(listCalls(fn)).toEqual(["GET /api/series?offset=0&limit=50"]);
     expect(wrapper.find("h1").text()).toBe("Series");
     const a = wrapper.find("[data-test=series-a]");
     expect(a.find("[data-test=name]").attributes("href")).toBe("/series/a");
@@ -95,19 +98,25 @@ describe("series detail", () => {
   });
 
   it("deletes a period after confirming, then reloads the points and redraws the chart", async () => {
+    let shown = ["2026-01-01T00:00:00Z", "2026-01-03T10:30:00Z"];
     const fn = mockApi({
       "GET /api/series/s": { body: S },
       "POST /api/render": { text: SVG },
-      "GET /api/series/s/points?limit=100": POINTS(["2026-01-03T10:30:00Z"]),
-      "DELETE /api/series/s/points": { body: { deleted: 2, point_count: 1 } },
+      "GET /api/series/s/points?limit=100": () => POINTS(shown),
+      "DELETE /api/series/s/points": () => {
+        shown = ["2026-01-03T10:30:00Z"];
+        return { body: { deleted: 1, point_count: 1 } };
+      },
     });
     const { wrapper } = await mountApp("/series/s", spaceCtx("editor"));
     await wrapper.find("[data-test=delete-points] [data-test=from]").setValue("2020-01-01");
     await confirmIn(wrapper, "[data-test=delete-points]");
     expect(pageCalls(fn)).toContain("DELETE /api/series/s/points?from=2020-01-01");
-    expect(wrapper.find("[data-test=deleted]").text()).toBe("Deleted points: 2.");
+    expect(wrapper.find("[data-test=deleted]").text()).toBe("Deleted points: 1.");
     expect(pageCalls(fn).filter((c) => c === "GET /api/series/s/points?limit=100")).toHaveLength(2);
-    expect(charts(fn).at(-1)).toBe("series: s\nfrom: -1y\n# revision 1\n");
+    expect(wrapper.findAll("[data-test=point]")).toHaveLength(1);
+    // The same source drawn again: the client's cached chart was dropped by the write.
+    expect(charts(fn)).toEqual(["series: s\nfrom: -1y\n", "series: s\nfrom: -1y\n"]);
   });
 
   it("shows a bound's error in the period form's words", async () => {
