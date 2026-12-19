@@ -10,6 +10,7 @@ import LoadState from "@/components/content/LoadState.vue";
 import Markdown from "@/components/content/Markdown.vue";
 import TagChips from "@/components/content/TagChips.vue";
 import TopicLinks from "@/components/content/TopicLinks.vue";
+import ShareActions from "@/components/shares/ShareActions.vue";
 import { useAction } from "@/composables/useAction";
 import { usePolling } from "@/composables/usePolling";
 import { attachmentPath, fileUrl } from "@/content/attachments";
@@ -76,6 +77,9 @@ onMounted(() => feeds.load().catch(() => undefined));
   <LoadState :action="load" :ready="!!item">
     <article v-if="item" class="space-y-6">
       <DetailHeader :title="item.title">
+        <template v-if="context.can('viewer')" #share>
+          <ShareActions kind="news" :share-key="item.id" :title="item.title" />
+        </template>
         <template v-if="context.can('editor')" #actions>
           <button type="button" class="btn" :aria-expanded="triaging" data-test="triage" @click="triaging = !triaging">
             {{ t("triage.open") }}

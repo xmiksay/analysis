@@ -9,6 +9,7 @@ import DetailHeader from "@/components/content/DetailHeader.vue";
 import LoadState from "@/components/content/LoadState.vue";
 import Markdown from "@/components/content/Markdown.vue";
 import TagChips from "@/components/content/TagChips.vue";
+import ShareActions from "@/components/shares/ShareActions.vue";
 import { useAction } from "@/composables/useAction";
 import { topicPath } from "@/content/links";
 import { formatDate } from "@/format";
@@ -51,6 +52,9 @@ topics.load().catch(() => undefined);
   <LoadState :action="load" :ready="!!p">
     <article v-if="p" class="space-y-6">
       <DetailHeader :title="title">
+        <template v-if="context.can('viewer')" #share>
+          <ShareActions :kind="page ? 'overview_page' : 'review'" :share-key="page ? `${slug}/${page}` : slug" :title="title" />
+        </template>
         <template v-if="context.can('editor')" #actions>
           <RouterLink :to="editPath" class="btn" data-test="edit">{{ t("common.edit") }}</RouterLink>
           <ConfirmButton

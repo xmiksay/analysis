@@ -99,6 +99,8 @@ const spaceRoutes: RouteRecordRaw[] = [
   // Open to non-members too: accepting is how they become one.
   { path: "/invite/:token", name: "invite", component: () => import("@/views/space/InviteView.vue"), props: true },
   { path: "/members", name: "members", component: () => import("@/views/space/MembersView.vue") },
+  // Any member manages the space's public links (docs/api/shares.md).
+  { path: "/shares", name: "shares", component: () => import("@/views/shares/SharesView.vue") },
   {
     path: "/invitations",
     name: "invitations",

@@ -7,6 +7,8 @@ import type {
   NewsSummary,
   NewsView,
   PageView,
+  ShareSummary,
+  ShareView,
   SourceView,
   Tag,
   Topic,
@@ -195,5 +197,24 @@ export const attachmentView = (id: string, o: Partial<AttachmentView> = {}): Att
   tags: [],
   ...o,
 });
+
+export const share = (id: string, o: Partial<ShareSummary> = {}): ShareSummary => ({
+  id,
+  token: `tok-${id}`,
+  url: `https://analysis.example/s/tok-${id}`,
+  kind: "analysis",
+  key: "a",
+  origin_path: "/analyses/a",
+  title: "Analysis a",
+  source_url: null,
+  snapshot_at: AT,
+  expires_at: null,
+  last_used_at: null,
+  created_by: { label: "Me", user_id: "u-me", token_id: null },
+  created_at: AT,
+  ...o,
+});
+
+export const shareView = (id: string, o: Partial<ShareSummary> = {}): ShareView => ({ ...share(id, o), markdown: "# Snapshot" });
 
 export const page = <T>(items: T[]) => ({ items, total: items.length });

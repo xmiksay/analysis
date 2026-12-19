@@ -384,6 +384,13 @@ Phase 9 = **A** backend (shares, public pages, PDFs through mdcast, direct expor
   `/s/{token}/pdf`, `/s/{token}/img/{sha256}`. On a space host (or an unknown one) they answer a JSON 404
   and never reach the SPA. Traefik rate-limits `/s/` per IP (60/min, burst 30): frozen images are cached
   `public, max-age=31536000, immutable`, the PDF `private, max-age=300`.
+- **UI** (part B): on an analysis, a news item, an overview page and a review every member gets **Share**
+  and **Export PDF** (the direct export downloaded; `pdf_unavailable` explained). Share opens a dialog: a
+  new link with an expiry (7 / **30** (preselected) / 90 days, a custom day valid through its end, never),
+  the created link with copy / open and the snapshot's warnings in words, and the record's existing links,
+  each with copy, refresh (confirmed: same link, current version), change expiry and revoke (confirmed).
+  The space menu's **Shares** page lists every share of the space (record link, kind, public link,
+  created, expiry / expired, last opened) with the same per-link actions.
 
 ## Phases
 
