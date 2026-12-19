@@ -6,7 +6,8 @@
 //! error box, never an error status. `POST /api/render` ([`routes`]) serves
 //! the SPA; shares and PDF exports freeze the blocks as images ([`fences`]).
 //! Results are cached in memory ([`cache`]): diagrams for a day, charts for
-//! 60 s (their data change).
+//! 60 s or until a series of their space is written
+//! ([`Renderer::forget_charts`]); a temporary failure is not cached.
 
 pub mod cache;
 pub mod chart;
@@ -68,6 +69,33 @@ pub struct Rendered {
     pub svg: Arc<str>,
     /// An error box: why the block could not be drawn.
     pub error: Option<Arc<str>>,
+    /// The error may pass (renderer busy, timed out, the database down): a
+    /// share does not freeze it.
+    pub temporary: bool,
+}
+
+/// Why a block could not be drawn: a message for its reader; `temporary`:
+/// another try may succeed (never cached).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Failure {
+    pub message: String,
+    pub temporary: bool,
+}
+
+impl Failure {
+    pub fn permanent(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            temporary: false,
+        }
+    }
+
+    pub fn temporary(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            temporary: true,
+        }
+    }
 }
 
 /// `text` safe as XML character data or a quoted attribute value.
@@ -111,13 +139,36 @@ fn key(kind: RenderKind, space_id: Option<Uuid>, source: &str) -> Key {
 }
 
 /// Renders blocks: the cache and the mermaid slots of the process.
-#[derive(Default)]
 pub struct Renderer {
     cache: Cache,
     mermaid: Mermaid,
 }
 
 impl Renderer {
+    pub fn new(mermaid: Mermaid) -> Self {
+        Self {
+            cache: Cache::default(),
+            mermaid,
+        }
+    }
+
+    /// Mermaid children run this very binary (`render-mermaid`) with
+    /// `memory_mb` of address space.
+    pub fn for_this_binary(memory_mb: u64) -> anyhow::Result<Self> {
+        use anyhow::Context as _;
+        let exe = std::env::current_exe().context("the path of this binary")?;
+        let limits = mermaid::Limits {
+            memory_mb,
+            ..mermaid::Limits::default()
+        };
+        Ok(Self::new(Mermaid::new(exe, limits)))
+    }
+
+    /// Forgets the space's cached charts: its series changed.
+    pub fn forget_charts(&self, space_id: Uuid) {
+        self.cache.forget_space(space_id);
+    }
+
     /// The block's sanitized SVG (an error box when it cannot be drawn); a
     /// chart reads the series of `space_id`.
     pub async fn render(
@@ -130,56 +181,60 @@ impl Renderer {
         let space = (kind == RenderKind::Chart).then_some(space_id);
         let k = key(kind, space, source);
         if let Some((svg, error)) = self.cache.get(&k, Instant::now()) {
-            return Rendered { svg, error };
+            return Rendered {
+                svg,
+                error,
+                temporary: false,
+            };
         }
-        let (drawn, cache) = self.draw(db, space_id, kind, source).await;
-        let (svg, error) = match drawn.map(|svg| sanitize::sanitize(&svg)) {
+        let drawn = self.draw(db, space_id, kind, source).await;
+        let (svg, failure) = match drawn.map(|svg| sanitize::sanitize(&svg)) {
             Ok(Ok(svg)) => (svg, None),
             Ok(Err(refused)) => {
                 tracing::warn!(?refused, ?kind, "rendered SVG refused by the sanitizer");
-                let msg = "the drawing could not be made safe";
-                (boxed(kind, msg), Some(msg.to_string()))
+                let f = Failure::permanent("the drawing could not be made safe");
+                (boxed(kind, &f.message), Some(f))
             }
-            Err(msg) => (boxed(kind, &msg), Some(msg)),
+            Err(f) => (boxed(kind, &f.message), Some(f)),
         };
         let svg: Arc<str> = svg.into();
-        let error: Option<Arc<str>> = error.map(Into::into);
-        if cache {
+        let temporary = failure.as_ref().is_some_and(|f| f.temporary);
+        let error: Option<Arc<str>> = failure.map(|f| f.message.into());
+        if !temporary {
             let ttl = match kind {
                 RenderKind::Chart => CHART_TTL,
                 RenderKind::Mermaid => MERMAID_TTL,
             };
             self.cache
-                .put(k, svg.clone(), error.clone(), ttl, Instant::now());
+                .put(k, space, svg.clone(), error.clone(), ttl, Instant::now());
         }
-        Rendered { svg, error }
+        Rendered {
+            svg,
+            error,
+            temporary,
+        }
     }
 
-    /// The unsanitized SVG or a message; whether the outcome may be cached
-    /// (not a transient failure).
+    /// The unsanitized SVG, or why not.
     async fn draw(
         &self,
         db: &impl ConnectionTrait,
         space_id: Uuid,
         kind: RenderKind,
         source: &str,
-    ) -> (Result<String, String>, bool) {
+    ) -> Result<String, Failure> {
         if source.len() > MAX_SOURCE {
-            return (Err("source over 64 KiB".into()), true);
+            return Err(Failure::permanent("source over 64 KiB"));
         }
         match kind {
-            RenderKind::Mermaid => {
-                let r = self.mermaid.render(source).await;
-                let transient = matches!(&r, Err(m) if !m.starts_with("diagram error"));
-                (r, !transient)
-            }
+            RenderKind::Mermaid => self.mermaid.render(source).await,
             RenderKind::Chart => match chart::render(db, space_id, source).await {
-                Ok(svg) => (Ok(svg), true),
-                Err(chart::Failed::Spec(msg)) => (Err(msg), true),
+                Ok(svg) => Ok(svg),
+                Err(chart::Failed::Spec(msg)) => Err(Failure::permanent(msg)),
                 Err(chart::Failed::Internal(e)) => {
                     // Logged by `into_body`; the reader sees no cause.
                     let _ = e.into_body();
-                    (Err("chart unavailable, try again".into()), false)
+                    Err(Failure::temporary("chart unavailable, try again"))
                 }
             },
         }

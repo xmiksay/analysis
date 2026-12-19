@@ -18,6 +18,7 @@ mod render;
 mod row_locks;
 mod search;
 mod series;
+mod series_links;
 mod series_reads;
 mod skills;
 mod sources;

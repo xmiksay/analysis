@@ -103,6 +103,14 @@ fn query_values_rest_on_their_points() {
     assert_eq!(compute(QueryFn::ChangePct, neg, l, None, None), Some(350.0));
     let zero = Some(point("2026-01-01T00:00:00Z", 0.0));
     assert_eq!(compute(QueryFn::ChangePct, zero, l, None, None), None);
+    // A ratio past f64 is no number, not infinity (JSON has none).
+    let tiny = Some(point("2026-01-01T00:00:00Z", 1e-300));
+    let huge = Some(point("2026-02-01T00:00:00Z", 1e300));
+    assert_eq!(compute(QueryFn::ChangePct, tiny, huge, None, None), None);
+    assert_eq!(
+        compute(QueryFn::Change, tiny, huge, None, None),
+        Some(1e300)
+    );
     for func in [QueryFn::Avg, QueryFn::Change, QueryFn::Min, QueryFn::Last] {
         assert_eq!(compute(func, None, None, None, None), None, "{func:?}");
     }

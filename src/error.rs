@@ -84,9 +84,10 @@ pub struct ErrorBody {
     /// (408: an upload's body not received in 5 minutes), `validation`
     /// (422), `unavailable` / `busy` (503: the database is down / a transient conflict
     /// such as a deadlock, retry), `pdf_unavailable` (503: the PDF service is not configured,
-    /// busy or failing), `internal` (500); the rule of a 409 (`last_owner`,
+    /// busy or failing), `render_busy` (503: a share / export block failed for a moment, retry),
+    /// `internal` (500); the rule of a 409 (`last_owner`,
     /// `managed_by_idp`, `topic_cycle`, `topic_has_children`, `supersede_cycle`,
-    /// `news_analyzed`, `news_not_ignored`, `news_ignored`, `poll_in_progress`,
+    /// `news_analyzed`, `news_not_ignored`, `news_ignored`, `poll_in_progress`, `exists`,
     /// `storage_not_configured`, `not_a_pdf`, `file_deleted`, `extraction_not_ok`, or
     /// `conflict`: a concurrent change won), of a 410 (`file_deleted`), the reason of a 422
     /// (`oidc_discovery_failed`, `smtp_failed`, `smtp_not_configured`, `too_many_feeds`,

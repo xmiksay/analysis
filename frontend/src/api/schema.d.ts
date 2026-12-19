@@ -525,7 +525,7 @@ export interface paths {
         };
         get: operations["list_series"];
         put?: never;
-        post?: never;
+        post: operations["create_series"];
         delete?: never;
         options?: never;
         head?: never;
@@ -575,6 +575,22 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/series/{slug}/topics/{topic}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["link_series_topic"];
+        post?: never;
+        delete: operations["unlink_series_topic"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1317,9 +1333,10 @@ export interface components {
              *     (408: an upload's body not received in 5 minutes), `validation`
              *     (422), `unavailable` / `busy` (503: the database is down / a transient conflict
              *     such as a deadlock, retry), `pdf_unavailable` (503: the PDF service is not configured,
-             *     busy or failing), `internal` (500); the rule of a 409 (`last_owner`,
+             *     busy or failing), `render_busy` (503: a share / export block failed for a moment, retry),
+             *     `internal` (500); the rule of a 409 (`last_owner`,
              *     `managed_by_idp`, `topic_cycle`, `topic_has_children`, `supersede_cycle`,
-             *     `news_analyzed`, `news_not_ignored`, `news_ignored`, `poll_in_progress`,
+             *     `news_analyzed`, `news_not_ignored`, `news_ignored`, `poll_in_progress`, `exists`,
              *     `storage_not_configured`, `not_a_pdf`, `file_deleted`, `extraction_not_ok`, or
              *     `conflict`: a concurrent change won), of a 410 (`file_deleted`), the reason of a 422
              *     (`oidc_discovery_failed`, `smtp_failed`, `smtp_not_configured`, `too_many_feeds`,
@@ -1775,6 +1792,7 @@ export interface components {
         /** @description One page of a list and the number of all matching items. */
         Paged_SeriesSummary: {
             items: {
+                last?: null | components["schemas"]["Point"];
                 name: string;
                 /** Format: int64 */
                 point_count: number;
@@ -2028,7 +2046,8 @@ export interface components {
             unit: string;
             /**
              * Format: double
-             * @description `null`: no point in the period (or `change_pct` from 0).
+             * @description `null`: no point in the period, or no finite value (`change_pct` from 0
+             *     or beyond f64).
              */
             value?: number | null;
         };
@@ -2302,6 +2321,18 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
+        /** @description `POST /api/series`: a new series only (its slug taken: 409 `exists`). */
+        SeriesCreate: {
+            description?: string | null;
+            /** @description ≤ 200 characters (missing / `null`: 422 `required`). */
+            name?: string | null;
+            /** @description The new series' slug. */
+            slug: string;
+            /** @description Topic slugs (≤ 100; unknown: 422). */
+            topics?: string[] | null;
+            /** @description As in [`SeriesInput`]. */
+            unit?: string | null;
+        };
         /** @description A partial write: an omitted field is kept (see [`Patch`]). */
         SeriesInput: {
             /** @description Markdown, ≤ 2000 characters (`null`: empty). */
@@ -2315,12 +2346,14 @@ export interface components {
         };
         /** @description A series linked to a topic (the topic detail). */
         SeriesRef: {
+            last?: null | components["schemas"]["Point"];
             name: string;
             slug: string;
             unit: string;
         };
         /** @description A list item: no description, no points. */
         SeriesSummary: {
+            last?: null | components["schemas"]["Point"];
             name: string;
             /** Format: int64 */
             point_count: number;
@@ -4391,6 +4424,48 @@ export interface operations {
             };
         };
     };
+    create_series: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SeriesCreate"];
+            };
+        };
+        responses: {
+            /** @description Created (editor+); never changes an existing series */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Series"];
+                };
+            };
+            /** @description `exists`: a series of that slug exists (nothing changed) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description As `PUT /api/series/{slug}` for a new series */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     get_series: {
         parameters: {
             query?: never;
@@ -4631,6 +4706,77 @@ export interface operations {
             };
             /** @description `validation` (`from` / `to`) */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    link_series_topic: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                /** @description A topic slug */
+                topic: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Linked (editor+; already linked: unchanged) */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such series or topic */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `validation` (`topics` = `too_many`: the series has 100) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    unlink_series_topic: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                /** @description A topic slug */
+                topic: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Unlinked (editor+; not linked: unchanged) */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such series or topic */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

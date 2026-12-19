@@ -75,7 +75,9 @@ impl AppState {
             storage: None,
             uploads: Arc::new(Semaphore::new(attachments::routes::upload::UPLOADS)),
             pdf: None,
-            render: Arc::default(),
+            render: Arc::new(crate::render::Renderer::for_this_binary(
+                crate::render::mermaid::DEFAULT_MEMORY_MB,
+            )?),
             share_pdf_failures: Arc::default(),
             mail_override: None,
         })

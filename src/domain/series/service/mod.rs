@@ -15,6 +15,7 @@ use chrono::Utc;
 use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
 use uuid::Uuid;
 
+use super::repo::points as points_repo;
 use super::repo::{self, SeriesModel};
 use super::{MAX_SERIES, Series, SeriesInput, SeriesListQuery, SeriesRef, SeriesSummary};
 use crate::domain::paging::{Page, Paged};
@@ -75,10 +76,12 @@ pub async fn of_topic(
     space_id: Uuid,
     topic: Uuid,
 ) -> Result<Vec<SeriesRef>, AppError> {
-    Ok(repo::of_topic(db, space_id, topic)
-        .await?
+    let rows = repo::of_topic(db, space_id, topic).await?;
+    let mut last = points_repo::last_of(db, space_id, rows.iter().map(|s| s.id).collect()).await?;
+    Ok(rows
         .into_iter()
         .map(|s| SeriesRef {
+            last: last.remove(&s.id),
             slug: s.slug,
             name: s.name,
             unit: s.unit,
@@ -104,7 +107,9 @@ pub async fn list(
         None => None,
     };
     let (rows, total) = repo::page(db, space_id, topic, page.limit, page.offset).await?;
-    let mut topics = topic_slugs(db, space_id, Some(rows.iter().map(|s| s.id).collect())).await?;
+    let ids: Vec<Uuid> = rows.iter().map(|s| s.id).collect();
+    let mut topics = topic_slugs(db, space_id, Some(ids.clone())).await?;
+    let mut last = points_repo::last_of(db, space_id, ids).await?;
     let items = rows
         .into_iter()
         .map(|s| SeriesSummary {
@@ -113,6 +118,7 @@ pub async fn list(
             name: s.name,
             unit: s.unit,
             point_count: u64::try_from(s.point_count).unwrap_or(0),
+            last: last.remove(&s.id),
             updated_at: s.updated_at,
         })
         .collect();
@@ -149,6 +155,27 @@ pub async fn upsert(
     slug: &str,
     input: SeriesInput,
 ) -> Result<(Series, bool), AppError> {
+    save(db, space_id, slug, input, false).await
+}
+
+/// Creates the series `slug`; one of that slug already: `409 exists`
+/// (nothing changed).
+pub async fn create(
+    db: &DatabaseConnection,
+    space_id: Uuid,
+    slug: &str,
+    input: SeriesInput,
+) -> Result<Series, AppError> {
+    Ok(save(db, space_id, slug, input, true).await?.0)
+}
+
+async fn save(
+    db: &DatabaseConnection,
+    space_id: Uuid,
+    slug: &str,
+    input: SeriesInput,
+    create_only: bool,
+) -> Result<(Series, bool), AppError> {
     let slug = validate::slug("slug", slug)?;
     if let Patch::Value(t) = &input.topics {
         validate::at_most("topics", t, validate::TOPICS_MAX)?;
@@ -159,6 +186,9 @@ pub async fn upsert(
     if existing.is_none() {
         space::service::lock(&txn, space_id).await?;
         existing = repo::find_for_update(&txn, space_id, &slug).await?;
+    }
+    if create_only && existing.is_some() {
+        return Err(AppError::Conflict("exists"));
     }
     let fields = input.merge(existing.as_ref())?;
     let topics = match &input.topics {
@@ -187,6 +217,43 @@ pub async fn upsert(
     let view = view(&txn, saved).await?;
     txn.commit().await?;
     Ok((view, created))
+}
+
+/// Links the series to the topic (already linked: unchanged), under the
+/// series' row lock and the topic's `FOR KEY SHARE`; 404 for either unknown.
+pub async fn link(
+    db: &DatabaseConnection,
+    space_id: Uuid,
+    slug: &str,
+    topic: &str,
+    linked: bool,
+) -> Result<(), AppError> {
+    let slug = validate::path_slug(slug)?;
+    let topic = validate::path_slug(topic)?.to_string();
+    let txn = db.begin().await?;
+    let s = repo::find_for_update(&txn, space_id, slug)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let t = topics::service::for_link(&txn, space_id, "topic", &[topic])
+        .await
+        .map_err(|e| match e {
+            AppError::Validation(_) => AppError::NotFound,
+            e => e,
+        })?;
+    let Some(t) = t.first() else {
+        return Err(AppError::NotFound);
+    };
+    if linked {
+        let links = repo::topic_count(&txn, space_id, s.id).await?;
+        if links >= validate::TOPICS_MAX as u64 {
+            return Err(AppError::field("topics", "too_many"));
+        }
+        repo::add_topic(&txn, space_id, s.id, t.id).await?;
+    } else {
+        repo::remove_topic(&txn, space_id, s.id, t.id).await?;
+    }
+    txn.commit().await?;
+    Ok(())
 }
 
 /// Deletes the series with its points and topic links (a malformed slug or

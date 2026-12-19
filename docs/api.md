@@ -133,6 +133,7 @@ With the flag, plain-http issuers are allowed on loopback only.
 | 409 | `topic_cycle`, `topic_has_children`, `supersede_cycle`, `news_analyzed`, `news_not_ignored`, `news_ignored` | content rules, see [`api/domain.md`](api/domain.md) |
 | 409 | `storage_not_configured`, `not_a_pdf`, `file_deleted`, `extraction_not_ok` | attachment rules, see [`api/attachments.md`](api/attachments.md) |
 | 409 | `origin_gone` | `POST /api/shares/{id}/refresh`: the shared record was deleted |
+| 409 | `exists` | `POST /api/series`: a series of that slug exists (create only, nothing changed; [`api/series.md`](api/series.md)) |
 | 409 | `conflict` | a concurrent write changed a row the request depends on (a constraint it would now break); retry after re-reading |
 | 422 | `validation` | `fields: {field: reason}` (`required`, `too_long`, `invalid`, `mismatch`, `owner_not_allowed`; `unknown`: a body field the input does not have, on the content writes and `PUT /api/space`; content routes add more, see [`api/domain.md`](api/domain.md)) |
 | 410 | `file_deleted` | `GET /api/attachments/{id}/file` after "keep only the markdown" |
@@ -144,6 +145,7 @@ With the flag, plain-http issuers are allowed on loopback only.
 | 502 | `media_unavailable` | `GET /api/media/{key}`: the image's server failed, timed out, was refused by the egress rule, answered over 5 MiB or not a raster image (cause logged, never sent) |
 | 503 | `unavailable` | the database is down; a provider's discovery failed at login; a space's stored secret cannot be decrypted (`ANALYSIS__SECRET_KEY` lost or changed: ERROR log naming the space and field, never the value — re-enter the secret, see Recovery in `architecture.md`) |
 | 503 | `pdf_unavailable` | a share PDF or export: no PDF service configured (`ANALYSIS__MDCAST_URL`), no render slot within 10 s, or mdcast failed (cause logged, never sent) |
+| 503 | `render_busy` | a share create / refresh or export: a chart / mermaid block failed for a moment (renderer busy or timed out, the database down) and is not frozen as an error; retry ([`api/series.md`](api/series.md#shares-and-pdfs)) |
 | 503 | `busy` | a transient database conflict (deadlock, serialization failure) between concurrent writes; no attachment upload slot free within 30 s; retry |
 
 C0 control characters other than `\t` / `\n` (Postgres cannot store `\0`) are dropped from every JSON body

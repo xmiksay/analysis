@@ -84,8 +84,8 @@ async fn charts_draw_the_space_series() {
             .contains("over 64 KiB")
     );
 
-    // Charts are cached 60 s per space and source: new points show only with
-    // another source (or after the minute).
+    // Charts are cached per space and source, until a series of the space
+    // is written: new points show at once.
     let one = "series: gdp";
     assert!(render(&c, "chart", one).await.text().contains("No data"));
     let res = c
@@ -97,15 +97,23 @@ async fn charts_draw_the_space_series() {
         .await;
     assert_eq!(res.status, StatusCode::OK);
     assert!(
-        render(&c, "chart", one).await.text().contains("No data"),
-        "cached"
+        !render(&c, "chart", one).await.text().contains("No data"),
+        "redrawn after the write"
     );
+    let res = c
+        .call(
+            Method::DELETE,
+            "/api/series/gdp/points?from=2000-01-01",
+            None,
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.text());
     assert!(
-        !render(&c, "chart", "series: gdp\n")
-            .await
-            .text()
-            .contains("No data")
+        render(&c, "chart", one).await.text().contains("No data"),
+        "redrawn after the delete"
     );
+    c.ok("/api/series/gdp", json!({"name": "Gross"})).await;
+    assert!(render(&c, "chart", one).await.text().contains("Gross"));
     // Another space's series of the same slug is not drawn from the cache.
     let other = crate::common::seed::Fixture::new(&c.db.conn, "render-other").await;
     let res = req(Method::POST, &other.host(), "/api/render")

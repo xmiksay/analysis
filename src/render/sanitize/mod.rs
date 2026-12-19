@@ -12,11 +12,16 @@
 //!   (the app's CSS classes could restyle the page) or namespaced ones but
 //!   `xlink:href` (written as `href`).
 //! - Links: `href` of `a` only absolute `http(s)` or the app's record paths
-//!   (`/analyses/…`, `/news/…`, `/topics/…`); every other `href` only `#id`.
+//!   (`/analyses/…`, `/news/…`, `/topics/…`, no `.` / `..` segment, plain or
+//!   percent-encoded); every other `href` only `#id`.
 //!   `javascript:`, `vbscript:`, `data:` are refused in any value, `url(…)`
 //!   only as `url(#id)`.
+//! - CSS in values (presentation attributes, `style`): only the calls of
+//!   [`FUNCTIONS`] (`url(#id)`, colors, transforms), no quotes — so no
+//!   `image()`, `image-set()`, `cross-fade()`, `src()` with a string URL.
 //! - `style` attributes: an allowlist of properties with plain values (no
-//!   `url()` but `#id`, no `\`, `@`, `/*`, braces).
+//!   `url()` but `#id`, no `\`, `@`, `/*`, braces; quotes only in
+//!   `font-family`).
 //! - Ids are prefixed per document (`s{8 hex of its SHA-256}-`), and so are
 //!   the `#id` references: ids of two SVGs on one page do not collide, and none
 //!   can shadow an element id of the app (DOM clobbering).
@@ -116,9 +121,47 @@ fn simple(value: &str) -> bool {
             || c.is_whitespace()
             || matches!(
                 c,
-                '#' | '.' | ',' | '%' | '(' | ')' | '+' | '-' | '_' | ':' | ';' | '/' | '\''
+                '#' | '.' | ',' | '%' | '(' | ')' | '+' | '-' | '_' | ':' | ';' | '/'
             )
     })
+}
+
+/// The CSS functions a value may call: `url(#id)` (checked by [`urls`]),
+/// colors and transforms. Never `image()`, `image-set()`, `cross-fade()`,
+/// `element()`, `src()`, `var()`, … — they load or reference outside.
+const FUNCTIONS: &[&str] = &[
+    "url",
+    "rgb",
+    "rgba",
+    "hsl",
+    "hsla",
+    "matrix",
+    "translate",
+    "scale",
+    "rotate",
+    "skewx",
+    "skewy",
+];
+
+/// Every `(` of `value` opens a call of [`FUNCTIONS`], and nothing is quoted
+/// (a value already through [`urls`], whose quotes it dropped).
+fn calls_ok(value: &str) -> bool {
+    if value.contains(['"', '\'']) {
+        return false;
+    }
+    let mut rest = value;
+    while let Some(at) = rest.find('(') {
+        let before = &rest[..at];
+        let name_start = before
+            .rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+            .map_or(0, |i| i + 1);
+        let name = before[name_start..].to_ascii_lowercase();
+        if !FUNCTIONS.contains(&name.as_str()) {
+            return false;
+        }
+        rest = &rest[at + 1..];
+    }
+    true
 }
 
 /// A `style` attribute rebuilt from its allowed declarations.
@@ -139,11 +182,29 @@ fn style(value: &str, prefix: &str) -> Option<String> {
         if val.is_empty() || !chars_ok || allowed(STYLE_PROPERTIES, &prop).is_none() {
             continue;
         }
-        if let Some(v) = urls(val, prefix) {
+        // Font names may be quoted, and are no calls.
+        let ok = |v: &str| match prop.as_str() {
+            "font-family" => !v.contains('('),
+            _ => calls_ok(v),
+        };
+        if let Some(v) = urls(val, prefix).filter(|v| ok(v)) {
             out.push(format!("{prop}:{v}"));
         }
     }
     (!out.is_empty()).then(|| out.join(";"))
+}
+
+/// A record path that stays one: no whitespace, `\\`, `//`, no `.` / `..`
+/// segment and no percent-encoded dot, slash or backslash (a browser would
+/// resolve `/analyses/../../api/x` to `/api/x`).
+fn app_path(v: &str) -> bool {
+    let lower = v.to_ascii_lowercase();
+    let path = lower.split(['?', '#']).next().unwrap_or_default();
+    v.chars()
+        .all(|c| !c.is_whitespace() && !c.is_control() && c != '\\')
+        && !v.contains("//")
+        && !["%2e", "%2f", "%5c"].iter().any(|e| lower.contains(e))
+        && !path.split('/').any(|seg| seg == "." || seg == "..")
 }
 
 /// An `href`: `#id` anywhere; on `a` also absolute `http(s)` and the app's record paths.
@@ -156,11 +217,7 @@ fn href(element: &str, value: &str, prefix: &str) -> Option<String> {
         return None;
     }
     if APP_PATHS.iter().any(|p| v.starts_with(p)) {
-        let clean = v
-            .chars()
-            .all(|c| !c.is_whitespace() && !c.is_control() && c != '\\')
-            && !v.contains("//");
-        return clean.then(|| v.to_string());
+        return app_path(v).then(|| v.to_string());
     }
     let u = url::Url::parse(v).ok()?;
     (matches!(u.scheme(), "http" | "https") && u.has_host()).then(|| u.to_string())
@@ -171,6 +228,8 @@ fn href(element: &str, value: &str, prefix: &str) -> Option<String> {
 fn attributes(e: &BytesStart, element: &str, prefix: &str) -> Result<Option<String>, Refused> {
     let mut out = String::new();
     let mut animated = None;
+    // `href` and `xlink:href` both write `href`: the first one only.
+    let mut written: Vec<&'static str> = Vec::new();
     for a in e.attributes().with_checks(true) {
         let a = a.map_err(|_| Refused::Malformed)?;
         let raw = a.key.as_ref();
@@ -178,6 +237,9 @@ fn attributes(e: &BytesStart, element: &str, prefix: &str) -> Result<Option<Stri
         let Some(name) = allowed(ATTRIBUTES, name) else {
             continue;
         };
+        if written.contains(&name) {
+            continue;
+        }
         let value = a
             .normalized_value(XmlVersion::Implicit1_0)
             .map_err(|_| Refused::Malformed)?;
@@ -193,10 +255,11 @@ fn attributes(e: &BytesStart, element: &str, prefix: &str) -> Result<Option<Stri
                 animated.map(str::to_string)
             }
             _ if allowed(TEXT_ATTRIBUTES, name).is_some() => Some(value.to_string()),
-            _ if simple(&value) => urls(&value, prefix),
+            _ if simple(&value) => urls(&value, prefix).filter(|v| calls_ok(v)),
             _ => None,
         };
         if let Some(v) = kept {
+            written.push(name);
             out.push(' ');
             out.push_str(name);
             out.push_str("=\"");

@@ -98,11 +98,13 @@ case of one replica, all at once:
 | uploads and `from-url` downloads (one slot pool) | 3 | ≤ 64 MiB | 192 MiB |
 | article fetches of PDFs (the article slots) | 4 | ≤ 64 MiB | 256 MiB |
 | PDF extractions: the file (≤ 50 MiB), pdfium's document, one page rendered at 2.5× (RGBA + its copy, ≤ ~105 MB at the 2.1 M pt² page cap), pdf2md's figures and text before our caps | 2 | ~200 MiB | 400 MiB |
+| mermaid diagrams: child processes in the pod's cgroup, each capped by `RLIMIT_AS` (`ANALYSIS__MERMAID_MEMORY_MB`, default 512; normal diagrams ~20 MB, a hostile one is killed at the cap) | 2 | ≤ 512 MiB | 1 GiB |
 | the rest: runtime, DB pool, HTML article conversions (4 × ≤ 5 MiB input), the image store / proxy | | | ~100 MiB |
-| **total** | | | **≈ 950 MiB** |
+| **total** | | | **≈ 2 GiB** |
 
-So the pod's memory limit should be **1Gi** (request 256Mi): the chart's current 512Mi limit is too low
-for the worst case — raise it in Sourcelab/deploy. A hostile PDF can still exceed the extraction's share
+So the pod's memory limit should be **2Gi** (request 256Mi), or **1.5Gi** with
+`ANALYSIS__MERMAID_MEMORY_MB=256` (the mermaid share halves; still ample for real diagrams): the chart's
+current 512Mi limit is too low for the worst case — raise it in Sourcelab/deploy. A hostile PDF can still exceed the extraction's share
 (huge embedded images, many rendered regions: pdf2md has no limits of its own,
 [xmiksay/pdfparser#1](https://github.com/xmiksay/pdfparser/issues/1)). An OOM kill restarts the pod; the
 PDF that caused it is claimed once more, then fails as `processing interrupted` instead of crash-looping.

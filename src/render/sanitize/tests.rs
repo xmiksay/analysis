@@ -168,7 +168,8 @@ fn references_stay_internal_and_prefixed() {
         out.contains(&format!(r#"marker-end="url(#{p}arrow)""#)),
         "{out}"
     );
-    assert!(out.contains(&format!(r#"fill="url(#{p}g1)""#)), "{out}");
+    // No quotes in a presentation value, not even around a local reference.
+    assert!(!out.contains("fill="), "{out}");
     assert!(!out.contains("evil"), "{out}");
     assert!(
         out.contains(&format!(r##"<use href="#{p}arrow"/>"##)),
@@ -310,4 +311,80 @@ fn mermaid_output_survives() {
     assert!(out.contains("href=\"https://example.com/docs\""), "{out}");
     // Its own output passes again.
     assert_inert(&clean(&out));
+}
+
+#[test]
+fn css_calls_are_only_local_references_colors_and_transforms() {
+    let svg = r##"<svg><rect mask="image-set('https://evil.example/b.png' 1x)"/><rect mask="image-set(https://evil.example/b.png 1x)"/><rect filter="url(#a) image('https://e/x')"/><rect fill="cross-fade(url(#a), red)"/><rect fill="element(#a)"/><rect fill="src('https://e/x')"/><rect fill="var(--x)"/><rect fill="(1)"/><rect fill="rgb(1, 2, 3)" stroke="hsla(1, 2%, 3%, 0.5)" transform="translate(1, 2) rotate(3) scale(2) skewX(1) matrix(1 0 0 1 0 0)" filter="url(#f)"/><rect style="mask: image-set('https://e/b.png' 1x); fill: image('https://e/x'); stroke: cross-fade(red, blue); color: rgb(1,2,3); filter: url('#f')"/></svg>"##;
+    let out = clean(svg);
+    assert_inert(&out);
+    for bad in [
+        "image",
+        "cross-fade",
+        "element(",
+        "src(",
+        "var(",
+        "evil",
+        "https",
+    ] {
+        assert!(!out.contains(bad), "{bad} in {out}");
+    }
+    let p = prefix(svg);
+    assert!(
+        out.contains(&format!(
+            r#"<rect fill="rgb(1, 2, 3)" stroke="hsla(1, 2%, 3%, 0.5)" transform="translate(1, 2) rotate(3) scale(2) skewX(1) matrix(1 0 0 1 0 0)" filter="url(#{p}f)"/>"#
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!(
+            r#"<rect style="color:rgb(1,2,3);filter:url(#{p}f)"/>"#
+        )),
+        "{out}"
+    );
+    assert_eq!(out.matches("<rect/>").count(), 8, "{out}");
+}
+
+#[test]
+fn an_attribute_is_written_once() {
+    let out = clean(
+        r##"<svg><a href="#a" xlink:href="#b"><text>x</text></a><use xlink:href="#c" href="#d"/></svg>"##,
+    );
+    let p = prefix(
+        r##"<svg><a href="#a" xlink:href="#b"><text>x</text></a><use xlink:href="#c" href="#d"/></svg>"##,
+    );
+    assert!(out.contains(&format!(r##"<a href="#{p}a">"##)), "{out}");
+    assert!(out.contains(&format!(r##"<use href="#{p}c"/>"##)), "{out}");
+    // Valid XML: it parses again with duplicate checks on.
+    assert_eq!(clean(&out).matches("href=").count(), 2);
+}
+
+#[test]
+fn app_paths_cannot_climb_out() {
+    let svg = |href: &str| format!(r#"<svg><a href="{href}"><text>x</text></a></svg>"#);
+    for bad in [
+        "/analyses/../../api/x",
+        "/analyses/..",
+        "/analyses/./x",
+        "/analyses/%2e%2e/%2e%2e/api/x",
+        "/analyses/%2E%2E/api",
+        "/analyses/.%2e/api",
+        "/analyses/x%2f..%2f..%2fapi",
+        "/analyses/x%5c..",
+    ] {
+        let out = clean(&svg(bad));
+        assert!(!out.contains("href"), "{bad}: {out}");
+    }
+    for ok in ["/analyses/a.b", "/topics/x/overview/y?v=1#h", "/news/..x"] {
+        assert!(clean(&svg(ok)).contains(&format!("href=\"{ok}\"")), "{ok}");
+    }
+}
+
+#[test]
+fn overflow_is_not_kept() {
+    let out = clean(
+        r#"<svg overflow="visible"><rect overflow="visible" style="overflow: visible; fill: red"/></svg>"#,
+    );
+    assert!(!out.contains("overflow"), "{out}");
+    assert!(out.contains(r#"style="fill:red""#), "{out}");
 }

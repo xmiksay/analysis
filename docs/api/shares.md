@@ -40,8 +40,10 @@ The snapshot is the record's text made public:
   ```` ```mermaid ```` block is drawn when the snapshot is taken (and for a direct export), its sanitized
   SVG frozen like an image — `img/{sha256}.svg`, a `share_images` row, counted against the 100 images /
   50 MiB — and the block replaced by `![Chart](img/…)` / `![Diagram](img/…)`. A chart shows the data of
-  the snapshot time (a refresh draws it again). A block that cannot be drawn becomes its message as text
-  (`[Chart unavailable: unknown series …]`) with a `render_failed` warning. A path `/api/render/{sha}.svg`
+  the snapshot time (a refresh draws it again). A block that cannot be drawn for good (bad syntax, unknown
+  series, too complex) becomes its message as text (`[Chart unavailable: unknown series …]`) with a
+  `render_failed` warning; one that failed for a moment (renderer busy or timed out, the database down) is
+  never frozen: the create, refresh or export answers `503 render_busy` (nothing stored; try again). A path `/api/render/{sha}.svg`
   written by hand is not an image (`image_unavailable`).
 
 `warnings` of a create / refresh: `{code, value}` with `value` = the image source as written (≤ 300

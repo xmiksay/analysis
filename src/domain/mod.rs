@@ -101,7 +101,10 @@ pub fn router() -> Router<AppState> {
                 .put(skills::routes::put)
                 .delete(skills::routes::delete),
         )
-        .route("/series", get(series::routes::list))
+        .route(
+            "/series",
+            get(series::routes::list).post(series::routes::create),
+        )
         .route(
             "/series/{slug}",
             get(series::routes::get)
@@ -115,6 +118,10 @@ pub fn router() -> Router<AppState> {
                 .delete(series::routes::delete_points),
         )
         .route("/series/{slug}/query", get(series::routes::query))
+        .route(
+            "/series/{slug}/topics/{topic}",
+            put(series::routes::link_topic).delete(series::routes::unlink_topic),
+        )
         .route("/work-queue", get(staleness::routes::get_work_queue))
         .route("/search", get(search::routes::get_search))
 }

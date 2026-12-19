@@ -418,7 +418,9 @@ the UI (charts inline in the reader and editor preview, series pages). Reference
   state; deterministic, snapshot-tested), no JS chart library. Unknown series / bad syntax → an error box,
   never a 500.
 - **Mermaid**: ```` ```mermaid ```` → **mermaid-svg 0.8** (pure Rust, as mdcast) on the server; untrusted
-  input: ≤ 64 KiB, `spawn_blocking` with a timeout and `catch_unwind`, errors → error box.
+  input: ≤ 64 KiB, cheap pre-checks (lines, nesting, gantt ticks), then a child process of the server's
+  own binary (`render-mermaid`) under `RLIMIT_AS` / `RLIMIT_CPU`, killed past its wall clock or output
+  cap; a source that hit a limit is remembered 10 min; errors → error box ([`api/series.md`](api/series.md)).
 - **SVG sanitizer** (server, allowlist, quick-xml) on every SVG sent: allowlisted elements and attributes,
   no scripts / `foreignObject` / `style` elements / handlers / `class`, links only `http(s)` or the app's
   record paths, `url(#id)` only, ids prefixed per document.

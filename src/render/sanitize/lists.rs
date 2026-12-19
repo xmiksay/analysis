@@ -110,7 +110,6 @@ pub const ATTRIBUTES: &[&str] = &[
     "shape-rendering",
     "text-rendering",
     "vector-effect",
-    "overflow",
     "paint-order",
     "refX",
     "refY",

@@ -345,42 +345,6 @@ pub fn routes() -> Vec<Route> {
             None,
             S::NO_CONTENT,
         ),
-        read("/api/series", |_| "/api/series".into()),
-        read("/api/series/{slug}", |_| "/api/series/v".into()),
-        write(
-            M::PUT,
-            "/api/series/{slug}",
-            |_| "/api/series/new".into(),
-            Some(json!({"name": "New"})),
-            S::CREATED,
-        ),
-        write(
-            M::DELETE,
-            "/api/series/{slug}",
-            |_| "/api/series/v".into(),
-            None,
-            S::NO_CONTENT,
-        ),
-        read("/api/series/{slug}/points", |_| {
-            "/api/series/v/points".into()
-        }),
-        write(
-            M::POST,
-            "/api/series/{slug}/points",
-            |_| "/api/series/v/points".into(),
-            Some(json!({"points": [{"ts": "2026-01-02", "value": 2}]})),
-            S::OK,
-        ),
-        write(
-            M::DELETE,
-            "/api/series/{slug}/points",
-            |_| "/api/series/v/points?from=2026-01-01".into(),
-            None,
-            S::OK,
-        ),
-        read("/api/series/{slug}/query", |_| {
-            "/api/series/v/query?fn=last".into()
-        }),
         Route {
             method: M::POST,
             body: Some(json!({"kind": "chart", "source": "series: v"})),

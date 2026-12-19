@@ -6,6 +6,8 @@
 use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 
+use analysis::render::mermaid::Mermaid;
+
 use crate::{Ctx, page_path};
 
 const BODY: &str = "Rates:\n\n```chart\nseries: eur\ntitle: EUR\n```\n\n\
@@ -118,4 +120,49 @@ async fn a_hand_written_render_path_is_not_an_image() {
     let md = created["share"]["markdown"].as_str().expect("md");
     assert!(!md.contains("img/"), "{md}");
     assert_eq!(created["warnings"][0]["code"], "image_unavailable");
+}
+
+#[tokio::test]
+async fn a_block_that_fails_for_a_moment_is_not_frozen() {
+    // A renderer that cannot start: a temporary failure, like a busy one.
+    let broken = Mermaid::new(
+        "/nonexistent/analysis".into(),
+        analysis::render::mermaid::Limits::default(),
+    );
+    let c = Ctx::with_mermaid("blocks-busy", Some(broken)).await;
+    c.analysis("a", "```mermaid\nflowchart LR\n  A --> B\n```\n")
+        .await;
+    let res = c
+        .call(
+            Method::POST,
+            "/api/shares",
+            Some(json!({"kind": "analysis", "key": "a"})),
+        )
+        .await;
+    assert_eq!(
+        res.status,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "{}",
+        res.text()
+    );
+    assert_eq!(res.json()["code"], "render_busy");
+    assert_eq!(c.count("SELECT count(*) AS n FROM shares").await, 0);
+    let res = c
+        .call(Method::GET, "/api/export/pdf?kind=analysis&key=a", None)
+        .await;
+    assert_eq!(
+        res.status,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "{}",
+        res.text()
+    );
+    assert_eq!(res.json()["code"], "render_busy");
+
+    // A diagram that is wrong for good is frozen as its message.
+    let ok = Ctx::new("blocks-perm").await;
+    ok.analysis("b", "```mermaid\nnot a diagram\n```\n").await;
+    let created = ok.share("analysis", "b").await;
+    assert_eq!(created["warnings"][0]["code"], "render_failed");
+    let md = created["share"]["markdown"].as_str().expect("md");
+    assert!(md.contains("Diagram unavailable"), "{md}");
 }

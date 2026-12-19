@@ -1,6 +1,8 @@
 //! Data access of `series_points`; the callers hold the series row's lock
 //! for every write (`super::find_for_update`), so `point_count` stays exact.
 
+use std::collections::HashMap;
+
 use chrono::{DateTime, Utc};
 use sea_orm::{ConnectionTrait, FromQueryResult};
 use uuid::Uuid;
@@ -205,4 +207,41 @@ pub async fn one(
         "SELECT ts, value FROM series_points WHERE {w} ORDER BY {order} LIMIT 1"
     ));
     Ok(q.all::<Row>(db).await?.pop().map(Point::from))
+}
+
+#[derive(Debug, FromQueryResult)]
+struct LastRow {
+    series_id: Uuid,
+    ts: DateTime<Utc>,
+    value: f64,
+}
+
+/// The last point of each series of `ids` (series without points left out):
+/// one statement, one primary-key probe per series.
+pub async fn last_of(
+    db: &impl ConnectionTrait,
+    space_id: Uuid,
+    ids: Vec<Uuid>,
+) -> anyhow::Result<HashMap<Uuid, Point>> {
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let mut q = Sql::new("");
+    let (s, ids) = (q.bind(space_id), q.bind(ids));
+    q.push(&format!(
+        "SELECT i.id AS series_id, p.ts, p.value FROM unnest({ids}::uuid[]) AS i(id) \
+         CROSS JOIN LATERAL (SELECT ts, value FROM series_points \
+           WHERE space_id = {s} AND series_id = i.id ORDER BY ts DESC LIMIT 1) p"
+    ));
+    Ok(q.all::<LastRow>(db)
+        .await?
+        .into_iter()
+        .map(|r| {
+            let p = Point {
+                ts: r.ts,
+                value: r.value,
+            };
+            (r.series_id, p)
+        })
+        .collect())
 }

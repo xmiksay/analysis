@@ -163,6 +163,53 @@ pub async fn replace_topics(
     Ok(())
 }
 
+/// Topics linked to the series.
+pub async fn topic_count(
+    db: &impl ConnectionTrait,
+    space_id: Uuid,
+    series_id: Uuid,
+) -> anyhow::Result<u64> {
+    let mut q = Sql::new("");
+    let (s, id) = (q.bind(space_id), q.bind(series_id));
+    q.push(&format!(
+        "SELECT count(*) FROM series_topics WHERE space_id = {s} AND series_id = {id}"
+    ));
+    q.count(db).await
+}
+
+/// Links the series to a topic (already linked: nothing).
+pub async fn add_topic(
+    db: &impl ConnectionTrait,
+    space_id: Uuid,
+    series_id: Uuid,
+    topic_id: Uuid,
+) -> anyhow::Result<()> {
+    let mut q = Sql::new("");
+    let (s, id, t) = (q.bind(space_id), q.bind(series_id), q.bind(topic_id));
+    q.push(&format!(
+        "INSERT INTO series_topics (space_id, series_id, topic_id) VALUES ({s}, {id}, {t}) \
+         ON CONFLICT DO NOTHING"
+    ));
+    db.execute(q.stmt()).await?;
+    Ok(())
+}
+
+/// Unlinks the series from a topic (not linked: nothing).
+pub async fn remove_topic(
+    db: &impl ConnectionTrait,
+    space_id: Uuid,
+    series_id: Uuid,
+    topic_id: Uuid,
+) -> anyhow::Result<()> {
+    let mut q = Sql::new("");
+    let (s, id, t) = (q.bind(space_id), q.bind(series_id), q.bind(topic_id));
+    q.push(&format!(
+        "DELETE FROM series_topics WHERE space_id = {s} AND series_id = {id} AND topic_id = {t}"
+    ));
+    db.execute(q.stmt()).await?;
+    Ok(())
+}
+
 /// A topic link: the series' id and slug, the topic's id and slug.
 #[derive(Debug, FromQueryResult)]
 pub struct TopicLink {

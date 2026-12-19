@@ -7,7 +7,7 @@ use axum::http::StatusCode;
 use super::service::{self, points};
 use super::{
     Points, PointsDeleted, PointsInput, PointsQuery, PointsRange, PointsWritten, QueryResult,
-    Series, SeriesInput, SeriesListQuery, SeriesQuery, SeriesSummary,
+    Series, SeriesCreate, SeriesInput, SeriesListQuery, SeriesQuery, SeriesSummary,
 };
 use crate::app::AppState;
 use crate::domain::paging::Paged;
@@ -47,6 +47,68 @@ pub async fn get(
 }
 
 #[utoipa::path(
+    operation_id = "create_series",
+    post, path = "/api/series", tag = "series", request_body = SeriesCreate,
+    responses(
+        (status = 201, description = "Created (editor+); never changes an existing series",
+            body = Series),
+        (status = 409, description = "`exists`: a series of that slug exists (nothing changed)",
+            body = ErrorBody),
+        (status = 422, description = "As `PUT /api/series/{slug}` for a new series",
+            body = ErrorBody),
+    )
+)]
+pub async fn create(
+    State(state): State<AppState>,
+    scope: Editor,
+    Body(body): Body<SeriesCreate>,
+) -> Result<(StatusCode, Json<Series>), AppError> {
+    let (slug, input) = body.split();
+    let s = service::create(&state.db, scope.space_id, &slug, input).await?;
+    // A chart of this slug may have drawn `unknown series`.
+    state.render.forget_charts(scope.space_id);
+    Ok((StatusCode::CREATED, Json(s)))
+}
+
+#[utoipa::path(
+    operation_id = "link_series_topic",
+    put, path = "/api/series/{slug}/topics/{topic}", tag = "series",
+    params(("slug" = String, Path), ("topic" = String, Path, description = "A topic slug")),
+    responses(
+        (status = 204, description = "Linked (editor+; already linked: unchanged)"),
+        (status = 404, description = "No such series or topic", body = ErrorBody),
+        (status = 422, description = "`validation` (`topics` = `too_many`: the series has 100)",
+            body = ErrorBody),
+    )
+)]
+pub async fn link_topic(
+    State(state): State<AppState>,
+    scope: Editor,
+    Path((slug, topic)): Path<(String, String)>,
+) -> Result<StatusCode, AppError> {
+    service::link(&state.db, scope.space_id, &slug, &topic, true).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(
+    operation_id = "unlink_series_topic",
+    delete, path = "/api/series/{slug}/topics/{topic}", tag = "series",
+    params(("slug" = String, Path), ("topic" = String, Path, description = "A topic slug")),
+    responses(
+        (status = 204, description = "Unlinked (editor+; not linked: unchanged)"),
+        (status = 404, description = "No such series or topic", body = ErrorBody),
+    )
+)]
+pub async fn unlink_topic(
+    State(state): State<AppState>,
+    scope: Editor,
+    Path((slug, topic)): Path<(String, String)>,
+) -> Result<StatusCode, AppError> {
+    service::link(&state.db, scope.space_id, &slug, &topic, false).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(
     operation_id = "upsert_series",
     put, path = "/api/series/{slug}", tag = "series", params(("slug" = String, Path)),
     request_body = SeriesInput,
@@ -66,6 +128,8 @@ pub async fn put(
     Body(body): Body<SeriesInput>,
 ) -> Result<(StatusCode, Json<Series>), AppError> {
     let (s, created) = service::upsert(&state.db, scope.space_id, &slug, body).await?;
+    // A chart shows the series' name and unit.
+    state.render.forget_charts(scope.space_id);
     let status = if created {
         StatusCode::CREATED
     } else {
@@ -88,6 +152,7 @@ pub async fn delete(
     Path(slug): Path<String>,
 ) -> Result<StatusCode, AppError> {
     service::delete(&state.db, scope.space_id, &slug).await?;
+    state.render.forget_charts(scope.space_id);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -130,9 +195,10 @@ pub async fn write_points(
     Path(slug): Path<String>,
     Body(body): Body<PointsInput>,
 ) -> Result<Json<PointsWritten>, AppError> {
-    Ok(Json(
-        points::write(&state.db, scope.space_id, &slug, &body).await?,
-    ))
+    let r = points::write(&state.db, scope.space_id, &slug, &body).await?;
+    // Their charts redraw at once, not after the cache's minute.
+    state.render.forget_charts(scope.space_id);
+    Ok(Json(r))
 }
 
 #[utoipa::path(
@@ -152,9 +218,10 @@ pub async fn delete_points(
     Path(slug): Path<String>,
     Params(q): Params<PointsRange>,
 ) -> Result<Json<PointsDeleted>, AppError> {
-    Ok(Json(
-        points::delete(&state.db, scope.space_id, &slug, &q).await?,
-    ))
+    let r = points::delete(&state.db, scope.space_id, &slug, &q).await?;
+    // Their charts redraw at once, not after the cache's minute.
+    state.render.forget_charts(scope.space_id);
+    Ok(Json(r))
 }
 
 #[utoipa::path(

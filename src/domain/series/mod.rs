@@ -54,6 +54,38 @@ pub struct SeriesInput {
     pub topics: Patch<Vec<String>>,
 }
 
+/// `POST /api/series`: a new series only (its slug taken: 409 `exists`).
+#[derive(Clone, Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SeriesCreate {
+    /// The new series' slug.
+    pub slug: String,
+    /// ≤ 200 characters (missing / `null`: 422 `required`).
+    #[serde(default)]
+    pub name: Option<String>,
+    /// As in [`SeriesInput`].
+    #[serde(default)]
+    pub unit: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    /// Topic slugs (≤ 100; unknown: 422).
+    #[serde(default)]
+    pub topics: Option<Vec<String>>,
+}
+
+impl SeriesCreate {
+    /// The slug and the fields as a write of a new series.
+    pub fn split(self) -> (String, SeriesInput) {
+        let input = SeriesInput {
+            name: self.name.map_or(Patch::Null, Patch::Value),
+            unit: self.unit.map_or(Patch::Missing, Patch::Value),
+            description: self.description.map_or(Patch::Missing, Patch::Value),
+            topics: self.topics.map_or(Patch::Missing, Patch::Value),
+        };
+        (self.slug, input)
+    }
+}
+
 /// A series' own fields after a write: the stored ones merged with the input, validated.
 #[derive(Debug, PartialEq, Eq)]
 pub struct SeriesFields {
@@ -118,15 +150,19 @@ pub struct SeriesSummary {
     pub unit: String,
     pub topics: Vec<String>,
     pub point_count: u64,
+    /// The latest point (`null`: none yet).
+    pub last: Option<Point>,
     pub updated_at: DateTime<Utc>,
 }
 
 /// A series linked to a topic (the topic detail).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, ToSchema)]
 pub struct SeriesRef {
     pub slug: String,
     pub name: String,
     pub unit: String,
+    /// The latest point (`null`: none yet).
+    pub last: Option<Point>,
 }
 
 #[derive(Debug, Default, Deserialize, IntoParams)]
@@ -273,7 +309,8 @@ pub enum QueryFn {
     Last,
     /// The last point's value minus the first one's.
     Change,
-    /// `change` in percent of |first| (`null` when the first value is 0).
+    /// `change` in percent of |first| (`null` when the first value is 0 or the
+    /// ratio is beyond a finite number).
     ChangePct,
 }
 
@@ -299,7 +336,8 @@ pub struct QueryResult {
     /// The period as resolved (`null`: open).
     pub from: Option<DateTime<Utc>>,
     pub to: Option<DateTime<Utc>>,
-    /// `null`: no point in the period (or `change_pct` from 0).
+    /// `null`: no point in the period, or no finite value (`change_pct` from 0
+    /// or beyond f64).
     pub value: Option<f64>,
     /// Points in the period.
     pub count: u64,
@@ -311,7 +349,9 @@ pub struct QueryResult {
 }
 
 /// The `QueryResult` value of `func` (pure): from the first and last point,
-/// the extreme point (`min` / `max`) or the mean.
+/// the extreme point (`min` / `max`) or the mean; `None` when it is not a
+/// finite number (`change_pct` from 0, or a ratio beyond f64 such as
+/// 1e300 / 1e-300).
 pub fn compute(
     func: QueryFn,
     first: Option<Point>,
@@ -319,7 +359,7 @@ pub fn compute(
     extreme: Option<Point>,
     mean: Option<f64>,
 ) -> Option<f64> {
-    match func {
+    let v = match func {
         QueryFn::Avg => mean,
         QueryFn::Min | QueryFn::Max => extreme.map(|p| p.value),
         QueryFn::First => first.map(|p| p.value),
@@ -329,7 +369,8 @@ pub fn compute(
             let (f, l) = (first?.value, last?.value);
             (f != 0.0).then(|| (l - f) / f.abs() * 100.0)
         }
-    }
+    };
+    v.filter(|v| v.is_finite())
 }
 
 #[cfg(test)]

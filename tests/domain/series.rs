@@ -146,7 +146,7 @@ async fn series_crud_merge_and_topics() {
     let t = c.json("/api/topics/rates").await;
     assert_eq!(
         t["series"],
-        json!([{"slug": "cnb-eur", "name": "EUR buy", "unit": "CZK"}])
+        json!([{"slug": "cnb-eur", "name": "EUR buy", "unit": "CZK", "last": null}])
     );
     assert_eq!(t["topic"]["series"], json!(["cnb-eur"]));
     let topics = c.json("/api/topics").await;

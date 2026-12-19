@@ -1,10 +1,13 @@
 //! The rendered SVGs in memory, per process: bounded by entries and bytes,
 //! the oldest insert evicted first, each entry with its own lifetime
-//! (diagrams long, charts briefly: their data change).
+//! (diagrams long, charts briefly: their data change). A chart entry carries
+//! its space: a series write drops them all ([`Cache::forget_space`]).
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
+
+use uuid::Uuid;
 
 const MAX_ENTRIES: usize = 1024;
 const MAX_BYTES: usize = 32 * 1024 * 1024;
@@ -15,6 +18,8 @@ struct Entry {
     svg: Arc<str>,
     error: Option<Arc<str>>,
     until: Instant,
+    /// The space whose data it shows (a chart).
+    space: Option<Uuid>,
 }
 
 #[derive(Default)]
@@ -44,6 +49,7 @@ impl Cache {
     pub fn put(
         &self,
         key: Key,
+        space: Option<Uuid>,
         svg: Arc<str>,
         error: Option<Arc<str>>,
         ttl: Duration,
@@ -73,8 +79,23 @@ impl Cache {
                 svg,
                 error,
                 until: now + ttl,
+                space,
             },
         );
+    }
+
+    /// Drops every entry of `space` (its charts: their series changed).
+    pub fn forget_space(&self, space: Uuid) {
+        let mut inner = self.inner();
+        let Inner { map, order, bytes } = &mut *inner;
+        map.retain(|_, e| {
+            let keep = e.space != Some(space);
+            if !keep {
+                *bytes -= e.svg.len();
+            }
+            keep
+        });
+        order.retain(|k| map.contains_key(k));
     }
 
     #[cfg(test)]
@@ -98,12 +119,20 @@ mod tests {
     fn entries_expire_and_the_oldest_go_first() {
         let c = Cache::default();
         let now = Instant::now();
-        c.put(key(1), "<svg/>".into(), None, Duration::from_secs(60), now);
+        c.put(
+            key(1),
+            None,
+            "<svg/>".into(),
+            None,
+            Duration::from_secs(60),
+            now,
+        );
         assert_eq!(c.get(&key(1), now).map(|e| e.1), Some(None));
         assert!(c.get(&key(1), now + Duration::from_secs(60)).is_none());
         for n in 0..(MAX_ENTRIES as u32 + 10) {
             c.put(
                 key(n),
+                None,
                 "<svg/>".into(),
                 Some("e".into()),
                 Duration::from_secs(60),
@@ -116,6 +145,7 @@ mod tests {
         // Replacing an entry keeps the byte count exact.
         c.put(
             key(5000),
+            None,
             "x".repeat(100).into(),
             None,
             Duration::from_secs(1),
@@ -123,6 +153,7 @@ mod tests {
         );
         c.put(
             key(5000),
+            None,
             "x".repeat(10).into(),
             None,
             Duration::from_secs(1),
@@ -137,18 +168,44 @@ mod tests {
         let now = Instant::now();
         let big: Arc<str> = "x".repeat(MAX_BYTES / 8).into();
         for n in 0..20 {
-            c.put(key(n), big.clone(), None, Duration::from_secs(60), now);
+            c.put(
+                key(n),
+                None,
+                big.clone(),
+                None,
+                Duration::from_secs(60),
+                now,
+            );
         }
         assert!(c.len().1 <= MAX_BYTES);
         assert_eq!(c.len().0, 8);
         // Larger than an eighth: not kept at all.
         c.put(
             key(99),
+            None,
             "x".repeat(MAX_BYTES / 8 + 1).into(),
             None,
             Duration::from_secs(60),
             now,
         );
         assert!(c.get(&key(99), now).is_none());
+    }
+
+    #[test]
+    fn a_space_forgets_its_charts_only() {
+        let c = Cache::default();
+        let now = Instant::now();
+        let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+        let ttl = Duration::from_secs(60);
+        c.put(key(1), Some(a), "<svg>a</svg>".into(), None, ttl, now);
+        c.put(key(2), Some(b), "<svg>b</svg>".into(), None, ttl, now);
+        c.put(key(3), None, "<svg/>".into(), None, ttl, now);
+        c.forget_space(a);
+        assert!(c.get(&key(1), now).is_none());
+        assert!(c.get(&key(2), now).is_some());
+        assert!(c.get(&key(3), now).is_some());
+        assert_eq!(c.len(), (2, 12 + 6));
+        // The order queue follows: later inserts still evict correctly.
+        assert_eq!(c.inner().order.len(), 2);
     }
 }
