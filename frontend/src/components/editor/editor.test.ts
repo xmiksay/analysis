@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { Editor, type JSONContent } from "@tiptap/core";
-import { flushPromises, mount } from "@vue/test-utils";
+import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
 import { createPinia } from "pinia";
 import { createMemoryHistory } from "vue-router";
 import { defineComponent, h, ref } from "vue";
@@ -41,8 +41,17 @@ let x = 1;
 - [ ] todo
 - [x] done`;
 
-const headless = (markdown: string) =>
-  new Editor({ extensions: editorExtensions(), content: markdown, contentType: "markdown" });
+// Editors left alive keep prosemirror's selection timers running past the jsdom teardown,
+// where they throw "document is not defined" as an unhandled error and fail the run.
+enableAutoUnmount(afterEach);
+const editors: Editor[] = [];
+afterEach(() => editors.splice(0).forEach((ed) => ed.destroy()));
+
+const headless = (markdown: string) => {
+  const ed = new Editor({ extensions: editorExtensions(), content: markdown, contentType: "markdown" });
+  editors.push(ed);
+  return ed;
+};
 
 /** Blank-line runs are layout, not content: tiptap pads tables with an extra one. */
 const squeeze = (md: string) => md.replace(/\n{3,}/g, "\n\n").trim();
