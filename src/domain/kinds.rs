@@ -50,6 +50,11 @@ text_enum! {
 }
 
 text_enum! {
+    /// What a share is a snapshot of (`shares.kind`).
+    ShareKind { Analysis, News, OverviewPage, Review }
+}
+
+text_enum! {
     /// `new → triaged | ignored → analyzed`.
     NewsStatus { New, Triaged, Ignored, Analyzed }
 }

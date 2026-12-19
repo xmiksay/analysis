@@ -149,6 +149,14 @@ async fn serve() -> Result<()> {
         ),
     }
     ingest::spawn(db.clone(), state.fetcher.clone(), state.storage.clone());
+    match &cfg.mdcast {
+        Some(c) => {
+            // Operator-set (in-cluster): not subject to the egress rule of fetched content.
+            state.pdf = Some(analysis::mdcast::Renderer::new(c)?);
+            tracing::info!(concurrency = c.concurrency, "PDF service");
+        }
+        None => tracing::info!("no PDF service: share and export PDFs answer 503"),
+    }
 
     let listener = tokio::net::TcpListener::bind(cfg.listen)
         .await

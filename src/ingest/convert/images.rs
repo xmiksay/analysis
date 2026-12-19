@@ -159,7 +159,7 @@ pub fn rewrite_images(md: &str, mut decide: impl FnMut(&Url) -> ImageAction) -> 
 /// as such. A defused block may expose new raw HTML (a block turned paragraph
 /// takes the next lines as its own), so it repeats; after [`DEFUSE_PASSES`]
 /// every `<` is escaped.
-fn defuse_html(md: &str) -> Cow<'_, str> {
+pub fn defuse_html(md: &str) -> Cow<'_, str> {
     let mut text = Cow::Borrowed(md);
     if !md.contains('<') {
         return text;

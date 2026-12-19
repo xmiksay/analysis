@@ -124,7 +124,7 @@ async fn authenticate_space(
 }
 
 /// HTTP/2 carries the host in the URI, HTTP/1.1 in `Host`.
-fn request_authority(req: &Request) -> Option<String> {
+pub fn request_authority(req: &Request) -> Option<String> {
     req.uri()
         .authority()
         .map(|a| a.as_str().to_string())

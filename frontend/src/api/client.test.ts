@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError, get, send, sendForm, sendStatus } from "./client";
+import { ApiError, dispositionName, download, get, send, sendForm, sendStatus } from "./client";
 
 function mockFetch(impl: () => Promise<Response>) {
   const fn = vi.fn(impl);
@@ -138,5 +138,46 @@ describe("api client mutations", () => {
       code: "last_owner",
       fields: {},
     });
+  });
+
+  it("downloads a file with the server's name, its query in the URL", async () => {
+    const fn = mockFetch(() =>
+      Promise.resolve(
+        new Response("%PDF-1.7", {
+          status: 200,
+          headers: { "Content-Type": "application/pdf", "Content-Disposition": `attachment; filename="Q3 _.pdf"; filename*=UTF-8''Q3%20%C4%8D.pdf` },
+        }),
+      ),
+    );
+    const { blob, filename } = await download("/api/export/pdf", { query: { kind: "analysis", key: "q3" } });
+    expect(filename).toBe("Q3 č.pdf");
+    expect(await blob.text()).toBe("%PDF-1.7");
+    expect((fn.mock.calls[0] as unknown as [string])[0]).toBe("/api/export/pdf?kind=analysis&key=q3");
+    expect(sentHeaders(fn).get("Accept")).toBe("*/*");
+  });
+
+  it("throws a download's JSON error code", async () => {
+    mockFetch(() => json(503, { code: "pdf_unavailable" }));
+    await expect(download("/api/export/pdf", { query: { kind: "news", key: "n1" } })).rejects.toMatchObject({ status: 503, code: "pdf_unavailable" });
+  });
+
+  it("reads a Content-Disposition file name", () => {
+    expect(dispositionName(null)).toBeNull();
+    expect(dispositionName('attachment; filename="a.pdf"')).toBe("a.pdf");
+    expect(dispositionName("attachment; filename=\"a_.pdf\"; filename*=UTF-8''%E2%82%AC.pdf")).toBe("€.pdf");
+    // A malformed escape falls back to the ASCII name.
+    expect(dispositionName("attachment; filename=\"x.pdf\"; filename*=UTF-8''%E2%8.pdf")).toBe("x.pdf");
+    expect(dispositionName("inline")).toBeNull();
+    expect(dispositionName("attachment; filename=plain.pdf")).toBe("plain.pdf");
+    expect(dispositionName('attachment; filename="a \\"q\\".pdf"')).toBe('a "q".pdf');
+  });
+
+  it("never reads a parameter out of a quoted file name", () => {
+    expect(dispositionName("attachment; filename=\"x filename*=UTF-8''evil.html; y.pdf\"")).toBe("x filename*=UTF-8''evil.html; y.pdf");
+    expect(dispositionName('attachment; filename="a; filename=evil.html"')).toBe("a; filename=evil.html");
+    // The exact name still wins when it is a real parameter after the quoted one.
+    expect(dispositionName("attachment; filename=\"x; filename*=UTF-8''evil\"; filename*=UTF-8''ok.pdf")).toBe("ok.pdf");
+    // A malformed parameter ends the parse: nothing after it is trusted.
+    expect(dispositionName("attachment; bad param=\"x; filename=evil.html\"")).toBeNull();
   });
 });

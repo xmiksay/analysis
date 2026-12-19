@@ -63,6 +63,11 @@ pub enum AppError {
     #[error("service unavailable: {0:#}")]
     Unavailable(anyhow::Error),
 
+    /// An optional service (the PDF renderer) is not configured, busy or
+    /// failing; the code names it (`pdf_unavailable`), the cause is logged.
+    #[error("service unavailable: {0}: {1:#}")]
+    ServiceDown(&'static str, anyhow::Error),
+
     /// A transient database conflict (deadlock, serialization failure): retry.
     #[error("busy: {0:#}")]
     Busy(anyhow::Error),
@@ -78,7 +83,8 @@ pub struct ErrorBody {
     /// `forbidden` (403), `not_found` (404), `method_not_allowed` (405), `request_timeout`
     /// (408: an upload's body not received in 5 minutes), `validation`
     /// (422), `unavailable` / `busy` (503: the database is down / a transient conflict
-    /// such as a deadlock, retry), `internal` (500); the rule of a 409 (`last_owner`,
+    /// such as a deadlock, retry), `pdf_unavailable` (503: the PDF service is not configured,
+    /// busy or failing), `internal` (500); the rule of a 409 (`last_owner`,
     /// `managed_by_idp`, `topic_cycle`, `topic_has_children`, `supersede_cycle`,
     /// `news_analyzed`, `news_not_ignored`, `news_ignored`, `poll_in_progress`,
     /// `storage_not_configured`, `not_a_pdf`, `file_deleted`, `extraction_not_ok`, or
@@ -110,7 +116,9 @@ impl AppError {
             Self::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
             Self::RequestTimeout => StatusCode::REQUEST_TIMEOUT,
             Self::BadGateway(_) => StatusCode::BAD_GATEWAY,
-            Self::Unavailable(_) | Self::Busy(_) => StatusCode::SERVICE_UNAVAILABLE,
+            Self::Unavailable(_) | Self::ServiceDown(..) | Self::Busy(_) => {
+                StatusCode::SERVICE_UNAVAILABLE
+            }
             Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
@@ -124,7 +132,8 @@ impl AppError {
             Self::Conflict(code)
             | Self::Gone(code)
             | Self::Unprocessable(code)
-            | Self::BadGateway(code) => code,
+            | Self::BadGateway(code)
+            | Self::ServiceDown(code, _) => code,
             Self::Validation(_) => "validation",
             Self::MethodNotAllowed => "method_not_allowed",
             Self::RequestTimeout => "request_timeout",
@@ -184,6 +193,9 @@ impl AppError {
         match &self {
             Self::Internal(e) => tracing::error!(error = ?e, "internal error"),
             Self::Unavailable(e) => tracing::warn!(error = %format!("{e:#}"), "unavailable"),
+            Self::ServiceDown(code, e) => {
+                tracing::warn!(error = %format!("{e:#}"), code, "unavailable")
+            }
             Self::Busy(e) => tracing::warn!(error = %format!("{e:#}"), "busy"),
             _ => {}
         }

@@ -29,9 +29,9 @@ describe("App", () => {
 
   it("limits the space nav to what the role allows", async () => {
     const sections = ["Dashboard", "News", "Analyses", "Attachments", "Feeds", "Sources", "Search", "Tags", "Skills"];
-    expect(await navNames("viewer")).toEqual({ sections, space: ["Members"] });
-    expect(await navNames("editor")).toEqual({ sections, space: ["Members"] });
-    expect(await navNames("admin")).toEqual({ sections, space: ["Members", "Invitations", "API tokens", "Settings"] });
+    expect(await navNames("viewer")).toEqual({ sections, space: ["Members", "Shares"] });
+    expect(await navNames("editor")).toEqual({ sections, space: ["Members", "Shares"] });
+    expect(await navNames("admin")).toEqual({ sections, space: ["Members", "Shares", "Invitations", "API tokens", "Settings"] });
   });
 
   it("shows no-access to a non-member, whatever the route", async () => {

@@ -331,6 +331,68 @@ store` + GC, **B** attachments (backend), **C** the UI of both.
   an "attachment link" picker (a non-modal dialog: search or upload inline) that inserts
   `[title](/attachments/{id})` (title on one line, punctuation escaped; in a WYSIWYG code block, after it). The sources form offers `images: store`.
 
+### Share & export (phase 9)
+
+Phase 9 = **A** backend (shares, public pages, PDFs through mdcast, direct export), **B** their UI.
+
+- **Premise**: the system collects and analyzes **public** data (news, articles); analyses are internal but
+  not secret, built over public data. Private or secret data live in another system. That is why share
+  tokens are stored **readable** (the link can be shown any time) and why a share needs no login.
+- **Shareable kinds**: an analysis (summary, body and its cited sources), a news item (title, article
+  markdown — the summary without an article — and its original URL), an overview page, a topic review.
+  A share is a **frozen markdown snapshot** + metadata (kind, record key, title, snapshot time, the news
+  item's source URL) in `shares` (space-scoped); later changes of the record do not alter it.
+- **Token**: 32 random bytes base64url (43 characters), unique, readable; `last_used_at` moved by public
+  views and downloads at most once a minute.
+- **Expiry** optional (`expires_at`, set / changed / cleared, always in the future when set); an expired
+  share answers 404 and the hourly cleanup deletes it. **Revoke = delete** at once. **1000 shares per
+  space** (the space row lock orders the cap).
+- **Roles**: any member (viewer+; API tokens too) creates, lists, refreshes, changes the expiry of and
+  revokes shares, and exports. **No MCP tools** for shares.
+- **Refresh**: a new snapshot of the record's current version under the same token; the old images'
+  references and the stored PDF are dropped (the GC collects the blobs). A deleted record: `409
+  origin_gone` (the share itself stays until revoked).
+- **Links**: every link but absolute `http(s)` / `mailto:` (record paths `/analyses/…`, `/news/…`,
+  `/topics/…`, `/attachments/…`, app paths, fragments, relative URLs) becomes its label as plain text;
+  raw HTML is defused (shown as text).
+- **Images** are frozen at share time: `/api/media/{key}` from its stored blob or fetched through the
+  image proxy's path (egress rule, slots, raster only), figures `/api/attachments/{id}/figures/{sha}` from
+  their blob; written as blobs (row, then object) and referenced by `share_images` in the share's
+  transaction (the blob GC counts them); in the markdown as `img/{sha256}.{ext}`, served at
+  `/s/{token}/img/{sha256}`. At most 100 and 50 MiB per snapshot. An image that cannot be read, an external image
+  (CSP `img-src 'self'`) and every image without a blob storage become their alt text with a warning in
+  the create / refresh answer (`image_unavailable`, `image_external`, `too_many_images`,
+  `storage_not_configured`).
+- **PDF** through **mdcast-client 0.4.2 → mdcast-server** (the deployed 0.4.2 protocol;
+  `ANALYSIS__MDCAST_URL`, `ANALYSIS__MDCAST_TOKEN`, `ANALYSIS__MDCAST_CONCURRENCY` default 4 renders per
+  process for members, anonymous share downloads in their own `max(1, n / 2)` slots, 10 s queue wait, 60 s
+  per render in all; a failed share render answers 503 without rendering for 5 minutes per snapshot): default mdcast layout, no branding; title and date as document metadata, a
+  header (title, kind, snapshot date, a news item's source URL; labels in English — one stored document
+  per share), images as an asset bundle (AVIF, which typst cannot draw, as alt text). mdcast is
+  operator-set (in-cluster `http://mdcast.services`): the egress rule of fetched content does not apply
+  to it. Unconfigured, busy or failing → `503 pdf_unavailable`, the cause only logged. Only PDF now;
+  `share_documents.format` is a free key, so DOCX needs no migration.
+- **Share PDF** rendered lazily on its first download, stored as a blob and recorded in `share_documents`
+  (share + format) with `ON CONFLICT DO NOTHING` under the share row `FOR SHARE` and the snapshot time
+  compared (concurrent first downloads each render, one is stored; a refresh meanwhile stores nothing);
+  served from the storage afterwards; dropped on refresh, revoke and expiry. Without a blob storage it is
+  rendered on every download.
+- **Direct export** for members: `GET /api/export/pdf?kind=&key=` renders the record's current version
+  with the same link / image handling (images in memory only); nothing is stored.
+- **Public page on the base host only**: `GET /s/{token}` (server-rendered HTML: pulldown-cmark, raw HTML
+  escaped, safe link schemes, only the share's own images; minimal inline CSS allowed by its hash in a
+  strict CSP; `noindex`; OG title / description; labels cs / en by `Accept-Language`; a PDF link),
+  `/s/{token}/pdf`, `/s/{token}/img/{sha256}`. On a space host (or an unknown one) they answer a JSON 404
+  and never reach the SPA. Traefik rate-limits `/s/` per IP (60/min, burst 30): frozen images are cached
+  `private, max-age=86400` (a shared cache must not outlive a revoke), the PDF `private, max-age=300`.
+- **UI** (part B): on an analysis, a news item, an overview page and a review every member gets **Share**
+  and **Export PDF** (the direct export downloaded; `pdf_unavailable` explained). Share opens a dialog: a
+  new link with an expiry (7 / **30** (preselected) / 90 days, a custom day valid through its end, never),
+  the created link with copy / open and the snapshot's warnings in words, and the record's existing links,
+  each with copy, refresh (confirmed: same link, current version), change expiry and revoke (confirmed).
+  The space menu's **Shares** page lists every share of the space (record link, kind, public link,
+  created, expiry / expired, last opened) with the same per-link actions.
+
 ## Phases
 
 | # | Phase | Content |
@@ -345,8 +407,26 @@ store` + GC, **B** attachments (backend), **C** the UI of both.
 | 6 | UI | all screens above, cs + en |
 | 7 | Deploy | chart + Application in `Sourcelab/deploy`, DB + Secrets in `ansible`, first release; Traefik rate-limit middleware on `/api/auth/*` |
 | 8 | Media | A: blob storage (S3 / fs, `object_store`), `blobs` table, sources' `images: store` + the image store worker, `GET /api/media` from the storage, the daily GC + `analysis gc`; B: attachments (upload / download, PDF extraction, fetched PDFs); C: their UI (Media above) |
+| 9 | Share & export | A: shares (frozen snapshots, frozen images, expiry, refresh, revoke, 1000 per space), the public page `/s/{token}` on the base host, PDFs through mdcast (stored per share, direct export for members), cleanup + GC; B: their UI (Share & export above) |
 
 Later (not planned in detail): semantic search, OAuth for MCP, scheduled jobs / in-system agent, notifications.
+
+### Known follow-ups
+
+- Converter: a nested list followed by text renders the text as a lazy continuation of the list item
+  (`src/ingest/convert`) ([#12](https://github.com/xmiksay/analysis/issues/12)).
+- Attachments: automatic deletion of an attachment fully replaced 1:1 by markdown with images — for now
+  the user decides ([#13](https://github.com/xmiksay/analysis/issues/13)).
+- pdfium / pdf2md: residual parser risks documented; upstream issue
+  [xmiksay/pdfparser#1](https://github.com/xmiksay/pdfparser/issues/1) — bump pdf2md when a fixed version
+  is released ([#14](https://github.com/xmiksay/analysis/issues/14)).
+- Deploy: move from namespace `sites` to `sourcelab` ([#15](https://github.com/xmiksay/analysis/issues/15)).
+- Deploy: a space on the main domain ([#16](https://github.com/xmiksay/analysis/issues/16)).
+- Deploy: DNS-01 wildcard certificates once a web4you DNS API key is available
+  ([#17](https://github.com/xmiksay/analysis/issues/17)).
+- Export: DOCX ([#18](https://github.com/xmiksay/analysis/issues/18)).
+- Export: per-space PDF design (phase 9 ships PDF with the default mdcast design)
+  ([#19](https://github.com/xmiksay/analysis/issues/19)).
 
 ### Later: time series (charts)
 
@@ -381,22 +461,8 @@ pre-stored in S3 are sources' `images: store` (part A).
 
 ### Later: share & export
 
-Agreed direction, to be detailed before the phase starts:
-
-- **Anything can be shared**: an overview page, a review, an analysis, a news item. A "study guide" (e.g.
-  everything about k8s) is just an analysis composed by the agent — no special document type.
-- A share is a **frozen markdown snapshot** (text + metadata: kind, title, origin, time) taken when sharing;
-  later changes of the original do not alter it.
-- It is identified by a **token with an expiry**, revocable, last use shown; the token opens a public read-only
-  page without login.
-- **Export** of a snapshot to a document (PDF / DOCX) through **mdcast**, with an instance-wide default design;
-  per-space design overrides come later.
-- **Storage is S3** (Garage, per-app bucket, `object_store`). A document is generated **lazily** on its first
-  download, stored in S3 next to its snapshot (one object per snapshot + format) and served from S3 on every
-  further download while the share is valid.
-- When a share expires or is revoked, a cleanup job deletes the share, its snapshot and its generated
-  documents in S3; documents no longer referenced by any valid share can be purged.
-- Not part of phases 1–7.
+Detailed and scheduled as phase 9 (Share & export above); still later: DOCX and per-space PDF designs
+(Known follow-ups).
 
 ### Later: topic relations
 

@@ -10,6 +10,7 @@ import LoadState from "@/components/content/LoadState.vue";
 import Markdown from "@/components/content/Markdown.vue";
 import TagChips from "@/components/content/TagChips.vue";
 import TopicLinks from "@/components/content/TopicLinks.vue";
+import ShareActions from "@/components/shares/ShareActions.vue";
 import { useAction } from "@/composables/useAction";
 import { TONES } from "@/content/enums";
 import { formatDate } from "@/format";
@@ -37,6 +38,9 @@ watch(() => props.slug, (slug) => void load.run(() => store.loadDetail(slug)), {
   <LoadState :action="load" :ready="!!a">
     <article v-if="a" class="space-y-6">
       <DetailHeader :title="a.title">
+        <template v-if="context.can('viewer')" #share>
+          <ShareActions kind="analysis" :share-key="a.slug" :title="a.title" />
+        </template>
         <template v-if="context.can('editor')" #actions>
           <RouterLink :to="`/analyses/${slug}/edit`" class="btn" data-test="edit">{{ t("common.edit") }}</RouterLink>
           <ConfirmButton

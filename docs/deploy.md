@@ -27,7 +27,8 @@ Where each piece lives:
 - **Sourcelab/deploy**: chart `analysis` (Deployment `Recreate`, one replica — `serve` migrates at start;
   Service; an Ingress for the base host and, per slug in the Application's `spaces`, one for `/` and one
   for `/api/auth` of `{slug}.<host>`; the Traefik `RateLimit` middleware on `/api/auth/*`: average 10 per
-  minute, burst 20, per client IP) and the two Applications (`apps/sites/analysis.yaml`) with their Image
+  minute, burst 20, per client IP; phase 9: another on the base host's `/s/` — the public shares, their
+  images included —: average 60 per minute, burst 30, per client IP) and the two Applications (`apps/sites/analysis.yaml`) with their Image
   Updater annotations.
 - **Sourcelab/ansible**: the Postgres roles + databases in `inventory/group_vars/pg` (`make dbhosts`; NAS
   dump only for prod); role `analysis` (`make services SERVICE=analysis`): per release the Secret
@@ -50,6 +51,9 @@ The Secret / ConfigMap keys ([`architecture.md`](architecture.md) → Configurat
 | `ANALYSIS__S3__ACCESS_KEY_ID` | Secret | the Garage key of the instance's bucket (as invoiceapp: one key per bucket, read + write) |
 | `ANALYSIS__S3__SECRET_ACCESS_KEY` | Secret | its secret |
 | `ANALYSIS__TEMP_DIR` | — | unset (= `/tmp`, the `emptyDir` below); set it only if the volume is mounted elsewhere |
+| `ANALYSIS__MDCAST_URL` | ConfigMap | `http://mdcast.services` (phase 9: share PDFs and exports; in-cluster — the egress rule does not apply to it; unset = PDFs answer `503 pdf_unavailable`) |
+| `ANALYSIS__MDCAST_TOKEN` | Secret | mdcast-server's Bearer token (as invoiceapp's) |
+| `ANALYSIS__MDCAST_CONCURRENCY` | — | unset (= 4 member renders at once per pod, + 2 for anonymous share downloads) |
 | `ANALYSIS__ALLOW_PRIVATE_ENDPOINTS` | — | **unset**: it would let space members point OIDC, SMTP or feeds at in-cluster addresses |
 
 PgBouncer works because the app keeps no session state: migrations run in one transaction under a

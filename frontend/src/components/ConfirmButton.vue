@@ -6,11 +6,22 @@ import { useI18n } from "vue-i18n";
  * A button that asks first: a modal `<dialog>` with the `message`; `confirm` is emitted only on yes.
  * The dialog is shown with `showModal` where the browser has it (focus trap, Esc closes), else as an open dialog.
  */
-const props = withDefaults(defineProps<{ message: string; confirmLabel?: string; disabled?: boolean; danger?: boolean }>(), {
-  confirmLabel: "",
-  disabled: false,
-  danger: true,
-});
+const props = withDefaults(
+  defineProps<{
+    message: string;
+    confirmLabel?: string;
+    disabled?: boolean;
+    danger?: boolean;
+    /** The id of what the button acts on, for its accessible description (repeated buttons). */
+    describedby?: string;
+  }>(),
+  {
+    confirmLabel: "",
+    disabled: false,
+    danger: true,
+    describedby: undefined,
+  },
+);
 const emit = defineEmits<{ confirm: [] }>();
 const { t } = useI18n();
 
@@ -33,7 +44,7 @@ function close(yes: boolean) {
 
 <template>
   <span class="contents">
-    <button type="button" :class="danger ? 'btn-danger' : 'btn'" :disabled="props.disabled" data-test="confirm-open" @click="ask">
+    <button type="button" :class="danger ? 'btn-danger' : 'btn'" :disabled="props.disabled" :aria-describedby="describedby" data-test="confirm-open" @click="ask">
       <slot />
     </button>
     <dialog

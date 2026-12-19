@@ -296,6 +296,7 @@ async fn cleanup_purges_only_expired_rows() {
             logins: 1,
             invitations: 1,
             owner_grants: 1,
+            shares: 0,
         }
     );
     let grants = owner_grant::Entity::find()

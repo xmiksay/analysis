@@ -86,6 +86,13 @@ use utoipa::OpenApi;
         crate::attachments::routes::upload::upload,
         crate::attachments::routes::file::get_file,
         crate::attachments::routes::file::get_figure,
+        crate::shares::routes::list,
+        crate::shares::routes::create,
+        crate::shares::routes::get_one,
+        crate::shares::routes::put,
+        crate::shares::routes::delete,
+        crate::shares::routes::refresh,
+        crate::shares::routes::export_pdf,
     ),
     components(schemas(crate::error::ErrorBody))
 )]
@@ -148,6 +155,7 @@ mod tests {
             ("SkillInput", &[]),
             ("SpaceInput", &[]),
             ("AttachmentInput", &[]),
+            ("ShareInput", &[]),
         ];
         let null = serde_json::json!("null");
         for (name, keys) in inputs {

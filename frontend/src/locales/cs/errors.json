@@ -118,6 +118,13 @@
       "too_large": "Soubor je větší než 50 MiB.",
       "too_many": "Posílejte jeden soubor najednou.",
       "folder": "Složku nahrát nelze: přetáhněte jeden soubor."
+    },
+    "expires_at": {
+      "in_past": "Zvolte platnost v budoucnosti."
+    },
+    "key": {
+      "unknown": "Záznam už neexistuje.",
+      "too_large": "Text je pro sdílení příliš velký (víc než 2 MiB)."
     }
   },
   "reasons": {
@@ -160,5 +167,8 @@
   "request_timeout": "Nahrávání trvalo příliš dlouho (přes 5 minut). Zkuste to znovu na rychlejším připojení.",
   "too_many_attachments": "Prostor už má maximum 1000 příloh: nejdřív nějaké smažte.",
   "download_failed": "Soubor z URL se nepodařilo stáhnout (chybový stav, vypršení času nebo spojení).",
-  "http_413": "Soubor je příliš velký (nejvýše 50 MiB)."
+  "http_413": "Soubor je příliš velký (nejvýše 50 MiB).",
+  "pdf_unavailable": "Export do PDF teď není k dispozici (služba PDF není nastavená, je přetížená nebo selhává). Zkuste to prosím později.",
+  "origin_gone": "Záznam byl smazán: odkaz si ponechá poslední kopii, dokud ho nezrušíte.",
+  "too_many_shares": "Prostor už má maximum 1000 veřejných odkazů: nejdřív některé zrušte."
 }

@@ -200,7 +200,7 @@ async fn files_download_safely() {
     assert_eq!(res.header("content-type"), "application/pdf");
     assert_eq!(
         res.header("content-disposition"),
-        "attachment; filename=\"Zpr_va Q3;x.pdf\"; filename*=UTF-8''Zpr%C3%A1va%20Q3%3Bx.pdf"
+        "attachment; filename=\"Zpr_va Q3_x.pdf\"; filename*=UTF-8''Zpr%C3%A1va%20Q3%3Bx.pdf"
     );
     assert_eq!(res.header("x-content-type-options"), "nosniff");
     assert!(res.header("content-security-policy").starts_with("sandbox"));

@@ -22,7 +22,7 @@ use crate::ingest::Fetcher;
 use crate::mail::Mailer;
 use crate::space::routes::{self as space_routes, invitations, members, settings, tokens};
 use crate::storage::Storage;
-use crate::{attachments, auth, domain, health, mcp, media, openapi, spa};
+use crate::{attachments, auth, domain, health, mcp, media, openapi, shares, spa};
 
 /// Log filter when `RUST_LOG` is unset: one INFO line per request
 /// (`tower_http`), migrations and the app's own events.
@@ -47,6 +47,10 @@ pub struct AppState {
     pub storage: Option<Storage>,
     /// Attachment uploads / downloads buffered at once (each up to 50 MiB).
     pub uploads: Arc<Semaphore>,
+    /// The PDF renderer of shares and exports (`ANALYSIS__MDCAST_URL`), if configured.
+    pub pdf: Option<crate::mdcast::Renderer>,
+    /// The share snapshots whose PDF failed to render lately (not retried for a while).
+    pub share_pdf_failures: Arc<shares::service::public::Failures>,
     /// Tests: delivers the mail of every space that has SMTP configured instead of SMTP.
     pub mail_override: Option<Arc<dyn Mailer>>,
 }
@@ -68,6 +72,8 @@ impl AppState {
             media_slots: Arc::default(),
             storage: None,
             uploads: Arc::new(Semaphore::new(attachments::routes::upload::UPLOADS)),
+            pdf: None,
+            share_pdf_failures: Arc::default(),
             mail_override: None,
         })
     }
@@ -115,6 +121,7 @@ pub fn router(state: AppState) -> Router {
         .merge(domain::router())
         .route("/media/{key}", get(media::routes::get))
         .merge(attachments::routes::router())
+        .merge(shares::routes::router())
         .route("/mcp", any(mcp::serve))
         .route_layer(middleware::from_fn_with_state(state.clone(), auth::layer));
 
@@ -129,6 +136,8 @@ pub fn router(state: AppState) -> Router {
 
     Router::new()
         .nest("/api", api)
+        // The public shares: base host only (`shares::public`), never the SPA.
+        .merge(shares::public::router(state.clone()))
         .fallback(fallback)
         .layer(middleware::map_response(harden))
         .layer(
@@ -197,10 +206,17 @@ fn is_api(path: &str) -> bool {
 }
 
 /// The path as logged: invitation tokens (`/invite/{token}`,
-/// `/api/invitations/{token}/accept`) are credentials and never reach the logs.
+/// `/api/invitations/{token}/accept`) and share tokens (`/s/{token}/…`) are
+/// credentials and never reach the logs.
 fn log_path(path: &str) -> std::borrow::Cow<'_, str> {
     if path.starts_with("/invite/") {
         return "/invite/<redacted>".into();
+    }
+    if let Some(rest) = path.strip_prefix("/s/") {
+        return match rest.split_once('/') {
+            Some((_, tail)) => format!("/s/<redacted>/{tail}").into(),
+            None => "/s/<redacted>".into(),
+        };
     }
     match path.strip_prefix("/api/invitations/") {
         Some(rest) if rest.ends_with("/accept") => "/api/invitations/<redacted>/accept".into(),
@@ -215,7 +231,8 @@ mod tests {
     #[test]
     fn every_policy_forbids_framing() {
         // `harden` keeps a route's own policy: each must carry it too.
-        for csp in [CSP, crate::media::routes::CSP] {
+        let share = crate::shares::html::CSP.as_str();
+        for csp in [CSP, crate::media::routes::CSP, share] {
             let directives: Vec<&str> = csp.split(';').map(str::trim).collect();
             assert!(directives.contains(&"frame-ancestors 'none'"), "{csp}");
         }
@@ -234,6 +251,16 @@ mod tests {
             "/api/members",
             "/",
         ] {
+            assert_eq!(log_path(kept), kept);
+        }
+    }
+
+    #[test]
+    fn share_tokens_are_not_logged() {
+        assert_eq!(log_path("/s/s3cret"), "/s/<redacted>");
+        assert_eq!(log_path("/s/s3cret/pdf"), "/s/<redacted>/pdf");
+        assert_eq!(log_path("/s/s3cret/img/abc"), "/s/<redacted>/img/abc");
+        for kept in ["/s", "/sx/y", "/api/shares/1"] {
             assert_eq!(log_path(kept), kept);
         }
     }

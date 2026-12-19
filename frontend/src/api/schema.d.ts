@@ -196,6 +196,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/export/pdf": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["export_pdf"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/feeds": {
         parameters: {
             query?: never;
@@ -478,6 +494,54 @@ export interface paths {
         get: operations["search"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/shares": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_shares"];
+        put?: never;
+        post: operations["create_share"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/shares/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_share"];
+        put: operations["update_share"];
+        post?: never;
+        delete: operations["remove_share"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/shares/{id}/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["refresh_share"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1162,7 +1226,8 @@ export interface components {
              *     `forbidden` (403), `not_found` (404), `method_not_allowed` (405), `request_timeout`
              *     (408: an upload's body not received in 5 minutes), `validation`
              *     (422), `unavailable` / `busy` (503: the database is down / a transient conflict
-             *     such as a deadlock, retry), `internal` (500); the rule of a 409 (`last_owner`,
+             *     such as a deadlock, retry), `pdf_unavailable` (503: the PDF service is not configured,
+             *     busy or failing), `internal` (500); the rule of a 409 (`last_owner`,
              *     `managed_by_idp`, `topic_cycle`, `topic_has_children`, `supersede_cycle`,
              *     `news_analyzed`, `news_not_ignored`, `news_ignored`, `poll_in_progress`,
              *     `storage_not_configured`, `not_a_pdf`, `file_deleted`, `extraction_not_ok`, or
@@ -1310,6 +1375,20 @@ export interface components {
             role: components["schemas"]["Role"];
             /** Format: uuid */
             user_id: string;
+        };
+        /** @description `POST /api/shares`. */
+        NewShare: {
+            /**
+             * Format: date-time
+             * @description In the future; `null` / omitted: never expires.
+             */
+            expires_at?: string | null;
+            /**
+             * @description The record: analysis slug, news id, `{topic}/{page}` of an overview
+             *     page, the topic slug of a review.
+             */
+            key: string;
+            kind: components["schemas"]["ShareKind"];
         };
         /** @description A partial write keyed by `url`: an omitted field is kept (see [`Patch`]). */
         NewsInput: {
@@ -1599,6 +1678,42 @@ export interface components {
                 topic?: string | null;
                 /** Format: date-time */
                 updated_at: string;
+            }[];
+            /** Format: int64 */
+            total: number;
+        };
+        /** @description One page of a list and the number of all matching items. */
+        Paged_ShareSummary: {
+            items: {
+                /** Format: date-time */
+                created_at: string;
+                created_by: components["schemas"]["Author"];
+                /**
+                 * Format: date-time
+                 * @description `null`: never expires. An expired share answers 404 and is deleted by the hourly cleanup.
+                 */
+                expires_at?: string | null;
+                /** Format: uuid */
+                id: string;
+                /** @description The record's key (as [`NewShare::key`]). */
+                key: string;
+                kind: components["schemas"]["ShareKind"];
+                /**
+                 * Format: date-time
+                 * @description The last public view or download (updated at most once a minute).
+                 */
+                last_used_at?: string | null;
+                /** @description The record's path in the app (it may have been deleted since). */
+                origin_path: string;
+                /** Format: date-time */
+                snapshot_at: string;
+                /** @description A news item's original URL. */
+                source_url?: string | null;
+                title: string;
+                /** @description Opens the share (stored readable: the link can be shown any time). */
+                token: string;
+                /** @description The public page: `{base origin}/s/{token}`. */
+                url: string;
             }[];
             /** Format: int64 */
             total: number;
@@ -1972,6 +2087,75 @@ export interface components {
             /** @description `ignored`, or `new` to restore an ignored item. */
             status: components["schemas"]["NewsStatus"];
         };
+        /** @description `PUT /api/shares/{id}`: a merge (omitted: kept). */
+        ShareInput: {
+            /**
+             * Format: date-time
+             * @description In the future; `null`: never expires.
+             */
+            expires_at?: string | null;
+        };
+        /**
+         * @description What a share is a snapshot of (`shares.kind`).
+         * @enum {string}
+         */
+        ShareKind: "analysis" | "news" | "overview_page" | "review";
+        /** @description A snapshot taken (create, refresh) and what it left out. */
+        ShareSaved: {
+            share: components["schemas"]["ShareView"];
+            warnings: components["schemas"]["ShareWarning"][];
+        };
+        /** @description A share as listed. */
+        ShareSummary: {
+            /** Format: date-time */
+            created_at: string;
+            created_by: components["schemas"]["Author"];
+            /**
+             * Format: date-time
+             * @description `null`: never expires. An expired share answers 404 and is deleted by the hourly cleanup.
+             */
+            expires_at?: string | null;
+            /** Format: uuid */
+            id: string;
+            /** @description The record's key (as [`NewShare::key`]). */
+            key: string;
+            kind: components["schemas"]["ShareKind"];
+            /**
+             * Format: date-time
+             * @description The last public view or download (updated at most once a minute).
+             */
+            last_used_at?: string | null;
+            /** @description The record's path in the app (it may have been deleted since). */
+            origin_path: string;
+            /** Format: date-time */
+            snapshot_at: string;
+            /** @description A news item's original URL. */
+            source_url?: string | null;
+            title: string;
+            /** @description Opens the share (stored readable: the link can be shown any time). */
+            token: string;
+            /** @description The public page: `{base origin}/s/{token}`. */
+            url: string;
+        };
+        /** @description A share with its snapshot. */
+        ShareView: components["schemas"]["ShareSummary"] & {
+            /**
+             * @description The frozen markdown (images as `img/{sha256}.{ext}`, served at
+             *     `/s/{token}/img/{sha256}`).
+             */
+            markdown: string;
+        };
+        /** @description One image left out of a snapshot. */
+        ShareWarning: {
+            code: components["schemas"]["ShareWarningCode"];
+            /** @description The image's source as written (at most 300 characters). */
+            value: string;
+        };
+        /**
+         * @description Why a snapshot left something out.
+         * @enum {string}
+         */
+        ShareWarningCode: "image_unavailable" | "image_external" | "too_many_images" | "storage_not_configured";
         /** @enum {string} */
         SiteKind: "base" | "space";
         Skill: {
@@ -3042,6 +3226,48 @@ export interface operations {
             };
         };
     };
+    export_pdf: {
+        parameters: {
+            query: {
+                kind: components["schemas"]["ShareKind"];
+                /** @description As [`NewShare::key`]. */
+                key: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The record's current version as a PDF download (record links as text, its images embedded; rendered now, not stored) (viewer+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/pdf": string;
+                };
+            };
+            /** @description No such record */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `pdf_unavailable`: no PDF service configured, or it is busy or failing */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     list_feeds: {
         parameters: {
             query?: never;
@@ -3822,6 +4048,219 @@ export interface operations {
             };
             /** @description `validation` (`q` = `required`, `limit` (1–50), `topic` / `tag` = `unknown`) */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_shares: {
+        parameters: {
+            query?: {
+                /** @description Only shares of this kind (with `key`: of one record). */
+                kind?: components["schemas"]["ShareKind"];
+                key?: string;
+                /** @description 1–200, default 50. */
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Newest first, not the expired ones (deleted by the hourly cleanup) (viewer+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Paged_ShareSummary"];
+                };
+            };
+            /** @description `validation` (`limit`; `kind` = `required` with `key`; `key` = `invalid`) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    create_share: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewShare"];
+            };
+        };
+        responses: {
+            /** @description A snapshot of the record's current version: record links as plain text, its images frozen (`warnings`: images left out) (viewer+) */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShareSaved"];
+                };
+            };
+            /** @description `validation` (`key` = `unknown` / `too_large`, `expires_at` = `in_past`), `too_many_shares` (1000 per space) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_share: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The share with its snapshot (viewer+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShareView"];
+                };
+            };
+            /** @description No such share (or expired) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    update_share: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShareInput"];
+            };
+        };
+        responses: {
+            /** @description The expiry merged (omitted: kept, `null`: never) (viewer+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShareView"];
+                };
+            };
+            /** @description No such share */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `validation` (`expires_at` = `in_past`) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    remove_share: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Revoked: the link answers 404 at once (viewer+) */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such share */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    refresh_share: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A new snapshot of the record's current version under the same token; the stored PDF is dropped (viewer+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShareSaved"];
+                };
+            };
+            /** @description No such share */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `origin_gone`: the record was deleted */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

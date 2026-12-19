@@ -11,10 +11,12 @@ use url::{Host, Url};
 
 use crate::crypto::SecretKey;
 
+mod mdcast;
 mod storage;
 #[cfg(test)]
 mod tests;
 
+pub use mdcast::{DEFAULT_CONCURRENCY as DEFAULT_MDCAST_CONCURRENCY, MdcastConfig};
 pub use storage::{DEFAULT_S3_REGION, S3Config, StorageConfig};
 
 pub const DEFAULT_LISTEN: &str = "0.0.0.0:3000";
@@ -67,6 +69,9 @@ pub struct Config {
     /// `ANALYSIS__TEMP_DIR` (default: the system's, `TMPDIR` or `/tmp`): the
     /// PDF extraction's temporary copies (≤ 50 MiB each).
     pub temp_dir: PathBuf,
+    /// `ANALYSIS__MDCAST_*`: the PDF service of shares and exports (`None`:
+    /// PDFs answer `503 pdf_unavailable`).
+    pub mdcast: Option<MdcastConfig>,
 }
 
 /// Configuration of `analysis space …`: no listener.
@@ -94,6 +99,7 @@ impl Config {
         let secret_key = collect(secret_key(get), &mut errors);
         let private = collect(flag(get, ALLOW_PRIVATE_ENDPOINTS), &mut errors);
         let storage = collect(storage::storage(get), &mut errors);
+        let mdcast = collect(mdcast::mdcast(get), &mut errors);
         match (
             database_url,
             listen,
@@ -101,6 +107,7 @@ impl Config {
             secret_key,
             private,
             storage,
+            mdcast,
         ) {
             (
                 Some(database_url),
@@ -109,6 +116,7 @@ impl Config {
                 Some(secret_key),
                 Some(allow_private_endpoints),
                 Some(storage),
+                Some(mdcast),
             ) => Ok(Self {
                 database_url,
                 listen,
@@ -117,6 +125,7 @@ impl Config {
                 allow_private_endpoints,
                 storage,
                 temp_dir: value(get, TEMP_DIR).map_or_else(std::env::temp_dir, PathBuf::from),
+                mdcast,
             }),
             _ => bail!("invalid configuration:\n  - {}", errors.join("\n  - ")),
         }

@@ -50,6 +50,10 @@ mod domain;
 #[path = "roles_attachments.rs"]
 mod attachments;
 
+/// The share routes of phase 9.
+#[path = "roles_shares.rs"]
+mod shares;
+
 /// Ids a route's path or body refers to, created per cell.
 struct Targets {
     member: String,
@@ -57,6 +61,7 @@ struct Targets {
     token: String,
     domain: domain::Targets,
     attachments: attachments::Targets,
+    shares: shares::Targets,
 }
 
 struct Route {
@@ -89,6 +94,7 @@ fn routes() -> Vec<Route> {
     let mut table = space::routes();
     table.extend(domain::routes());
     table.extend(attachments::routes());
+    table.extend(shares::routes());
     table
 }
 
@@ -120,6 +126,7 @@ async fn targets(
         token: t.id.to_string(),
         domain: domain::targets(db, f).await,
         attachments: attachments::targets(db, storage, f).await,
+        shares: shares::targets(db, f).await,
     }
 }
 

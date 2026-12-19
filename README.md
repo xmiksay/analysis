@@ -15,7 +15,8 @@ roles, invitations, API tokens; UI for all of it. The content REST API (in the U
 topic tree sidebar, news, analyses timeline, overview pages and reviews with version diffs, search; editors
 write topics, overview pages, reviews, analyses, tags and skills with a markdown editor, triage news inline and
 in bulk, add news by hand, manage feeds and sources, upload attachments (or add them from a URL), read their
-extracted markdown with its figures and link them from any text; admins switch the MCP remove tools and output schemas;
+extracted markdown with its figures and link them from any text; every member shares an analysis, news item,
+overview page or review as a public link (expiry, refresh, revoke; a Shares page lists them all) and exports it as a PDF; admins switch the MCP remove tools and output schemas;
 the tokens page shows how to connect Claude Code over MCP): topic tree,
 sources (relevance per exact domain), news, analyses with supersede, versioned overview pages and reviews with
 staleness, the agent's work queue and full-text search ([`docs/api/domain.md`](docs/api/domain.md)); RSS /
@@ -119,6 +120,11 @@ keeps its article images (downloaded once by a background worker), attachments a
 extracts PDFs: `libpdfium.so` must be on the loader's search path — the image has it, locally `make pdfium`; temporary copies go to `ANALYSIS__TEMP_DIR`, default the system temp directory)
 and a daily GC deletes the blobs nothing references (`analysis gc [--dry-run]` runs it now); without it
 `store` behaves like `proxy` and attachments are off.
+
+PDFs of shares and exports go through an mdcast-server: `ANALYSIS__MDCAST_URL` (+ `ANALYSIS__MDCAST_TOKEN`,
+`ANALYSIS__MDCAST_CONCURRENCY`, default 4); unset, they answer `503 pdf_unavailable`. Shares
+([`docs/api/shares.md`](docs/api/shares.md)) are public on the base host at `/s/{token}`; their images and
+stored PDFs need the blob storage.
 
 The image `ghcr.io/xmiksay/analysis` is built after the CI gate passes: `X.Y.Z` (+ `latest`) from a tag
 `vX.Y.Z`, `master` + `master-<YYYYMMDDHHmmss>` from every push to master (never `latest`). It runs

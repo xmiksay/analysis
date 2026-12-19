@@ -48,3 +48,11 @@ async fn invitation_tokens_are_redacted() {
     assert!(logs.contains("path=/invite/<redacted>"), "{logs}");
     assert!(!logs.contains("s3cret"), "{logs}");
 }
+
+#[tokio::test]
+async fn share_tokens_are_redacted() {
+    let logs = logs_of(&["/s/s3cret", "/s/s3cret/img/abc"]).await;
+    assert!(logs.contains("path=/s/<redacted>"), "{logs}");
+    assert!(logs.contains("path=/s/<redacted>/img/abc"), "{logs}");
+    assert!(!logs.contains("s3cret"), "{logs}");
+}

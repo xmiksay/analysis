@@ -12,7 +12,8 @@ backend, Vue 3 SPA embedded in the binary. The system never calls an LLM.
   analyses, overview, search): [`docs/api/domain.md`](../docs/api/domain.md); attachments (upload, PDF
   extraction): [`docs/api/attachments.md`](../docs/api/attachments.md); feeds, article fetching, article images + the `/api/media/{key}` proxy, sources (relevance + fetch settings + images), triage:
   [`docs/api/ingest.md`](../docs/api/ingest.md); the MCP server (`/api/mcp`, tools, connecting Claude Code):
-  [`docs/api/mcp.md`](../docs/api/mcp.md).
+  [`docs/api/mcp.md`](../docs/api/mcp.md); shares and export (snapshots, the public `/s/{token}` on the base
+  host, PDFs through mdcast): [`docs/api/shares.md`](../docs/api/shares.md).
 - Deployment (prod `analysis.sourcelab.cz` on release tags, test `analysis.sc-l.eu` on master builds; Argo CD,
   ansible, DNS, first space, upgrade / rollback / recovery): [`docs/deploy.md`](../docs/deploy.md).
 
