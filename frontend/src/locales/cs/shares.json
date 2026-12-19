@@ -10,6 +10,7 @@
   "created": "Odkaz vytvořen",
   "link": "Veřejný odkaz",
   "open": "Otevřít",
+  "newTab": " (otevře se na nové kartě)",
   "existing": "Odkazy tohoto záznamu",
   "noneForRecord": "Tento záznam zatím nemá žádné veřejné odkazy.",
   "createdBy": "Vytvořil(a) {who}, {at}",
@@ -44,6 +45,7 @@
   "title": "Záznam",
   "createdAt": "Vytvořen",
   "actions": "Akce",
+  "rowLabel": "{title}, vytvořeno {at}",
   "kind": {
     "analysis": "analýza",
     "news": "zpráva",

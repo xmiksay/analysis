@@ -10,6 +10,7 @@
   "created": "Link created",
   "link": "Public link",
   "open": "Open",
+  "newTab": " (opens in a new tab)",
   "existing": "Links of this record",
   "noneForRecord": "This record has no public links yet.",
   "createdBy": "Created by {who}, {at}",
@@ -44,6 +45,7 @@
   "title": "Record",
   "createdAt": "Created",
   "actions": "Actions",
+  "rowLabel": "{title}, created {at}",
   "kind": {
     "analysis": "analysis",
     "news": "news item",

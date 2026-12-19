@@ -168,5 +168,16 @@ describe("api client mutations", () => {
     // A malformed escape falls back to the ASCII name.
     expect(dispositionName("attachment; filename=\"x.pdf\"; filename*=UTF-8''%E2%8.pdf")).toBe("x.pdf");
     expect(dispositionName("inline")).toBeNull();
+    expect(dispositionName("attachment; filename=plain.pdf")).toBe("plain.pdf");
+    expect(dispositionName('attachment; filename="a \\"q\\".pdf"')).toBe('a "q".pdf');
+  });
+
+  it("never reads a parameter out of a quoted file name", () => {
+    expect(dispositionName("attachment; filename=\"x filename*=UTF-8''evil.html; y.pdf\"")).toBe("x filename*=UTF-8''evil.html; y.pdf");
+    expect(dispositionName('attachment; filename="a; filename=evil.html"')).toBe("a; filename=evil.html");
+    // The exact name still wins when it is a real parameter after the quoted one.
+    expect(dispositionName("attachment; filename=\"x; filename*=UTF-8''evil\"; filename*=UTF-8''ok.pdf")).toBe("ok.pdf");
+    // A malformed parameter ends the parse: nothing after it is trusted.
+    expect(dispositionName("attachment; bad param=\"x; filename=evil.html\"")).toBeNull();
   });
 });

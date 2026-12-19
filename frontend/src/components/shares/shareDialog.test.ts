@@ -97,8 +97,93 @@ describe("share dialog", () => {
     await flushPromises();
     expect(bodies).toEqual([
       { kind: "analysis", key: "a", expires_at: null },
-      { kind: "analysis", key: "a", expires_at: new Date(2099, 3, 1).toISOString() },
+      { kind: "analysis", key: "a", expires_at: new Date(2099, 2, 31, 23, 59, 59).toISOString() },
     ]);
+  });
+
+  it("closes on Esc and on the × button", async () => {
+    mockApi({ ...REPLIES, "GET /api/shares": { body: page([]) } });
+    const { wrapper } = await mountApp("/analyses/a", spaceCtx("viewer"));
+    await openDialog(wrapper);
+    await wrapper.find("[data-test=share-dialog]").trigger("cancel");
+    expect(wrapper.find("[data-test=share-dialog]").exists()).toBe(false);
+    expect(wrapper.find("[data-test=share]").attributes("aria-expanded")).toBe("false");
+    await openDialog(wrapper);
+    await wrapper.find("[data-test=share-close]").trigger("click");
+    expect(wrapper.find("[data-test=share-dialog]").exists()).toBe(false);
+  });
+
+  it("keeps a link created while the record's list was still loading", async () => {
+    let answer: (r: { body: unknown }) => void = () => {};
+    mockApi({
+      ...REPLIES,
+      "GET /api/shares": () => new Promise((resolve) => (answer = resolve)),
+      "POST /api/shares": { status: 201, body: { share: shareView("s2"), warnings: [] } },
+    });
+    const { wrapper } = await mountApp("/analyses/a", spaceCtx("viewer"));
+    await openDialog(wrapper);
+    await wrapper.find("[data-test=share-form]").trigger("submit");
+    await flushPromises();
+    expect(wrapper.find("[data-test=share-created]").exists()).toBe(true);
+    // The list was read before the create committed: it does not have the new link.
+    answer({ body: page([share("s1")]) });
+    await flushPromises();
+    expect((wrapper.find("[data-test=share-url]").element as HTMLInputElement).value).toBe("https://analysis.example/s/tok-s2");
+    const rows = wrapper.findAll("[data-test^=record-share-]").map((r) => r.attributes("data-test"));
+    expect(rows).toEqual(["record-share-s2", "record-share-s1"]);
+  });
+
+  it("refuses a custom day that has passed since the dialog opened", async () => {
+    const fn = mockApi({ ...REPLIES, "GET /api/shares": { body: page([]) } });
+    const { wrapper } = await mountApp("/analyses/a", spaceCtx("viewer"));
+    await openDialog(wrapper);
+    await wrapper.find("[data-test=expiry-choice]").setValue("custom");
+    await wrapper.find("[data-test=expiry-day]").setValue("2020-01-01");
+    expect(wrapper.find("[data-test=share-create]").attributes("disabled")).toBeUndefined();
+    await wrapper.find("[data-test=share-form]").trigger("submit");
+    await flushPromises();
+    expect(pageCalls(fn)).not.toContain("POST /api/shares");
+    expect(wrapper.find("[data-test=create-error]").text()).toBe("Pick an expiry in the future.");
+  });
+
+  it("names each link's buttons after its record and creation, and announces new tabs", async () => {
+    mockApi({
+      ...REPLIES,
+      "GET /api/shares": { body: page([share("s1")]) },
+      "POST /api/shares": { status: 201, body: { share: shareView("s2"), warnings: [] } },
+    });
+    const { wrapper } = await mountApp("/analyses/a", spaceCtx("viewer"));
+    await openDialog(wrapper);
+    const row = wrapper.find("[data-test=record-share-s1]");
+    const buttons = [
+      row.find("[data-test=copy-link]"),
+      row.find("[data-test=refresh] [data-test=confirm-open]"),
+      row.find("[data-test=change-expiry]"),
+      row.find("[data-test=revoke] [data-test=confirm-open]"),
+    ];
+    const ids = new Set(buttons.map((b) => b.attributes("aria-describedby")));
+    expect(ids.size).toBe(1);
+    const [id] = [...ids];
+    expect(row.find(`[id="${id}"]`).text()).toMatch(/^Analysis a, created /);
+    expect(row.find("a").text()).toContain("(opens in a new tab)");
+    await wrapper.find("[data-test=share-form]").trigger("submit");
+    await flushPromises();
+    expect(wrapper.find("[data-test=open-created] .sr-only").text()).toBe("(opens in a new tab)");
+  });
+
+  it("starts an expiry change from the link's current expiry", async () => {
+    mockApi({
+      ...REPLIES,
+      "GET /api/shares": { body: page([share("s1", { expires_at: new Date(2099, 2, 31, 23, 59, 59).toISOString() }), share("s2")]) },
+    });
+    const { wrapper } = await mountApp("/analyses/a", spaceCtx("viewer"));
+    await openDialog(wrapper);
+    const value = (sel: string) => (wrapper.find(sel).element as HTMLInputElement).value;
+    await wrapper.find("[data-test=record-share-s1] [data-test=change-expiry]").trigger("click");
+    expect(value("[data-test=record-share-s1] [data-test=expiry-choice]")).toBe("custom");
+    expect(value("[data-test=record-share-s1] [data-test=expiry-day]")).toBe("2099-03-31");
+    await wrapper.find("[data-test=record-share-s2] [data-test=change-expiry]").trigger("click");
+    expect(value("[data-test=record-share-s2] [data-test=expiry-choice]")).toBe("never");
   });
 
   it("shows a refused create's reason", async () => {

@@ -25,7 +25,8 @@ onMounted(() => void load.run(() => store.load({})));
     </header>
     <p class="text-sm text-slate-500">{{ t("shares.pageIntro") }}</p>
     <p v-if="load.message.value" class="error" data-test="error">{{ load.message.value }}</p>
-    <p v-else-if="!load.busy.value && !store.items.length" class="text-slate-500" data-test="none">{{ t("shares.none") }}</p>
+    <p v-else-if="load.busy.value && !store.items.length" class="text-slate-500" data-test="loading">{{ t("common.loading") }}</p>
+    <p v-else-if="!store.items.length" class="text-slate-500" data-test="none">{{ t("shares.none") }}</p>
     <div v-else class="overflow-x-auto">
       <table class="w-full text-left text-sm" data-test="share-table">
         <thead class="text-slate-500">
@@ -43,7 +44,9 @@ onMounted(() => void load.run(() => store.load({})));
               <RouterLink :to="s.origin_path" class="font-medium hover:underline" data-test="origin">{{ s.title }}</RouterLink>
               <div class="flex flex-wrap items-center gap-2 text-xs text-slate-500">
                 <Badge data-test="kind">{{ t(`shares.kind.${s.kind}`) }}</Badge>
-                <a :href="s.url" target="_blank" rel="noopener noreferrer" class="link break-all" data-test="url">{{ s.url }}</a>
+                <a :href="s.url" target="_blank" rel="noopener noreferrer" class="link break-all" data-test="url">
+                  {{ s.url }}<span class="sr-only">{{ t("shares.newTab") }}</span>
+                </a>
               </div>
             </td>
             <td class="py-2 pr-3">

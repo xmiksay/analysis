@@ -4,7 +4,7 @@ import { useI18n } from "vue-i18n";
 import type { ShareKind, ShareSaved } from "@/api/types";
 import CopyButton from "@/components/CopyButton.vue";
 import { useAction } from "@/composables/useAction";
-import { DEFAULT_EXPIRY, expiryOf, type ExpiryChoice } from "@/content/shares";
+import { DEFAULT_EXPIRY, expiryToSend, type ExpiryChoice } from "@/content/shares";
 import { formatDate } from "@/format";
 import { toSummary, useSharesStore } from "@/stores/shares";
 import ExpiryPicker from "./ExpiryPicker.vue";
@@ -27,7 +27,6 @@ const id = useId();
 const dialog = ref<HTMLDialogElement | null>(null);
 const choice = ref<ExpiryChoice>(DEFAULT_EXPIRY);
 const day = ref("");
-const expiry = computed(() => expiryOf(choice.value, day.value));
 /** The link just created (also listed below, with its actions) and what its snapshot left out. */
 const created = ref<ShareSaved | null>(null);
 
@@ -42,11 +41,8 @@ const createdRow = computed(() => {
 });
 
 async function onCreate() {
-  // Counted from the click, not from when the dialog opened (the computed caches its `now`).
-  const at = expiryOf(choice.value, day.value);
-  if (at === undefined) return;
   await create.run(async () => {
-    created.value = await store.create(props.kind, props.shareKey, at);
+    created.value = await store.create(props.kind, props.shareKey, expiryToSend(choice.value, day.value));
   });
 }
 
@@ -84,7 +80,9 @@ onMounted(async () => {
       <div class="flex flex-wrap items-center gap-2">
         <input :value="createdRow.url" readonly class="input min-w-0 flex-1 font-mono text-xs" :aria-label="t('shares.link')" data-test="share-url" @focus="($event.target as HTMLInputElement).select()" />
         <CopyButton :text="createdRow.url" data-test="copy-created" />
-        <a :href="createdRow.url" target="_blank" rel="noopener noreferrer" class="link text-sm">{{ t("shares.open") }} ↗</a>
+        <a :href="createdRow.url" target="_blank" rel="noopener noreferrer" class="link text-sm" data-test="open-created">
+          {{ t("shares.open") }} <span aria-hidden="true">↗</span><span class="sr-only">{{ t("shares.newTab") }}</span>
+        </a>
       </div>
       <p class="text-xs text-slate-500">{{ t("shares.expiry") }}: <ShareExpiry :share="createdRow" /></p>
       <ShareWarnings :warnings="created.warnings" />
@@ -94,7 +92,7 @@ onMounted(async () => {
       <h3 class="font-medium">{{ t("shares.newLink") }}</h3>
       <div class="flex flex-wrap items-end gap-3">
         <ExpiryPicker v-model="choice" v-model:day="day" :disabled="create.busy.value" />
-        <button type="submit" class="btn-primary" :disabled="create.busy.value || expiry === undefined" data-test="share-create">
+        <button type="submit" class="btn-primary" :disabled="create.busy.value || (choice === 'custom' && !day)" data-test="share-create">
           {{ create.busy.value ? t("shares.creating") : t("shares.create") }}
         </button>
       </div>
@@ -108,7 +106,9 @@ onMounted(async () => {
       <p v-else-if="!shares.length" class="text-sm text-slate-500" data-test="no-shares">{{ t("shares.noneForRecord") }}</p>
       <ul v-else class="divide-y divide-slate-200 dark:divide-slate-800">
         <li v-for="s in shares" :key="s.id" class="space-y-2 py-3" :data-test="`record-share-${s.id}`">
-          <a :href="s.url" target="_blank" rel="noopener noreferrer" class="link block font-mono text-xs break-all">{{ s.url }}</a>
+          <a :href="s.url" target="_blank" rel="noopener noreferrer" class="link block font-mono text-xs break-all">
+            {{ s.url }}<span class="sr-only">{{ t("shares.newTab") }}</span>
+          </a>
           <div class="flex flex-wrap gap-x-3 text-xs text-slate-500">
             <span>{{ t("shares.createdBy", { who: s.created_by.label, at: formatDate(s.created_at, locale) }) }}</span>
             <span>{{ t("shares.snapshot", { at: formatDate(s.snapshot_at, locale) }) }}</span>

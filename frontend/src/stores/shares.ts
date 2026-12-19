@@ -20,11 +20,17 @@ export const useSharesStore = defineStore("shares", () => {
   /** The record the share dialog is open on, with its shares. */
   const record = ref<{ kind: ShareKind; key: string; items: ShareSummary[] } | null>(null);
   const latest = latestOnly();
+  /** The record being loaded or shown, and the shares created for it since its load started. */
+  let loading: { kind: ShareKind; key: string; created: ShareSummary[] } | null = null;
 
   async function loadRecord(kind: ShareKind, key: string): Promise<void> {
     if (record.value?.kind !== kind || record.value.key !== key) record.value = null;
+    const mine = { kind, key, created: [] as ShareSummary[] };
+    loading = mine;
     await latest(get("/api/shares", { query: { kind, key, limit: RECORD_LIMIT } }), (page) => {
-      record.value = { kind, key, items: page.items };
+      // A create that landed while the list was in flight may be missing from it: keep it, newest first.
+      const listed = new Set(page.items.map((s) => s.id));
+      record.value = { kind, key, items: [...mine.created.filter((s) => !listed.has(s.id)), ...page.items] };
     });
   }
 
@@ -44,6 +50,7 @@ export const useSharesStore = defineStore("shares", () => {
     // Newest first in both lists.
     list.items.value = [row, ...list.items.value];
     list.total.value += 1;
+    if (loading?.kind === row.kind && loading.key === row.key) loading.created.unshift(row);
     if (record.value && ofRecord(row)) record.value.items = [row, ...record.value.items];
     return saved;
   }
@@ -67,6 +74,7 @@ export const useSharesStore = defineStore("shares", () => {
     list.items.value = list.items.value.filter((s) => s.id !== id);
     if (list.items.value.length < before) list.total.value = Math.max(0, list.total.value - 1);
     if (record.value) record.value.items = record.value.items.filter((s) => s.id !== id);
+    if (loading) loading.created = loading.created.filter((s) => s.id !== id);
   }
 
   return { ...list, record, loadRecord, create, refresh, setExpiry, revoke };

@@ -81,18 +81,38 @@ async function request(url: string, init: RequestInit): Promise<Sent<unknown>> {
   return { status: res.status, body: res.status === 204 ? undefined : await res.json() };
 }
 
+/** One `; name=value` parameter (value a quoted string or a token), anchored where the previous one ended. */
+const DISPOSITION_PARAM = /\s*;\s*([^\s=;"]+)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^\s;"]*))\s*/y;
+
+/**
+ * The parameters of a `Content-Disposition` header, names lowercased, the first of a repeated name kept. Parsed
+ * one parameter after another so text inside a quoted value is never read as a parameter; a malformed one ends it.
+ */
+function dispositionParams(header: string): Map<string, string> {
+  const params = new Map<string, string>();
+  const re = new RegExp(DISPOSITION_PARAM);
+  re.lastIndex = header.indexOf(";");
+  if (re.lastIndex < 0) return params;
+  for (let m = re.exec(header); m; m = re.exec(header)) {
+    const name = m[1]!.toLowerCase();
+    if (!params.has(name)) params.set(name, m[2] !== undefined ? m[2].replace(/\\(.)/g, "$1") : (m[3] ?? ""));
+  }
+  return params;
+}
+
 /** The file name of a `Content-Disposition` header: the exact `filename*` (UTF-8) before the ASCII `filename`. */
 export function dispositionName(header: string | null): string | null {
   if (!header) return null;
-  const exact = /filename\*=UTF-8''([^;]+)/i.exec(header);
+  const params = dispositionParams(header);
+  const exact = /^UTF-8'[^']*'(.+)$/i.exec(params.get("filename*") ?? "");
   if (exact?.[1]) {
     try {
-      return decodeURIComponent(exact[1].trim());
+      return decodeURIComponent(exact[1]);
     } catch {
       // A malformed escape: fall back to the ASCII name.
     }
   }
-  return /filename="([^"]*)"/i.exec(header)?.[1] ?? null;
+  return params.get("filename") || null;
 }
 
 /** The query parameters an operation documents. */

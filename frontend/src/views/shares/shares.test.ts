@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { flushPromises } from "@vue/test-utils";
 import { mockApi, mountApp, pageCalls, spaceCtx } from "@/test/helpers";
 import { share, shareView } from "@/test/content";
+import { useSharesStore } from "@/stores/shares";
 import { confirmIn } from "@/test/forms";
 
 const LIST = "GET /api/shares";
@@ -85,5 +86,59 @@ describe("shares page", () => {
     mockApi({ [LIST]: { status: 500, body: { code: "internal" } } });
     const again = await mountApp("/shares", spaceCtx("viewer"));
     expect(again.wrapper.find("[data-test=error]").exists()).toBe(true);
+  });
+
+  it("says it is loading until the first page arrives", async () => {
+    let answer: (r: { body: unknown }) => void = () => {};
+    mockApi({ [LIST]: () => new Promise((resolve) => (answer = resolve)) });
+    const { wrapper } = await mountApp("/shares", spaceCtx("viewer"));
+    expect(wrapper.find("[data-test=loading]").text()).toBe("Loading…");
+    expect(wrapper.find("[data-test=share-table]").exists()).toBe(false);
+    expect(wrapper.find("[data-test=none]").exists()).toBe(false);
+    answer({ body: { items: [share("s1")], total: 1 } });
+    await flushPromises();
+    expect(wrapper.find("[data-test=loading]").exists()).toBe(false);
+    expect(wrapper.find("[data-test=share-s1]").exists()).toBe(true);
+  });
+
+  it("loads more, and keeps the total and 'load more' right across creates and revokes", async () => {
+    const first = Array.from({ length: 50 }, (_, i) => share(`a${i}`));
+    const rows = (w: { findAll: (s: string) => { element: Element }[] }) =>
+      w.findAll("[data-test^=share-]").filter((r) => r.element.tagName === "TR").length;
+    const fn = mockApi({
+      [LIST]: { body: { items: first, total: 52 } },
+      // Read after the revoke: the space has 51 links, the next page starts at the 50th.
+      "GET /api/shares?offset=49&limit=50": { body: { items: [share("b0"), share("b1")], total: 51 } },
+      "DELETE /api/shares/a0": { status: 204 },
+      "DELETE /api/shares/b1": { status: 204 },
+      "POST /api/shares": { status: 201, body: { share: shareView("new"), warnings: [] } },
+    });
+    const { wrapper } = await mountApp("/shares", spaceCtx("viewer"));
+    expect(wrapper.find("[data-test=total]").text()).toBe("Total: 52");
+    expect(wrapper.find("[data-test=more]").exists()).toBe(true);
+
+    await confirmIn(wrapper, "[data-test=share-a0] [data-test=revoke]");
+    expect(wrapper.find("[data-test=total]").text()).toBe("Total: 51");
+    expect(rows(wrapper)).toBe(49);
+    expect(wrapper.find("[data-test=more]").exists()).toBe(true);
+
+    await wrapper.find("[data-test=more]").trigger("click");
+    await flushPromises();
+    expect(pageCalls(fn)).toContain("GET /api/shares?offset=49&limit=50");
+    expect(rows(wrapper)).toBe(51);
+    expect(wrapper.find("[data-test=share-b1]").exists()).toBe(true);
+    expect(wrapper.find("[data-test=more]").exists()).toBe(false);
+
+    // A link created elsewhere (a record's share dialog) heads the list and counts; nothing more to load.
+    await useSharesStore().create("analysis", "a", null);
+    await flushPromises();
+    expect(wrapper.findAll("tbody tr")[0]!.attributes("data-test")).toBe("share-new");
+    expect(wrapper.find("[data-test=total]").text()).toBe("Total: 52");
+    expect(wrapper.find("[data-test=more]").exists()).toBe(false);
+
+    await confirmIn(wrapper, "[data-test=share-b1] [data-test=revoke]");
+    expect(wrapper.find("[data-test=total]").text()).toBe("Total: 51");
+    expect(rows(wrapper)).toBe(51);
+    expect(wrapper.find("[data-test=more]").exists()).toBe(false);
   });
 });

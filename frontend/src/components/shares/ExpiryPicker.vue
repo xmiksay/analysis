@@ -3,6 +3,7 @@ import { computed, useId } from "vue";
 import { useI18n } from "vue-i18n";
 import { dayKey } from "@/format";
 import { EXPIRY_CHOICES, type ExpiryChoice } from "@/content/shares";
+import { useNow } from "@/composables/useNow";
 
 /** A share's expiry: 7 / 30 / 90 days, a custom day (valid through it), or never. */
 const choice = defineModel<ExpiryChoice>({ required: true });
@@ -10,8 +11,9 @@ const day = defineModel<string>("day", { default: "" });
 defineProps<{ disabled?: boolean }>();
 const { t } = useI18n();
 const id = useId();
+const now = useNow();
 /** The earliest day: today (valid until its end). */
-const today = computed(() => dayKey(new Date().toISOString()));
+const today = computed(() => dayKey(new Date(now.value).toISOString()));
 </script>
 
 <template>
