@@ -1,6 +1,8 @@
 import type {
   AnalysisSummary,
   AnalysisView,
+  AttachmentSummary,
+  AttachmentView,
   FeedView,
   NewsSummary,
   NewsView,
@@ -161,6 +163,36 @@ export const source = (domain: string, o: Partial<SourceView> = {}): SourceView 
   fetch_articles: true,
   created_at: AT,
   updated_at: AT,
+  ...o,
+});
+
+export const attachmentSummary = (id: string, o: Partial<AttachmentSummary> = {}): AttachmentSummary => ({
+  id,
+  title: `Attachment ${id}`,
+  filename: `${id}.pdf`,
+  content_type: "application/pdf",
+  size: 2048,
+  source: "upload",
+  extract_status: "ok",
+  file_deleted_at: null,
+  tags: [],
+  created_at: AT,
+  updated_at: AT,
+  ...o,
+});
+
+export const attachmentView = (id: string, o: Partial<AttachmentView> = {}): AttachmentView => ({
+  ...attachmentSummary(id),
+  ...links,
+  description: "",
+  sha256: "ab".repeat(32),
+  created_by: { label: "Ada" },
+  origin_url: null,
+  extract_error: null,
+  markdown: "Extracted **text**.",
+  markdown_total: 19,
+  next_offset: null,
+  tags: [],
   ...o,
 });
 

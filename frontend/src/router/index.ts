@@ -44,6 +44,13 @@ const spaceRoutes: RouteRecordRaw[] = [
   { path: "/feeds", name: "feeds", component: () => import("@/views/feeds/FeedsView.vue") },
   { path: "/sources", name: "sources", component: () => import("@/views/sources/SourcesView.vue") },
   { path: "/sources/:domain", name: "source", component: () => import("@/views/sources/SourceView.vue"), props: true },
+  { path: "/attachments", name: "attachments", component: () => import("@/views/attachments/AttachmentsView.vue") },
+  {
+    path: "/attachments/:id",
+    name: "attachment",
+    component: () => import("@/views/attachments/AttachmentView.vue"),
+    props: true,
+  },
   { path: "/search", name: "search", component: () => import("@/views/SearchView.vue") },
   { path: "/tags", name: "tags", component: () => import("@/views/tags/TagsView.vue") },
   { path: "/skills", name: "skills", component: () => import("@/views/skills/SkillsView.vue") },
@@ -82,6 +89,12 @@ const spaceRoutes: RouteRecordRaw[] = [
     },
     { path: "/new/skill", name: "skill-new", component: () => import("@/views/skills/SkillForm.vue") },
     { path: "/skills/:slug/edit", name: "skill-edit", component: () => import("@/views/skills/SkillForm.vue"), props: true },
+    {
+      path: "/attachments/:id/edit",
+      name: "attachment-edit",
+      component: () => import("@/views/attachments/AttachmentForm.vue"),
+      props: true,
+    },
   ]),
   // Open to non-members too: accepting is how they become one.
   { path: "/invite/:token", name: "invite", component: () => import("@/views/space/InviteView.vue"), props: true },

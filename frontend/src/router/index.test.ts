@@ -38,6 +38,8 @@ describe("router", () => {
     ["/topics/t/review", "review"],
     ["/Topics/t/Review/", "review"],
     ["/search", "search"],
+    ["/attachments", "attachments"],
+    ["/attachments/6f9619ff-8b86-d011-b42d-00c04fc964ff", "attachment"],
   ])("opens the reading route %s to viewers", async (path, name) => {
     expect(await resolve(spaceCtx("viewer"), path)).toBe(name);
   });

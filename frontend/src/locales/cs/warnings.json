@@ -6,7 +6,8 @@
     "tags": "Štítky",
     "body": "Text",
     "summary": "Shrnutí",
-    "article_markdown": "Článek"
+    "article_markdown": "Článek",
+    "description": "Popis"
   },
   "existed": "Záznam už existoval (mezitím ho někdo vytvořil): vaše hodnoty byly sloučeny do něj."
 }

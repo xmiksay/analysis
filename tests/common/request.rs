@@ -1,6 +1,6 @@
 //! One request through the router with a `Host`, and optionally a session
 //! cookie (or any raw `Cookie` header), a Bearer token, an `Origin`, other headers
-//! and a JSON body.
+//! and a JSON or raw body.
 
 use axum::Router;
 use axum::body::Body;
@@ -17,6 +17,7 @@ pub struct Req {
     bearer: Option<String>,
     origin: Option<String>,
     body: Option<serde_json::Value>,
+    raw: Option<(String, Vec<u8>)>,
     headers: Vec<(String, String)>,
 }
 
@@ -31,6 +32,7 @@ pub fn req(method: Method, host: &str, uri: &str) -> Req {
         bearer: None,
         origin: None,
         body: None,
+        raw: None,
         headers: Vec::new(),
     }
 }
@@ -71,6 +73,12 @@ impl Req {
         self
     }
 
+    /// A body of `content_type` (e.g. multipart).
+    pub fn raw(mut self, content_type: &str, bytes: Vec<u8>) -> Self {
+        self.raw = Some((content_type.to_string(), bytes));
+        self
+    }
+
     pub async fn send(self, app: &Router) -> TestResponse {
         let mut b = Request::builder()
             .method(self.method.clone())
@@ -97,13 +105,39 @@ impl Req {
         for (name, value) in &self.headers {
             b = b.header(name.as_str(), value.as_str());
         }
-        let body = match &self.body {
-            Some(v) => {
+        let body = match (&self.body, self.raw) {
+            (Some(v), _) => {
                 b = b.header(header::CONTENT_TYPE, "application/json");
                 Body::from(v.to_string())
             }
-            None => Body::empty(),
+            (None, Some((content_type, bytes))) => {
+                b = b.header(header::CONTENT_TYPE, content_type);
+                Body::from(bytes)
+            }
+            (None, None) => Body::empty(),
         };
         respond(app.clone(), b.body(body).expect("request")).await
     }
+}
+
+/// A `multipart/form-data` body of `parts` (`name`, file name, bytes): its
+/// content type and bytes, for [`Req::raw`].
+pub fn multipart(parts: &[(&str, Option<&str>, &[u8])]) -> (String, Vec<u8>) {
+    const BOUNDARY: &str = "analysis-test-boundary";
+    let mut body = Vec::new();
+    for (name, file, bytes) in parts {
+        body.extend(
+            format!("--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"{name}\"").bytes(),
+        );
+        if let Some(f) = file {
+            body.extend(
+                format!("; filename=\"{f}\"\r\nContent-Type: application/octet-stream").bytes(),
+            );
+        }
+        body.extend(b"\r\n\r\n");
+        body.extend_from_slice(bytes);
+        body.extend(b"\r\n");
+    }
+    body.extend(format!("--{BOUNDARY}--\r\n").bytes());
+    (format!("multipart/form-data; boundary={BOUNDARY}"), body)
 }

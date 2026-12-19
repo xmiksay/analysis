@@ -59,6 +59,7 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - run: make frontend-install
       - run: make lint
+      # test-integration downloads the pinned libpdfium first (`make pdfium`, checksum verified).
       - run: make test
 
   # Build only (no push), so a broken Dockerfile fails the PR instead of the master image build.

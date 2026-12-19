@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError, get, send, sendStatus } from "./client";
+import { ApiError, get, send, sendForm, sendStatus } from "./client";
 
 function mockFetch(impl: () => Promise<Response>) {
   const fn = vi.fn(impl);
@@ -24,6 +24,16 @@ describe("api client", () => {
     await expect(get("/api/health")).resolves.toEqual({ status: "ok" });
   });
 
+  it("posts a multipart form without a JSON type (the browser sets the boundary), with the status", async () => {
+    const fn = mockFetch(() => json(201, { id: "a1" }));
+    const form = new FormData();
+    form.append("title", "T");
+    await expect(sendForm("/api/attachments", form)).resolves.toMatchObject({ status: 201, body: { id: "a1" } });
+    const [url, init] = fn.mock.calls[0] as unknown as [string, RequestInit];
+    expect([url, init.method, init.body]).toEqual(["/api/attachments", "POST", form]);
+    expect(sentHeaders(fn).has("Content-Type")).toBe(false);
+  });
+
   it("throws the error code of a JSON error body", async () => {
     mockFetch(() => json(503, { code: "unavailable" }));
     await expect(get("/api/health")).rejects.toMatchObject({ status: 503, code: "unavailable" });
@@ -39,6 +49,19 @@ describe("api client", () => {
     const err = await get("/api/health").catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ApiError);
     expect(err).toMatchObject({ status: 0, code: "network" });
+  });
+
+  it("passes an upload's signal to fetch and reports its abort as `aborted`, not a network failure", async () => {
+    const fn = vi.fn((_url: string, init?: RequestInit) => {
+      const signal = init!.signal!;
+      return new Promise<Response>((_, reject) => signal.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError"))));
+    });
+    vi.stubGlobal("fetch", fn);
+    const controller = new AbortController();
+    const sent = sendForm("/api/attachments", new FormData(), controller.signal).catch((e: unknown) => e);
+    controller.abort();
+    expect(await sent).toMatchObject({ status: 0, code: "aborted" });
+    expect(fn.mock.calls[0]![1]!.signal).toBe(controller.signal);
   });
 
   it("sends Accept: application/json by default", async () => {

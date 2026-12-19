@@ -52,9 +52,10 @@ the OpenAPI document; its output schema is the REST operation's `200` body, list
 | `get_overview_page` | viewer | `topic`, `slug` | current version + staleness + backlinks, linked news |
 | `list_news` | viewer | | filters `status`, `topic`, `tag`, `feed`, `domain`, `since`, `until`, `q`, `sort` |
 | `get_news` | viewer | `id` | with article, topics, analyses, backlinks, linked news |
+| `get_attachment` | viewer | `id` | an attachment's metadata, backlinks and extracted markdown (`GET /api/attachments/{id}`) in windows: `offset` / `limit` in characters (`limit` default **40 000**, max 100 000; REST without `limit`: the whole text), with `markdown_total` and `next_offset` (`null` at the end); never the file — the only attachment tool |
 | `list_analyses` | viewer | | filters `topic`, `status`, `tag`, `relevance`, `impact`, `since`, `until`, `q` |
 | `get_analysis` | viewer | `slug` | with topics, sources, news, supersede links, backlinks, linked news |
-| `search` | viewer | | full-text over analyses, news, overview pages |
+| `search` | viewer | | full-text over analyses, news, overview pages, attachments |
 | `work_queue` | viewer | | untriaged news, stale pages / reviews |
 | `list_feeds` | viewer | | every feed with its poll state |
 | `list_sources` | viewer | | source records (`relevance` filter) |
@@ -100,7 +101,8 @@ not validate results saves half. Results are the same either way (`structuredCon
 The space's procedures for the agent (how to triage, how to write an analysis, …) are stored as skills,
 written by editors over REST / UI. The server's `instructions` (in `initialize`) say what the system is,
 that it never runs an LLM, that writes merge, to start with `list_skills` and load the relevant one
-with `get_skill`, and to link records in markdown by their relative paths ([`domain.md`](domain.md#links)).
+with `get_skill`, and to link records in markdown by their relative paths, `/attachments/{id}` included
+([`domain.md`](domain.md#links)).
 
 ## Results and errors
 

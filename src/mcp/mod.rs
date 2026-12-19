@@ -40,8 +40,8 @@ settings. The system never runs an LLM: you do the reading and writing. Procedur
 are stored as skills: start with `list_skills` and load the relevant one with \
 `get_skill`. Writes merge: an omitted field keeps its value, `null` clears it. \
 Link records in markdown with these relative paths: `/analyses/{slug}`, `/news/{id}`, \
-`/topics/{slug}`, `/topics/{slug}/overview/{page}`, `/topics/{slug}/review` (checked on \
-write, shown as backlinks).";
+`/topics/{slug}`, `/topics/{slug}/overview/{page}`, `/topics/{slug}/review`, \
+`/attachments/{id}` (checked on write, shown as backlinks).";
 
 /// As much as the REST JSON bodies (axum's default limit).
 const MAX_BODY: usize = 2 * 1024 * 1024;

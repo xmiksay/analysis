@@ -2,7 +2,7 @@ import type { SourceImages, SourceInput, SourceRelevance, SourceView } from "@/a
 import { buildPatch, sameValue, type Patch } from "@/forms/patch";
 
 export const SOURCE_RELEVANCES: readonly SourceRelevance[] = ["ignore", "low", "normal", "high", "primary"];
-export const SOURCE_IMAGES: readonly SourceImages[] = ["proxy", "link"];
+export const SOURCE_IMAGES: readonly SourceImages[] = ["proxy", "store", "link"];
 /** docs/api/ingest.md → Sources: at most 20 selectors per list. */
 export const MAX_SELECTORS = 20;
 

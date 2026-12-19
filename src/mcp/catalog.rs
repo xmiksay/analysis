@@ -39,6 +39,7 @@ const SLUG: (&str, &str) = ("slug", "Slug");
 const TOPIC: (&str, &str) = ("topic", "Topic slug");
 const PAGE: (&str, &str) = ("slug", "Overview page slug");
 const NEWS_ID: (&str, &str) = ("id", "News id (UUID)");
+const ATTACHMENT_ID: (&str, &str) = ("id", "Attachment id (UUID)");
 const DOMAIN: (&str, &str) = ("domain", "Exact domain, e.g. `www.example.com`");
 const FEED_URL: (&str, &str) = ("url", "Feed URL");
 
@@ -119,6 +120,13 @@ pub static TOOLS: &[ToolDef] = &[
         "A news item with its article, topics and analyses.",
         &[NEWS_ID],
         Some("get_news"),
+    ),
+    tool(
+        "get_attachment",
+        Read,
+        "An attachment: metadata, backlinks and a PDF's extracted markdown in pages (offset/limit in chars, default 40000; next_offset). No file bytes.",
+        &[ATTACHMENT_ID],
+        Some("get_attachment"),
     ),
     tool(
         "list_analyses",

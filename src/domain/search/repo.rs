@@ -125,6 +125,15 @@ pub async fn search(
                      FROM news n WHERE n.space_id = {s} AND n.tsv @@ {tsq}{c}"
                 )
             }
+            SearchKind::Attachment => {
+                let mut c = range(&mut q, "f.updated_at");
+                c += &tagged("f.tags");
+                format!(
+                    "SELECT 'attachment' AS kind, f.id::text AS key, NULL::text AS topic, \
+                     f.title, ts_rank(f.tsv, {tsq}) AS rank, f.updated_at, f.id AS doc_id \
+                     FROM attachments f WHERE f.space_id = {s} AND f.tsv @@ {tsq}{c}"
+                )
+            }
             SearchKind::Overview => {
                 let mut c = range(&mut q, "p.version_at");
                 c += &tagged("p.tags");
@@ -158,6 +167,8 @@ pub async fn search(
                 || E'\\n\\n' || a.body FROM analyses a WHERE a.id = h.doc_id) \
             WHEN 'news' THEN (SELECT n.summary || E'\\n\\n' || coalesce(left(n.article_markdown, 200000), '') \
                 FROM news n WHERE n.id = h.doc_id) \
+            WHEN 'attachment' THEN (SELECT f.description || E'\\n\\n' \
+                || coalesce(left(f.markdown, 200000), '') FROM attachments f WHERE f.id = h.doc_id) \
             ELSE (SELECT p.summary || E'\\n\\n' || p.body FROM pages p WHERE p.id = h.doc_id) END, \
             {tsq}, 'MaxFragments=2, MaxWords=30, MinWords=10') AS snippet \
          FROM (SELECT u.*, count(*) OVER () AS total FROM ({}) u \

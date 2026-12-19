@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { Topic } from "@/api/types";
 import { groupByDay } from "@/format";
+import { renderMarkdown } from "@/markdown/render";
+import { attachmentLink, formatSize } from "./attachments";
 import { lineDiff } from "./diff";
 import { recordPath } from "./links";
 import { readQuery, writeQuery } from "./query";
@@ -98,6 +100,7 @@ describe("recordPath", () => {
     ["news", "n-1", "/news/n-1"],
     ["review", "t", "/topics/t/review"],
     ["overview_page", "t/p", "/topics/t/overview/p"],
+    ["attachment", "6f9619ff-8b86-d011-b42d-00c04fc964ff", "/attachments/6f9619ff-8b86-d011-b42d-00c04fc964ff"],
     ["overview", "t/p", "/topics/t/overview/p"],
   ] as const)("%s %s → %s", (kind, key, path) => expect(recordPath(kind, key)).toBe(path));
 });
@@ -108,5 +111,40 @@ describe("groupByDay", () => {
     const groups = groupByDay(items, (i) => i);
     expect(groups.map((g) => g.items.length)).toEqual([2, 1]);
     expect(groups[1]!.day).toBe("2026-12-01");
+  });
+});
+
+describe("attachments", () => {
+  it("formats sizes in binary units", () => {
+    expect(formatSize(512, "en")).toBe("512 B");
+    expect(formatSize(1536, "en")).toBe("1.5 KiB");
+    expect(formatSize(50 * 1024 * 1024, "en")).toBe("50 MiB");
+    expect(formatSize(150 * 1024 * 1024, "en")).toBe("150 MiB");
+  });
+
+  it("links an attachment by its title, brackets escaped", () => {
+    expect(attachmentLink("Q3 [draft] \\ x", "a1")).toBe("[Q3 \\[draft\\] \\\\ x](/attachments/a1)");
+    expect(attachmentLink("", "a1")).toBe("[a1](/attachments/a1)");
+    expect(attachmentLink(" \n ", "a1")).toBe("[a1](/attachments/a1)");
+  });
+
+  /** The one link the markdown renders to, as `[href, text]`. */
+  function rendered(title: string): [string | null, string] {
+    const el = document.createElement("div");
+    el.innerHTML = renderMarkdown(`See ${attachmentLink(title, "a1")} here.`);
+    const links = el.querySelectorAll("a");
+    expect(links).toHaveLength(1);
+    return [links[0]!.getAttribute("href"), links[0]!.textContent ?? ""];
+  }
+
+  it.each([
+    ["brackets", "Q3 [draft] ](x) \\", "Q3 [draft] ](x) \\"],
+    ["a backtick code span", "a `](/x)` b", "a `](/x)` b"],
+    ["an autolink", "<https://evil.cz/x>", "<https://evil.cz/x>"],
+    ["emphasis and an entity", "*b* _i_ &amp; ~~s~~", "*b* _i_ &amp; ~~s~~"],
+    ["newlines (a blank line would end the paragraph)", "Q3\n\nplan\r\n  x", "Q3 plan x"],
+    ["a heading or list marker after a newline", "a\n# b\n- c", "a # b - c"],
+  ])("renders the title verbatim as the link text: %s", (_, title, text) => {
+    expect(rendered(title)).toEqual(["/attachments/a1", text]);
   });
 });

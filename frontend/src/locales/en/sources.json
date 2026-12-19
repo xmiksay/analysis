@@ -14,10 +14,12 @@
   "images": "Article images",
   "imagesMode": {
     "proxy": "through the proxy",
+    "store": "stored",
     "link": "as links"
   },
   "imagesExplain": {
     "proxy": "Images in articles are shown, loaded through this server (the site never sees the reader).",
+    "store": "Images in articles are downloaded once and served from this server's storage (they stay when the site removes them). Without a configured storage this behaves like the proxy.",
     "link": "Images in articles become plain links; nothing is loaded."
   },
   "fetching": "Fetching",

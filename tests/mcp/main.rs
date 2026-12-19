@@ -5,6 +5,7 @@
 mod common;
 
 mod access;
+mod attachments;
 mod links;
 mod tools;
 

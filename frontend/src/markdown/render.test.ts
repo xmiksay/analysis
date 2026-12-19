@@ -89,8 +89,8 @@ describe("internal links", () => {
 
 describe("images", () => {
   it("shows proxied media lazily without referrer when images are on", () => {
-    const img = dom("![chart](/api/media/3fa9.png)", { images: true }).querySelector("img")!;
-    expect(img.getAttribute("src")).toBe("/api/media/3fa9.png");
+    const img = dom("![chart](/api/media/0123456789abcdef.png)", { images: true }).querySelector("img")!;
+    expect(img.getAttribute("src")).toBe("/api/media/0123456789abcdef.png");
     expect(img.getAttribute("alt")).toBe("chart");
     expect(img.getAttribute("loading")).toBe("lazy");
     expect(img.getAttribute("referrerpolicy")).toBe("no-referrer");
@@ -110,15 +110,15 @@ describe("images", () => {
   });
 
   it("links proxied media when images are off (anything but a news article)", () => {
-    const el = dom("![chart](/api/media/3fa9.png)");
+    const el = dom("![chart](/api/media/0123456789abcdef.png)");
     expect(el.querySelector("img")).toBeNull();
     const a = el.querySelector("a")!;
-    expect(a.getAttribute("href")).toBe("/api/media/3fa9.png");
+    expect(a.getAttribute("href")).toBe("/api/media/0123456789abcdef.png");
     expect(a.textContent).toBe("chart");
   });
 
   it("never nests links: an image inside a link keeps only its alt text", () => {
-    const el = dom("[![logo <b>](https://x.cz/i.png) and ![m](/api/media/k.png)](https://x.cz/a)");
+    const el = dom("[![logo <b>](https://x.cz/i.png) and ![m](/api/media/0123456789abcdef.png)](https://x.cz/a)");
     const links = el.querySelectorAll("a");
     expect(links).toHaveLength(1);
     expect(links[0]!.getAttribute("href")).toBe("https://x.cz/a");
@@ -127,8 +127,68 @@ describe("images", () => {
   });
 
   it("keeps a proxied image inside a link when images are on", () => {
-    const a = dom("[![m](/api/media/k.png)](https://x.cz/a)", { images: true }).querySelector("a")!;
-    expect(a.querySelector("img")!.getAttribute("src")).toBe("/api/media/k.png");
+    const a = dom("[![m](/api/media/0123456789abcdef.png)](https://x.cz/a)", { images: true }).querySelector("a")!;
+    expect(a.querySelector("img")!.getAttribute("src")).toBe("/api/media/0123456789abcdef.png");
+  });
+
+  it.each([
+    ["a key without an extension", "/api/media/0123456789abcdef"],
+    ["each image extension", "/api/media/0123456789abcdef.avif"],
+  ])("shows proxied media: %s", (_, src) => {
+    expect(dom(`![m](${src})`, { images: true }).querySelector("img")!.getAttribute("src")).toBe(src);
+  });
+
+  it.each([
+    ["a parent segment", "/api/media/../attachments/x/file"],
+    ["an escaped parent segment", "/api/media/%2e%2e/attachments/x/file"],
+    ["a query", "/api/media/0123456789abcdef.png?x=1"],
+    ["a fragment", "/api/media/0123456789abcdef.png#x"],
+    ["uppercase hex", "/api/media/0123456789ABCDEF.png"],
+    ["an uppercase extension", "/api/media/0123456789abcdef.PNG"],
+    ["a short key", "/api/media/3fa9.png"],
+    ["a non-image extension", "/api/media/0123456789abcdef.svg"],
+    ["an uppercase prefix", "/API/media/0123456789abcdef.png"],
+  ])("links media that is not a server key: %s", (_, src) => {
+    const el = dom(`![m](${src})`, { images: true });
+    expect(el.querySelector("img")).toBeNull();
+    expect(el.querySelector("a")).not.toBeNull();
+  });
+
+  describe("attachment figures", () => {
+    const ID = "6f9619ff-8b86-d011-b42d-00c04fc964ff";
+    const SHA = "ab".repeat(32);
+    const figure = `/api/attachments/${ID}/figures/${SHA}`;
+
+    it("shows the figures of the given attachment, lazily without referrer", () => {
+      const img = dom(`![fig](${figure})`, { figures: ID }).querySelector("img")!;
+      expect(img.getAttribute("src")).toBe(figure);
+      expect(img.getAttribute("loading")).toBe("lazy");
+      expect(img.getAttribute("referrerpolicy")).toBe("no-referrer");
+    });
+
+    it("shows them next to proxied media in a PDF article", () => {
+      const el = dom(`![a](/api/media/0123456789abcdef.png) ![b](${figure})`, { images: true, figures: ID });
+      expect([...el.querySelectorAll("img")].map((i) => i.getAttribute("src"))).toEqual(["/api/media/0123456789abcdef.png", figure]);
+    });
+
+    it.each([
+      ["no attachment given (any other text)", `![f](${figure})`, {}],
+      ["another attachment's figure", `![f](/api/attachments/00000000-0000-0000-0000-000000000000/figures/${SHA})`, { figures: ID }],
+      ["not a figure path", `![f](/api/attachments/${ID}/file)`, { figures: ID }],
+      ["a path below a figure", `![f](${figure}/x)`, { figures: ID }],
+      ["a parent segment", `![f](/api/attachments/${ID}/figures/../file)`, { figures: ID }],
+      ["an escaped parent segment", `![f](/api/attachments/${ID}/figures/%2e%2e/${SHA})`, { figures: ID }],
+      ["a query", `![f](${figure}?x=1)`, { figures: ID }],
+      ["a fragment", `![f](${figure}#x)`, { figures: ID }],
+      ["an uppercase digest", `![f](/api/attachments/${ID}/figures/${SHA.toUpperCase()})`, { figures: ID }],
+      ["an uppercase id", `![f](/api/attachments/${ID.toUpperCase()}/figures/${SHA})`, { figures: ID }],
+      ["an uppercase prefix", `![f](/API/attachments/${ID}/figures/${SHA})`, { figures: ID }],
+      ["proxied media without images on", "![f](/api/media/0123456789abcdef.png)", { figures: ID }],
+    ])("links instead: %s", (_, source, options) => {
+      const el = dom(source, options);
+      expect(el.querySelector("img")).toBeNull();
+      expect(el.querySelector("a")).not.toBeNull();
+    });
   });
 
   it("drops an image with a refused source", () => {

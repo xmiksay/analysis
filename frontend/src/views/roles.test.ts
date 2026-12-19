@@ -39,7 +39,7 @@ describe("role gating of the editing UI", () => {
     expect(wrapper.find("[data-test=new-topic]").exists()).toBe(true);
   });
 
-  it.each(["/new/topic", "/topics/t/edit", "/topics/t/new-page", "/topics/t/review/edit", "/new/analysis", "/analyses/a/edit", "/new/skill", "/skills/s/edit", "/new/news", "/news/n1/edit", "/sources/x.cz/edit"])(
+  it.each(["/new/topic", "/topics/t/edit", "/topics/t/new-page", "/topics/t/review/edit", "/new/analysis", "/analyses/a/edit", "/new/skill", "/skills/s/edit", "/new/news", "/news/n1/edit", "/sources/x.cz/edit", "/attachments/a1/edit"])(
     "a viewer cannot open %s",
     async (path) => {
       mockApi(REPLIES);

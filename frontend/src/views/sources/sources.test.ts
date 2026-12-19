@@ -130,6 +130,20 @@ describe("source form", () => {
     expect(wrapper.find("[data-test=save-notice]").exists()).toBe(false);
   });
 
+  it("offers storing the images, explaining the fallback without a storage", async () => {
+    const fn = mockApi({
+      "GET /api/sources/x.cz": { body: source("x.cz") },
+      "PUT /api/sources/x.cz": (body) => ({ body: source("x.cz", body as object) }),
+    });
+    const { wrapper, router } = await mountApp("/sources/x.cz/edit", spaceCtx("editor"));
+    const store = wrapper.find("[data-test=images-store]");
+    expect(store.element.closest("label")!.textContent).toContain("Without a configured storage this behaves like the proxy");
+    await store.setValue(true);
+    await submit(wrapper, "source-form");
+    await arrive(router, "/sources/x.cz");
+    expect(lastPut(fn)).toEqual({ images: "store" });
+  });
+
   it("moves a typed domain to the edit route of its normalized name", async () => {
     const fn = mockApi({ "GET /api/sources/WWW.x.cz": { body: source("x.cz") }, "GET /api/sources/x.cz": { body: source("x.cz") } });
     const { wrapper, router } = await mountApp("/sources/WWW.x.cz/edit", spaceCtx("editor"));

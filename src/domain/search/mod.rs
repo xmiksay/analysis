@@ -1,4 +1,4 @@
-//! Full-text search over analyses, news and overview pages (stored `tsv`
+//! Full-text search over analyses, news, overview pages and attachments (stored `tsv`
 //! columns, `simple` config over unaccented text), ranked by `ts_rank`, with
 //! `ts_headline` snippets that keep the original diacritics.
 
@@ -18,7 +18,7 @@ pub struct SearchQuery {
     /// Web search syntax (`"phrase"`, `or`, `-word`), diacritics-insensitive.
     pub q: Option<String>,
     pub kind: Option<SearchKind>,
-    /// Topic slug, descendants included.
+    /// Topic slug, descendants included (attachments have none: they drop out).
     pub topic: Option<String>,
     /// An analysis status (then only analyses), a news status (then only news),
     /// or `any` (default: no filter).
@@ -28,7 +28,7 @@ pub struct SearchQuery {
     pub tag: Option<String>,
     /// Minimum analysis relevance (analyses only).
     pub relevance: Option<AnalysisRelevance>,
-    /// Analyses: `updated_at`; news: `published_at` (else `created_at`); pages: current version.
+    /// Analyses, attachments: `updated_at`; news: `published_at` (else `created_at`); pages: current version.
     pub since: Option<DateTime<Utc>>,
     pub until: Option<DateTime<Utc>>,
     /// 1–50, default 20.
@@ -56,7 +56,7 @@ pub enum SearchStatus {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct SearchHit {
     pub kind: SearchKind,
-    /// Analysis slug, news id, or `{topic}/{page}` of an overview page.
+    /// Analysis slug, news / attachment id, or `{topic}/{page}` of an overview page.
     pub key: String,
     /// The overview page's topic slug.
     pub topic: Option<String>,
@@ -90,16 +90,23 @@ pub fn status(s: SearchStatus) -> Option<Status> {
 }
 
 /// The kinds a query can match: a filter that exists for one kind only
-/// (relevance, a status) rules out the others.
+/// (relevance, a status) rules out the others; attachments have no topic.
 pub fn kinds(
     kind: Option<SearchKind>,
     status: Option<Status>,
     analysis_only: bool,
+    topic: bool,
 ) -> Vec<SearchKind> {
-    let all = [SearchKind::Analysis, SearchKind::News, SearchKind::Overview];
+    let all = [
+        SearchKind::Analysis,
+        SearchKind::News,
+        SearchKind::Overview,
+        SearchKind::Attachment,
+    ];
     all.into_iter()
         .filter(|k| kind.is_none_or(|want| want == *k))
         .filter(|k| !analysis_only || *k == SearchKind::Analysis)
+        .filter(|k| !topic || *k != SearchKind::Attachment)
         .filter(|k| match status {
             None => true,
             Some(Status::Analysis(_)) => *k == SearchKind::Analysis,
@@ -115,18 +122,21 @@ mod tests {
 
     #[test]
     fn filters_narrow_the_kinds() {
+        let all = [K::Analysis, K::News, K::Overview, K::Attachment];
+        assert_eq!(kinds(None, None, false, false), all);
+        assert_eq!(kinds(Some(K::News), None, false, false), [K::News]);
+        assert_eq!(kinds(None, None, true, false), [K::Analysis]);
+        assert_eq!(kinds(Some(K::News), None, true, false), []);
+        let ignored = status(SearchStatus::Ignored);
+        assert_eq!(kinds(None, ignored, false, false), [K::News]);
+        let retracted = status(SearchStatus::Retracted);
+        assert_eq!(kinds(None, retracted, false, false), [K::Analysis]);
+        let any = status(SearchStatus::Any);
+        assert_eq!(kinds(None, any, false, false), all);
         assert_eq!(
-            kinds(None, None, false),
+            kinds(None, None, false, true),
             [K::Analysis, K::News, K::Overview]
         );
-        assert_eq!(kinds(Some(K::News), None, false), [K::News]);
-        assert_eq!(kinds(None, None, true), [K::Analysis]);
-        assert_eq!(kinds(Some(K::News), None, true), []);
-        let ignored = status(SearchStatus::Ignored);
-        assert_eq!(kinds(None, ignored, false), [K::News]);
-        let retracted = status(SearchStatus::Retracted);
-        assert_eq!(kinds(None, retracted, false), [K::Analysis]);
-        let any = status(SearchStatus::Any);
-        assert_eq!(kinds(None, any, false), [K::Analysis, K::News, K::Overview]);
+        assert_eq!(kinds(Some(K::Attachment), None, false, true), []);
     }
 }

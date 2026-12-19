@@ -44,6 +44,22 @@ concurrent writers are ordered.
 - `m20261224_000001_links` (phase 6): the table `links` (below), its index `links_target (space_id,
   to_kind, to_key)` (backlinks) and the partial indexes `links_analysis` / `links_page` / `links_news`
   (`(space_id, x_id) WHERE x_id IS NOT NULL`: the cascades' lookups).
+- `m20261225_000001_blobs` (phase 8): the tables `blobs` and `jobs` (below); on `media` the store queue
+  columns `store_status`, `store_lease_until`, `store_error`, `blob_sha256` (the composite foreign key
+  `(space_id, blob_sha256) → blobs`, `NO ACTION`) and `stored_at`, the check `media_check` (`blob_sha256`
+  set exactly when `stored`) and the partial indexes `media_store_pending (created_at) WHERE store_status =
+  'pending'` (the claim) and `media_blob (space_id, blob_sha256) WHERE blob_sha256 IS NOT NULL` (the GC and
+  the foreign key); `sources.images` gains `store` (raw SQL: the builder cannot replace a column's check;
+  `down()` turns `store` sources into `proxy`).
+- `m20261226_000001_attachments` (phase 8 part B): the tables `attachments` and `attachment_figures`
+  (below; indexes: `attachments_extract_pending (created_at) WHERE extract_status = 'pending'` (the claim),
+  `attachments_space_created (space_id, created_at DESC)` (the list), `attachments_blob (space_id,
+  blob_sha256) WHERE blob_sha256 IS NOT NULL` (the GC and the foreign key), GIN on `tags` and `tsv`,
+  `attachment_figures_blob (space_id, sha256)`); `news.article_attachment` (→ `attachments`, `ON DELETE SET
+  NULL (article_attachment)`, partial index `news_article_attachment`) and `news.article_source` `pdf`; on
+  `links` `attachment` as `from_kind` and `to_kind` and the generated `attachment_id` cascading from it
+  (partial index `links_attachment`). Raw SQL for the `SET NULL (col)` key and the replaced checks; `down()`
+  sets `pdf` article sources to `NULL` and drops the attachment links.
 - `m20261218_000001_auth_spaces` (uuid keys, `timestamptz`):
 
 | Table | Holds |
@@ -73,26 +89,68 @@ concurrent writers are ordered.
 | `tags` | space-global: `(space_id, slug)` key (slug immutable, DB check of its shape, 1–40), `name`, `description` (≤ 4 KiB), `color` (`#rrggbb`) |
 | `topics` | tree: `parent_id` → `(space_id, id)` (`NO ACTION`: no delete with children), `slug` unique per space, `title`, `description`, `position`, `tags text[]` (GIN) |
 | `sources` | per exact source domain: `(space_id, domain)` key (normalized, ≤ 500 per space), `relevance`, `include` / `exclude` (`text[]`, ≤ 20 each; selectors parsed by the API), `try_md_variant`, `user_agent` (≤ 200) / `accept_language` (≤ 100; printable ASCII checks), `fetch_articles`, `images` (`link` / `proxy`; phase 6), `created_at` / `updated_at` (phase 3 created it as `source_relevance`, with `topic_source_relevance` for topic overrides; phase 4b merged and dropped them) |
-| `news` | `url`, `canonical_url` (unique per space; both ≤ 2048 bytes, a `CHECK` that keeps the btree key small), `domain`, `title`, `summary`, `published_at`, `status`, article markdown / status / error / source, `article_lease_until` (phase 4), `feed_id` (FK to `feeds`, set null on delete) + `guid` (≤ 1024 bytes; unique per feed), `tags text[]` (GIN), `tsv` |
+| `news` | `url`, `canonical_url` (unique per space; both ≤ 2048 bytes, a `CHECK` that keeps the btree key small), `domain`, `title`, `summary`, `published_at`, `status`, article markdown / status / error / source, `article_lease_until` (phase 4), `article_attachment` (phase 8: the attachment a fetched PDF became; a `pending` article with one awaits its extraction and is not claimed), `feed_id` (FK to `feeds`, set null on delete) + `guid` (≤ 1024 bytes; unique per feed), `tags text[]` (GIN), `tsv` |
 | `feeds` | `url` unique per space (≤ 2048 bytes, ≤ 200 feeds per space), `title` (≤ 500, empty = from the feed), `poll_interval_minutes` (5–1440), `enabled`, `articles` (`auto` / `feed` / `fetch`), `etag` / `last_modified` (≤ 1024 bytes), `last_polled_at`, `next_poll_at` (due time), `poll_lease_until` (a poll in progress), `last_error` (≤ 1024 bytes) / `last_error_at`, `consecutive_failures` |
 | `news_topics` | triage links (cascade from both sides) |
 | `analyses` | `slug` unique per space, texts, `status`, `supersedes_id` (`ON DELETE SET NULL`), `relevance`, `impact`, `confidence`, `tags text[]` (GIN), `keywords text[]` (≤ 30), `tsv` |
 | `analysis_topics`, `analysis_sources` (ordered by `position`), `analysis_news` | an analysis' links, cascade with it |
 | `pages` | overview pages (`kind = 'page'`, `slug` unique per topic, `title`) and reviews (`kind = 'review'`, one per topic): `position`, the **current** `summary` / `body` (so the search index covers only current versions), `version_id` (deferred FK to its version) / `version_at`, `tags text[]` (GIN; on the page, not the version), `tsv` |
 | `skills` | phase 5: `(space_id, slug)` key (the topic slug shape), `name` (1–200), `description` (1–300, one line: a DB check), `body` (≤ 200 KiB), `created_at` / `updated_at`; ≤ 200 per space (an app rule) |
-| `media` | phase 6: the article images served by `/api/media/{key}`: `id`, `key` (16 hex digits + an image extension, DB check; unique per space), `url` (≤ 2048 bytes; unique per space), `created_at`. Registered with the article that shows it, never deleted with news (rows are shared by URL, nothing but the URL is stored) |
-| `links` | phase 6: the internal links of the records' markdown ([`../api/domain.md`](../api/domain.md#links)): `(space_id, from_kind, from_id, to_kind, to_key)` key; `from_kind` `analysis \| overview_page \| review \| news` + `from_id` (the row), `to_kind` `analysis \| news \| topic \| overview_page \| review` + `to_key` (1–161 chars: a slug, a news id, `{topic}/{page}`). The target is a key, **no foreign key** (resolved at read time; a missing target stays). The source cascades: the stored generated columns `analysis_id`, `page_id` (pages and reviews), `news_id` are `from_id` for their kind only (else `NULL`, which a foreign key does not check), each a scoped FK `ON DELETE CASCADE` — every delete of a source (also a topic delete's pages, the space delete) takes its rows along, with no code per delete path |
+| `media` | phase 6: the article images served by `/api/media/{key}`: `id`, `key` (16 hex digits + an image extension, DB check; unique per space), `url` (≤ 2048 bytes; unique per space), `created_at`. Registered with the article that shows it, never deleted with news (rows are shared by URL). Phase 8, a `store` source's images: `store_status` (`NULL` = not to be stored, `pending`, `stored`, `failed`), `store_lease_until` (the store worker's lease), `store_error` (≤ 1024 bytes), `blob_sha256` (→ `blobs`, set exactly when `stored`), `stored_at` |
+| `blobs` | phase 8: one row per stored object, `(space_id, sha256)` key (64 lowercase hex: the object `{space_id}/blobs/{sha256}`), `size` (≥ 0), `content_type` (≤ 255 bytes, as detected), `created_at`. Referenced by `media.blob_sha256`, `attachments.blob_sha256` and `attachment_figures` (each `NO ACTION`); unreferenced rows and objects without a row are the GC's |
+| `attachments` | phase 8: a file of a space, `id`, `(space_id, sha256)` unique (deduplication), `title` (1–200), `description` (≤ 20 000 chars), `filename` (1–255), `content_type` (detected), `size` (0–50 MiB), `blob_sha256` (→ `blobs`; `NULL` exactly when `file_deleted_at` is set, else equal to `sha256`: a table check), `tags text[]` (≤ 20, GIN), `source` (`upload | url | fetch`), `origin_url` (≤ 2048 bytes), `extract_status` (`pending | ok | failed | none`), `extract_error` (≤ 1024 bytes), `extract_lease_until` (the extraction worker's lease), `extract_attempts` (≥ 0: claims without a recorded result; 2 → `failed`), `markdown` (≤ 1 MiB), `created_by_user_id` / `created_by_token_id` / `created_by_label` (no foreign key, as page versions), `created_at` / `updated_at`, `tsv`; ≤ 1000 per space (an app rule) |
+| `attachment_figures` | phase 8: the figures of an extracted PDF, `(space_id, attachment_id, sha256)` key, cascading with the attachment, each → `blobs` |
+| `jobs` | phase 8: the lease row of an instance-wide job, `name` key (`gc`), `lease_until`, `last_run_at` (the last completed run): one replica runs the daily GC |
+| `links` | phase 6: the internal links of the records' markdown ([`../api/domain.md`](../api/domain.md#links)): `(space_id, from_kind, from_id, to_kind, to_key)` key; `from_kind` `analysis \| overview_page \| review \| news \| attachment` (phase 8) + `from_id` (the row), `to_kind` `analysis \| news \| topic \| overview_page \| review \| attachment` + `to_key` (1–161 chars: a slug, a news / attachment id, `{topic}/{page}`). The target is a key, **no foreign key** (resolved at read time; a missing target stays). The source cascades: the stored generated columns `analysis_id`, `page_id` (pages and reviews), `news_id`, `attachment_id` are `from_id` for their kind only (else `NULL`, which a foreign key does not check), each a scoped FK `ON DELETE CASCADE` — every delete of a source (also a topic delete's pages, the space delete) takes its rows along, with no code per delete path |
 | `page_versions` | every version: `summary`, `body`, author user / token id (no FK: history outlives them) + label, `created_at` |
 
   **Search**: `fts_unaccent(text)` (IMMUTABLE wrapper over `public.unaccent`) and `fts_doc(text | text[],
   weight)` = `setweight(to_tsvector('simple', fts_unaccent(…)), weight)` feed the stored generated `tsv`
   columns (GIN): analyses title A, summary B, keywords B, body C (tags are filters, not indexed); news title A, summary B, article C (first
-  200 000 chars: a tsvector is capped at 1 MB); pages title A, summary B, body C. Queries use
+  200 000 chars: a tsvector is capped at 1 MB); pages title A, summary B, body C; attachments title A, description B, markdown C (first 200 000 chars). Queries use
   `websearch_to_tsquery('simple', fts_unaccent(q))`. The text search configuration `fts_headline` (simple +
   the unaccent dictionary) is used only by `ts_headline`, so snippets keep the original diacritics and
   still highlight unaccented matches. Nothing here blocks a later pgvector column. Later, if search over
   large spaces gets slow: `btree_gin` indexes on `(space_id, tsv)` (now the space filter runs after the
   GIN match).
+
+## Blobs and the GC
+
+Object storage (`storage/`, optional) holds a space's blobs under `{space_id}/blobs/{sha256}`; `blobs` rows
+say which ones the space keeps. A writer (`blobs::service::put`, every blob write: stored images, uploads,
+`from-url`, fetched PDFs, figures) first **upserts the row** in a statement of its own — `INSERT … ON
+CONFLICT (space_id, sha256) DO UPDATE` setting its `size`, `content_type` and `created_at = now()` —
+and commits it, then writes the **object** (always, even when an equal one exists), then, in the
+transaction that references it, inserts or locks the row again (`keep`). Precisely:
+
+- a `blobs` row is **garbage** when no row references it (no `media.blob_sha256`, no attachment's
+  `blob_sha256`, no `attachment_figures` row)
+  and its `created_at` is more than 24 h ago;
+- an object is **garbage** when its key is `{uuid}/blobs/{64 hex}`, no `blobs` row has that space and SHA-256,
+  and its last modification is more than 24 h ago (the app's clock against the storage's); other keys are
+  never touched.
+
+The GC (`blobs::gc`) deletes the garbage rows first, then lists every object and deletes the garbage ones
+(rows looked up 500 objects at a time). A blob that lost its last reference loses its row and then, being
+at least as old, its object in the same run. A deleted space's rows cascade with the space, so its objects
+go at the next run (no extra step at the delete). It runs once a day — every replica checks hourly, the
+`jobs` lease (1 h, renewed after every batch of 500 rows or objects; a lost lease ends the run) and
+`last_run_at` decide — and on `analysis gc` (`--dry-run`: counts only, no lease, the rows the run would
+delete counted as gone; a held lease is an error). It logs (prints) the rows and objects deleted, the
+objects kept (with a row), young (without a row, < 24 h) and other.
+
+Concurrent uploads: the row step takes up to 500 garbage rows `FOR UPDATE SKIP LOCKED` (a row a writer
+holds is skipped), then deletes those still unreferenced in a second statement of the same transaction —
+its fresh snapshot sees a reference committed in between, so the `NO ACTION` keys never fail the run. A
+writer's upsert resets `created_at`, so its row is young until the reference commits. The object step
+deletes each object under a **claim** of its key: one transaction inserts a row `ON CONFLICT DO NOTHING
+RETURNING` (`size` 0, `content_type` `application/x-gc-claim`); inserted — no row and no writer's
+uncommitted insert (that one is waited for) — the object is deleted and the transaction **rolled back**, so
+the claim row never commits and no reader ever sees it; not inserted, the object is kept — unless its
+space is gone (no writer can add a row for it), then it is deleted without a claim. A writer's upsert
+of a claimed key waits for that rollback, then inserts its row and writes the object after the delete: an
+upload never loses its object to the GC. A writer whose reference never commits (a lost lease, a failed
+request) leaves a young unreferenced row: the GC takes the row a day later, the object in the same run.
 
 ## Concurrency
 
@@ -104,8 +162,9 @@ that decides the write, so the decision holds until commit.
 
 **Lock order** (a transaction takes its locks in this order, each set of rows of one table in one
 statement in one global order — `ORDER BY id`, or the canonical URL for an ingest's inserts): **spaces
-row → topics → feed (its delete) → news → analyses → pages → links → media** (a record's link rows, after the
-record; media rows inserted last, sorted by URL, `ON CONFLICT DO NOTHING`; tags, sources and skills stand alone: no write locks them together with another kind). Two rules keep a write from locking rows after others it already
+row → topics → feed (its delete) → attachments → news → analyses → pages → links → blobs → media /
+attachment figures** (a record's link rows, after the
+record; media rows inserted last, sorted by URL, `ON CONFLICT DO NOTHING`, then the existing ones of a `store` source locked in URL order to queue them; a `blobs` row before the row that references it; tags, sources and skills stand alone: no write locks them together with another kind). Two rules keep a write from locking rows after others it already
 holds, the classic deadlock: a multi-row statement takes its rows in that one order, and a write whose
 row set depends on rows other writers change (the supersede edges) takes the space row instead of the
 rows. Whatever a `DELETE` cascades to (`SET NULL` / `CASCADE` over many rows, in scan order) is locked in
@@ -131,7 +190,17 @@ token and invitation creates. Writes of different records otherwise never wait f
 | token / invitation create | the **spaces row** `FOR NO KEY UPDATE`, then the creator's role re-read and the cap checked against it | a demotion drops the grants above the new role under the same lock: a create in flight waits for it and is refused, never left above the role |
 | feed delete | the feed `FOR UPDATE` (an ingest's inserts of it wait), its news `ORDER BY id FOR NO KEY UPDATE`, then the delete | the FK's `SET NULL (feed_id)` would update the news in scan order, against writers holding them in id order |
 | domain-wide refetch, an analysis marking news `analyzed` | the news rows `ORDER BY id FOR NO KEY UPDATE` | multi-row updates in id order |
-| feed / article claims | `FOR UPDATE SKIP LOCKED` + leases (Ingest) | |
+| feed / article / image-store claims | `FOR UPDATE SKIP LOCKED` + leases (Ingest) | |
+| media registration of a `store` source | after the inserts, the existing rows of its URLs that are neither stored nor queued `ORDER BY url FOR NO KEY UPDATE`, set `pending` | the inserts' order; rows inserted by a concurrent writer are not visible to it, and nothing else locks several media rows |
+| an image stored (store worker) | the blob written first (`blobs::service::put`: its row committed, then the object); then `blobs` `INSERT … ON CONFLICT (space_id, sha256) DO UPDATE` (inserted or locked: a concurrent GC delete is waited for, then it inserts), then the media row's result `WHERE` its lease, one row | the blob row is held until the reference commits, so the GC (below) skips it; a lost lease rolls both back (the blob is the GC's) |
+| attachment stored (upload, `from-url`, a fetched PDF) | the blob first (`blobs::service::put`: its row committed, then the object); then the attachment of these bytes `FOR NO KEY UPDATE` — none: the **spaces row** `FOR NO KEY UPDATE`, look again, count; the `blobs` row inserted or locked (`blobs::service::keep`), then the new attachment, then its links (a known one whose file was dropped: the blob row, then the attachment's file reference) | the cap (1000) is exact and two uploads of equal bytes converge on one row; the blob row is held until the reference commits |
+| a fetched PDF's article | after the attachment's own transaction: in the article's, the attachment `FOR SHARE` (gone: the article `failed`), then the news row's result under its lease, its links | the attachment before the news row, as every attachment → news writer orders them; `FOR SHARE` (not `KEY SHARE`) conflicts with the extraction's result update, so either the result waits for the article's commit and then finds it awaiting, or the article reads the result — never a `pending` article whose extraction already ended |
+| interrupted extractions failed (worker, each round) | up to 100 attachments `pending`, claimed twice, lease run out: `FOR UPDATE SKIP LOCKED` in one `UPDATE`, then the news items awaiting each `ORDER BY id FOR NO KEY UPDATE` and their links | as the result below; a row another writer holds waits for the next round |
+| extraction result (worker) | the figures' blobs first (`blobs::service::put` each); then the attachment's result `WHERE` its lease (one row), the news items awaiting it `ORDER BY id FOR NO KEY UPDATE` and their links, the figures' `blobs` rows, then the figure rows | a lost lease rolls everything back (the blobs are the GC's) |
+| attachment metadata (`PUT`), drop the file, queue the extraction | the attachment `FOR NO KEY UPDATE`, then its links | one row |
+| attachment delete | the attachment `FOR UPDATE`, then the news items referencing it `ORDER BY id FOR NO KEY UPDATE` (the awaiting ones failed), then the delete (`SET NULL` on those news, figures and links cascade) | the `SET NULL` cascade finds its rows held in id order; attachment before news as everywhere |
+| blob GC (daily, `analysis gc`) | the `jobs` row `gc`: `INSERT … ON CONFLICT DO UPDATE … WHERE` the lease ran out (and the last run is a day old) `RETURNING`, renewed per batch `WHERE lease_until` is still its own; per transaction up to 500 unreferenced `blobs` rows older than 24 h `ORDER BY` key `FOR UPDATE SKIP LOCKED`, then `DELETE` of those still unreferenced; per object without a row its claim (`INSERT … ON CONFLICT DO NOTHING RETURNING`, the object deleted, rolled back), alone | one run at a time across replicas and the CLI; a row a writer holds is left for the next run; the second statement's snapshot sees a reference committed after the lock, never a dangling reference or an FK failure; a writer's upsert waits for a claim (above) |
+| blob row of a write (`blobs::service::put`) | `INSERT … ON CONFLICT (space_id, sha256) DO UPDATE` (size, type, `created_at`), alone, committed before the object is written | waits for a GC claim, a row delete of the key, or a writer holding the row (`keep`) until its commit; holds nothing else, so no cycle; from its commit the GC keeps the object |
 | a record's links (analysis, page / review, news write; a fetched article stored) | none of their own: `DELETE` of the record's rows, then one `INSERT … SELECT unnest(…)`, after the record's row was written in the same transaction (an analysis: after its news, supersede and restore writes; skipped when the texts are unchanged) | the record's own lock (the space row for analyses, the page row, the news row's update or insert) orders the writers of one record's links; nothing else locks link rows. Link rows are written after the record they belong to, only media after them |
 
 `FOR NO KEY UPDATE` on the spaces row excludes the other lockers of the space row but not the `KEY SHARE`

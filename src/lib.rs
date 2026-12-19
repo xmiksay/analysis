@@ -1,5 +1,7 @@
 pub mod app;
+pub mod attachments;
 pub mod auth;
+pub mod blobs;
 pub mod cleanup;
 pub mod config;
 pub mod crypto;
@@ -24,4 +26,5 @@ pub mod repo_util;
 pub mod shutdown;
 pub mod spa;
 pub mod space;
+pub mod storage;
 pub mod token;

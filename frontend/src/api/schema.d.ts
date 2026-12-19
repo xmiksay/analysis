@@ -36,6 +36,102 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/attachments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_attachments"];
+        put?: never;
+        post: operations["upload_attachment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/attachments/from-url": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["attachment_from_url"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/attachments/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_attachment"];
+        put: operations["update_attachment"];
+        post?: never;
+        delete: operations["remove_attachment"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/attachments/{id}/extract": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["extract_attachment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/attachments/{id}/figures/{sha256}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_attachment_figure"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/attachments/{id}/file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_attachment_file"];
+        put?: never;
+        post?: never;
+        delete: operations["drop_attachment_file"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/callback": {
         parameters: {
             query?: never;
@@ -891,15 +987,97 @@ export interface components {
         };
         /**
          * @description Where a stored article came from: a fetched page (`html`), a fetched
-         *     markdown answer (`markdown`) or the feed entry's own content (`feed`).
+         *     markdown answer (`markdown`), the feed entry's own content (`feed`) or
+         *     a fetched PDF, extracted as an attachment (`pdf`).
          * @enum {string}
          */
-        ArticleSource: "html" | "markdown" | "feed";
+        ArticleSource: "html" | "markdown" | "feed" | "pdf";
         /**
          * @description State of a news item's full article (`none`: never fetched, e.g. manual news).
          * @enum {string}
          */
         ArticleStatus: "pending" | "ok" | "failed" | "none";
+        /** @description A partial write of an attachment's metadata (the file never changes). */
+        AttachmentInput: {
+            /** @description Markdown, ≤ 20 000 characters (`null`: empty). Its record links count. */
+            description?: string | null;
+            /** @description Tag slugs (unknown ones dropped with a warning; `null` / `[]`: none). */
+            tags?: string[] | null;
+            /** @description ≤ 200 characters (`null`: 422 `required`). */
+            title?: string | null;
+        };
+        /**
+         * @description How an attachment's file arrived: uploaded, downloaded from a URL by
+         *     request, or fetched as a news item's article (a PDF).
+         * @enum {string}
+         */
+        AttachmentSource: "upload" | "url" | "fetch";
+        /** @description A list item: no description or markdown, tags as slugs. */
+        AttachmentSummary: {
+            content_type: string;
+            /** Format: date-time */
+            created_at: string;
+            extract_status: components["schemas"]["ExtractStatus"];
+            /** Format: date-time */
+            file_deleted_at?: string | null;
+            filename: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: int64 */
+            size: number;
+            source: components["schemas"]["AttachmentSource"];
+            tags: string[];
+            title: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        AttachmentView: components["schemas"]["LinkInfo"] & {
+            /** @description Detected from the bytes. */
+            content_type: string;
+            /** Format: date-time */
+            created_at: string;
+            /** @description Who added it (the article fetcher: label `article fetcher`). */
+            created_by: components["schemas"]["Author"];
+            /** @description Markdown. */
+            description: string;
+            extract_error?: string | null;
+            /** @description PDFs: `pending` → `ok` | `failed`; other files `none`. */
+            extract_status: components["schemas"]["ExtractStatus"];
+            /**
+             * Format: date-time
+             * @description Set once the file was dropped ("keep only the markdown"): `GET …/file` answers 410.
+             */
+            file_deleted_at?: string | null;
+            filename: string;
+            /** Format: uuid */
+            id: string;
+            /**
+             * @description The extracted text (safe markdown; figures as `/api/attachments/{id}/figures/{sha256}` images);
+             *     with `limit` / `offset` only that window of it.
+             */
+            markdown?: string | null;
+            /**
+             * Format: int64
+             * @description Characters of the whole markdown (`null`: none).
+             */
+            markdown_total?: number | null;
+            /**
+             * Format: int64
+             * @description Where the next window of the markdown starts (`offset`); `null` at its end.
+             */
+            next_offset?: number | null;
+            /** @description The URL it was downloaded / fetched from. */
+            origin_url?: string | null;
+            sha256: string;
+            /** Format: int64 */
+            size: number;
+            source: components["schemas"]["AttachmentSource"];
+            /** @description The existing tags, in stored order. */
+            tags: components["schemas"]["TagRef"][];
+            title: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
         /** @description Who wrote a version: a user or an API token, with its label at the time. */
         Author: {
             label: string;
@@ -911,8 +1089,8 @@ export interface components {
         /** @description A record whose current text links to the one shown. */
         Backlink: {
             /**
-             * @description Analysis slug, news id, `{topic}/{page}` of an overview page, the
-             *     topic slug of a review.
+             * @description Analysis slug, news / attachment id, `{topic}/{page}` of an overview
+             *     page, the topic slug of a review.
              */
             key: string;
             kind: components["schemas"]["LinkFrom"];
@@ -981,14 +1159,17 @@ export interface components {
         ErrorBody: {
             /**
              * @description Stable machine-readable code: `bad_request` (400), `unauthenticated` (401),
-             *     `forbidden` (403), `not_found` (404), `method_not_allowed` (405), `validation`
+             *     `forbidden` (403), `not_found` (404), `method_not_allowed` (405), `request_timeout`
+             *     (408: an upload's body not received in 5 minutes), `validation`
              *     (422), `unavailable` / `busy` (503: the database is down / a transient conflict
              *     such as a deadlock, retry), `internal` (500); the rule of a 409 (`last_owner`,
              *     `managed_by_idp`, `topic_cycle`, `topic_has_children`, `supersede_cycle`,
-             *     `news_analyzed`, `news_not_ignored`, `news_ignored`, `poll_in_progress`, or
-             *     `conflict`: a concurrent change won) or the reason of a 422
-             *     (`oidc_discovery_failed`, `smtp_failed`, `smtp_not_configured`, `too_many_feeds`),
-             *     or of a 502 (`media_unavailable`: the image proxy's upstream failed).
+             *     `news_analyzed`, `news_not_ignored`, `news_ignored`, `poll_in_progress`,
+             *     `storage_not_configured`, `not_a_pdf`, `file_deleted`, `extraction_not_ok`, or
+             *     `conflict`: a concurrent change won), of a 410 (`file_deleted`), the reason of a 422
+             *     (`oidc_discovery_failed`, `smtp_failed`, `smtp_not_configured`, `too_many_feeds`,
+             *     `too_many_attachments`), or of a 502 (`media_unavailable`: the image proxy's upstream
+             *     failed; `download_failed`: an attachment's URL).
              */
             code: string;
             /** @description `validation` only: field name → reason code. */
@@ -996,6 +1177,11 @@ export interface components {
                 [key: string]: string;
             } | null;
         };
+        /**
+         * @description An attachment's text extraction (PDFs only; `none` for other files).
+         * @enum {string}
+         */
+        ExtractStatus: "pending" | "ok" | "failed" | "none";
         /**
          * @description A feed's articles: `auto` — the entry's content when it has at least
          *     1500 characters of text, else fetched; `feed` — the entry's content
@@ -1053,6 +1239,15 @@ export interface components {
             updated_at: string;
             url: string;
         };
+        /** @description `POST /api/attachments/from-url`: the server downloads the file. */
+        FromUrlInput: {
+            description?: string | null;
+            tags?: string[] | null;
+            /** @description Default: the URL's file name. */
+            title?: string | null;
+            /** @description http(s), ≤ 2048 bytes; fetched through the egress rule (60 s, 50 MiB). */
+            url: string;
+        };
         HealthResponse: {
             /** @description Always `ok` (any failure is a 503 error body). */
             status: components["schemas"]["HealthStatus"];
@@ -1075,7 +1270,7 @@ export interface components {
          * @description The record whose markdown holds an internal link (`links.from_kind`).
          * @enum {string}
          */
-        LinkFrom: "analysis" | "overview_page" | "review" | "news";
+        LinkFrom: "analysis" | "overview_page" | "review" | "news" | "attachment";
         /** @description The link fields of a record's detail view. */
         LinkInfo: {
             /**
@@ -1176,6 +1371,12 @@ export interface components {
         NewsView: components["schemas"]["LinkInfo"] & {
             /** @description Slugs of the analyses that link it. */
             analyses: string[];
+            /**
+             * Format: uuid
+             * @description The attachment a fetched PDF became (`article_source: pdf`); while the
+             *     article is `pending`, its extraction is awaited.
+             */
+            article_attachment?: string | null;
             article_error?: string | null;
             article_markdown?: string | null;
             article_source?: null | components["schemas"]["ArticleSource"];
@@ -1300,6 +1501,29 @@ export interface components {
             total: number;
         };
         /** @description One page of a list and the number of all matching items. */
+        Paged_AttachmentSummary: {
+            items: {
+                content_type: string;
+                /** Format: date-time */
+                created_at: string;
+                extract_status: components["schemas"]["ExtractStatus"];
+                /** Format: date-time */
+                file_deleted_at?: string | null;
+                filename: string;
+                /** Format: uuid */
+                id: string;
+                /** Format: int64 */
+                size: number;
+                source: components["schemas"]["AttachmentSource"];
+                tags: string[];
+                title: string;
+                /** Format: date-time */
+                updated_at: string;
+            }[];
+            /** Format: int64 */
+            total: number;
+        };
+        /** @description One page of a list and the number of all matching items. */
         Paged_FeedView: {
             items: {
                 /**
@@ -1363,7 +1587,7 @@ export interface components {
         /** @description One page of a list and the number of all matching items. */
         Paged_SearchHit: {
             items: {
-                /** @description Analysis slug, news id, or `{topic}/{page}` of an overview page. */
+                /** @description Analysis slug, news / attachment id, or `{topic}/{page}` of an overview page. */
                 key: string;
                 kind: components["schemas"]["SearchKind"];
                 /** Format: float */
@@ -1562,9 +1786,69 @@ export interface components {
          * @description The response of a write carrying tags or links: the record, what was
          *     dropped and the links that do not resolve.
          */
+        Saved_AttachmentView: (components["schemas"]["LinkInfo"] & {
+            /** @description Detected from the bytes. */
+            content_type: string;
+            /** Format: date-time */
+            created_at: string;
+            /** @description Who added it (the article fetcher: label `article fetcher`). */
+            created_by: components["schemas"]["Author"];
+            /** @description Markdown. */
+            description: string;
+            extract_error?: string | null;
+            /** @description PDFs: `pending` → `ok` | `failed`; other files `none`. */
+            extract_status: components["schemas"]["ExtractStatus"];
+            /**
+             * Format: date-time
+             * @description Set once the file was dropped ("keep only the markdown"): `GET …/file` answers 410.
+             */
+            file_deleted_at?: string | null;
+            filename: string;
+            /** Format: uuid */
+            id: string;
+            /**
+             * @description The extracted text (safe markdown; figures as `/api/attachments/{id}/figures/{sha256}` images);
+             *     with `limit` / `offset` only that window of it.
+             */
+            markdown?: string | null;
+            /**
+             * Format: int64
+             * @description Characters of the whole markdown (`null`: none).
+             */
+            markdown_total?: number | null;
+            /**
+             * Format: int64
+             * @description Where the next window of the markdown starts (`offset`); `null` at its end.
+             */
+            next_offset?: number | null;
+            /** @description The URL it was downloaded / fetched from. */
+            origin_url?: string | null;
+            sha256: string;
+            /** Format: int64 */
+            size: number;
+            source: components["schemas"]["AttachmentSource"];
+            /** @description The existing tags, in stored order. */
+            tags: components["schemas"]["TagRef"][];
+            title: string;
+            /** Format: date-time */
+            updated_at: string;
+        }) & {
+            /** @description Empty when nothing was dropped and every internal link resolves. */
+            warnings: components["schemas"]["Warning"][];
+        };
+        /**
+         * @description The response of a write carrying tags or links: the record, what was
+         *     dropped and the links that do not resolve.
+         */
         Saved_NewsView: (components["schemas"]["LinkInfo"] & {
             /** @description Slugs of the analyses that link it. */
             analyses: string[];
+            /**
+             * Format: uuid
+             * @description The attachment a fetched PDF became (`article_source: pdf`); while the
+             *     article is `pending`, its extraction is awaited.
+             */
+            article_attachment?: string | null;
             article_error?: string | null;
             article_markdown?: string | null;
             article_source?: null | components["schemas"]["ArticleSource"];
@@ -1651,7 +1935,7 @@ export interface components {
             warnings: components["schemas"]["Warning"][];
         };
         SearchHit: {
-            /** @description Analysis slug, news id, or `{topic}/{page}` of an overview page. */
+            /** @description Analysis slug, news / attachment id, or `{topic}/{page}` of an overview page. */
             key: string;
             kind: components["schemas"]["SearchKind"];
             /** Format: float */
@@ -1668,7 +1952,7 @@ export interface components {
          * @description What a search hit is.
          * @enum {string}
          */
-        SearchKind: "analysis" | "news" | "overview";
+        SearchKind: "analysis" | "news" | "overview" | "attachment";
         SetOidc: {
             client_id: string;
             /** @description Omitted or empty: keep the stored secret. */
@@ -1732,10 +2016,12 @@ export interface components {
         /**
          * @description What becomes of the images of a source's articles: `link` — plain links
          *     (the reader opens them itself), `proxy` — served through `/api/media/{key}`
-         *     (fetched on demand, nothing stored).
+         *     (fetched on demand, nothing stored), `store` — like `proxy`, but each
+         *     image is downloaded once after ingest and served from the blob storage
+         *     (without a configured storage: like `proxy`).
          * @enum {string}
          */
-        SourceImages: "link" | "proxy";
+        SourceImages: "link" | "proxy" | "store";
         /**
          * @description A partial write: an omitted field is kept (the default for a new record),
          *     `null` resets it to the default (see [`Patch`]).
@@ -1959,6 +2245,19 @@ export interface components {
              */
             topics?: string[] | null;
         };
+        /** @description The multipart body of `POST /api/attachments` (documentation only). */
+        UploadForm: {
+            description?: string | null;
+            /**
+             * Format: binary
+             * @description The file (≤ 50 MiB); its part's file name is kept.
+             */
+            file: string;
+            /** @description One part per tag slug. */
+            tags?: string[] | null;
+            /** @description Default: the file name. */
+            title?: string | null;
+        };
         UserInfo: {
             email?: string | null;
             /** Format: uuid */
@@ -2150,6 +2449,469 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    list_attachments: {
+        parameters: {
+            query?: {
+                /** @description Full text over the title, description and extracted markdown. */
+                q?: string;
+                tag?: string;
+                /** @description A prefix of the detected type: `application/pdf`, `image/`. */
+                content_type?: string;
+                /** @description 1–200, default 50. */
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Newest first (viewer+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Paged_AttachmentSummary"];
+                };
+            };
+            /** @description `validation` (`limit`, `tag` = `unknown`) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    upload_attachment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["UploadForm"];
+            };
+        };
+        responses: {
+            /** @description The space has these bytes: that attachment, unchanged (its file stored again if it was dropped) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Saved_AttachmentView"];
+                };
+            };
+            /** @description Stored (editor+); typed by its bytes; a PDF's text is extracted next (`extract_status: pending`) */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Saved_AttachmentView"];
+                };
+            };
+            /** @description Not a multipart body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `request_timeout`: the body was not received within 5 minutes */
+            408: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `storage_not_configured` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `validation` (`file` = `required` / `too_large` (> 50 MiB) / `too_many`, `title`, `description`, `tags`, an unknown part = `unknown`); `too_many_attachments` (1000 per space) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `busy`: no upload slot free within 30 s */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    attachment_from_url: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FromUrlInput"];
+            };
+        };
+        responses: {
+            /** @description The space has these bytes: that attachment, unchanged (its file stored again if it was dropped) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Saved_AttachmentView"];
+                };
+            };
+            /** @description Downloaded and stored (editor+) */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Saved_AttachmentView"];
+                };
+            };
+            /** @description `storage_not_configured` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `validation` (`url` = `invalid` / `too_long` / `not_allowed` (the egress rule) / `too_large` (> 50 MiB), `title`, `description`, `tags`); `too_many_attachments` */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `download_failed`: status, timeout (60 s), connection */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `busy`: no upload slot free within 30 s */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_attachment: {
+        parameters: {
+            query?: {
+                /** @description The first character of the markdown returned (default 0). */
+                offset?: number;
+                /**
+                 * @description Characters of markdown returned, 1–100 000; omitted: all of it (the MCP
+                 *     tool: 40 000).
+                 */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Metadata, the extracted markdown (whole, or the window `offset` / `limit` of it in characters), backlinks and linked news (viewer+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AttachmentView"];
+                };
+            };
+            /** @description No such attachment */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `validation` (`limit` = `out_of_range`) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    update_attachment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AttachmentInput"];
+            };
+        };
+        responses: {
+            /** @description The fields sent merged (omitted: kept); `warnings`: dropped unknown tags, description links that do not resolve (editor+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Saved_AttachmentView"];
+                };
+            };
+            /** @description No such attachment */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `validation` (`title` = `required` / `too_long`, `description` = `too_long`, `tags` = `too_many`) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    remove_attachment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted with its figures and links; news awaiting its extraction become `failed` (editor+) */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such attachment */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    extract_attachment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The extraction is `pending` again (the markdown stays until it ends) (editor+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AttachmentView"];
+                };
+            };
+            /** @description `not_a_pdf`, `file_deleted`, `storage_not_configured` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_attachment_figure: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                sha256: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A figure of the extracted markdown (a raster image, typed by its bytes, inline, sandboxed, `ETag` = its SHA-256) (viewer+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/*": string;
+                };
+            };
+            /** @description `If-None-Match` names its `ETag` */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such figure of the attachment */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_attachment_file: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file as a download (`Content-Disposition: attachment`, the detected type, `nosniff`, a sandbox CSP, `ETag` = its SHA-256) (viewer+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description `If-None-Match` names its `ETag` */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such attachment */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `storage_not_configured` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `file_deleted`: only the markdown was kept */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    drop_attachment_file: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Keep only the markdown: the file is dropped (`GET …/file` answers 410 from now on) (editor+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AttachmentView"];
+                };
+            };
+            /** @description `extraction_not_ok` (only an `ok` extraction may replace the file), `file_deleted` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
             };
         };
     };
@@ -2622,7 +3384,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description An image of the space's articles (registered when the article was stored), fetched now through the egress rule: PNG, JPEG, GIF, WebP or AVIF by its bytes, typed as detected; `Cache-Control: private, max-age=86400` (viewer+) */
+            /** @description An image of the space's articles (registered when the article was stored): its stored copy (a `store` source, once downloaded: `ETag` = its SHA-256, `Cache-Control: private, max-age=604800`), else fetched now through the egress rule (`Cache-Control: private, max-age=86400`); PNG, JPEG, GIF, WebP or AVIF by its bytes, typed as detected (viewer+) */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2630,6 +3392,13 @@ export interface operations {
                 content: {
                     "image/*": string;
                 };
+            };
+            /** @description `If-None-Match` names the stored copy's `ETag` */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description No such key in the space */
             404: {
@@ -3018,7 +3787,7 @@ export interface operations {
                 /** @description Web search syntax (`"phrase"`, `or`, `-word`), diacritics-insensitive. */
                 q?: string;
                 kind?: components["schemas"]["SearchKind"];
-                /** @description Topic slug, descendants included. */
+                /** @description Topic slug, descendants included (attachments have none: they drop out). */
                 topic?: string;
                 /**
                  * @description An analysis status (then only analyses), a news status (then only news),
@@ -3029,7 +3798,7 @@ export interface operations {
                 tag?: string;
                 /** @description Minimum analysis relevance (analyses only). */
                 relevance?: components["schemas"]["AnalysisRelevance"];
-                /** @description Analyses: `updated_at`; news: `published_at` (else `created_at`); pages: current version. */
+                /** @description Analyses, attachments: `updated_at`; news: `published_at` (else `created_at`); pages: current version. */
                 since?: string;
                 until?: string;
                 /** @description 1–50, default 20. */

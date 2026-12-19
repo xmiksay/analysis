@@ -30,9 +30,10 @@ async fn articles_are_fetched_as_sanitized_markdown() {
         assert!(!md.contains(bad), "{bad} in {md}");
     }
 
+    // A PDF (by its signature) needs the blob storage (`pdf_articles.rs`).
     let pdf = c.news_titled("Pdf").await;
     assert_eq!(pdf["article_status"], "failed");
-    assert_eq!(pdf["article_error"], "unsupported content type");
+    assert_eq!(pdf["article_error"], "PDF articles need the blob storage");
     assert!(pdf["article_markdown"].is_null());
     let missing = c.news_titled("Missing").await;
     assert_eq!(missing["article_status"], "failed");
@@ -131,12 +132,12 @@ async fn a_crashed_workers_claim_expires() {
 
     // The crashed worker's late result is dropped; the new claim's counts.
     let slot = c.fetcher.article_slot().await;
-    let stale = articles::process(&c.db.conn, &c.fetcher, &stuck[0], &slot)
+    let stale = articles::process(&c.db.conn, &c.fetcher, None, &stuck[0], &slot)
         .await
         .expect("process");
     assert!(!stale);
     assert_eq!(c.news_titled("Kept").await["article_status"], "pending");
-    let stored = articles::process(&c.db.conn, &c.fetcher, &retry[0], &slot)
+    let stored = articles::process(&c.db.conn, &c.fetcher, None, &retry[0], &slot)
         .await
         .expect("process");
     assert!(stored);

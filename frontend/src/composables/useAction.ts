@@ -44,5 +44,12 @@ export function useAction() {
     }
   }
 
-  return { busy, error, message, run };
+  /** Forgets the state (another record opened): a run still in flight then leaves `busy` and `error` alone. */
+  function reset(): void {
+    seq++;
+    busy.value = false;
+    error.value = null;
+  }
+
+  return { busy, error, message, run, reset };
 }

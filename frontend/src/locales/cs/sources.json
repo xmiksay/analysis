@@ -14,10 +14,12 @@
   "images": "Obrázky v článcích",
   "imagesMode": {
     "proxy": "přes proxy",
+    "store": "uložené",
     "link": "jako odkazy"
   },
   "imagesExplain": {
     "proxy": "Obrázky v článcích se zobrazí, načtené přes tento server (web čtenáře nevidí).",
+    "store": "Obrázky v článcích se jednou stáhnou a servírují z úložiště tohoto serveru (zůstanou, i když je web odstraní). Bez nastaveného úložiště se chová jako proxy.",
     "link": "Obrázky v článcích se stanou obyčejnými odkazy; nic se nenačítá."
   },
   "fetching": "Stahování",

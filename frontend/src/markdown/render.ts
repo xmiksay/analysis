@@ -26,8 +26,18 @@ export function isAllowedUrl(url: string): boolean {
 md.validateLink = isAllowedUrl;
 
 const isExternal = (href: string) => /^https?:/i.test(href);
-/** Only the app's own image proxy can be shown as an image (the CSP refuses any other source anyway). */
-const isMedia = (src: string) => src.startsWith("/api/media/");
+/**
+ * The app's own image proxy: a news article's images. Exactly the keys the server writes (`media::key`: 16
+ * lowercase hex digits, an image extension kept), so no `..`, escape, query or fragment reaches another resource.
+ */
+const MEDIA = /^\/api\/media\/[0-9a-f]{16}(?:\.(?:png|jpg|jpeg|gif|webp|avif))?$/;
+const isMedia = (src: string) => MEDIA.test(src);
+
+/** A figure of the attachment `id`'s extracted markdown: exactly `/api/attachments/{id}/figures/{sha256}` as written. */
+function isFigureOf(src: string, id: string): boolean {
+  const prefix = `/api/attachments/${id}/figures/`;
+  return src.startsWith(prefix) && /^[0-9a-f]{64}$/.test(src.slice(prefix.length));
+}
 
 export interface RenderOptions {
   /** External URLs of the text that are stored news items: they link to the item, the original beside it. */
@@ -36,6 +46,11 @@ export interface RenderOptions {
   originalLabel?: string;
   /** Show `/api/media/…` images as images (a news article's text); elsewhere every image is a link. */
   images?: boolean;
+  /**
+   * The attachment whose extracted markdown this is (its own detail, or a PDF article's `article_attachment`):
+   * its figures `/api/attachments/{id}/figures/{sha256}` show as images. Any other attachment's figure stays a link.
+   */
+  figures?: string | null;
 }
 
 /** What a link's closing tag needs: the external icon, the original URL of a linked news item. */
@@ -45,6 +60,7 @@ interface Ctx {
   news: Map<string, string>;
   originalLabel: string;
   images: boolean;
+  figures: string | null;
 }
 
 const EXT_ICON = '<span class="md-ext" aria-hidden="true">↗</span>';
@@ -82,7 +98,7 @@ function decorate(tokens: Token[], ctx: Ctx): void {
         tok.meta = open.pop()?.meta ?? null;
       } else if (tok.type === "image") {
         const src = String(tok.attrGet("src") ?? "");
-        if (ctx.images && isMedia(src)) {
+        if ((ctx.images && isMedia(src)) || (ctx.figures && isFigureOf(src, ctx.figures))) {
           tok.attrSet("loading", "lazy");
           tok.attrSet("referrerpolicy", "no-referrer");
         } else if (open.length) {
@@ -129,7 +145,7 @@ export function renderMarkdown(source: string, options: RenderOptions = {}): str
     news.set(n.url, n.id);
     news.set(md.normalizeLink(n.url), n.id);
   }
-  const env = { ctx: { news, originalLabel: options.originalLabel ?? "original", images: options.images ?? false } };
+  const env = { ctx: { news, originalLabel: options.originalLabel ?? "original", images: options.images ?? false, figures: options.figures ?? null } };
   const tokens = md.parse(source, env);
   decorate(tokens, env.ctx);
   return md.renderer.render(tokens, md.options, env);

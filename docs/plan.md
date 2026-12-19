@@ -153,7 +153,8 @@ calls an LLM. Automatic jobs beyond feed polling (and possibly an in-system agen
     URL (`media` table, ≤ 100 an article; a feed poll whose new items carry more than 1000 is refused and
     the feed disabled: `too_many_images`) and points it to `/api/media/{key}`, fetched on demand through the
     egress guard (raster formats only, by magic bytes; nothing stored); `link` makes them plain links.
-    Only registered URLs are fetched: no open proxy. A later `store` value pre-stores them in S3 (below).
+    Only registered URLs are fetched: no open proxy. `store` (phase 8): like `proxy`, and each image is
+    downloaded once and served from the blob storage (Media below).
 - **Analysis** — ADR-like markdown record, unique `slug` per space; upsert / get / remove.
   - `status`: `active | superseded | retracted`; `supersedes` (another analysis) — writing an analysis that
     supersedes X sets X to `superseded`.
@@ -278,6 +279,58 @@ calls an LLM. Automatic jobs beyond feed polling (and possibly an in-system agen
 - Toolchain pinned: `rust-toolchain.toml` = CI = Dockerfile; Node from `frontend/.nvmrc`.
 - Default branch `master`; one PR per phase, the next phase starts after the previous one is merged.
 
+### Media (phase 8)
+
+Phase 8 = blob storage + stored images + attachments, in three parts: **A** backend storage + `images:
+store` + GC, **B** attachments (backend), **C** the UI of both.
+
+- **Blob storage**: instance-wide, optional, through the `object_store` crate (`storage::Storage`): `s3`
+  (Garage per instance: buckets `analysis` / `analysis-test`, endpoint
+  `http://garage.services.svc.cluster.local:3900`, region `garage`, path style) or `fs` (development,
+  tests); env as invoiceapp's (`ANALYSIS__STORAGE_KIND`, `ANALYSIS__STORAGE_DIR`, `ANALYSIS__S3__*`), the
+  key id / secret in the Secret, the rest in the ConfigMap. Unset = no storage.
+- **Blobs** are content-addressed per space: object `{space_id}/blobs/{sha256-hex}` (the same bytes once
+  per space) + a `blobs` row `(space_id, sha256, size, content_type, created_at)` that the records holding
+  it reference (`media` now, attachments in part B), so one GC serves both. A writer puts the object first,
+  then inserts / locks the row in the transaction that references it.
+- **`images: store`**: registered and rewritten like `proxy` and queued (`media.store_status`); a
+  background worker (lease, `SKIP LOCKED`, like the article fetcher — the ingest stays fast) downloads each
+  image once through the egress-guarded `Fetcher` with the proxy's checks (raster by magic bytes, ≤ 5 MiB,
+  10 s) and records the blob (`blob_sha256`, `stored_at`) or the error (`failed`, `store_error`; a later
+  registration retries it). `GET /api/media/{key}` serves the blob when stored (`ETag` = SHA-256, 7 days
+  `private` caching, `304`), else the on-demand proxy. **No quota** (user decision). Without a storage,
+  `store` is accepted and behaves like `proxy` (the queue waits for a storage).
+- **GC**: daily (one replica through a `jobs` lease row; every replica checks hourly) and `analysis gc
+  [--dry-run]`: unreferenced `blobs` rows older than 24 h (`FOR UPDATE SKIP LOCKED`), then objects without a
+  row older than 24 h (their modification time); the age guard covers an upload's object-before-row gap.
+  Counts are logged.
+- **Space delete**: rows cascade; its objects are left to the next GC run (simpler than a best-effort
+  prefix delete after the commit).
+- **Part B, attachments** (built; [`api/attachments.md`](api/attachments.md)): any file ≤ 50 MiB, ≤ 1000
+  per space, typed by its bytes, deduplicated by SHA-256 per space (blobs above; equal bytes return the
+  existing attachment unchanged, `200`); linked only through `/attachments/{id}` markdown links (+ backlinks,
+  like the record links; an attachment's description links too, its extracted markdown cannot); PDF text
+  extracted asynchronously with pdf2md (git dependency xmiksay/pdfparser v0.1.0, libpdfium
+  bblanchon/pdfium-binaries `chromium/8125` pinned with its checksum: on the loader's path — pdf2md binds it
+  by name, so no `ANALYSIS__PDFIUM_PATH`), 60 s, 300 pages; the markdown through the converter, ≤ 1 MiB; its
+  figures to blobs in their own table (`attachment_figures`, cascading with the attachment — not `media`
+  rows, which are never deleted), served at `/api/attachments/{id}/figures/{sha256}`; a "keep only markdown"
+  action (drop the file, keep the extracted text; only after an `ok` extraction); search over title,
+  description and markdown; MCP read-only `get_attachment` only; the article fetcher turns a PDF answer (by
+  its signature, ≤ 50 MiB) into an attachment (`source: fetch`) + the article's markdown once extracted
+  (`pending` until then), linked by `article_attachment`. The UI is part C.
+- **Part C, the UI** (built): `/attachments` in the navigation (list with `q` / `tag` / type filters, load
+  more; editors upload — file input or drag & drop of one file (several files or a folder are refused before
+  sending), 50 MiB checked before sending, no progress bar (`fetch`), aborted when the form goes away — or
+  add from a URL, then land on the attachment; a `200` says it is the existing one, unchanged),
+  `/attachments/:id` (download, description, extracted markdown with its figures, status / error, backlinks;
+  editors edit — merge —, extract again, "keep only markdown" behind a confirmation that warns the file is
+  gone for good and the markdown may be truncated, delete). Figure images render only in their own
+  attachment's markdown and in a PDF article (which also links its attachment and the PDF download);
+  every other image stays a link (only exact figure / `/api/media/{key}` paths show). The markdown editor gets
+  an "attachment link" picker (a non-modal dialog: search or upload inline) that inserts
+  `[title](/attachments/{id})` (title on one line, punctuation escaped; in a WYSIWYG code block, after it). The sources form offers `images: store`.
+
 ## Phases
 
 | # | Phase | Content |
@@ -291,6 +344,7 @@ calls an LLM. Automatic jobs beyond feed polling (and possibly an in-system agen
 | 5 | MCP (+ partial upserts, skills, optional remove tools) | A: merge semantics for every upsert (omitted / `null` / `[]`), skills (entity + REST), the space switch `mcp_remove_tools`, triage sets status too; B: the MCP server, tools above over the phase 3–5 services |
 | 6 | UI | all screens above, cs + en |
 | 7 | Deploy | chart + Application in `Sourcelab/deploy`, DB + Secrets in `ansible`, first release; Traefik rate-limit middleware on `/api/auth/*` |
+| 8 | Media | A: blob storage (S3 / fs, `object_store`), `blobs` table, sources' `images: store` + the image store worker, `GET /api/media` from the storage, the daily GC + `analysis gc`; B: attachments (upload / download, PDF extraction, fetched PDFs); C: their UI (Media above) |
 
 Later (not planned in detail): semantic search, OAuth for MCP, scheduled jobs / in-system agent, notifications.
 
@@ -322,13 +376,8 @@ Agreed direction, to be detailed before the phase starts:
 
 ### Later: media
 
-Agreed direction, to be detailed before the phase starts:
-
-- **PDF articles**: upload / download of a PDF as a news item's article.
-- **Images pre-stored in S3**: the `store` value of a source's `images` setting — an article's images are
-  fetched once at ingest and served from S3 (instead of on demand through `/api/media/{key}`), with a safe
-  mechanism (format and size checks, quotas, cleanup) still to be designed.
-- Not part of phases 1–7.
+Detailed and scheduled as phase 8 (Media above): PDF articles become attachments (part B), images
+pre-stored in S3 are sources' `images: store` (part A).
 
 ### Later: share & export
 

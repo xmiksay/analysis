@@ -62,12 +62,14 @@ async function request(url: string, init: RequestInit): Promise<Sent<unknown>> {
   // `new Headers` accepts every HeadersInit shape (object, Headers, [k, v][]); a spread would not.
   const headers = new Headers(init.headers);
   if (!headers.has("Accept")) headers.set("Accept", "application/json");
-  if (init.body !== undefined && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+  // A FormData body sets its own multipart type (with the boundary); only JSON strings are labelled here.
+  if (typeof init.body === "string" && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
   let res: Response;
   try {
     res = await fetch(url, { ...init, headers });
   } catch {
-    throw new ApiError(0, "network");
+    // Aborted by the caller (it went away): not a failure to report.
+    throw new ApiError(0, init.signal?.aborted ? "aborted" : "network");
   }
   if (!res.ok) throw await errorOf(res);
   return { status: res.status, body: res.status === 204 ? undefined : await res.json() };
@@ -127,4 +129,12 @@ export async function send<P extends keyof paths, M extends MethodsOf<P>>(
   ...args: SendArgs<P, M>
 ): Promise<JsonOk<Op<P, M>>> {
   return (await sendStatus(method, path, ...args)).body;
+}
+
+/**
+ * `POST` a `multipart/form-data` body (a file upload) with the response status; the browser sets the boundary.
+ * `signal` aborts it (an `ApiError` of code `aborted`).
+ */
+export async function sendForm<P extends keyof paths>(path: P, form: FormData, signal?: AbortSignal): Promise<Sent<JsonOk<Op<P, "post">>>> {
+  return (await request(path, { method: "POST", body: form, signal })) as Sent<JsonOk<Op<P, "post">>>;
 }

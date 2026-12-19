@@ -9,6 +9,7 @@ use axum::middleware;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get, post, put};
 use sea_orm::DatabaseConnection;
+use tokio::sync::Semaphore;
 use tower_http::LatencyUnit;
 use tower_http::trace::{DefaultOnResponse, TraceLayer};
 use tracing::Level;
@@ -20,7 +21,8 @@ use crate::host::Hosts;
 use crate::ingest::Fetcher;
 use crate::mail::Mailer;
 use crate::space::routes::{self as space_routes, invitations, members, settings, tokens};
-use crate::{auth, domain, health, mcp, media, openapi, spa};
+use crate::storage::Storage;
+use crate::{attachments, auth, domain, health, mcp, media, openapi, spa};
 
 /// Log filter when `RUST_LOG` is unset: one INFO line per request
 /// (`tower_http`), migrations and the app's own events.
@@ -41,6 +43,10 @@ pub struct AppState {
     pub fetcher: Fetcher,
     /// The image proxy's fetch slots (`/api/media`).
     pub media_slots: Arc<media::slots::Slots>,
+    /// The blob storage (`ANALYSIS__STORAGE_KIND`), if configured.
+    pub storage: Option<Storage>,
+    /// Attachment uploads / downloads buffered at once (each up to 50 MiB).
+    pub uploads: Arc<Semaphore>,
     /// Tests: delivers the mail of every space that has SMTP configured instead of SMTP.
     pub mail_override: Option<Arc<dyn Mailer>>,
 }
@@ -60,6 +66,8 @@ impl AppState {
             allow_private_endpoints,
             fetcher: Fetcher::new(allow_private_endpoints)?,
             media_slots: Arc::default(),
+            storage: None,
+            uploads: Arc::new(Semaphore::new(attachments::routes::upload::UPLOADS)),
             mail_override: None,
         })
     }
@@ -106,6 +114,7 @@ pub fn router(state: AppState) -> Router {
         .route("/tokens/{id}", axum::routing::delete(tokens::revoke))
         .merge(domain::router())
         .route("/media/{key}", get(media::routes::get))
+        .merge(attachments::routes::router())
         .route("/mcp", any(mcp::serve))
         .route_layer(middleware::from_fn_with_state(state.clone(), auth::layer));
 
@@ -150,7 +159,7 @@ pub const CSP: &str = "frame-ancestors 'none'; img-src 'self' data:";
 async fn harden(mut res: Response) -> Response {
     let h = res.headers_mut();
     h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
-    // A route's own policy (`media`: a stricter one) is kept.
+    // A route's own policy (`media`, attachments: a stricter one) is kept.
     h.entry(header::CONTENT_SECURITY_POLICY)
         .or_insert(HeaderValue::from_static(CSP));
     h.insert(

@@ -119,6 +119,18 @@ When an article is stored — fetched, from a feed's content, or written via `PU
   (`3fa9c0d1e2b4a5f6.png`) — and the image becomes `![alt](/api/media/{key})` (the alt text as plain text,
   ≤ 100 characters; the title dropped). At most **100 images an article**; further images and URLs over
   2048 bytes become plain links.
+- `store` (phase 8): registered and rewritten exactly like `proxy`, and each image is also **queued to be
+  stored** (`media.store_status = pending`): the store worker downloads it once with the proxy's checks
+  (below: the egress rule, 10 s, 5 MiB, a raster image by its magic bytes) and keeps the bytes in the
+  instance's blob storage (S3, or a directory in development: [Blob storage](#blob-storage)) as the
+  space's blob `{space_id}/blobs/{sha256}` — the same bytes once per space. A refused image is recorded
+  `failed` with the reason (`store_error`: `not a raster image`, `response larger than 5 MiB`, `HTTP 404`,
+  `timed out`, …) and keeps being served through the proxy, which refuses it too. Registering a URL again
+  for a `store` source (another article, a refetch) queues it again when it is not stored or queued, so a
+  failed image is retried then and images registered while the source was `proxy` are stored once it is
+  `store`; a stored image is never downloaded again. No quota. **Without a configured storage `store` is
+  `proxy`**: the images are queued, but nothing downloads them (until a storage is configured) and they are
+  served on demand. Setting `store` is accepted either way.
 - `link`: every such image becomes a plain link `[alt](url)` (its `!` dropped); nothing is registered.
   Images in its alt text, and an image made a link inside a link (`[![a](x)](y)`), become their alt text
   (a link cannot hold a link, and an image inside one would still be shown).
@@ -137,7 +149,17 @@ source's current setting.
 
 | Route | Min | Notes |
 |---|---|---|
-| `GET /api/media/{key}` | viewer (API tokens too) | the image registered as `key` **in the caller's space** (unknown → `404`), fetched now — nothing is stored or cached server-side. The egress-guarded fetch client: the egress rule and its ports (also for every redirect, at most 5), no cookies, no `Referer`, `User-Agent: analysis-feed/<version>`, 10 s in all (waiting at most 2 s for a fetch slot included: 8 per process, at most 4 of them for one space, so a slow upstream ties up only its own space's), at most 5 MiB (streamed; more → refused). Served only when its **magic bytes** show PNG, JPEG, GIF, WebP or AVIF (the upstream `Content-Type` is ignored; SVG and anything else is refused), with that type as `Content-Type`, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox; default-src 'none'; frame-ancestors 'none'`, `Cache-Control: private, max-age=86400`, `Content-Disposition: inline`. Any upstream failure (no slot free, refused URL or redirect, status, timeout, too large, not a raster image) → `502 media_unavailable` with `Cache-Control: no-store`, the cause only logged (without the URL) |
+| `GET /api/media/{key}` | viewer (API tokens too) | the image registered as `key` **in the caller's space** (unknown → `404`). **Stored** (a `store` source, downloaded): served from the blob storage with `ETag: "{sha256}"` and `Cache-Control: private, max-age=604800` (an `If-None-Match` naming it or `*` → `304`, nothing read); a stored blob the storage cannot read within 3 s is served as below (a missing object also queues the image to be stored again). **Otherwise** fetched now — nothing is stored or cached server-side. The egress-guarded fetch client: the egress rule and its ports (also for every redirect, at most 5), no cookies, no `Referer`, `User-Agent: analysis-feed/<version>`, 10 s in all (waiting at most 2 s for a fetch slot included: 8 per process, at most 4 of them for one space, so a slow upstream ties up only its own space's), at most 5 MiB (streamed; more → refused). Served only when its **magic bytes** show PNG, JPEG, GIF, WebP or AVIF (the upstream `Content-Type` is ignored; SVG and anything else is refused), with that type as `Content-Type`, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox; default-src 'none'; frame-ancestors 'none'`, `Cache-Control: private, max-age=86400`, `Content-Disposition: inline`. Any upstream failure (no slot free, refused URL or redirect, status, timeout, too large, not a raster image) → `502 media_unavailable` with `Cache-Control: no-store`, the cause only logged (without the URL) |
+
+### Blob storage
+
+Instance-wide, optional (`ANALYSIS__STORAGE_KIND` = `s3` | `fs`, unset = none; settings in
+[`../architecture.md`](../architecture.md#configuration-env)). Every space keeps its blobs under its own prefix
+`{space_id}/blobs/{sha256-hex}` (content-addressed: equal bytes are one object per space), each with a row in
+`blobs` (size, the detected content type) that the records holding it reference (stored images,
+attachments and their figures: [`attachments.md`](attachments.md)). A daily **GC** (also `analysis gc [--dry-run]`) deletes a `blobs` row nothing references
+once it is 24 h old and an object without a row once it is 24 h old; a deleted space's objects go at the next
+run (its rows cascade with it). Details: [`../architecture/data.md`](../architecture/data.md#blobs-and-the-gc).
 
 ## Full articles
 
@@ -158,8 +180,8 @@ summary stays the short description; an entry with only the content takes its su
 A fetched article (`article_status: pending`) is fetched by the article worker with `Accept: text/markdown,
 text/html;q=0.9, application/xhtml+xml;q=0.9` (content negotiation, e.g. "Markdown for Agents"; 15 s, 5 MiB
 after decompression, redirects, ports and egress as above). The answer must be HTML (`text/html`,
-`application/xhtml+xml`) or markdown (`text/markdown`, `text/x-markdown`), else `failed`, `unsupported
-content type`. The `Content-Type` charset is decoded (default UTF-8). HTML: the **whole page** (`<body>`; no
+`application/xhtml+xml`) or markdown (`text/markdown`, `text/x-markdown`) — or a PDF ([PDF
+articles](#pdf-articles)) —, else `failed`, `unsupported content type`. The `Content-Type` charset is decoded (default UTF-8). HTML: the **whole page** (`<body>`; no
 readability) is converted to markdown, reduced only by the site's [selectors](#sources).
 Markdown is never stored verbatim: it is parsed and re-emitted by the same converter (raw HTML in it is
 dropped). Only the first 2 MiB of the decoded page are converted (a longer page is cut at a character
@@ -176,6 +198,27 @@ against it), as the feed worker does with feeds.
 | Route | Min | Notes |
 |---|---|---|
 | `POST /api/news/{id}/refetch` | editor | the article becomes `pending` again (error cleared; the old text stays until the new fetch) and is fetched within seconds: any non-ignored item, manual ones too → `NewsView`. An `ignored` item → `409 news_ignored` (restore it first); one whose source disables fetching (`fetch_articles: false` or relevance `ignore`) → `409 fetch_disabled` |
+
+### PDF articles
+
+An answer whose bytes start with `%PDF-` (whatever its `Content-Type`) is a PDF: it may be up to **50 MiB** (within the
+article's 15 s; an HTML / markdown answer stays at 5 MiB; a `Content-Length` over 50 MiB is refused at
+once) and becomes an
+**attachment** ([`attachments.md`](attachments.md)): `source: fetch`, `origin_url` the article's URL, the
+file name from the final URL — or the attachment the space has of these bytes (another article of the same
+PDF shares it). The item gets `article_source: pdf` and `article_attachment` (its id), and:
+
+- extraction `ok` already (a known PDF) → `ok` with the attachment's markdown at once;
+- `pending` → the article stays **`pending`** (not fetched again) until the extraction worker ends it:
+  `ok` + the extracted markdown (≤ 1 MiB, figures as `/api/attachments/{id}/figures/{sha256}` images), or
+  `failed` + its error (`not a readable PDF`, …; a previous article kept);
+- `failed` → `failed` with that error.
+
+Without a blob storage the item is `failed`, `PDF articles need the blob storage`; beyond the space's 1000
+attachments, `too_many_attachments`. A refetch (also the domain-wide one) drops `article_attachment` and
+fetches the page again (a known PDF comes back as above). Deleting the attachment while an item awaits it
+makes the item `failed`, `attachment deleted`; other items keep their article (`article_attachment` →
+`null`). The source's `fetch_articles` / `ignore` apply as to any article.
 
 ## Sources
 
@@ -196,7 +239,7 @@ to the next fetches, stored articles stay until refetched.
 | `user_agent` | ≤ 200 printable ASCII; replaces `analysis-feed/<version>` on article requests |
 | `accept_language` | ≤ 100, an `Accept-Language` value (`cs, en;q=0.8`); sent with article requests |
 | `fetch_articles` | default `true`; `false`: articles of the site are never fetched |
-| `images` | default `proxy`: article images served through `/api/media/{key}`; `link`: plain links ([Article images](#article-images)); a later `store` value will pre-store them (S3) |
+| `images` | default `proxy`: article images served through `/api/media/{key}`, fetched on demand; `store`: the same, but each image is downloaded once and served from the blob storage (without one: `proxy`); `link`: plain links ([Article images](#article-images)) |
 | `configured` | read only: `false` for a domain without a record (every field the default) |
 | `created_at`, `updated_at` | `null` without a record |
 

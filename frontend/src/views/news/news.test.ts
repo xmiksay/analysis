@@ -90,6 +90,26 @@ describe("news item", () => {
     expect(wrapper.find("[data-test=polling]").exists()).toBe(false);
   });
 
+  it("links a PDF article to its attachment and the original, showing its figures", async () => {
+    const att = "6f9619ff-8b86-d011-b42d-00c04fc964ff";
+    const figure = `/api/attachments/${att}/figures/${"ab".repeat(32)}`;
+    mockApi({
+      "GET /api/news/n1": {
+        body: newsView("n1", { article_source: "pdf", article_attachment: att, article_markdown: `Text ![f](${figure})` }),
+      },
+    });
+    const { wrapper } = await mountApp("/news/n1", spaceCtx("viewer"));
+    expect(wrapper.find("[data-test=pdf-attachment]").attributes("href")).toBe(`/attachments/${att}`);
+    expect(wrapper.find("[data-test=pdf-download]").attributes("href")).toBe(`/api/attachments/${att}/file`);
+    expect(wrapper.find("[data-test=article] img").attributes("src")).toBe(figure);
+  });
+
+  it("shows no PDF links for an HTML article", async () => {
+    mockApi({ "GET /api/news/n1": { body: newsView("n1") } });
+    const { wrapper } = await mountApp("/news/n1", spaceCtx("viewer"));
+    expect(wrapper.find("[data-test=pdf-article]").exists()).toBe(false);
+  });
+
   it("shows not-found for an unknown item", async () => {
     mockApi({});
     const { wrapper } = await mountApp("/news/gone", spaceCtx("viewer"));

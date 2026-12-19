@@ -26,6 +26,9 @@ pub struct Model {
     pub article_source: Option<ArticleSource>,
     /// A worker fetching the article holds it until then (`pending` only).
     pub article_lease_until: Option<DateTimeUtc>,
+    /// The attachment a fetched PDF article was extracted from (while
+    /// `pending`: its extraction is awaited).
+    pub article_attachment: Option<Uuid>,
     /// Tag slugs (soft references: may name a deleted tag).
     pub tags: Vec<String>,
     pub created_at: DateTimeUtc,

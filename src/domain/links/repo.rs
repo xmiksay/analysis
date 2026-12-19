@@ -82,10 +82,13 @@ pub async fn existing(
             .map(|t| t.key.clone())
             .collect()
     };
-    let news: Vec<Uuid> = keys(LinkTo::News)
-        .iter()
-        .filter_map(|k| Uuid::parse_str(k).ok())
-        .collect();
+    let ids = |kind: LinkTo| -> Vec<Uuid> {
+        keys(kind)
+            .iter()
+            .filter_map(|k| Uuid::parse_str(k).ok())
+            .collect()
+    };
+    let news = ids(LinkTo::News);
     let (page_topics, page_slugs): (Vec<String>, Vec<String>) = keys(LinkTo::OverviewPage)
         .iter()
         .filter_map(|k| k.split_once('/'))
@@ -103,6 +106,7 @@ pub async fn existing(
         q.bind(page_slugs),
         q.bind(keys(LinkTo::Review)),
     );
+    let attachments = q.bind(ids(LinkTo::Attachment));
     q.push(&format!(
         "SELECT 'analysis' AS kind, slug AS key FROM analyses \
            WHERE space_id = {s} AND slug = ANY({analyses}::text[]) \
@@ -114,7 +118,9 @@ pub async fn existing(
              AND (t.slug, p.slug) IN (SELECT * FROM unnest({pt}::text[], {ps}::text[])) \
          UNION ALL SELECT 'review', t.slug \
            FROM pages p JOIN topics t ON t.space_id = p.space_id AND t.id = p.topic_id \
-           WHERE p.space_id = {s} AND p.kind = 'review' AND t.slug = ANY({reviews}::text[])"
+           WHERE p.space_id = {s} AND p.kind = 'review' AND t.slug = ANY({reviews}::text[]) \
+         UNION ALL SELECT 'attachment', id::text FROM attachments \
+           WHERE space_id = {s} AND id = ANY({attachments}::uuid[])"
     ));
     let found: Vec<Found> = q.all(db).await?;
     Ok(found
@@ -155,8 +161,10 @@ pub async fn backlinks(
     q.push(&format!(
         "SELECT l.from_kind AS kind, \
            CASE l.from_kind WHEN 'analysis' THEN a.slug WHEN 'news' THEN n.id::text \
+             WHEN 'attachment' THEN f.id::text \
              WHEN 'overview_page' THEN t.slug || '/' || p.slug ELSE t.slug END AS key, \
            CASE l.from_kind WHEN 'analysis' THEN a.title WHEN 'news' THEN n.title \
+             WHEN 'attachment' THEN f.title \
              WHEN 'overview_page' THEN p.title ELSE t.title END AS title, \
            count(*) OVER () AS total \
          FROM links l \
@@ -164,6 +172,7 @@ pub async fn backlinks(
          LEFT JOIN news n ON n.space_id = l.space_id AND n.id = l.news_id \
          LEFT JOIN pages p ON p.space_id = l.space_id AND p.id = l.page_id \
          LEFT JOIN topics t ON t.space_id = p.space_id AND t.id = p.topic_id \
+         LEFT JOIN attachments f ON f.space_id = l.space_id AND f.id = l.attachment_id \
          WHERE {cond} ORDER BY kind, title, key"
     ));
     q.paginate(limit, 0);

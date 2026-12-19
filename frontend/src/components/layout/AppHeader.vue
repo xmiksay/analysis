@@ -20,6 +20,7 @@ const SECTIONS = [
   { name: "dashboard", path: "/" },
   { name: "news", path: "/news" },
   { name: "analyses", path: "/analyses" },
+  { name: "attachments", path: "/attachments" },
   { name: "feeds", path: "/feeds" },
   { name: "sources", path: "/sources" },
   { name: "search", path: "/search" },

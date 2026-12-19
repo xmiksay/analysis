@@ -1,17 +1,18 @@
+// Modules of the binary only (the CLI's argument types), apart from the
+// library's under `src/`.
+#[path = "main/space.rs"]
+mod space;
+
 use std::future::IntoFuture;
-use std::io::IsTerminal;
 
 use analysis::app::{self, AppState};
-use analysis::auth::oidc::OidcConfig;
-use analysis::config::{self, CliConfig, Config, Secret};
-use analysis::host::Hosts;
+use analysis::blobs::gc;
+use analysis::config::{self, Config};
 use analysis::openapi::ApiDoc;
-use analysis::space::access::AccessMode;
-use analysis::space::cli;
-use analysis::space::role::Role;
-use analysis::{cleanup, db, ingest, migration, shutdown};
+use analysis::storage::Storage;
+use analysis::{attachments, cleanup, db, ingest, media, migration, shutdown};
 use anyhow::{Context, Result};
-use clap::{Args, Parser, Subcommand, ValueEnum};
+use clap::{Parser, Subcommand};
 use tokio::sync::oneshot;
 use tracing_subscriber::EnvFilter;
 use utoipa::OpenApi;
@@ -37,158 +38,12 @@ enum Command {
     Openapi,
     /// Manage spaces (the only way to create one).
     #[command(subcommand)]
-    Space(SpaceCommand),
-}
-
-/// The OIDC client secret: a flag (or `OIDC_CLIENT_SECRET`) or, kept out of
-/// the shell history, one line on stdin.
-#[derive(Args)]
-#[group(required = true, multiple = false)]
-struct SecretArg {
-    /// The client secret (prefer the env variable or --client-secret-stdin).
-    #[arg(
-        long = "client-secret",
-        visible_alias = "oidc-client-secret",
-        env = "OIDC_CLIENT_SECRET",
-        hide_env_values = true
-    )]
-    value: Option<String>,
-    /// Read the client secret from the first line of stdin (a terminal: prompted, not echoed).
-    #[arg(
-        long = "client-secret-stdin",
-        visible_alias = "oidc-client-secret-stdin"
-    )]
-    stdin: bool,
-}
-
-#[derive(Args)]
-struct OidcArgs {
-    /// Issuer URL exactly as the provider names itself (https; http only on localhost).
-    #[arg(long = "issuer", visible_alias = "oidc-issuer")]
-    issuer: String,
-    #[arg(long = "client-id", visible_alias = "oidc-client-id")]
-    client_id: String,
-    #[command(flatten)]
-    secret: SecretArg,
-    /// Save without fetching the provider's discovery document (offline setup).
-    #[arg(long)]
-    skip_oidc_check: bool,
-}
-
-impl OidcArgs {
-    fn config(self) -> Result<OidcConfig> {
-        let secret = match self.secret.value {
-            Some(v) => v,
-            None => read_secret()?,
-        };
-        Ok(OidcConfig {
-            issuer: self.issuer.trim().to_string(),
-            client_id: self.client_id,
-            client_secret: Secret::new(secret.trim()),
-        })
-    }
-}
-
-/// One line of stdin; typed at a terminal, without echo.
-fn read_secret() -> Result<String> {
-    if std::io::stdin().is_terminal() {
-        return rpassword::prompt_password("OIDC client secret: ")
-            .context("read the client secret from the terminal");
-    }
-    let mut line = String::new();
-    std::io::stdin()
-        .read_line(&mut line)
-        .context("read the client secret from stdin")?;
-    Ok(line)
-}
-
-#[derive(Clone, Copy, ValueEnum)]
-enum ModeArg {
-    InviteOnly,
-    Open,
-    Idp,
-}
-
-#[derive(Clone, Copy, ValueEnum)]
-enum DefaultRoleArg {
-    Viewer,
-    Editor,
-}
-
-#[derive(Subcommand)]
-enum SpaceCommand {
-    /// Create a space with its OIDC provider and a pending owner grant.
-    Create {
-        /// Subdomain label: 3–40 chars of a-z, 0-9, '-'.
-        slug: String,
+    Space(space::SpaceCommand),
+    /// Delete the blobs nothing references (as the daily run does; needs the storage settings).
+    Gc {
+        /// Only count what would be deleted.
         #[arg(long)]
-        name: String,
-        /// The first login with this e-mail, verified by the provider, becomes owner.
-        #[arg(long)]
-        owner_email: String,
-        #[command(flatten)]
-        oidc: OidcArgs,
-    },
-    /// Replace a space's OIDC settings (recovery from a broken configuration).
-    #[command(subcommand)]
-    Oidc(OidcCommand),
-    /// Pending owner grants (recovery when no owner can log in): add, list, revoke.
-    #[command(subcommand)]
-    Owner(OwnerCommand),
-    /// The access mode (recovery from a misconfigured policy, e.g. `idp`).
-    #[command(subcommand)]
-    Mode(ModeCommand),
-    /// List spaces.
-    List,
-    /// Delete a space with all its data.
-    Delete {
-        slug: String,
-        /// Confirm the deletion.
-        #[arg(long)]
-        yes: bool,
-    },
-}
-
-#[derive(Subcommand)]
-enum OidcCommand {
-    /// Set issuer, client id and secret.
-    Set {
-        slug: String,
-        #[command(flatten)]
-        oidc: OidcArgs,
-    },
-}
-
-#[derive(Subcommand)]
-enum OwnerCommand {
-    /// The next login with this verified e-mail within 7 days becomes owner (again: renews).
-    Add {
-        slug: String,
-        #[arg(long)]
-        email: String,
-    },
-    /// List the pending owner grants with their expiry.
-    List { slug: String },
-    /// Delete a pending owner grant.
-    Revoke {
-        slug: String,
-        #[arg(long)]
-        email: String,
-    },
-}
-
-#[derive(Subcommand)]
-enum ModeCommand {
-    /// Set the access mode (and optionally the open mode's default role and domains).
-    Set {
-        slug: String,
-        #[arg(long, value_enum)]
-        mode: ModeArg,
-        #[arg(long, value_enum)]
-        default_role: Option<DefaultRoleArg>,
-        /// Allowed e-mail domain for `open` (repeat; replaces the list). `--allowed-domain ''` clears it.
-        #[arg(long = "allowed-domain")]
-        allowed_domains: Option<Vec<String>>,
+        dry_run: bool,
     },
 }
 
@@ -227,79 +82,31 @@ async fn run() -> Result<()> {
         }
         Command::Space(cmd) => {
             init_tracing();
-            space(cmd).await
+            space::run(cmd).await
+        }
+        Command::Gc { dry_run } => {
+            init_tracing();
+            collect(dry_run).await
         }
     }
 }
 
-async fn space(cmd: SpaceCommand) -> Result<()> {
-    let cfg = CliConfig::from_env()?;
-    migration::up_locked(db::options(cfg.database_url.expose())).await?;
-    let db = db::connect(cfg.database_url.expose()).await?;
-    let hosts = Hosts::new(&cfg.public_url);
-    let key = &cfg.secret_key;
-    let private = cfg.allow_private_endpoints;
-    let out = match cmd {
-        SpaceCommand::Create {
-            slug,
-            name,
-            owner_email,
-            oidc,
-        } => {
-            let skip = oidc.skip_oidc_check;
-            let oidc = oidc.config()?;
-            let new = cli::NewSpace {
-                slug: &slug,
-                name: &name,
-                oidc: &oidc,
-                owner_email: &owner_email,
-                skip_oidc_check: skip,
-                allow_private_endpoints: private,
-            };
-            cli::create(&db, &hosts, key, new).await
-        }
-        SpaceCommand::Oidc(OidcCommand::Set { slug, oidc }) => {
-            let skip = oidc.skip_oidc_check;
-            let oidc = oidc.config()?;
-            let set = cli::SetOidc {
-                slug: &slug,
-                oidc: &oidc,
-                skip_oidc_check: skip,
-                allow_private_endpoints: private,
-            };
-            cli::set_oidc(&db, &hosts, key, set).await
-        }
-        SpaceCommand::Owner(OwnerCommand::Add { slug, email }) => {
-            cli::add_owner(&db, &slug, &email).await
-        }
-        SpaceCommand::Owner(OwnerCommand::List { slug }) => cli::list_owners(&db, &slug).await,
-        SpaceCommand::Owner(OwnerCommand::Revoke { slug, email }) => {
-            cli::revoke_owner(&db, &slug, &email).await
-        }
-        SpaceCommand::Mode(ModeCommand::Set {
-            slug,
-            mode,
-            default_role,
-            allowed_domains,
-        }) => {
-            let mode = match mode {
-                ModeArg::InviteOnly => AccessMode::InviteOnly,
-                ModeArg::Open => AccessMode::Open,
-                ModeArg::Idp => AccessMode::Idp,
-            };
-            let role = default_role.map(|r| match r {
-                DefaultRoleArg::Viewer => Role::Viewer,
-                DefaultRoleArg::Editor => Role::Editor,
-            });
-            let domains =
-                allowed_domains.map(|d| d.into_iter().filter(|d| !d.trim().is_empty()).collect());
-            cli::set_mode(&db, &slug, mode, role, domains).await
-        }
-        SpaceCommand::List => cli::list(&db).await,
-        SpaceCommand::Delete { slug, yes } => cli::delete(&db, &slug, yes).await,
-    };
+async fn collect(dry_run: bool) -> Result<()> {
+    let storage = config::storage_from_env()?
+        .context("no blob storage configured (ANALYSIS__STORAGE_KIND)")?;
+    let storage = Storage::new(&storage)?;
+    let url = config::database_url_from_env()?;
+    migration::up_locked(db::options(url.expose())).await?;
+    let db = db::connect(url.expose()).await?;
+    let done = gc::run_now(&db, &storage, dry_run).await;
     db.close().await.context("close the database pool")?;
-    print!("{}", out?);
+    let c = done?;
+    let verb = if dry_run { "would delete" } else { "deleted" };
+    println!(
+        "{verb} {} blob rows and {} objects; kept {} objects with a row, {} younger than 24 h, \
+         {} other",
+        c.rows, c.objects, c.kept, c.young, c.other
+    );
     Ok(())
 }
 
@@ -321,14 +128,27 @@ async fn serve() -> Result<()> {
     let cfg = Config::from_env()?;
     migration::up_locked(db::options(cfg.database_url.expose())).await?;
     let db = db::connect(cfg.database_url.expose()).await?;
-    let state = AppState::new(
+    let mut state = AppState::new(
         db.clone(),
         &cfg.public_url,
         cfg.secret_key.clone(),
         cfg.allow_private_endpoints,
     )?;
     cleanup::spawn(db.clone());
-    ingest::spawn(db.clone(), state.fetcher.clone());
+    match &cfg.storage {
+        Some(c) => {
+            let storage = Storage::new(c)?;
+            tracing::info!(kind = storage.kind(), "blob storage");
+            media::store::spawn(db.clone(), state.fetcher.clone(), storage.clone());
+            attachments::extract::spawn(db.clone(), storage.clone(), cfg.temp_dir.clone());
+            gc::spawn(db.clone(), storage.clone());
+            state.storage = Some(storage);
+        }
+        None => tracing::info!(
+            "no blob storage: images of `store` sources are proxied, attachments are off"
+        ),
+    }
+    ingest::spawn(db.clone(), state.fetcher.clone(), state.storage.clone());
 
     let listener = tokio::net::TcpListener::bind(cfg.listen)
         .await

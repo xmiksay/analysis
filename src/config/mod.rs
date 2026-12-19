@@ -4,14 +4,18 @@
 
 use std::fmt;
 use std::net::SocketAddr;
+use std::path::PathBuf;
 
 use anyhow::{Result, bail};
 use url::{Host, Url};
 
 use crate::crypto::SecretKey;
 
+mod storage;
 #[cfg(test)]
 mod tests;
+
+pub use storage::{DEFAULT_S3_REGION, S3Config, StorageConfig};
 
 pub const DEFAULT_LISTEN: &str = "0.0.0.0:3000";
 
@@ -20,6 +24,7 @@ const LISTEN: &str = "ANALYSIS__LISTEN";
 const PUBLIC_URL: &str = "ANALYSIS__PUBLIC_URL";
 const SECRET_KEY: &str = "ANALYSIS__SECRET_KEY";
 const ALLOW_PRIVATE_ENDPOINTS: &str = "ANALYSIS__ALLOW_PRIVATE_ENDPOINTS";
+const TEMP_DIR: &str = "ANALYSIS__TEMP_DIR";
 
 /// A credential: `Debug` never prints it.
 #[derive(Clone, PartialEq, Eq)]
@@ -56,6 +61,12 @@ pub struct Config {
     /// endpoints, feeds and articles may be plain-http loopback or private
     /// addresses (`egress.rs`).
     pub allow_private_endpoints: bool,
+    /// `ANALYSIS__STORAGE_KIND` + its settings: where blobs are kept (`None`:
+    /// no storage, `images: store` behaves like `proxy`).
+    pub storage: Option<StorageConfig>,
+    /// `ANALYSIS__TEMP_DIR` (default: the system's, `TMPDIR` or `/tmp`): the
+    /// PDF extraction's temporary copies (≤ 50 MiB each).
+    pub temp_dir: PathBuf,
 }
 
 /// Configuration of `analysis space …`: no listener.
@@ -82,19 +93,30 @@ impl Config {
         let public_url = collect(public_url(get), &mut errors);
         let secret_key = collect(secret_key(get), &mut errors);
         let private = collect(flag(get, ALLOW_PRIVATE_ENDPOINTS), &mut errors);
-        match (database_url, listen, public_url, secret_key, private) {
+        let storage = collect(storage::storage(get), &mut errors);
+        match (
+            database_url,
+            listen,
+            public_url,
+            secret_key,
+            private,
+            storage,
+        ) {
             (
                 Some(database_url),
                 Some(listen),
                 Some(public_url),
                 Some(secret_key),
                 Some(allow_private_endpoints),
+                Some(storage),
             ) => Ok(Self {
                 database_url,
                 listen,
                 public_url,
                 secret_key,
                 allow_private_endpoints,
+                storage,
+                temp_dir: value(get, TEMP_DIR).map_or_else(std::env::temp_dir, PathBuf::from),
             }),
             _ => bail!("invalid configuration:\n  - {}", errors.join("\n  - ")),
         }
@@ -132,6 +154,11 @@ impl CliConfig {
 /// `ANALYSIS__DATABASE_URL` alone (all `analysis migrate` needs).
 pub fn database_url_from_env() -> Result<Secret> {
     database_url(&env).map_err(anyhow::Error::msg)
+}
+
+/// The storage settings alone (`analysis gc`): `None` when unset.
+pub fn storage_from_env() -> Result<Option<StorageConfig>> {
+    storage::storage(&env).map_err(|e| anyhow::anyhow!("invalid configuration:\n  - {e}"))
 }
 
 fn env(key: &str) -> Option<String> {

@@ -9,17 +9,21 @@ Rust (Axum, SeaORM, PostgreSQL 17) with the Vue 3 SPA embedded in the binary. Sc
 [`docs/plan.md`](docs/plan.md); module layout, env vars and tests: [`docs/architecture.md`](docs/architecture.md);
 HTTP routes and the access model: [`docs/api.md`](docs/api.md); deployment: [`docs/deploy.md`](docs/deploy.md).
 
-Status: phase 6 (UI) complete — spaces on subdomains (created by the CLI), each autonomous: its own OIDC
+Status: phase 8 (media: blob storage, attachments, their UI) complete — spaces on subdomains (created by the CLI), each autonomous: its own OIDC
 provider, SMTP, users and access policy (invite only / open / roles from the IdP); sessions, members and
 roles, invitations, API tokens; UI for all of it. The content REST API (in the UI: dashboard,
 topic tree sidebar, news, analyses timeline, overview pages and reviews with version diffs, search; editors
 write topics, overview pages, reviews, analyses, tags and skills with a markdown editor, triage news inline and
-in bulk, add news by hand, manage feeds and sources; admins switch the MCP remove tools and output schemas;
+in bulk, add news by hand, manage feeds and sources, upload attachments (or add them from a URL), read their
+extracted markdown with its figures and link them from any text; admins switch the MCP remove tools and output schemas;
 the tokens page shows how to connect Claude Code over MCP): topic tree,
 sources (relevance per exact domain), news, analyses with supersede, versioned overview pages and reviews with
 staleness, the agent's work queue and full-text search ([`docs/api/domain.md`](docs/api/domain.md)); RSS /
 Atom feeds polled by a background worker, full articles fetched as markdown, per-site fetch settings
-on the source record (CSS selectors, `.md` variant, headers, fetching off) ([`docs/api/ingest.md`](docs/api/ingest.md));
+on the source record (CSS selectors, `.md` variant, headers, fetching off), article images proxied or —
+phase 8 — stored in an S3 / directory blob storage with a daily GC ([`docs/api/ingest.md`](docs/api/ingest.md));
+attachments: files of a space (≤ 50 MiB, deduplicated), PDF text extracted to markdown with its figures, fetched
+PDF articles stored as attachments ([`docs/api/attachments.md`](docs/api/attachments.md));
 skills (procedures for the agent) and merge semantics for every upsert (omitted kept, `null` cleared, `[]`
 emptied); the MCP server for the agent at `/api/mcp` on a space host ([`docs/api/mcp.md`](docs/api/mcp.md):
 tools, auth, connecting Claude Code).
@@ -79,6 +83,7 @@ The Makefile defaults match the setup above; put overrides into `.env`.
 | `migrate` | apply pending migrations and exit |
 | `db-reset` | local dev only: drop the dev database's schema `public` and migrate afresh (after an unreleased migration was rewritten) |
 | `space` | space CLI: `ARGS='create <slug> --name … --owner-email … --oidc-issuer … --oidc-client-id … --oidc-client-secret-stdin'`, `ARGS='oidc set <slug> …'`, `ARGS='owner add <slug> --email …'` (also `owner list <slug>`, `owner revoke <slug> --email …`), `ARGS='mode set <slug> --mode …'`, `ARGS=list`, `ARGS='delete <slug> --yes'` |
+| `pdfium` | download the pinned `libpdfium.so` (checksum verified) into `target/pdfium/` — the PDF extraction loads it; `dev-server` and `test-integration` depend on it and set `LD_LIBRARY_PATH` |
 | `frontend-install` / `frontend-build` | `npm ci` / build the SPA into `frontend/dist` |
 | `frontend-api-types` | regenerate `frontend/src/api/schema.d.ts` from the backend's OpenAPI document |
 | `fmt` | `cargo fmt` |
@@ -106,6 +111,14 @@ and the access policy are per space (CLI, settings UI); `ANALYSIS__SECRET_KEY` e
 `ANALYSIS__ALLOW_PRIVATE_ENDPOINTS` unset in production: it lets space members point OIDC / SMTP / feeds at
 internal addresses (it exists for a local IdP on `localhost`). `serve` also runs the feed poller and the
 article fetcher (outbound http(s) to the feeds' and articles' hosts).
+
+The blob storage is optional: `ANALYSIS__STORAGE_KIND=s3` with `ANALYSIS__S3__ENDPOINT` / `BUCKET` /
+`REGION` / `PATH_STYLE` / `ACCESS_KEY_ID` / `SECRET_ACCESS_KEY` (any S3-compatible service; Garage needs
+path style), or `fs` with `ANALYSIS__STORAGE_DIR` for development. With it, a source's `images: store`
+keeps its article images (downloaded once by a background worker), attachments are stored there (a worker
+extracts PDFs: `libpdfium.so` must be on the loader's search path — the image has it, locally `make pdfium`; temporary copies go to `ANALYSIS__TEMP_DIR`, default the system temp directory)
+and a daily GC deletes the blobs nothing references (`analysis gc [--dry-run]` runs it now); without it
+`store` behaves like `proxy` and attachments are off.
 
 The image `ghcr.io/xmiksay/analysis` is built after the CI gate passes: `X.Y.Z` (+ `latest`) from a tag
 `vX.Y.Z`, `master` + `master-<YYYYMMDDHHmmss>` from every push to master (never `latest`). It runs

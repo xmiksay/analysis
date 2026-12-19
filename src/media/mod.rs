@@ -15,12 +15,18 @@
 //! cap, in one of the proxy's [`slots`] (per process and per space), and
 //! serves it only when its magic bytes show a raster image ([`sniff`]),
 //! never trusting the upstream `Content-Type`: SVG (scriptable) and anything
-//! else is refused. No bytes are stored.
+//! else is refused.
+//!
+//! `store` (with a blob storage configured) registers like `proxy` and also
+//! queues each image ([`store`]): a worker downloads it once through the same
+//! checks and keeps it as a blob; `GET` then serves the blob (with an `ETag`)
+//! and falls back to the on-demand fetch while it is not stored.
 
 pub mod repo;
 pub mod routes;
 pub mod service;
 pub mod slots;
+pub mod store;
 
 use sha2::{Digest, Sha256};
 
@@ -39,11 +45,19 @@ const EXTENSIONS: [&str; 6] = ["png", "jpg", "jpeg", "gif", "webp", "avif"];
 /// which leave this room); a manual article is checked after it.
 pub const GROWTH_MAX: usize = MAX_IMAGES * growth_max(PATH.len() + 16 + ".jpeg".len());
 
+/// `If-None-Match` (its entity tags, unquoted) matches a stored blob of
+/// SHA-256 `sha` (its tag): `*` or the tag itself.
+pub fn etag_matches(if_none_match: &[&str], sha: &str) -> bool {
+    if_none_match.iter().any(|t| *t == "*" || *t == sha)
+}
+
 /// An image URL to register under its key.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MediaRef {
     pub key: String,
     pub url: String,
+    /// Queued for the blob storage (a `store` source).
+    pub store: bool,
 }
 
 /// The public id of an image URL: the first 16 hex digits of its SHA-256 and
@@ -77,6 +91,7 @@ pub fn rewrite(markdown: &str, mode: SourceImages) -> (String, Vec<MediaRef>) {
             refs.push(MediaRef {
                 key: key.clone(),
                 url: url.to_string(),
+                store: mode == SourceImages::Store,
             });
         }
         ImageAction::Src(format!("{PATH}{key}"))
@@ -84,11 +99,13 @@ pub fn rewrite(markdown: &str, mode: SourceImages) -> (String, Vec<MediaRef>) {
     (out, refs)
 }
 
-/// A fetched image and the type its bytes show.
+/// A fetched or stored image and the type its bytes show.
 #[derive(Debug)]
 pub struct Image {
     pub content_type: &'static str,
-    pub bytes: Vec<u8>,
+    pub bytes: bytes::Bytes,
+    /// The blob's SHA-256 when served from the storage (the `ETag`).
+    pub sha256: Option<String>,
 }
 
 /// The raster image type of `bytes` by their signature: PNG, JPEG, GIF,
@@ -138,6 +155,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_stored_blob_matches_its_tag_or_any() {
+        assert!(etag_matches(&["x", "abc"], "abc"));
+        assert!(etag_matches(&["*"], "abc"));
+        assert!(!etag_matches(&["abd"], "abc"));
+        assert!(!etag_matches(&[], "abc"));
+    }
+
+    #[test]
     fn keys_hash_the_url_and_keep_an_image_extension() {
         let k = |u: &str| key(&url::Url::parse(u).expect("url"));
         let png = k("https://a.example/img/Photo.PNG?w=200");
@@ -173,6 +198,16 @@ mod tests {
         );
         assert!(!out.contains("![i98]"));
         assert!(out.len() <= md.len() + GROWTH_MAX);
+    }
+
+    #[test]
+    fn store_mode_rewrites_like_proxy_and_flags_the_refs() {
+        let md = "![a](https://a.example/a.png)";
+        let (proxied, refs) = rewrite(md, SourceImages::Proxy);
+        assert!(!refs[0].store);
+        let (stored, refs) = rewrite(md, SourceImages::Store);
+        assert_eq!(stored, proxied);
+        assert!(refs[0].store);
     }
 
     #[test]

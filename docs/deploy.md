@@ -11,6 +11,7 @@ public image `ghcr.io/xmiksay/analysis` (no pull Secret):
 | Argo CD Application / Helm release | `analysis` | `analysis-test` |
 | Database (role = database) | `analysis`, NAS backup | `analysis_test`, no backup (disposable) |
 | Secret / ConfigMap | `analysis-env` / `analysis` | `analysis-test-env` / `analysis-test` |
+| Blob storage (Garage bucket, phase 8) | `analysis` | `analysis-test` |
 | Base host certificate | `analysis.sourcelab.cz` (cert-manager, HTTP-01) | `wildcard-sc-l.eu` (acme_dns, existing) |
 | Space certificate | `{slug}.analysis.sourcelab.cz` (cert-manager, HTTP-01) | `{slug}.analysis.sc-l.eu` (cert-manager, HTTP-01) |
 | DNS zone | sourcelab.cz | sc-l.eu (web4u) |
@@ -41,6 +42,14 @@ The Secret / ConfigMap keys ([`architecture.md`](architecture.md) → Configurat
 | `ANALYSIS__SECRET_KEY` | Secret | 32 random bytes, base64; **permanent** — it encrypts the spaces' OIDC client secrets and SMTP URLs, a new one makes them unreadable |
 | `ANALYSIS__PUBLIC_URL` | ConfigMap | `https://analysis.sourcelab.cz` / `https://analysis.sc-l.eu` |
 | `RUST_LOG` | ConfigMap | e.g. `analysis=info,tower_http=info,sea_orm_migration=info` |
+| `ANALYSIS__STORAGE_KIND` | ConfigMap | `s3` (phase 8: the blob storage; unset = none, `images: store` then proxies) |
+| `ANALYSIS__S3__ENDPOINT` | ConfigMap | `http://garage.services.svc.cluster.local:3900` (Garage, in-cluster) |
+| `ANALYSIS__S3__BUCKET` | ConfigMap | `analysis` / `analysis-test` |
+| `ANALYSIS__S3__REGION` | ConfigMap | `garage` |
+| `ANALYSIS__S3__PATH_STYLE` | ConfigMap | `true` |
+| `ANALYSIS__S3__ACCESS_KEY_ID` | Secret | the Garage key of the instance's bucket (as invoiceapp: one key per bucket, read + write) |
+| `ANALYSIS__S3__SECRET_ACCESS_KEY` | Secret | its secret |
+| `ANALYSIS__TEMP_DIR` | — | unset (= `/tmp`, the `emptyDir` below); set it only if the volume is mounted elsewhere |
 | `ANALYSIS__ALLOW_PRIVATE_ENDPOINTS` | — | **unset**: it would let space members point OIDC, SMTP or feeds at in-cluster addresses |
 
 PgBouncer works because the app keeps no session state: migrations run in one transaction under a
@@ -56,6 +65,48 @@ repo) carries the two settings sqlx needs:
 
 It keeps at most 5 server connections per database (`max_db_connections`); the app's pool (10) and the
 migration connection queue there.
+
+## Blob storage (phase 8)
+
+Per instance, like invoiceapp's: a Garage bucket (`analysis` / `analysis-test`) and a key allowed to read
+and write it (`garage bucket create …`, `garage key create …`, `garage bucket allow --read --write …`); the
+key id and secret go into the Secret `<release>-env`, the endpoint, bucket, region and path style into the
+ConfigMap `<release>` (ansible role `analysis`, table above), then `make services SERVICE=analysis` and
+restart the Deployment. Without the keys the instance runs without storage (`store` sources proxy; their
+queued images are stored once the storage is configured; attachments answer `409 storage_not_configured`,
+PDF articles fail). Bucket contents are only `{space_id}/blobs/…` (article images, attachments and their
+figures): the GC deletes what no row holds; a space delete leaves its objects to the next daily run.
+
+The image carries `libpdfium.so` (bblanchon/pdfium-binaries `chromium/8125`, checksum pinned in the
+Dockerfile) in `/usr/local/lib` for the PDF extraction: nothing to configure.
+
+**Temp directory.** The extraction writes a temporary copy of each PDF (≤ 50 MiB) to
+`ANALYSIS__TEMP_DIR` (default: the system temp directory, `TMPDIR` or `/tmp`). The root filesystem is
+read-only, so the chart must mount an `emptyDir` at **`/tmp`** with **`sizeLimit: 256Mi`** (disk-backed:
+no `medium: Memory`, which would count against the memory limit): 2 extractions × 50 MiB in use (a
+timed-out one keeps its file until it ends, but also its slot, so never more than 2), the rest for copies a
+killed process left behind — the start removes ours (`analysis-{uuid}.pdf`) older than 1 h. The start also
+probe-writes the directory and logs an ERROR if it cannot (the server still starts); each extraction then
+fails transiently and, after its second attempt, ends `failed` (`processing interrupted`).
+
+**Memory.** Everything large is buffered whole, and a buffer of a 50 MiB body may grow to 64 MiB. The worst
+case of one replica, all at once:
+
+| What | At once | Each | Sum |
+|---|---|---|---|
+| uploads and `from-url` downloads (one slot pool) | 3 | ≤ 64 MiB | 192 MiB |
+| article fetches of PDFs (the article slots) | 4 | ≤ 64 MiB | 256 MiB |
+| PDF extractions: the file (≤ 50 MiB), pdfium's document, one page rendered at 2.5× (RGBA + its copy, ≤ ~105 MB at the 2.1 M pt² page cap), pdf2md's figures and text before our caps | 2 | ~200 MiB | 400 MiB |
+| the rest: runtime, DB pool, HTML article conversions (4 × ≤ 5 MiB input), the image store / proxy | | | ~100 MiB |
+| **total** | | | **≈ 950 MiB** |
+
+So the pod's memory limit should be **1Gi** (request 256Mi): the chart's current 512Mi limit is too low
+for the worst case — raise it in Sourcelab/deploy. A hostile PDF can still exceed the extraction's share
+(huge embedded images, many rendered regions: pdf2md has no limits of its own,
+[xmiksay/pdfparser#1](https://github.com/xmiksay/pdfparser/issues/1)). An OOM kill restarts the pod; the
+PDF that caused it is claimed once more, then fails as `processing interrupted` instead of crash-looping.
+A timed-out extraction cannot be cancelled either: it keeps its slot (WARN `a PDF extraction outlived its
+timeout`, every minute, with the stuck and busy slot counts) until pdfium returns; a restart frees it.
 
 ## First deploy
 
@@ -159,6 +210,14 @@ $K analysis space owner list <slug>
 $K analysis space owner revoke <slug> --email <email>
 $K analysis space mode set <slug> --mode invite-only|open|idp [--default-role viewer|editor] [--allowed-domain <d>]…
 $K analysis space delete <slug> --yes                 # irreversible: the space and all its data
+```
+
+The blob GC runs once a day by itself (one replica: the `jobs` lease); by hand, e.g. after deleting a space
+whose objects should go now — objects are deleted once they are 24 h old:
+
+```sh
+$K analysis gc --dry-run                              # counts only
+$K analysis gc
 ```
 
 `analysis migrate` (`$K analysis migrate`) applies pending migrations and exits; concurrent runs wait on the

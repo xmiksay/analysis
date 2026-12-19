@@ -26,8 +26,27 @@ text_enum! {
 text_enum! {
     /// What becomes of the images of a source's articles: `link` — plain links
     /// (the reader opens them itself), `proxy` — served through `/api/media/{key}`
-    /// (fetched on demand, nothing stored).
-    SourceImages { Link, Proxy }
+    /// (fetched on demand, nothing stored), `store` — like `proxy`, but each
+    /// image is downloaded once after ingest and served from the blob storage
+    /// (without a configured storage: like `proxy`).
+    SourceImages { Link, Proxy, Store }
+}
+
+text_enum! {
+    /// Where an article image's copy in the blob storage stands
+    /// (`media.store_status`; `NULL`: not to be stored).
+    StoreStatus { Pending, Stored, Failed }
+}
+
+text_enum! {
+    /// How an attachment's file arrived: uploaded, downloaded from a URL by
+    /// request, or fetched as a news item's article (a PDF).
+    AttachmentSource { Upload, Url, Fetch }
+}
+
+text_enum! {
+    /// An attachment's text extraction (PDFs only; `none` for other files).
+    ExtractStatus { Pending, Ok, Failed, None }
 }
 
 text_enum! {
@@ -42,8 +61,9 @@ text_enum! {
 
 text_enum! {
     /// Where a stored article came from: a fetched page (`html`), a fetched
-    /// markdown answer (`markdown`) or the feed entry's own content (`feed`).
-    ArticleSource { Html, Markdown, Feed }
+    /// markdown answer (`markdown`), the feed entry's own content (`feed`) or
+    /// a fetched PDF, extracted as an attachment (`pdf`).
+    ArticleSource { Html, Markdown, Feed, Pdf }
 }
 
 text_enum! {
@@ -78,17 +98,17 @@ text_enum! {
 
 text_enum! {
     /// The record whose markdown holds an internal link (`links.from_kind`).
-    LinkFrom { Analysis, OverviewPage, Review, News }
+    LinkFrom { Analysis, OverviewPage, Review, News, Attachment }
 }
 
 text_enum! {
     /// What an internal link points at (`links.to_kind`).
-    LinkTo { Analysis, News, Topic, OverviewPage, Review }
+    LinkTo { Analysis, News, Topic, OverviewPage, Review, Attachment }
 }
 
 text_enum! {
     /// What a search hit is.
-    SearchKind { Analysis, News, Overview }
+    SearchKind { Analysis, News, Overview, Attachment }
 }
 
 #[cfg(test)]

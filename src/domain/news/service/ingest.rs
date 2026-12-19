@@ -101,6 +101,7 @@ pub async fn ingest(
             article_status,
             article_error,
             article_lease_until: None,
+            article_attachment: None,
             article_source,
             tags: Vec::new(),
             created_at: now,
@@ -121,14 +122,13 @@ pub async fn ingest(
     }
     let attempted: Vec<(Uuid, NewsStatus)> = rows.iter().map(|n| (n.id, n.status)).collect();
     let inserted: HashSet<Uuid> = repo::insert_many(&txn, rows).await?.into_iter().collect();
-    let mut seen = HashSet::new();
     let refs: Vec<MediaRef> = images
         .into_iter()
         .filter(|(id, _)| inserted.contains(id))
         .flat_map(|(_, refs)| refs)
-        .filter(|r| seen.insert(r.url.clone()))
         .collect();
-    // At most `BATCH_IMAGES_MAX` rows: one statement within the bind limit.
+    // At most `BATCH_IMAGES_MAX` distinct URLs (`register` merges repeats):
+    // one statement within the bind limit.
     media::service::register(&txn, space_id, &refs).await?;
     txn.commit().await?;
     let stored = attempted.iter().filter(|(id, _)| inserted.contains(id));

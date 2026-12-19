@@ -28,6 +28,8 @@ export default defineConfig({
     strictPort: true,
     // Vite's Host check; the leading dot also admits every space subdomain.
     allowedHosts: [".analysis.localhost"],
+    // `src/mcp.test.ts` reads `../docs/api/mcp.md?raw`: outside the root, which Vite refuses otherwise.
+    fs: { allow: [".", "../docs"] },
     // changeOrigin false: the backend tells the base host and spaces apart by the Host header.
     proxy: {
       "/api": { target: BACKEND, changeOrigin: false },

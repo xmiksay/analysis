@@ -32,6 +32,7 @@ use tokio::task::JoinSet;
 use tokio::time::MissedTickBehavior;
 
 use crate::error::AppError;
+use crate::storage::Storage;
 pub use fetch::Fetcher;
 pub use repo::ArticleClaim;
 
@@ -82,8 +83,8 @@ pub async fn off_runtime<T: Send + 'static>(
 
 /// Claims one item whenever one of `slots` is free and works it in a task
 /// holding that slot, until nothing is claimable; waits for the tasks and
-/// returns the number claimed.
-async fn drain<T, Claim, Fut>(
+/// returns the number claimed (also the image store worker's loop).
+pub(crate) async fn drain<T, Claim, Fut>(
     slots: &Arc<Semaphore>,
     claim: impl Fn() -> Claim,
     work: impl Fn(T, Slot) -> Fut,
@@ -121,8 +122,8 @@ fn report(done: Result<(), tokio::task::JoinError>) {
     }
 }
 
-/// Starts the feed and the article worker.
-pub fn spawn(db: DatabaseConnection, fetcher: Fetcher) {
+/// Starts the feed and the article worker (`storage`: for PDF articles).
+pub fn spawn(db: DatabaseConnection, fetcher: Fetcher, storage: Option<Storage>) {
     let (db2, fetcher2) = (db.clone(), fetcher.clone());
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(POLL_TICK);
@@ -139,7 +140,7 @@ pub fn spawn(db: DatabaseConnection, fetcher: Fetcher) {
         tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
         loop {
             tick.tick().await;
-            if let Err(e) = articles::fetch_due(&db2, &fetcher2).await {
+            if let Err(e) = articles::fetch_due(&db2, &fetcher2, storage.as_ref()).await {
                 tracing::warn!(error = %e, "article worker round failed");
             }
         }

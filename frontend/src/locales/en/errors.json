@@ -35,7 +35,10 @@
     },
     "url": {
       "invalid": "Enter a valid URL.",
-      "not_allowed": "This address is not allowed (credentials, an unusual port or a private address)."
+      "not_allowed": "This address is not allowed (credentials, an unusual port or a private address).",
+      "required": "Enter a URL.",
+      "too_long": "The URL is too long (at most 2048 bytes).",
+      "too_large": "The file at the URL is larger than 50 MiB."
     },
     "from": {
       "invalid": "Enter a valid sender address."
@@ -109,6 +112,12 @@
     },
     "status": {
       "invalid": "This status cannot be set."
+    },
+    "file": {
+      "required": "Pick a file.",
+      "too_large": "The file is larger than 50 MiB.",
+      "too_many": "Send one file at a time.",
+      "folder": "A folder cannot be uploaded: drop a single file."
     }
   },
   "reasons": {
@@ -143,5 +152,13 @@
   "fetch_disabled": "Fetching articles is disabled for this source.",
   "poll_in_progress": "The feed is being polled right now. Try again in a moment.",
   "too_many_feeds": "The space already has the maximum of 200 feeds.",
-  "too_many_sources": "The space already has the maximum of 500 source records."
+  "too_many_sources": "The space already has the maximum of 500 source records.",
+  "storage_not_configured": "No file storage is configured on this server: attachments are unavailable.",
+  "not_a_pdf": "Only a PDF can be extracted.",
+  "file_deleted": "The original file was deleted: only the markdown is kept.",
+  "extraction_not_ok": "The file can be dropped only after a successful extraction.",
+  "request_timeout": "The upload took too long (more than 5 minutes). Try again on a faster connection.",
+  "too_many_attachments": "The space already has the maximum of 1000 attachments: delete some first.",
+  "download_failed": "The file could not be downloaded from the URL (error status, timeout or connection).",
+  "http_413": "The file is too large (at most 50 MiB)."
 }
