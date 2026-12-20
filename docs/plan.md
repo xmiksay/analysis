@@ -445,6 +445,49 @@ the UI (charts inline in the reader and editor preview, series pages). Reference
   states; `role="img"` + a label); the WYSIWYG toolbar inserts a chart or diagram template block.
 - Later: **connectors** (below).
 
+### Public and shared spaces (phase 11)
+
+Phase 11 = **A** backend (visibility, read grants, follows, reads across spaces, cross-space links, MCP,
+public pages on the base host), **B** the UI. Motivation: analyses are built on public data, and a group that
+trusts each other should not pay the agent's work twice — a space can read another space's results.
+
+- **Only results are shared**: topics (the tree), the topics' overview pages and analyses. Never the source
+  material — news, articles, attachments, feeds, sources, triage — nor reviews, skills, series or tags as
+  records. A shared analysis still draws its ```` ```chart ```` blocks from the publisher's series and its
+  embedded images from the publisher's attachments (rendered for the reader, never listed).
+- **Visibility**: a space is `private` (default) or `public` (owner). Public = readable by anyone: on the web
+  (below) and by any space that follows it without a grant. Back to private ends the follows that had no
+  grant.
+- **Read grant** (publisher's decision): the publisher's owner grants read to another space by slug
+  (`space_grants`, publisher → reader). Revoking it ends the follow.
+- **Follow** (reader's decision, nobody is ever a member automatically): the reader's owner accepts a grant
+  offered to it or follows a public space (`space_follows`, reader → publisher). Only an accepted follow brings
+  the publisher's results into the reader's UI, search and MCP. The reader may unfollow anytime.
+- The **publisher always sees the list** of spaces that follow it (granted or public). Trust is **owner
+  only** (grants, follows, visibility, indexing), over REST + UI, never over MCP or API tokens.
+- **Reader**: read-only views under `/@{space}/` (topic tree, topic, overview page, analysis) inside its own
+  host and session; the search merges the followed spaces' topics, pages and analyses (labelled by space,
+  a filter by space); MCP read tools take an optional `space` (a followed one), the search a `spaces` list
+  (default: own only, so the agent stays focused); no write ever reaches another space.
+- **Cross-space links**: `/@{space}/analyses/{slug}`, `/@{space}/topics/{slug}`,
+  `/@{space}/topics/{slug}/overview/{page}` in any markdown are recorded in `links` with the target space and
+  resolved at read time with the reader's permission; when the follow or grant ends they render as
+  "unavailable" text (nothing is copied; no forks).
+- **Publisher's internal links** inside a shared text, seen by a reader or on the public web: links to news
+  become the news item's **original URL**, links to attachments plain text, links to topics / pages /
+  analyses point into the same space's `/@{space}/…` (reader) or `/p/{space}/…` (web) view.
+- **Public web on the base host** (server-rendered like `/s/`, the same renderer, CSP, cs / en, OG):
+  `/p/{space}/` (topic tree + latest analyses), `/p/{space}/topics/{slug}`, `…/overview/{page}`,
+  `/p/{space}/analyses/{slug}` (active and superseded with a banner; retracted not shown); the landing page
+  lists the public spaces (name, description). **Indexing** per space (owner): default `noindex`; indexable
+  = `index`, canonical URLs and `/p/{space}/sitemap.xml`. Sources keep their external URLs. Rate-limited on
+  the ingress like `/s/` (Sourcelab/deploy).
+- **Code**: reads of topics, pages and analyses take a `ReadScope` (own space + followed ones); every write
+  keeps one `space_id`; a layering test keeps cross-space reads behind `ReadScope`.
+- **Identity** stays per space; reading through a follow needs no account in the publisher's space.
+- Partly answers [#16](https://github.com/xmiksay/analysis/issues/16): public results live on the main
+  domain; a whole space there is still open.
+
 ## Phases
 
 | # | Phase | Content |
@@ -461,6 +504,7 @@ the UI (charts inline in the reader and editor preview, series pages). Reference
 | 8 | Media | A: blob storage (S3 / fs, `object_store`), `blobs` table, sources' `images: store` + the image store worker, `GET /api/media` from the storage, the daily GC + `analysis gc`; B: attachments (upload / download, PDF extraction, fetched PDFs); C: their UI (Media above) |
 | 9 | Share & export | A: shares (frozen snapshots, frozen images, expiry, refresh, revoke, 1000 per space), the public page `/s/{token}` on the base host, PDFs through mdcast (stored per share, direct export for members), cleanup + GC; B: their UI (Share & export above) |
 | 10 | Time series, charts, diagrams | A: series + points (merge upsert, caps, period delete), bucketed reads and queries citing their points, REST + MCP, ```` ```chart ```` blocks with our SVG line chart, ```` ```mermaid ```` through mermaid-svg, the SVG sanitizer, `POST /api/render` with its cache, the SPA CSP, blocks frozen in shares / PDFs; B: the UI (Time series above) |
+| 11 | Public and shared spaces | A: visibility, read grants (publisher) + follows (reader), `ReadScope` reads of topics / pages / analyses, `/@{space}/` reads + merged search + MCP `space`, cross-space links, public pages `/p/{space}/` + the landing directory + indexing; B: the UI (Public and shared spaces above) |
 
 Later (not planned in detail): semantic search, OAuth for MCP, scheduled jobs / in-system agent, notifications.
 
@@ -523,3 +567,20 @@ Agreed direction, to be detailed before the phase starts:
   relations** between topics, possibly of several types; whether a relation type propagates listings or
   staleness is decided per type when the phase is grilled.
 - Not part of phases 1–7.
+
+### Later: shared public data
+
+Agreed direction (2026-12), to be grilled before a phase starts:
+
+- **Shared fetch cache**: a public feed is polled and an article fetched once for all spaces. The cache holds
+  the raw response (HTML / PDF bytes per URL and fetch profile), images by hash and the PDF extraction. Each
+  space keeps its own `news` row and converts with its own source settings: conversion is cheap, fetching
+  and extraction are not.
+- **Agent work queue**: unprocessed public items leased by the agents of a trusting group, so their LLM
+  work is not done twice.
+- **Identity across spaces**: global identities `(issuer, subject)` + memberships and one login across
+  subdomains, only when writers in several spaces find the per-space accounts painful.
+- **Threat intelligence** (CVE / NVD / KEV / EPSS, MITRE ATT&CK, STIX 2.1 / TAXII): a **separate service**
+  with its own database, sync, REST and MCP, like mdcast. It is global machine data of enormous volume and
+  irrelevant to most spaces, so not in this project; the agent uses both MCP servers. At most, analysis
+  links or embeds cards from that service later.
