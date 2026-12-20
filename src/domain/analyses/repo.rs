@@ -295,6 +295,8 @@ pub async fn news(
 #[derive(Debug, Default)]
 pub struct Filter<'a> {
     pub status: Option<AnalysisStatus>,
+    /// Every status but `retracted` (what a space shares).
+    pub shared: bool,
     pub topic: Option<Uuid>,
     pub tag: Option<String>,
     pub relevance: Option<AnalysisRelevance>,
@@ -317,6 +319,9 @@ pub async fn list(
     let mut cond = format!("a.space_id = {s}");
     if let Some(st) = f.status {
         cond += &format!(" AND a.status = {}", q.bind(st));
+    }
+    if f.shared {
+        cond += " AND a.status <> 'retracted'";
     }
     if let Some(topic) = f.topic {
         let id = q.bind(topic);

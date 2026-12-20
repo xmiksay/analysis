@@ -21,7 +21,7 @@ import type {
 // Content fixtures for the reading views; each takes overrides.
 
 const AT = "2026-12-03T12:00:00Z";
-const links = { backlinks: [], backlinks_total: 0, linked_news: [] };
+const links = { backlinks: [], backlinks_total: 0, linked_news: [], cross_links: [] };
 
 export const topic = (slug: string, o: Partial<Topic> = {}): Topic => ({
   id: `id-${slug}`,

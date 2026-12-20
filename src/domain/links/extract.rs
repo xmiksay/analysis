@@ -9,7 +9,7 @@ use std::hash::Hash;
 use pulldown_cmark::{Event, Options, Parser, Tag};
 use uuid::Uuid;
 
-use super::{LINKS_MAX, Target};
+use super::{CrossTarget, LINKS_MAX, Target};
 use crate::domain::kinds::LinkTo;
 use crate::domain::validate;
 
@@ -18,6 +18,10 @@ use crate::domain::validate;
 pub enum Href {
     /// A record path of the space.
     Internal(Target),
+    /// A record of another space (`/@{space}/analyses/{slug}`, `/@{space}/topics/{slug}`,
+    /// `/@{space}/topics/{slug}/overview/{page}`), resolved at read time with the
+    /// reader's permission.
+    Cross(CrossTarget),
     /// A record path (`/analyses/…`, `/news/…`, `/topics/…`, `/attachments/…`) of the wrong
     /// shape: it can never resolve (the path as written, without a fragment).
     Malformed(String),
@@ -33,6 +37,7 @@ pub enum Href {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Extracted {
     pub internal: Vec<Target>,
+    pub cross: Vec<CrossTarget>,
     pub malformed: Vec<String>,
     pub external: Vec<String>,
 }
@@ -66,7 +71,8 @@ impl<T: Clone + Eq + Hash> Distinct<T> {
 
 /// The links of markdown `md`.
 pub fn extract(md: &str) -> Extracted {
-    let (mut internal, mut malformed, mut external) = (
+    let (mut internal, mut cross, mut malformed, mut external) = (
+        Distinct::default(),
         Distinct::default(),
         Distinct::default(),
         Distinct::default(),
@@ -78,6 +84,7 @@ pub fn extract(md: &str) -> Extracted {
         };
         match classify(&dest_url) {
             Href::Internal(t) => internal.push(t),
+            Href::Cross(t) => cross.push(t),
             Href::Malformed(p) => malformed.push(p),
             Href::External(u) => external.push(u),
             Href::Other => {}
@@ -85,6 +92,7 @@ pub fn extract(md: &str) -> Extracted {
     }
     Extracted {
         internal: internal.into_vec(),
+        cross: cross.into_vec(),
         malformed: malformed.into_vec(),
         external: external.into_vec(),
     }
@@ -103,6 +111,9 @@ pub fn classify(href: &str) -> Href {
     let href = href.trim();
     if href.starts_with("//") {
         return Href::Other;
+    }
+    if let Some(rest) = href.strip_prefix("/@") {
+        return cross(rest);
     }
     let Some(rest) = href.strip_prefix('/') else {
         return match url::Url::parse(href) {
@@ -143,6 +154,35 @@ pub fn classify(href: &str) -> Href {
         _ => return Href::Other,
     };
     found.unwrap_or_else(|| Href::Malformed(format!("/{path}")))
+}
+
+/// `rest` of a `/@{rest}` destination: a shared record of another space
+/// (analyses, topics, overview pages: the kinds a space shares).
+fn cross(rest: &str) -> Href {
+    let (space, path) = rest.split_once('/').unwrap_or((rest, ""));
+    let malformed = || Href::Malformed(format!("/@{}", rest.split('#').next().unwrap_or_default()));
+    let space = space.to_ascii_lowercase();
+    if crate::space::slug::shape(
+        &space,
+        crate::space::slug::MIN_LEN,
+        crate::space::slug::MAX_LEN,
+    )
+    .is_err()
+    {
+        return malformed();
+    }
+    match classify(&format!("/{path}")) {
+        Href::Internal(target)
+            if matches!(
+                target.kind,
+                LinkTo::Analysis | LinkTo::Topic | LinkTo::OverviewPage
+            ) =>
+        {
+            Href::Cross(CrossTarget { space, target })
+        }
+        Href::Internal(_) | Href::Malformed(_) => malformed(),
+        _ => Href::Other,
+    }
 }
 
 #[cfg(test)]
@@ -229,6 +269,43 @@ mod tests {
             classify("https://x.cz/a?b=1#c"),
             Href::External("https://x.cz/a?b=1#c".into())
         );
+    }
+
+    #[test]
+    fn cross_space_paths() {
+        let x = |space: &str, kind, key: &str| {
+            Href::Cross(CrossTarget {
+                space: space.into(),
+                target: t(kind, key),
+            })
+        };
+        for (href, want) in [
+            ("/@acme/analyses/a", x("acme", LinkTo::Analysis, "a")),
+            ("/@Acme/topics/t/#x", x("acme", LinkTo::Topic, "t")),
+            (
+                "/@acme/topics/t/overview/p",
+                x("acme", LinkTo::OverviewPage, "t/p"),
+            ),
+        ] {
+            assert_eq!(classify(href), want, "{href}");
+        }
+        for (href, want) in [
+            ("/@acme/topics/t/review", "/@acme/topics/t/review"),
+            ("/@ab/analyses/a", "/@ab/analyses/a"),
+            ("/@acme/analyses/Bad#x", "/@acme/analyses/Bad"),
+            (
+                "/@acme/news/6f9619ff-8b86-d011-b42d-00c04fc964ff",
+                "/@acme/news/6f9619ff-8b86-d011-b42d-00c04fc964ff",
+            ),
+        ] {
+            assert_eq!(classify(href), Href::Malformed(want.into()), "{href}");
+        }
+        for href in ["/@acme/analyses", "/@acme", "/@acme/api/media/x.png"] {
+            assert_eq!(classify(href), Href::Other, "{href}");
+        }
+        let got = extract("[a](/@acme/analyses/a) [b](/@acme/analyses/a#y) [c](/analyses/a)");
+        assert_eq!(got.cross.len(), 1);
+        assert_eq!(got.internal, [t(LinkTo::Analysis, "a")]);
     }
 
     #[test]

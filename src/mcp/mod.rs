@@ -44,7 +44,11 @@ Link records in markdown with these relative paths: `/analyses/{slug}`, `/news/{
 `/attachments/{id}` (checked on write, shown as backlinks). Numbers over time live in \
 series (`list_series`, `query_series` to cite a value with its dates); draw them in markdown \
 with a ```chart block (`series: a, b`, `from: -1y`, `to`, `bucket`, `fn`, `title`), \
-diagrams with ```mermaid.";
+diagrams with ```mermaid. Spaces this one follows (`list_followed_spaces`) share their \
+topics, overview pages and analyses read-only: pass `space` to the topic, page and \
+analysis read tools, `spaces` to `search`; link them as `/@{space}/analyses/{slug}`, \
+`/@{space}/topics/{slug}`, `/@{space}/topics/{slug}/overview/{page}`. Writes never \
+reach another space.";
 
 /// As much as the REST JSON bodies (axum's default limit).
 const MAX_BODY: usize = 2 * 1024 * 1024;

@@ -20,8 +20,8 @@ and revokes shares. No MCP tools.
 The snapshot is the record's text made public:
 
 - **Links**: absolute `http(s)` and `mailto:` links stay; every other link (record paths `/analyses/…`,
-  `/news/…`, `/topics/…`, `/attachments/…`, app paths, fragments, relative URLs) becomes its label as
-  plain text. Raw HTML is defused (shown as text).
+  `/news/…`, `/topics/…`, `/attachments/…`, cross-space links `/@{space}/…`, app paths, fragments,
+  relative URLs) becomes its label as plain text. Raw HTML is defused (shown as text).
 - **Images**: `/api/media/{key}` (its stored blob, else fetched through the image proxy's path: egress
   rule, slots, 10 s, 5 MiB, raster only) and attachment figures `/api/attachments/{id}/figures/{sha256}`
   are **frozen** into blobs of the share and written `![alt](img/{sha256}.{ext})`. Every other image

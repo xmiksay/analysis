@@ -196,6 +196,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/directory": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["public_directory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/export/pdf": {
         parameters: {
             query?: never;
@@ -596,6 +612,118 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/shared/{space}/analyses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_shared_analyses"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/shared/{space}/analyses/{slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_shared_analysis"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/shared/{space}/figures/{id}/{sha256}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_shared_figure"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/shared/{space}/media/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_shared_media"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/shared/{space}/topics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_shared_topics"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/shared/{space}/topics/{slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_shared_topic"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/shared/{space}/topics/{slug}/overview/{page}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_shared_page"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/shares": {
         parameters: {
             query?: never;
@@ -638,6 +766,134 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["refresh_share"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sharing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["update_sharing"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sharing/directory": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_directory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sharing/followers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_followers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sharing/follows": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_follows"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sharing/follows/{publisher}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["follow_space"];
+        post?: never;
+        delete: operations["unfollow_space"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sharing/grants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_grants"];
+        put?: never;
+        post: operations["create_grant"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sharing/grants/{reader}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["revoke_grant"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sharing/offers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_offers"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1321,9 +1577,29 @@ export interface components {
             secret: string;
             token: components["schemas"]["TokenInfo"];
         };
+        /** @description A cross-space link of a text, resolved with the reader's permission. */
+        CrossLink: {
+            /**
+             * @description The reader may open it: its own space or one it follows, and the record
+             *     exists there (and is shared). Otherwise the UI shows "unavailable".
+             */
+            available: boolean;
+            /** @description Analysis / topic slug, `{topic}/{page}`. */
+            key: string;
+            kind: components["schemas"]["LinkTo"];
+            /** @description The path as written, normalized (`/@{space}/analyses/{slug}`, …). */
+            path: string;
+            space: string;
+        };
         DeleteSpace: {
             /** @description Must repeat the space's slug. */
             slug: string;
+        };
+        /** @description A public space of the directory (an owner's view: whether it follows it). */
+        DirectoryEntry: {
+            description: string;
+            followed: boolean;
+            space: components["schemas"]["SpaceRef"];
         };
         /** @description Body of every error response. */
         ErrorBody: {
@@ -1411,6 +1687,26 @@ export interface components {
             updated_at: string;
             url: string;
         };
+        /**
+         * @description Why a follow is valid.
+         * @enum {string}
+         */
+        FollowVia: "grant" | "public";
+        /** @description A space this one follows. */
+        FollowView: {
+            /** Format: date-time */
+            created_at: string;
+            description: string;
+            publisher: components["schemas"]["SpaceRef"];
+            via: components["schemas"]["FollowVia"];
+        };
+        /** @description A space that follows this one. */
+        FollowerView: {
+            /** Format: date-time */
+            created_at: string;
+            reader: components["schemas"]["SpaceRef"];
+            via: components["schemas"]["FollowVia"];
+        };
         /** @description `POST /api/attachments/from-url`: the server downloads the file. */
         FromUrlInput: {
             description?: string | null;
@@ -1419,6 +1715,19 @@ export interface components {
             title?: string | null;
             /** @description http(s), ≤ 2048 bytes; fetched through the egress rule (60 s, 50 MiB). */
             url: string;
+        };
+        /** @description `POST /api/sharing/grants`. */
+        GrantInput: {
+            /** @description The reader space's slug. */
+            reader: string;
+        };
+        /** @description A read grant the space gave. */
+        GrantView: {
+            /** Format: date-time */
+            created_at: string;
+            /** @description The reader accepted it (follows the space). */
+            followed: boolean;
+            reader: components["schemas"]["SpaceRef"];
         };
         HealthResponse: {
             /** @description Always `ok` (any failure is a 503 error body). */
@@ -1456,11 +1765,21 @@ export interface components {
              */
             backlinks_total: number;
             /**
+             * @description The texts' links to records of other spaces (`/@{space}/…`), in text
+             *     order, each with whether the reader may open it.
+             */
+            cross_links: components["schemas"]["CrossLink"][];
+            /**
              * @description External URLs of the texts that are stored news (not this item), in
              *     text order.
              */
             linked_news: components["schemas"]["LinkedNews"][];
         };
+        /**
+         * @description What an internal link points at (`links.to_kind`).
+         * @enum {string}
+         */
+        LinkTo: "analysis" | "news" | "topic" | "overview_page" | "review" | "attachment";
         /**
          * @description An external URL of the record's texts that is a stored news item (by
          *     canonical URL).
@@ -1589,6 +1908,13 @@ export interface components {
             updated_at: string;
             url: string;
         };
+        /** @description A grant offered to the space that it does not follow yet. */
+        OfferView: {
+            /** Format: date-time */
+            created_at: string;
+            description: string;
+            publisher: components["schemas"]["SpaceRef"];
+        };
         OidcSettings: {
             client_id: string;
             /** @description The secret itself is never returned. */
@@ -1710,6 +2036,16 @@ export interface components {
             total: number;
         };
         /** @description One page of a list and the number of all matching items. */
+        Paged_DirectoryEntry: {
+            items: {
+                description: string;
+                followed: boolean;
+                space: components["schemas"]["SpaceRef"];
+            }[];
+            /** Format: int64 */
+            total: number;
+        };
+        /** @description One page of a list and the number of all matching items. */
         Paged_FeedView: {
             items: {
                 /**
@@ -1747,6 +2083,41 @@ export interface components {
             total: number;
         };
         /** @description One page of a list and the number of all matching items. */
+        Paged_FollowView: {
+            items: {
+                /** Format: date-time */
+                created_at: string;
+                description: string;
+                publisher: components["schemas"]["SpaceRef"];
+                via: components["schemas"]["FollowVia"];
+            }[];
+            /** Format: int64 */
+            total: number;
+        };
+        /** @description One page of a list and the number of all matching items. */
+        Paged_FollowerView: {
+            items: {
+                /** Format: date-time */
+                created_at: string;
+                reader: components["schemas"]["SpaceRef"];
+                via: components["schemas"]["FollowVia"];
+            }[];
+            /** Format: int64 */
+            total: number;
+        };
+        /** @description One page of a list and the number of all matching items. */
+        Paged_GrantView: {
+            items: {
+                /** Format: date-time */
+                created_at: string;
+                /** @description The reader accepted it (follows the space). */
+                followed: boolean;
+                reader: components["schemas"]["SpaceRef"];
+            }[];
+            /** Format: int64 */
+            total: number;
+        };
+        /** @description One page of a list and the number of all matching items. */
         Paged_NewsSummary: {
             items: {
                 article_status: components["schemas"]["ArticleStatus"];
@@ -1771,15 +2142,43 @@ export interface components {
             total: number;
         };
         /** @description One page of a list and the number of all matching items. */
+        Paged_OfferView: {
+            items: {
+                /** Format: date-time */
+                created_at: string;
+                description: string;
+                publisher: components["schemas"]["SpaceRef"];
+            }[];
+            /** Format: int64 */
+            total: number;
+        };
+        /** @description One page of a list and the number of all matching items. */
+        Paged_PublicSpace: {
+            items: {
+                description: string;
+                name: string;
+                slug: string;
+                /** @description Its public pages: `{base origin}/p/{slug}/`. */
+                url: string;
+            }[];
+            /** Format: int64 */
+            total: number;
+        };
+        /** @description One page of a list and the number of all matching items. */
         Paged_SearchHit: {
             items: {
-                /** @description Analysis slug, news / attachment id, or `{topic}/{page}` of an overview page. */
+                /** @description Analysis / topic slug, news / attachment id, or `{topic}/{page}` of an overview page. */
                 key: string;
                 kind: components["schemas"]["SearchKind"];
                 /** Format: float */
                 rank: number;
                 /** @description Matching fragments, matches in `<b>…</b>` (the text is markdown, not HTML-escaped). */
                 snippet: string;
+                /**
+                 * @description The space of the hit (the own one, or a followed one: open it under
+                 *     `/@{space}/…`).
+                 */
+                space: string;
                 title: string;
                 /** @description The overview page's topic slug. */
                 topic?: string | null;
@@ -1837,6 +2236,24 @@ export interface components {
                 token: string;
                 /** @description The public page: `{base origin}/s/{token}`. */
                 url: string;
+            }[];
+            /** Format: int64 */
+            total: number;
+        };
+        /** @description One page of a list and the number of all matching items. */
+        Paged_SharedAnalysisItem: {
+            items: {
+                confidence: components["schemas"]["Confidence"];
+                impact: components["schemas"]["Impact"];
+                keywords: string[];
+                relevance: components["schemas"]["AnalysisRelevance"];
+                slug: string;
+                status: components["schemas"]["AnalysisStatus"];
+                summary: string;
+                title: string;
+                topics: string[];
+                /** Format: date-time */
+                updated_at: string;
             }[];
             /** Format: int64 */
             total: number;
@@ -2018,6 +2435,14 @@ export interface components {
              * @description Entries without a usable http(s) link, or that do not fit the columns.
              */
             skipped: number;
+        };
+        /** @description A public space on the base host's landing page. */
+        PublicSpace: {
+            description: string;
+            name: string;
+            slug: string;
+            /** @description Its public pages: `{base origin}/p/{slug}/`. */
+            url: string;
         };
         /**
          * @description What a query computes over a period.
@@ -2284,13 +2709,18 @@ export interface components {
             warnings: components["schemas"]["Warning"][];
         };
         SearchHit: {
-            /** @description Analysis slug, news / attachment id, or `{topic}/{page}` of an overview page. */
+            /** @description Analysis / topic slug, news / attachment id, or `{topic}/{page}` of an overview page. */
             key: string;
             kind: components["schemas"]["SearchKind"];
             /** Format: float */
             rank: number;
             /** @description Matching fragments, matches in `<b>…</b>` (the text is markdown, not HTML-escaped). */
             snippet: string;
+            /**
+             * @description The space of the hit (the own one, or a followed one: open it under
+             *     `/@{space}/…`).
+             */
+            space: string;
             title: string;
             /** @description The overview page's topic slug. */
             topic?: string | null;
@@ -2301,7 +2731,7 @@ export interface components {
          * @description What a search hit is.
          * @enum {string}
          */
-        SearchKind: "analysis" | "news" | "overview" | "attachment";
+        SearchKind: "analysis" | "news" | "overview" | "attachment" | "topic";
         /** @description A series as read. */
         Series: {
             /** Format: date-time */
@@ -2451,6 +2881,121 @@ export interface components {
          * @enum {string}
          */
         ShareWarningCode: "image_unavailable" | "image_external" | "too_many_images" | "storage_not_configured" | "render_failed";
+        SharedAnalysis: {
+            body: string;
+            confidence: components["schemas"]["Confidence"];
+            /** Format: date-time */
+            created_at: string;
+            cross_links: components["schemas"]["CrossLink"][];
+            impact: components["schemas"]["Impact"];
+            keywords: string[];
+            news: components["schemas"]["SharedNews"][];
+            relevance: components["schemas"]["AnalysisRelevance"];
+            slug: string;
+            sources: components["schemas"]["SharedSource"][];
+            space: components["schemas"]["SpaceRef"];
+            /** @description `active` or `superseded` (a retracted analysis is not shared). */
+            status: components["schemas"]["AnalysisStatus"];
+            summary: string;
+            /** @description The shared analyses that supersede this one. */
+            superseded_by: string[];
+            supersedes?: string | null;
+            title: string;
+            /** @description Topic slugs, alphabetical. */
+            topics: string[];
+            /** Format: date-time */
+            updated_at: string;
+        };
+        /** @description A list item: no body, sources or news. */
+        SharedAnalysisItem: {
+            confidence: components["schemas"]["Confidence"];
+            impact: components["schemas"]["Impact"];
+            keywords: string[];
+            relevance: components["schemas"]["AnalysisRelevance"];
+            slug: string;
+            status: components["schemas"]["AnalysisStatus"];
+            summary: string;
+            title: string;
+            topics: string[];
+            /** Format: date-time */
+            updated_at: string;
+        };
+        /** @description A news item an analysis links, by its original URL. */
+        SharedNews: {
+            title: string;
+            url: string;
+        };
+        SharedPage: {
+            body: string;
+            cross_links: components["schemas"]["CrossLink"][];
+            /** Format: int32 */
+            position: number;
+            slug: string;
+            space: components["schemas"]["SpaceRef"];
+            summary: string;
+            title: string;
+            /** @description The topic's slug and title. */
+            topic: string;
+            topic_title: string;
+            /**
+             * Format: date-time
+             * @description When the current version was written.
+             */
+            updated_at: string;
+        };
+        SharedPageSummary: {
+            /** Format: int32 */
+            position: number;
+            slug: string;
+            summary: string;
+            title: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        /** @description A source an analysis cites (its external URL). */
+        SharedSource: {
+            domain: string;
+            /** Format: date-time */
+            published_at?: string | null;
+            title: string;
+            url: string;
+        };
+        /** @description A topic of a shared tree. */
+        SharedTopic: {
+            /** @description The parent's slug. */
+            parent?: string | null;
+            /** Format: int32 */
+            position: number;
+            slug: string;
+            title: string;
+        };
+        SharedTopicDetail: {
+            /** @description Slugs of the direct subtopics. */
+            children: string[];
+            /** @description Its links to other spaces' records and whether the reader may open them. */
+            cross_links: components["schemas"]["CrossLink"][];
+            /** @description Markdown, its links made readable here. */
+            description: string;
+            /** @description Overview pages by position. */
+            pages: components["schemas"]["SharedPageSummary"][];
+            space: components["schemas"]["SpaceRef"];
+            topic: components["schemas"]["SharedTopic"];
+            /** Format: date-time */
+            updated_at: string;
+        };
+        /** @description A publisher's topic tree, flat (by position, then title). */
+        SharedTopics: {
+            items: components["schemas"]["SharedTopic"][];
+            space: components["schemas"]["SpaceRef"];
+        };
+        /** @description `PUT /api/sharing`: a merge (omitted kept). */
+        SharingInput: {
+            /** @description One line for the public directory, ≤ 500 chars (`null`: empty). */
+            description?: string | null;
+            /** @description The public pages may be indexed (`null`: `false`). */
+            indexable?: boolean | null;
+            visibility?: null | components["schemas"]["Visibility"];
+        };
         /** @enum {string} */
         SiteKind: "base" | "space";
         Skill: {
@@ -2559,6 +3104,10 @@ export interface components {
             user_agent?: string | null;
         };
         SpaceInfo: {
+            /** @description The public directory's line about the space. */
+            description: string;
+            /** @description The public pages may be indexed by search engines. */
+            indexable: boolean;
             /**
              * @description Roles come from the IdP (`idp` access mode): members and invitations
              *     cannot be managed in the app.
@@ -2576,6 +3125,8 @@ export interface components {
             mcp_remove_tools: boolean;
             name: string;
             slug: string;
+            /** @description `private` or `public` (phase 11; set by owners). */
+            visibility: components["schemas"]["Visibility"];
         };
         /** @description A partial write of the space: an omitted field is kept. */
         SpaceInput: {
@@ -2591,6 +3142,11 @@ export interface components {
             mcp_remove_tools?: boolean | null;
             /** @description 1–100 characters (`null`: 422 `required`). */
             name?: string | null;
+        };
+        /** @description Another space, as the trust lists show it. */
+        SpaceRef: {
+            name: string;
+            slug: string;
         };
         SpaceSettings: {
             access: components["schemas"]["AccessPolicy"];
@@ -2766,6 +3322,13 @@ export interface components {
             id: string;
             summary: string;
         };
+        /**
+         * @description `private`: only members and the spaces it granted read (and that follow
+         *     it); `public`: also anyone on the web (`/p/{space}/`) and any space that
+         *     follows it without a grant.
+         * @enum {string}
+         */
+        Visibility: "private" | "public";
         /** @description Something a successful write ignored. */
         Warning: {
             code: components["schemas"]["WarningCode"];
@@ -3521,6 +4084,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Context"];
+                };
+            };
+        };
+    };
+    public_directory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The public spaces, by name (base host only, no login): the landing page's directory */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Paged_PublicSpace"];
+                };
+            };
+            /** @description Any other host */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
         };
@@ -4308,7 +4900,13 @@ export interface operations {
     };
     render_block: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description A followed space whose shared text holds the block (its shared views):
+                 *     a chart reads that space's series. Not followed: 404.
+                 */
+                space?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -4319,7 +4917,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The block as sanitized SVG (viewer+); a block that cannot be drawn (bad syntax, unknown series, over 64 KiB, a broken diagram) is an error box SVG with `X-Render-Status: error` (else `ok`). Charts read the space's series and are cached 60 s, diagrams a day. */
+            /** @description The block as sanitized SVG (viewer+); a block that cannot be drawn (bad syntax, unknown series, over 64 KiB, a broken diagram) is an error box SVG with `X-Render-Status: error` (else `ok`). Charts read the space's series and are cached 60 s, diagrams a day. With `space` (a followed space) a chart reads that space's series, and only a chart block one of its shared texts holds is drawn (another: an error box). */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -4337,6 +4935,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description `space` is not a followed space */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
         };
     };
     search: {
@@ -4345,20 +4952,33 @@ export interface operations {
                 /** @description Web search syntax (`"phrase"`, `or`, `-word`), diacritics-insensitive. */
                 q?: string;
                 kind?: components["schemas"]["SearchKind"];
-                /** @description Topic slug, descendants included (attachments have none: they drop out). */
+                /**
+                 * @description Topic slug of the own space, descendants included (attachments have
+                 *     none: they drop out; so do followed spaces).
+                 */
                 topic?: string;
                 /**
                  * @description An analysis status (then only analyses), a news status (then only news),
                  *     or `any` (default: no filter).
                  */
                 status?: "any" | "active" | "superseded" | "retracted" | "new" | "triaged" | "ignored" | "analyzed";
-                /** @description Tag slug (it must exist in the space): every kind. */
+                /**
+                 * @description Tag slug (it must exist in the space): every kind of the own space
+                 *     (followed spaces drop out).
+                 */
                 tag?: string;
                 /** @description Minimum analysis relevance (analyses only). */
                 relevance?: components["schemas"]["AnalysisRelevance"];
                 /** @description Analyses, attachments: `updated_at`; news: `published_at` (else `created_at`); pages: current version. */
                 since?: string;
                 until?: string;
+                /**
+                 * @description The spaces searched, comma-separated slugs: the own one and / or
+                 *     followed ones (their topics, overview pages and analyses that are not
+                 *     retracted); `*` = the own and every followed space. Default: the own
+                 *     space only. A slug that is neither: 422 `unknown`.
+                 */
+                spaces?: string;
                 /** @description 1–50, default 20. */
                 limit?: number;
                 offset?: number;
@@ -4786,6 +5406,256 @@ export interface operations {
             };
         };
     };
+    list_shared_analyses: {
+        parameters: {
+            query?: {
+                /** @description Topic slug of the publisher: analyses linked to it or its descendants. */
+                topic?: string;
+                /** @description Full-text query (web search syntax, diacritics-insensitive). */
+                q?: string;
+                /** @description 1–200, default 50. */
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                space: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A followed space's analyses that are not retracted, newest update first (viewer+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Paged_SharedAnalysisItem"];
+                };
+            };
+            /** @description Not a followed space */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `validation` (`topic` = `unknown`, `limit`) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_shared_analysis: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                space: string;
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description An analysis of a followed space (viewer+); a retracted one is not shared */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SharedAnalysis"];
+                };
+            };
+            /** @description Not a followed space, or no such shared analysis */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_shared_figure: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                space: string;
+                id: string;
+                sha256: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A figure of the followed space's attachment that one of its shared texts shows (viewer+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/*": string;
+                };
+            };
+            /** @description Not a followed space, or no shared text shows it */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_shared_media: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                space: string;
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description An article image of the followed space that one of its shared texts shows (viewer+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/*": string;
+                };
+            };
+            /** @description Not a followed space, or no shared text shows it */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `media_unavailable` */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_shared_topics: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                space: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A followed space's topic tree, flat (viewer+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SharedTopics"];
+                };
+            };
+            /** @description Not a followed space */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_shared_topic: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                space: string;
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A topic of a followed space: description, subtopics, overview page summaries (viewer+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SharedTopicDetail"];
+                };
+            };
+            /** @description Not a followed space, or no such topic */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_shared_page: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                space: string;
+                slug: string;
+                page: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description An overview page of a followed space (viewer+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SharedPage"];
+                };
+            };
+            /** @description Not a followed space, or no such page */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     list_shares: {
         parameters: {
             query?: {
@@ -4995,6 +5865,297 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    update_sharing: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SharingInput"];
+            };
+        };
+        responses: {
+            /** @description The fields sent changed (owner, people only); back to `private` ends the follows without a grant */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpaceInfo"];
+                };
+            };
+            /** @description `forbidden` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `validation` (`description` = `too_long`) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_directory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The public spaces but this one, by name, each with whether this space follows it (owner, people only) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Paged_DirectoryEntry"];
+                };
+            };
+        };
+    };
+    list_followers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every space that follows this one, granted or public (owner, people only) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Paged_FollowerView"];
+                };
+            };
+        };
+    };
+    list_follows: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The spaces this one follows, by slug (viewer+, API tokens too): their slugs open `/api/shared/{space}/…` */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Paged_FollowView"];
+                };
+            };
+        };
+    };
+    follow_space: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                publisher: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Already followed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FollowView"];
+                };
+            };
+            /** @description Followed: the publisher granted read or is public (owner, people only) */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FollowView"];
+                };
+            };
+            /** @description No such space, or it neither granted read nor is public */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `too_many_follows` (100 per space) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    unfollow_space: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                publisher: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Unfollowed (owner, people only) */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not followed */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_grants: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The read grants this space gave, by reader slug (owner, people only) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Paged_GrantView"];
+                };
+            };
+        };
+    };
+    create_grant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GrantInput"];
+            };
+        };
+        responses: {
+            /** @description The grant existed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GrantView"];
+                };
+            };
+            /** @description Granted read to the reader space (owner, people only) */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GrantView"];
+                };
+            };
+            /** @description `validation` (`reader` = `unknown` / `self`); `too_many_grants` (100 per space) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    revoke_grant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                reader: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Revoked; the reader's follow ends with it (owner, people only) */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No grant to that space */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_offers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Grants to this space it does not follow yet (owner, people only) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Paged_OfferView"];
                 };
             };
         };

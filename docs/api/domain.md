@@ -276,6 +276,12 @@ routes are exactly these):
   most 100; `backlinks_total` counts them all. `key` as in the table above (an overview page
   `{topic}/{page}`, a review its topic slug); a review's `title` is its topic's. A topic's backlinks are
   links to `/topics/{slug}` only, not to its pages or review.
+- **Cross-space links** (phase 11): `/@{space}/analyses/{slug}`, `/@{space}/topics/{slug}`,
+  `/@{space}/topics/{slug}/overview/{page}` link another space's shared records. They are stored with
+  their target space (never a backlink here), warn `link_unknown` when the space cannot read the target
+  at write time, and every view above carries **`cross_links`**: `[{path, space, kind, key, available}]`
+  — `available` while the record is this space's own or a shared record of a space it follows
+  ([`spaces.md`](spaces.md#cross-space-links)).
 - **`linked_news`** (analysis, overview page, review, news, attachment — its description and markdown): `[{url, id, title}]` — the external http(s)
   URLs of the record's texts whose [canonical form](#news) is the canonical URL of a stored news item of
   the space (a news item never lists itself); `url` as written (each distinct one once, in text order, so
@@ -313,11 +319,16 @@ number of news items in status `new`.
 
 ## Search
 
-`GET /api/search?q=&kind=&topic=&status=&tag=&relevance=&since=&until=&limit=&offset=` (viewer) → ranked
-`{items: [{kind, key, topic, title, snippet, rank, updated_at}], total}` over analyses (title, summary,
+`GET /api/search?q=&kind=&topic=&status=&tag=&relevance=&since=&until=&spaces=&limit=&offset=` (viewer) → ranked
+`{items: [{space, kind, key, topic, title, snippet, rank, updated_at}], total}` over analyses (title, summary,
 keywords, body), news (title, summary, article), overview pages (title, summary, body of the current version;
-reviews are not searched) and attachments (title, description, extracted markdown). `key`: the analysis slug,
-the news or attachment id, or `{topic}/{page}`; `topic` only for pages.
+reviews are not searched), attachments (title, description, extracted markdown) and topics (phase 11:
+title A, description B, matched on the fly). `key`: the analysis or topic slug,
+the news or attachment id, or `{topic}/{page}`; `topic` only for pages; `space`: the hit's space slug.
+`spaces` (phase 11): followed spaces too — their topics, overview pages and analyses that are not
+retracted — as a comma-separated list of slugs (the own one included or not) or `*`; default the own
+space only; another slug → `422 spaces unknown` ([`spaces.md`](spaces.md#search)). `topic` and `tag` are
+the own space's: with either, followed spaces drop out.
 Weights: titles A, summaries, attachment descriptions and analysis keywords B, bodies / articles / extracted
 markdown C (tags are not indexed); ordered by `ts_rank`, then newest. `snippet`
 is a `ts_headline` of the summary + body (an attachment: description + markdown), for an analysis its keywords first (so a keyword-only hit is highlighted too) (matches in `<b>…</b>`, original diacritics kept; the text is

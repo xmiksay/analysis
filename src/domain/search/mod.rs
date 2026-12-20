@@ -1,6 +1,8 @@
-//! Full-text search over analyses, news, overview pages and attachments (stored `tsv`
-//! columns, `simple` config over unaccented text), ranked by `ts_rank`, with
-//! `ts_headline` snippets that keep the original diacritics.
+//! Full-text search over analyses, news, overview pages, attachments (stored `tsv`
+//! columns, `simple` config over unaccented text) and topics (title and
+//! description, indexed on the fly), ranked by `ts_rank`, with `ts_headline`
+//! snippets that keep the original diacritics. `spaces` adds the topics,
+//! overview pages and analyses (not retracted) of followed spaces.
 
 pub mod repo;
 pub mod routes;
@@ -18,19 +20,26 @@ pub struct SearchQuery {
     /// Web search syntax (`"phrase"`, `or`, `-word`), diacritics-insensitive.
     pub q: Option<String>,
     pub kind: Option<SearchKind>,
-    /// Topic slug, descendants included (attachments have none: they drop out).
+    /// Topic slug of the own space, descendants included (attachments have
+    /// none: they drop out; so do followed spaces).
     pub topic: Option<String>,
     /// An analysis status (then only analyses), a news status (then only news),
     /// or `any` (default: no filter).
     #[param(inline)]
     pub status: Option<SearchStatus>,
-    /// Tag slug (it must exist in the space): every kind.
+    /// Tag slug (it must exist in the space): every kind of the own space
+    /// (followed spaces drop out).
     pub tag: Option<String>,
     /// Minimum analysis relevance (analyses only).
     pub relevance: Option<AnalysisRelevance>,
     /// Analyses, attachments: `updated_at`; news: `published_at` (else `created_at`); pages: current version.
     pub since: Option<DateTime<Utc>>,
     pub until: Option<DateTime<Utc>>,
+    /// The spaces searched, comma-separated slugs: the own one and / or
+    /// followed ones (their topics, overview pages and analyses that are not
+    /// retracted); `*` = the own and every followed space. Default: the own
+    /// space only. A slug that is neither: 422 `unknown`.
+    pub spaces: Option<String>,
     /// 1–50, default 20.
     pub limit: Option<u64>,
     pub offset: Option<u64>,
@@ -55,8 +64,11 @@ pub enum SearchStatus {
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct SearchHit {
+    /// The space of the hit (the own one, or a followed one: open it under
+    /// `/@{space}/…`).
+    pub space: String,
     pub kind: SearchKind,
-    /// Analysis slug, news / attachment id, or `{topic}/{page}` of an overview page.
+    /// Analysis / topic slug, news / attachment id, or `{topic}/{page}` of an overview page.
     pub key: String,
     /// The overview page's topic slug.
     pub topic: Option<String>,
@@ -91,6 +103,7 @@ pub fn status(s: SearchStatus) -> Option<Status> {
 
 /// The kinds a query can match: a filter that exists for one kind only
 /// (relevance, a status) rules out the others; attachments have no topic.
+/// Topics match their title and description.
 pub fn kinds(
     kind: Option<SearchKind>,
     status: Option<Status>,
@@ -102,6 +115,7 @@ pub fn kinds(
         SearchKind::News,
         SearchKind::Overview,
         SearchKind::Attachment,
+        SearchKind::Topic,
     ];
     all.into_iter()
         .filter(|k| kind.is_none_or(|want| want == *k))
@@ -122,7 +136,7 @@ mod tests {
 
     #[test]
     fn filters_narrow_the_kinds() {
-        let all = [K::Analysis, K::News, K::Overview, K::Attachment];
+        let all = [K::Analysis, K::News, K::Overview, K::Attachment, K::Topic];
         assert_eq!(kinds(None, None, false, false), all);
         assert_eq!(kinds(Some(K::News), None, false, false), [K::News]);
         assert_eq!(kinds(None, None, true, false), [K::Analysis]);
@@ -135,7 +149,7 @@ mod tests {
         assert_eq!(kinds(None, any, false, false), all);
         assert_eq!(
             kinds(None, None, false, true),
-            [K::Analysis, K::News, K::Overview]
+            [K::Analysis, K::News, K::Overview, K::Topic]
         );
         assert_eq!(kinds(Some(K::Attachment), None, false, true), []);
     }

@@ -31,6 +31,7 @@ pub async fn list(
     };
     let filter = Filter {
         status: f.status.unwrap_or_default().status(),
+        shared: false,
         topic,
         tag,
         relevance: f.relevance,

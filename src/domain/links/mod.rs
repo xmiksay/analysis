@@ -55,6 +55,36 @@ impl Target {
     }
 }
 
+/// A shared record of another space (`/@{space}/…`): an analysis, a topic
+/// or an overview page.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct CrossTarget {
+    /// The space slug (lowercase).
+    pub space: String,
+    pub target: Target,
+}
+
+impl CrossTarget {
+    /// The path that links it: `/@{space}` + the record's path.
+    pub fn path(&self) -> String {
+        format!("/@{}{}", self.space, self.target.path())
+    }
+}
+
+/// A cross-space link of a text, resolved with the reader's permission.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, ToSchema)]
+pub struct CrossLink {
+    /// The path as written, normalized (`/@{space}/analyses/{slug}`, …).
+    pub path: String,
+    pub space: String,
+    pub kind: LinkTo,
+    /// Analysis / topic slug, `{topic}/{page}`.
+    pub key: String,
+    /// The reader may open it: its own space or one it follows, and the record
+    /// exists there (and is shared). Otherwise the UI shows "unavailable".
+    pub available: bool,
+}
+
 /// The record a body belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Source {
@@ -94,6 +124,9 @@ pub struct LinkInfo {
     /// External URLs of the texts that are stored news (not this item), in
     /// text order.
     pub linked_news: Vec<LinkedNews>,
+    /// The texts' links to records of other spaces (`/@{space}/…`), in text
+    /// order, each with whether the reader may open it.
+    pub cross_links: Vec<CrossLink>,
 }
 
 #[cfg(test)]

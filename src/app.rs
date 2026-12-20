@@ -22,7 +22,7 @@ use crate::ingest::Fetcher;
 use crate::mail::Mailer;
 use crate::space::routes::{self as space_routes, invitations, members, settings, tokens};
 use crate::storage::Storage;
-use crate::{attachments, auth, domain, health, mcp, media, openapi, render, shares, spa};
+use crate::{attachments, auth, domain, health, mcp, media, openapi, render, shares, sharing, spa};
 
 /// Log filter when `RUST_LOG` is unset: one INFO line per request
 /// (`tower_http`), migrations and the app's own events.
@@ -127,6 +127,7 @@ pub fn router(state: AppState) -> Router {
         .route("/media/{key}", get(media::routes::get))
         .merge(attachments::routes::router())
         .merge(shares::routes::router())
+        .merge(sharing::routes::router())
         .route("/render", post(render::routes::render))
         .route("/mcp", any(mcp::serve))
         .route_layer(middleware::from_fn_with_state(state.clone(), auth::layer));
@@ -144,6 +145,8 @@ pub fn router(state: AppState) -> Router {
         .nest("/api", api)
         // The public shares: base host only (`shares::public`), never the SPA.
         .merge(shares::public::router(state.clone()))
+        // The public spaces' pages: base host only (`sharing::public`), never the SPA.
+        .merge(sharing::public::router(state.clone()))
         .fallback(fallback)
         .layer(middleware::map_response(harden))
         .layer(
@@ -258,7 +261,8 @@ mod tests {
     fn every_policy_forbids_framing() {
         // `harden` keeps a route's own policy: each must carry it too.
         let share = crate::shares::html::CSP.as_str();
-        for csp in [CSP, crate::media::routes::CSP, share] {
+        let public = crate::sharing::public::html::CSP.as_str();
+        for csp in [CSP, crate::media::routes::CSP, share, public] {
             let directives: Vec<&str> = csp.split(';').map(str::trim).collect();
             assert!(directives.contains(&"frame-ancestors 'none'"), "{csp}");
         }

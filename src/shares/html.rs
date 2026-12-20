@@ -162,6 +162,20 @@ pub fn render(page: &Page, lang: Lang) -> String {
 
 /// The snapshot's markdown as HTML (see the module docs).
 pub fn body(md: &str, token: &str) -> String {
+    body_with(md, public_link, |src| {
+        local_image(src).map(|(sha, _)| format!("/s/{token}/img/{sha}"))
+    })
+}
+
+/// A public text's markdown as HTML: raw HTML as text, a link only where
+/// `keep_link` says (others become their label; an app path `/…` without
+/// `rel`), an image only where `image` gives its source (others become their
+/// alt text). Also the public spaces' pages (`sharing::public`).
+pub fn body_with(
+    md: &str,
+    keep_link: impl Fn(&str) -> bool,
+    image_src: impl Fn(&str) -> Option<String>,
+) -> String {
     let mut events: Vec<Event> = Vec::new();
     // Per open link: whether its tag was written.
     let mut links: Vec<bool> = Vec::new();
@@ -206,15 +220,17 @@ pub fn body(md: &str, token: &str) -> String {
         match event {
             Event::Html(t) | Event::InlineHtml(t) => events.push(Event::Text(t)),
             Event::Start(Tag::Link { dest_url, .. }) => {
-                let keep = public_link(&dest_url);
+                let keep = keep_link(&dest_url);
                 links.push(keep);
                 if keep {
+                    let dest = dest_url.trim();
+                    let rel = if dest.starts_with('/') {
+                        ""
+                    } else {
+                        " rel=\"nofollow noopener noreferrer\""
+                    };
                     events.push(Event::Html(
-                        format!(
-                            "<a href=\"{}\" rel=\"nofollow noopener noreferrer\">",
-                            escape(dest_url.trim())
-                        )
-                        .into(),
+                        format!("<a href=\"{}\"{rel}>", escape(dest)).into(),
                     ));
                 }
             }
@@ -225,7 +241,7 @@ pub fn body(md: &str, token: &str) -> String {
             }
             Event::Start(Tag::Image { dest_url, .. }) => {
                 depth = 1;
-                let src = local_image(&dest_url).map(|(sha, _)| format!("/s/{token}/img/{sha}"));
+                let src = image_src(&dest_url);
                 image = Some((src.map(|s| escape(&s)), String::new()));
             }
             e => events.push(e),

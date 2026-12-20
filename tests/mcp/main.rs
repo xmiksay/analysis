@@ -8,6 +8,7 @@ mod access;
 mod attachments;
 mod links;
 mod series;
+mod shared;
 mod tools;
 
 use axum::Router;

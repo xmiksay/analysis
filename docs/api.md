@@ -12,13 +12,16 @@ configuration: [`architecture.md`](architecture.md).
 | [`api/mcp.md`](api/mcp.md) | the MCP server `/api/mcp`: auth, tools per role, the remove switch, results and errors, connecting Claude Code |
 | [`api/shares.md`](api/shares.md) | shares and export (phase 9): frozen snapshots, their REST routes, the public page `/s/{token}` on the base host, PDFs through mdcast, the direct export |
 | [`api/series.md`](api/series.md) | time series (phase 10): series, points, bucketed reads and queries, the time grammar; ```` ```chart ```` / ```` ```mermaid ```` blocks, `POST /api/render`, the SVG sanitizer |
+| [`api/spaces.md`](api/spaces.md) | public and shared spaces (phase 11): visibility, indexing, read grants and follows (`/api/sharing…`), reads of followed spaces (`/api/shared/{space}/…`), cross-space links `/@{space}/…`, the merged search, the public pages `/p/{space}/…` and `GET /api/directory` on the base host |
 | [`api/ingest.md`](api/ingest.md) | feeds, poll now, the full-article fetcher and refetch, article images, the image proxy `GET /api/media/{key}` and their stored copies (blob storage, GC), sources (relevance + per-site selectors, `.md` variant, headers, images), the agent's triage workflow |
 
 ## Hosts
 
-`ANALYSIS__PUBLIC_URL`'s host is the **base host** (a static landing page; its only application route is
-`GET /api/context` → `{"kind":"base"}`; it ignores any credential; outside `/api` it also serves the public
-shares `/s/{token}…`, [`api/shares.md`](api/shares.md), which no other host answers); `{slug}.{base}` is a **space host**, where
+`ANALYSIS__PUBLIC_URL`'s host is the **base host** (a static landing page; its only application routes are
+`GET /api/context` → `{"kind":"base"}` and `GET /api/directory` (the public spaces,
+[`api/spaces.md`](api/spaces.md)); it ignores any credential; outside `/api` it also serves the public
+shares `/s/{token}…`, [`api/shares.md`](api/shares.md), and the public spaces' pages `/p/{space}/…`, which
+no other host answers); `{slug}.{base}` is a **space host**, where
 everything else lives. Hosts compare as `host[:port]`, lowercase, the scheme's default port dropped; the port
 must equal `PUBLIC_URL`'s. Any other host — another domain, a deeper subdomain, an invalid or reserved slug —
 gets `404 not_found` on every `/api` route except the probes (`/api/live`, `/api/health`,
@@ -138,6 +141,7 @@ With the flag, plain-http issuers are allowed on loopback only.
 | 422 | `validation` | `fields: {field: reason}` (`required`, `too_long`, `invalid`, `mismatch`, `owner_not_allowed`; `unknown`: a body field the input does not have, on the content writes and `PUT /api/space`; content routes add more, see [`api/domain.md`](api/domain.md)) |
 | 410 | `file_deleted` | `GET /api/attachments/{id}/file` after "keep only the markdown" |
 | 422 | `too_many_feeds`, `too_many_sources`, `too_many_skills`, `too_many_attachments`, `too_many_shares`, `too_many_series` | a new record beyond the space's cap (200 feeds, 500 sources, 200 skills, 1000 attachments, 1000 shares, 1000 series) |
+| 422 | `too_many_grants`, `too_many_follows` | a read grant / follow beyond 100 per space ([`api/spaces.md`](api/spaces.md)) |
 | 422 | `too_many_points` | a points write would take a series past 1 000 000 points ([`api/series.md`](api/series.md)) |
 | 422 | `oidc_discovery_failed` | the new issuer did not answer OIDC discovery as itself (cause logged) |
 | 422 | `smtp_not_configured`, `smtp_failed`, `no_email` | test mail: no SMTP; delivery or settings failed, or the SMTP host was refused (cause logged); the caller has no e-mail verified by the provider |
@@ -160,7 +164,8 @@ on the others they get 403 (after the 401 / 404 checks).
 
 | Route | Host | Minimum | Notes |
 |---|---|---|---|
-| `GET /api/context` | any | — | base: `{kind}`; space: `{kind, user?, space?, role?}`, `space` (`{slug, name, managed_by_idp, mcp_remove_tools, mcp_output_schemas}`) / `role` only for members |
+| `GET /api/context` | any | — | base: `{kind}`; space: `{kind, user?, space?, role?}`, `space` (`{slug, name, managed_by_idp, mcp_remove_tools, mcp_output_schemas, visibility, indexable, description}`) / `role` only for members |
+| `GET /api/directory` | base | — | the public spaces (phase 11, [`api/spaces.md`](api/spaces.md)) |
 | `GET /api/me` | space | user | `{id, email, name}` |
 | `GET /api/auth/login`, `GET /api/auth/callback` | space | — | see Login |
 | `POST /api/auth/logout` | space | — | `204` |
@@ -190,7 +195,10 @@ The content routes (`/api/tags…`, `/api/topics…`, `/api/sources…`,
 `editor` to write (`POST /api/feeds/{id}/poll`, `POST /api/news/{id}/refetch` and `POST
 /api/sources/{domain}/refetch` included), API tokens allowed: see
 [`api/domain.md`](api/domain.md), [`api/ingest.md`](api/ingest.md) and [`api/series.md`](api/series.md). `POST /api/render`
-(charts and diagrams as SVG) needs `viewer`.
+(charts and diagrams as SVG) needs `viewer`. Phase 11 ([`api/spaces.md`](api/spaces.md)): the trust routes
+`/api/sharing…` need an owner's session (API tokens `403`), but `GET /api/sharing/follows` (viewer, tokens
+ok); the reader routes `/api/shared/{space}/…` need `viewer` (tokens ok) and answer `404` for a space the
+caller's space does not follow.
 
 ## Role rules
 

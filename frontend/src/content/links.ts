@@ -14,6 +14,8 @@ export function recordPath(kind: LinkFrom | SearchKind, key: string): string {
       return `/attachments/${key}`;
     case "review":
       return `/topics/${key}/review`;
+    case "topic":
+      return `/topics/${key}`;
     case "overview":
     case "overview_page": {
       const [topic, page] = key.split("/");

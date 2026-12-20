@@ -28,6 +28,8 @@ pub mod share_image;
 pub mod skill;
 pub mod source;
 pub mod space;
+pub mod space_follow;
+pub mod space_grant;
 pub mod tag;
 pub mod topic;
 pub mod user;

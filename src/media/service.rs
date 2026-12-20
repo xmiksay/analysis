@@ -24,7 +24,7 @@ use crate::storage::{self, Storage};
 /// The code of every upstream failure (`502`): the cause is only logged.
 pub const UNAVAILABLE: &str = "media_unavailable";
 /// No key is longer (16 hex digits + `.jpeg`).
-const KEY_MAX: usize = 21;
+pub const KEY_MAX: usize = 21;
 /// A stored image slower than this is fetched through the proxy instead.
 pub const STORED_TIMEOUT: Duration = Duration::from_secs(3);
 

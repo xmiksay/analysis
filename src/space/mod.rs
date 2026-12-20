@@ -12,6 +12,7 @@ pub mod routes;
 pub mod scope;
 pub mod service;
 pub mod slug;
+pub mod visibility;
 
 use serde::Serialize;
 use utoipa::ToSchema;
@@ -33,6 +34,12 @@ pub struct SpaceInfo {
     /// The MCP server's `tools/list` carries each tool's `outputSchema`
     /// (results are structured either way).
     pub mcp_output_schemas: bool,
+    /// `private` or `public` (phase 11; set by owners).
+    pub visibility: visibility::Visibility,
+    /// The public pages may be indexed by search engines.
+    pub indexable: bool,
+    /// The public directory's line about the space.
+    pub description: String,
 }
 
 impl From<&SpaceModel> for SpaceInfo {
@@ -43,6 +50,9 @@ impl From<&SpaceModel> for SpaceInfo {
             managed_by_idp: s.access_mode == access::AccessMode::Idp,
             mcp_remove_tools: s.mcp_remove_tools,
             mcp_output_schemas: s.mcp_output_schemas,
+            visibility: s.visibility,
+            indexable: s.indexable,
+            description: s.description.clone(),
         }
     }
 }

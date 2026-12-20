@@ -8,7 +8,10 @@ use sea_orm::ConnectionTrait;
 use uuid::Uuid;
 
 use super::extract::{Extracted, extract};
-use super::{BACKLINKS_MAX, Backlink, LINKED_URLS_MAX, LinkInfo, LinkedNews, Source, Target, repo};
+use super::{
+    BACKLINKS_MAX, Backlink, CrossTarget, LINKED_URLS_MAX, LinkInfo, LinkedNews, Source, Target,
+    repo,
+};
 use crate::domain::kinds::LinkFrom;
 use crate::domain::tags::Warning;
 use crate::domain::urls;
@@ -28,7 +31,8 @@ fn targets<'a>(texts: impl IntoIterator<Item = &'a Extracted>) -> Vec<Target> {
 /// Replaces the links of `from` by those of its texts (`(field, markdown)`)
 /// when they `changed` (else the stored ones are theirs already); a
 /// [`Warning::link_unknown`] per field and link that does not resolve now (a
-/// malformed record path, or a target missing in the space: still stored).
+/// malformed record path, a target missing in the space, a record of another
+/// space the space cannot read: still stored).
 pub async fn replace(
     txn: &impl ConnectionTrait,
     space_id: Uuid,
@@ -38,14 +42,33 @@ pub async fn replace(
 ) -> Result<Vec<Warning>, AppError> {
     let found: Vec<(&str, Extracted)> = texts.iter().map(|(f, md)| (*f, extract(md))).collect();
     let all = targets(found.iter().map(|(_, e)| e));
+    let mut seen: HashSet<&CrossTarget> = HashSet::new();
+    let cross: Vec<CrossTarget> = found
+        .iter()
+        .flat_map(|(_, e)| &e.cross)
+        .filter(|c| seen.insert(c))
+        .cloned()
+        .collect();
     let known = repo::existing(txn, space_id, &all).await?;
     if changed {
-        repo::replace(txn, space_id, from, &all).await?;
+        repo::replace(txn, space_id, from, &all, &cross).await?;
     }
+    let texts: Vec<&str> = texts.iter().map(|(_, md)| *md).collect();
+    let unavailable: HashSet<String> =
+        crate::sharing::read::text::cross_links(txn, space_id, &texts)
+            .await?
+            .into_iter()
+            .filter(|c| !c.available)
+            .map(|c| c.path)
+            .collect();
     let mut warnings = Vec::new();
     for (field, e) in &found {
         let unknown = e.internal.iter().filter(|t| !known.contains(t));
-        let paths = unknown.map(Target::path).chain(e.malformed.iter().cloned());
+        let cross = e.cross.iter().map(CrossTarget::path);
+        let paths = unknown
+            .map(Target::path)
+            .chain(cross.filter(|p| unavailable.contains(p)))
+            .chain(e.malformed.iter().cloned());
         warnings.extend(paths.map(|p| Warning::link_unknown(field, &p)));
     }
     Ok(warnings)
@@ -118,9 +141,11 @@ pub async fn info(
     let (backlinks, backlinks_total) = backlinks(db, space_id, target, Some(me)).await?;
     let except = (me.kind == LinkFrom::News).then_some(me.id);
     let linked_news = linked_news(db, space_id, texts, except).await?;
+    let cross_links = crate::sharing::read::text::cross_links(db, space_id, texts).await?;
     Ok(LinkInfo {
         backlinks,
         backlinks_total,
         linked_news,
+        cross_links,
     })
 }

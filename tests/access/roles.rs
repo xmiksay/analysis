@@ -58,6 +58,10 @@ mod shares;
 #[path = "roles_series.rs"]
 mod series;
 
+/// The trust and reader routes of phase 11.
+#[path = "roles_sharing.rs"]
+mod sharing;
+
 /// Ids a route's path or body refers to, created per cell.
 struct Targets {
     member: String,
@@ -66,6 +70,7 @@ struct Targets {
     domain: domain::Targets,
     attachments: attachments::Targets,
     shares: shares::Targets,
+    sharing: sharing::Targets,
 }
 
 struct Route {
@@ -92,6 +97,8 @@ const NOT_SPACE_ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/auth/callback"),
     ("POST", "/api/auth/logout"),
     ("POST", "/api/invitations/{token}/accept"),
+    // The base host's public directory (`tests/sharing/public.rs`).
+    ("GET", "/api/directory"),
 ];
 
 fn routes() -> Vec<Route> {
@@ -100,6 +107,7 @@ fn routes() -> Vec<Route> {
     table.extend(series::routes());
     table.extend(attachments::routes());
     table.extend(shares::routes());
+    table.extend(sharing::routes());
     table
 }
 
@@ -132,6 +140,7 @@ async fn targets(
         domain: domain::targets(db, f).await,
         attachments: attachments::targets(db, storage, f).await,
         shares: shares::targets(db, f).await,
+        sharing: sharing::targets(db, f).await,
     }
 }
 

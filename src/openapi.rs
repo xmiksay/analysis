@@ -105,6 +105,24 @@ use utoipa::OpenApi;
         crate::shares::routes::refresh,
         crate::shares::routes::export_pdf,
         crate::render::routes::render,
+        crate::sharing::routes::update,
+        crate::sharing::routes::list_grants,
+        crate::sharing::routes::create_grant,
+        crate::sharing::routes::revoke_grant,
+        crate::sharing::routes::list_offers,
+        crate::sharing::routes::list_directory,
+        crate::sharing::routes::list_followers,
+        crate::sharing::routes::list_follows,
+        crate::sharing::routes::follow,
+        crate::sharing::routes::unfollow,
+        crate::sharing::routes::directory,
+        crate::sharing::routes::reader::topics,
+        crate::sharing::routes::reader::topic,
+        crate::sharing::routes::reader::page,
+        crate::sharing::routes::reader::analyses,
+        crate::sharing::routes::reader::analysis,
+        crate::sharing::routes::reader::figure,
+        crate::sharing::routes::reader::media,
     ),
     components(schemas(crate::error::ErrorBody))
 )]
@@ -169,6 +187,7 @@ mod tests {
             ("AttachmentInput", &[]),
             ("ShareInput", &[]),
             ("SeriesInput", &[]),
+            ("SharingInput", &[]),
         ];
         let null = serde_json::json!("null");
         for (name, keys) in inputs {

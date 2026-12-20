@@ -111,7 +111,10 @@ Results are cached in memory per process (1024 entries / 32 MiB, the oldest firs
 60 s per space and source — and every write of a series of the space (series create / upsert / delete,
 points write / delete) drops that space's charts at once, so a chart redraws immediately. A temporary
 failure (renderer busy or timed out, the database down) is not cached. The SPA inlines the SVG
-(reader and editor preview).
+(reader and editor preview). Phase 11: `?space={slug}` (a followed space) draws a chart with **that**
+space's series, but only a chart block one of its shared texts holds (another is an error box, so its
+series stay unlisted); a space not followed → `404` ([`spaces.md`](spaces.md)). The public pages
+`/p/{space}/…` draw their blocks as images on request (`…/blocks/{n}`).
 
 ### The SVG sanitizer
 

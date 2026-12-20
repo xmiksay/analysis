@@ -12,6 +12,7 @@ use crate::repo_util::{Sql, subtree};
 
 #[derive(Debug, FromQueryResult)]
 struct Row {
+    space_id: Uuid,
     kind: SearchKind,
     key: String,
     topic: Option<String>,
@@ -22,19 +23,31 @@ struct Row {
     total: i64,
 }
 
-impl From<Row> for SearchHit {
-    fn from(r: Row) -> Self {
-        Self {
-            kind: r.kind,
-            key: r.key,
-            topic: r.topic,
-            title: r.title,
-            snippet: r.snippet,
-            rank: r.rank,
-            updated_at: r.updated_at,
+impl Row {
+    fn hit(self, space: String) -> SearchHit {
+        SearchHit {
+            space,
+            kind: self.kind,
+            key: self.key,
+            topic: self.topic,
+            title: self.title,
+            snippet: self.snippet,
+            rank: self.rank,
+            updated_at: self.updated_at,
         }
     }
 }
+
+/// The spaces a search covers: the own one (all kinds), and followed ones
+/// (their topics, overview pages and analyses that are not retracted).
+#[derive(Debug)]
+pub struct Spaces {
+    pub own: Option<Uuid>,
+    pub shared: Vec<Uuid>,
+}
+
+/// A topic's full-text document: title A, description B.
+const TOPIC_DOC: &str = "(fts_doc(t.title, 'A') || fts_doc(t.description, 'B'))";
 
 /// A search, resolved: the text, the kinds that can match, and the filters
 /// (the topic's id, an existing tag's slug).
@@ -50,17 +63,22 @@ pub struct Query<'a> {
     pub until: Option<DateTime<Utc>>,
 }
 
-/// One page of hits, best first, and the number of all hits (0 when `offset`
-/// is past the end).
+/// One page of hits, best first, with their space id, and the number of all
+/// hits (0 when `offset` is past the end).
 pub async fn search(
     db: &impl ConnectionTrait,
-    space_id: Uuid,
+    spaces: &Spaces,
     f: Query<'_>,
     limit: u64,
     offset: u64,
-) -> anyhow::Result<(Vec<SearchHit>, u64)> {
+) -> anyhow::Result<(Vec<(Uuid, SearchHit)>, u64)> {
     let mut q = Sql::new("");
-    let s = q.bind(space_id);
+    // The own space (a nil id matches no row when it is not searched).
+    let s = q.bind(spaces.own.unwrap_or_default());
+    let mut ids: Vec<Uuid> = spaces.own.into_iter().collect();
+    ids.extend(&spaces.shared);
+    let all = format!("ANY({}::uuid[])", q.bind(ids));
+    let own_only = spaces.own.is_some();
     let tsq = format!(
         "websearch_to_tsquery('simple', fts_unaccent({}))",
         q.bind(f.text)
@@ -101,11 +119,13 @@ pub async fn search(
                     c += &format!(" AND {RELEVANCE_RANK} >= {}", q.bind(relevance_rank(min)));
                 }
                 format!(
-                    "SELECT 'analysis' AS kind, a.slug AS key, NULL::text AS topic, a.title, \
-                     ts_rank(a.tsv, {tsq}) AS rank, a.updated_at, a.id AS doc_id \
-                     FROM analyses a WHERE a.space_id = {s} AND a.tsv @@ {tsq}{c}"
+                    "SELECT a.space_id, 'analysis' AS kind, a.slug AS key, NULL::text AS topic, \
+                     a.title, ts_rank(a.tsv, {tsq}) AS rank, a.updated_at, a.id AS doc_id \
+                     FROM analyses a WHERE a.space_id = {all} AND a.tsv @@ {tsq} \
+                     AND (a.space_id = {s} OR a.status <> 'retracted'){c}"
                 )
             }
+            SearchKind::News if !own_only => continue,
             SearchKind::News => {
                 let mut c = range(&mut q, "coalesce(n.published_at, n.created_at)");
                 c += &tagged("n.tags");
@@ -119,17 +139,18 @@ pub async fn search(
                     );
                 }
                 format!(
-                    "SELECT 'news' AS kind, n.id::text AS key, NULL::text AS topic, n.title, \
+                    "SELECT n.space_id, 'news' AS kind, n.id::text AS key, NULL::text AS topic, n.title, \
                      ts_rank(n.tsv, {tsq}) AS rank, \
                      coalesce(n.published_at, n.created_at) AS updated_at, n.id AS doc_id \
                      FROM news n WHERE n.space_id = {s} AND n.tsv @@ {tsq}{c}"
                 )
             }
+            SearchKind::Attachment if !own_only => continue,
             SearchKind::Attachment => {
                 let mut c = range(&mut q, "f.updated_at");
                 c += &tagged("f.tags");
                 format!(
-                    "SELECT 'attachment' AS kind, f.id::text AS key, NULL::text AS topic, \
+                    "SELECT f.space_id, 'attachment' AS kind, f.id::text AS key, NULL::text AS topic, \
                      f.title, ts_rank(f.tsv, {tsq}) AS rank, f.updated_at, f.id AS doc_id \
                      FROM attachments f WHERE f.space_id = {s} AND f.tsv @@ {tsq}{c}"
                 )
@@ -141,11 +162,24 @@ pub async fn search(
                     c += &format!(" AND p.topic_id IN {sub}");
                 }
                 format!(
-                    "SELECT 'overview' AS kind, t.slug || '/' || p.slug AS key, t.slug AS topic, \
-                     p.title, ts_rank(p.tsv, {tsq}) AS rank, p.version_at AS updated_at, \
-                     p.id AS doc_id \
+                    "SELECT p.space_id, 'overview' AS kind, t.slug || '/' || p.slug AS key, \
+                     t.slug AS topic, p.title, ts_rank(p.tsv, {tsq}) AS rank, \
+                     p.version_at AS updated_at, p.id AS doc_id \
                      FROM pages p JOIN topics t ON t.id = p.topic_id \
-                     WHERE p.space_id = {s} AND p.kind = 'page' AND p.tsv @@ {tsq}{c}"
+                     WHERE p.space_id = {all} AND p.kind = 'page' AND p.tsv @@ {tsq}{c}"
+                )
+            }
+            SearchKind::Topic => {
+                let mut c = range(&mut q, "t.updated_at");
+                c += &tagged("t.tags");
+                if let Some(sub) = &sub {
+                    c += &format!(" AND t.id IN {sub}");
+                }
+                // Topics are few: their document is built on the fly.
+                format!(
+                    "SELECT t.space_id, 'topic' AS kind, t.slug AS key, NULL::text AS topic, \
+                     t.title, ts_rank({TOPIC_DOC}, {tsq}) AS rank, t.updated_at, t.id AS doc_id \
+                     FROM topics t WHERE t.space_id = {all} AND {TOPIC_DOC} @@ {tsq}{c}"
                 )
             }
         };
@@ -161,7 +195,7 @@ pub async fn search(
     // Snippets only for the page of hits: ts_headline re-parses the whole text. An analysis's
     // keywords lead its text, so a keyword-only hit still gets a highlighted snippet.
     q.push(&format!(
-        "SELECT h.kind, h.key, h.topic, h.title, h.rank, h.updated_at, h.total, \
+        "SELECT h.space_id, h.kind, h.key, h.topic, h.title, h.rank, h.updated_at, h.total, \
          ts_headline('fts_headline', CASE h.kind \
             WHEN 'analysis' THEN (SELECT array_to_string(a.keywords, ', ') || E'\\n\\n' || a.summary \
                 || E'\\n\\n' || a.body FROM analyses a WHERE a.id = h.doc_id) \
@@ -169,6 +203,7 @@ pub async fn search(
                 FROM news n WHERE n.id = h.doc_id) \
             WHEN 'attachment' THEN (SELECT f.description || E'\\n\\n' \
                 || coalesce(left(f.markdown, 200000), '') FROM attachments f WHERE f.id = h.doc_id) \
+            WHEN 'topic' THEN (SELECT t.description FROM topics t WHERE t.id = h.doc_id) \
             ELSE (SELECT p.summary || E'\\n\\n' || p.body FROM pages p WHERE p.id = h.doc_id) END, \
             {tsq}, 'MaxFragments=2, MaxWords=30, MinWords=10') AS snippet \
          FROM (SELECT u.*, count(*) OVER () AS total FROM ({}) u \
@@ -180,5 +215,10 @@ pub async fn search(
     let total = rows
         .first()
         .map_or(0, |r| u64::try_from(r.total).unwrap_or(0));
-    Ok((rows.into_iter().map(SearchHit::from).collect(), total))
+    Ok((
+        rows.into_iter()
+            .map(|r| (r.space_id, r.hit(String::new())))
+            .collect(),
+        total,
+    ))
 }

@@ -113,7 +113,7 @@ text_enum! {
 
 text_enum! {
     /// What a search hit is.
-    SearchKind { Analysis, News, Overview, Attachment }
+    SearchKind { Analysis, News, Overview, Attachment, Topic }
 }
 
 #[cfg(test)]
