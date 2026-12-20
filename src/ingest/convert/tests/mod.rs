@@ -6,6 +6,7 @@ mod amplification;
 mod fixtures;
 mod gfm;
 mod html;
+mod lists;
 mod markdown;
 mod props;
 mod select;

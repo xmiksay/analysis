@@ -148,6 +148,7 @@ impl Emitter {
     fn pop_container(&mut self) {
         self.end_code();
         self.containers.pop();
+        self.list_ended = None;
         self.sep_depth = self.sep_depth.min(self.containers.len());
     }
 
@@ -170,7 +171,13 @@ impl Emitter {
     pub fn list_end(&mut self) {
         self.lists.pop();
         let in_item = matches!(self.containers.last(), Some(Container::Item { .. }));
-        self.block(if in_item { Sep::Line } else { Sep::Blank });
+        if in_item {
+            // A line only: the item may end here (`- a\n  - b\n- c`).
+            self.block(Sep::Line);
+            self.list_ended = Some(self.containers.len());
+        } else {
+            self.block(Sep::Blank);
+        }
     }
 
     /// Starts an item of the innermost list; `false` without one (or in a

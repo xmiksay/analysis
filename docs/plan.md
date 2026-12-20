@@ -510,8 +510,6 @@ Later (not planned in detail): semantic search, OAuth for MCP, scheduled jobs / 
 
 ### Known follow-ups
 
-- Converter: a nested list followed by text renders the text as a lazy continuation of the list item
-  (`src/ingest/convert`) ([#12](https://github.com/xmiksay/analysis/issues/12)).
 - Attachments: automatic deletion of an attachment fully replaced 1:1 by markdown with images — for now
   the user decides ([#13](https://github.com/xmiksay/analysis/issues/13)).
 - pdfium / pdf2md: residual parser risks documented; upstream issue

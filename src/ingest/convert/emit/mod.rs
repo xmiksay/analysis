@@ -67,6 +67,10 @@ pub struct Emitter {
     sep: Sep,
     /// The containers the pending blank line belongs to.
     sep_depth: usize,
+    /// A nested list ended in the item at this depth: content that follows in
+    /// that item needs a blank line, or it continues the list's last item
+    /// lazily. Cleared when a container closes.
+    list_ended: Option<usize>,
     /// A heading marker before the block's first content.
     lead: Option<String>,
     heading: bool,
@@ -102,6 +106,7 @@ impl Emitter {
             at_block_start: true,
             sep: Sep::Line,
             sep_depth: 0,
+            list_ended: None,
             lead: None,
             heading: false,
             pos: LinePos::Start,
@@ -251,6 +256,11 @@ impl Emitter {
     fn begin(&mut self, inline: bool) -> usize {
         let start = self.out.len();
         if self.at_block_start {
+            let depth = self.containers.len();
+            if self.list_ended.take() == Some(depth) {
+                self.sep = Sep::Blank;
+                self.sep_depth = depth;
+            }
             if !self.out.is_empty() {
                 self.out.push('\n');
                 if self.sep == Sep::Blank {
