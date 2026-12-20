@@ -25,12 +25,14 @@ describe("cross-space links", () => {
   it("render an unavailable one as muted text with a tooltip, matched however it was written", () => {
     const el = dom("[one](/@Pub/analyses/a/#part) and [two](/@pub/analyses/b)", {
       crossLinks: [link("/@pub/analyses/a", false), link("/@pub/analyses/b", true)],
-      unavailableLabel: "gone",
+      unavailableLabel: "gone <now>",
     });
     const span = el.querySelector("[data-test=unavailable]")!;
     expect(span.tagName).toBe("SPAN");
-    expect(span.textContent).toBe("one");
-    expect(span.getAttribute("title")).toBe("gone");
+    expect(span.getAttribute("title")).toBe("gone <now>");
+    // The tooltip is not announced reliably: the label is also visually hidden text, escaped.
+    expect(span.innerHTML).toBe('one<span class="sr-only"> (gone &lt;now&gt;)</span>');
+    expect(span.textContent).toBe("one (gone <now>)");
     expect(span.hasAttribute("href")).toBe(false);
     expect(el.querySelectorAll("a")).toHaveLength(1);
     expect(el.querySelector("a")!.getAttribute("href")).toBe("/@pub/analyses/b");
@@ -39,7 +41,7 @@ describe("cross-space links", () => {
   it("keep an image inside an unavailable link as its alt text", () => {
     const el = dom("[![pic](/x.png)](/@pub/analyses/a)", { crossLinks: [link("/@pub/analyses/a", false)] });
     expect(el.querySelector("a")).toBeNull();
-    expect(el.querySelector("[data-test=unavailable]")!.textContent).toBe("pic");
+    expect(el.querySelector("[data-test=unavailable]")!.textContent).toBe("pic (unavailable)");
   });
 });
 

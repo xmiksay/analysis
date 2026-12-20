@@ -113,8 +113,9 @@ pub async fn analyses(
     Path(space): Path<String>,
     Params(q): Params<SharedAnalysesQuery>,
 ) -> Result<Json<Paged<SharedAnalysisItem>>, AppError> {
-    let (_, p) = scoped(&state, &scope, &space).await?;
-    Ok(Json(read::analyses(&state.db, &p, &q).await?))
+    let (rs, p) = scoped(&state, &scope, &space).await?;
+    let style = Style::Reader(&rs);
+    Ok(Json(read::analyses(&state.db, &p, &style, &q).await?))
 }
 
 #[utoipa::path(

@@ -1727,7 +1727,13 @@ export interface components {
             created_at: string;
             /** @description The reader accepted it (follows the space). */
             followed: boolean;
-            reader: components["schemas"]["SpaceRef"];
+            /**
+             * @description Its name, only once it follows (a grant must not disclose the name
+             *     of a private space).
+             */
+            name?: string | null;
+            /** @description The reader space's slug. */
+            reader: string;
         };
         HealthResponse: {
             /** @description Always `ok` (any failure is a 503 error body). */
@@ -2112,7 +2118,13 @@ export interface components {
                 created_at: string;
                 /** @description The reader accepted it (follows the space). */
                 followed: boolean;
-                reader: components["schemas"]["SpaceRef"];
+                /**
+                 * @description Its name, only once it follows (a grant must not disclose the name
+                 *     of a private space).
+                 */
+                name?: string | null;
+                /** @description The reader space's slug. */
+                reader: string;
             }[];
             /** Format: int64 */
             total: number;
@@ -2244,6 +2256,8 @@ export interface components {
         Paged_SharedAnalysisItem: {
             items: {
                 confidence: components["schemas"]["Confidence"];
+                /** @description The summary's links to other spaces' records. */
+                cross_links: components["schemas"]["CrossLink"][];
                 impact: components["schemas"]["Impact"];
                 keywords: string[];
                 relevance: components["schemas"]["AnalysisRelevance"];
@@ -2909,6 +2923,8 @@ export interface components {
         /** @description A list item: no body, sources or news. */
         SharedAnalysisItem: {
             confidence: components["schemas"]["Confidence"];
+            /** @description The summary's links to other spaces' records. */
+            cross_links: components["schemas"]["CrossLink"][];
             impact: components["schemas"]["Impact"];
             keywords: string[];
             relevance: components["schemas"]["AnalysisRelevance"];
@@ -2944,9 +2960,12 @@ export interface components {
             updated_at: string;
         };
         SharedPageSummary: {
+            /** @description The summary's links to other spaces' records. */
+            cross_links: components["schemas"]["CrossLink"][];
             /** Format: int32 */
             position: number;
             slug: string;
+            /** @description Markdown, its links made readable here. */
             summary: string;
             title: string;
             /** Format: date-time */
@@ -3244,6 +3263,11 @@ export interface components {
             backlinks_total: number;
             /** @description Slugs of the direct subtopics. */
             children: string[];
+            /**
+             * @description The description's links to other spaces' records and whether this
+             *     space may open them now.
+             */
+            cross_links: components["schemas"]["CrossLink"][];
             /** @description Overview pages by position. */
             pages: components["schemas"]["PageSummary"][];
             review: components["schemas"]["ReviewState"];

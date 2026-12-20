@@ -60,28 +60,31 @@ pub async fn visible(
 }
 
 /// The shared texts (summary and body of the analyses that are not retracted
-/// and of the overview pages) that contain `needle`, at most `limit`.
+/// and of the overview pages, topic descriptions) that contain every one of
+/// `needles`, at most `limit`, in a fixed order.
 pub async fn texts_containing(
     db: &impl ConnectionTrait,
     space_id: Uuid,
-    needle: &str,
+    needles: &[&str],
     limit: u64,
 ) -> anyhow::Result<Vec<String>> {
     #[derive(FromQueryResult)]
     struct Row {
         text: String,
     }
+    let needles: Vec<String> = needles.iter().map(|n| (*n).to_string()).collect();
     let mut q = Sql::new("");
-    let (s, n) = (q.bind(space_id), q.bind(needle));
+    let (s, n) = (q.bind(space_id), q.bind(needles));
     q.push(&format!(
-        "SELECT a.summary || E'\\n\\n' || a.body AS text FROM analyses a \
-           WHERE a.space_id = {s} AND a.status <> 'retracted' \
-             AND (strpos(a.body, {n}) > 0 OR strpos(a.summary, {n}) > 0) \
-         UNION ALL SELECT p.summary || E'\\n\\n' || p.body FROM pages p \
-           WHERE p.space_id = {s} AND p.kind = 'page' \
-             AND (strpos(p.body, {n}) > 0 OR strpos(p.summary, {n}) > 0) \
-         UNION ALL SELECT t.description FROM topics t \
-           WHERE t.space_id = {s} AND strpos(t.description, {n}) > 0"
+        "SELECT x.text FROM ( \
+           SELECT 0 AS k, a.id, a.summary || E'\\n\\n' || a.body AS text FROM analyses a \
+             WHERE a.space_id = {s} AND a.status <> 'retracted' \
+           UNION ALL SELECT 1, p.id, p.summary || E'\\n\\n' || p.body FROM pages p \
+             WHERE p.space_id = {s} AND p.kind = 'page' \
+           UNION ALL SELECT 2, t.id, t.description FROM topics t WHERE t.space_id = {s} \
+         ) x WHERE NOT EXISTS ( \
+           SELECT 1 FROM unnest({n}::text[]) AS n(v) WHERE strpos(x.text, n.v) = 0) \
+         ORDER BY x.k, x.id"
     ));
     q.paginate(limit, 0);
     let rows: Vec<Row> = q.all(db).await?;

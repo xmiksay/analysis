@@ -52,7 +52,7 @@ onFilters((f) => void load.run(() => store.load({ ...f, space: space.value })));
           <Badge :tone="TONES.impact[a.impact]">{{ t(`impact.${a.impact}`) }}</Badge>
         </div>
         <div class="text-xs text-slate-500">{{ formatDate(a.updated_at, locale) }}</div>
-        <Markdown v-if="a.summary" :source="a.summary" :shared="space" class="prose-sm" />
+        <Markdown v-if="a.summary" :source="a.summary" :shared="space" :cross-links="a.cross_links" class="prose-sm" />
       </li>
     </ul>
     <p v-if="!load.busy.value && !load.message.value && !store.items.length" class="text-slate-500">{{ t("analyses.none") }}</p>

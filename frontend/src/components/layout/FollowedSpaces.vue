@@ -9,6 +9,7 @@ const { t } = useI18n();
 const route = useRoute();
 const store = useFollowsStore();
 
+/** The route is in that space's reader views (RouterLink's own `aria-current` marks only the exact link). */
 const current = (slug: string) => typeof route.params.space === "string" && route.params.space.toLowerCase() === slug;
 
 // Secondary to the page: a failure leaves the list empty.
@@ -24,6 +25,7 @@ onMounted(() => void store.load().catch(() => undefined));
           :to="`/@${f.publisher.slug}/`"
           class="hover:underline"
           :class="{ 'font-semibold': current(f.publisher.slug) }"
+          :aria-current="current(f.publisher.slug) ? 'page' : undefined"
           :title="f.description || undefined"
         >
           {{ f.publisher.name }}

@@ -29,6 +29,9 @@ async fn only_public_spaces_have_pages() {
     c.publish(p, false).await;
     let res = c.web("/p/wp-p/").await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.text());
+    // Its labels follow the language: a shared cache must key on it.
+    assert_eq!(res.header("vary"), "accept-language");
+    assert_eq!(res.header("cache-control"), "public, max-age=60");
     // Never on a space host, never the SPA.
     let on_space = req(Method::GET, &p.host(), "/p/wp-p/").send(&c.app).await;
     assert_eq!(on_space.status, StatusCode::NOT_FOUND);

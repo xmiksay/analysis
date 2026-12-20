@@ -40,6 +40,18 @@ describe("topic", () => {
     expect(wrapper.find("[data-test=review]").text()).toContain("No review yet.");
   });
 
+  it("mutes a cross-space link of the description it may not open", async () => {
+    const t = topicDetail("t", {
+      cross_links: [{ path: "/@gone/analyses/x", space: "gone", kind: "analysis", key: "x", available: false }],
+    });
+    t.topic.description = "See [x](/@gone/analyses/x) and [y](/@pub/analyses/y).";
+    mockApi({ "GET /api/topics/t": { body: t } });
+    const { wrapper } = await mountApp("/topics/t", spaceCtx("viewer"));
+    const d = wrapper.find("[data-test=description]");
+    expect(d.find("[data-test=unavailable]").text()).toMatch(/^x/);
+    expect(d.find("a[href='/@pub/analyses/y']").exists()).toBe(true);
+  });
+
   it("shows not-found for an unknown topic", async () => {
     mockApi({});
     const { wrapper } = await mountApp("/topics/gone", spaceCtx("viewer"));

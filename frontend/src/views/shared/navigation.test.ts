@@ -20,6 +20,41 @@ describe("followed spaces in the sidebar", () => {
     expect(link.attributes("href")).toBe("/@pub/");
   });
 
+  it("marks the current space's link while any of its reader views is open", async () => {
+    mockApi({
+      "GET /api/sharing/follows": { body: { items: [follow("pub", "Pub Lab"), follow("other", "Other")], total: 2 } },
+      "GET /api/shared/pub/topics": { body: { space: { slug: "pub", name: "Pub Lab" }, items: [] } },
+    });
+    const { wrapper, router } = await mountApp("/@PUB/topics/energy", spaceCtx("viewer"));
+    const current = () => wrapper.findAll("[data-test=followed-spaces] a").map((a) => [a.text(), a.attributes("aria-current")]);
+    expect(current()).toEqual([
+      ["Pub Lab", "page"],
+      ["Other", undefined],
+    ]);
+    await router.push("/");
+    await flushPromises();
+    expect(current()).toEqual([
+      ["Pub Lab", undefined],
+      ["Other", undefined],
+    ]);
+  });
+
+  it("reloads when a listed space turns out unavailable", async () => {
+    let items = [follow("pub", "Pub Lab")];
+    const fn = mockApi({
+      "GET /api/sharing/follows": () => ({ body: { items, total: items.length } }),
+      "GET /api/shared/pub/topics": () => {
+        items = [];
+        return { status: 404, body: { code: "not_found" } };
+      },
+    });
+    const { wrapper } = await mountApp("/@pub/", spaceCtx("viewer"));
+    await flushPromises();
+    expect(wrapper.find("[data-test=unavailable]").exists()).toBe(true);
+    expect(calls(fn).filter((c) => c === "GET /api/sharing/follows")).toHaveLength(2);
+    expect(wrapper.find("[data-test=followed-spaces]").exists()).toBe(false);
+  });
+
   it("is hidden while the space follows none", async () => {
     mockApi({});
     const { wrapper } = await mountApp("/", spaceCtx("viewer"));
@@ -90,7 +125,8 @@ describe("cross-space links in the own space's records", () => {
     });
     const { wrapper, router } = await mountApp("/analyses/a", spaceCtx("viewer"));
     const body = wrapper.find("[data-test=body]");
-    expect(body.find("[data-test=unavailable]").text()).toBe("lost");
+    // The label is announced through visually hidden text too.
+    expect(body.find("[data-test=unavailable]").text()).toBe("lost (Unavailable: the space is no longer followed or shared, or the record is gone)");
     expect(body.find("[data-test=unavailable]").attributes("title")).toContain("Unavailable");
     expect(body.findAll("a").map((a) => a.attributes("href"))).toEqual(["/@pub/analyses/b"]);
     mockApi({ "GET /api/shared/pub/topics": { body: { space: { slug: "pub", name: "Pub" }, items: [] } } });
@@ -102,6 +138,6 @@ describe("cross-space links in the own space's records", () => {
   it("are muted on overview pages too", async () => {
     mockApi({ "GET /api/topics/t/overview/p": { body: pageView("t", "p", { body: "[lost](/@old/topics/t)", cross_links: CROSS }) } });
     const { wrapper } = await mountApp("/topics/t/overview/p", spaceCtx("viewer"));
-    expect(wrapper.find("[data-test=body] [data-test=unavailable]").text()).toBe("lost");
+    expect(wrapper.find("[data-test=body] [data-test=unavailable]").text()).toMatch(/^lost \(Unavailable/);
   });
 });

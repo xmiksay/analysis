@@ -40,20 +40,21 @@ async function submit() {
     <p v-else-if="granted" class="text-sm text-emerald-700 dark:text-emerald-400">{{ t("sharing.granted", { slug: granted }) }}</p>
     <p v-if="revoke.message.value" class="error" role="alert">{{ revoke.message.value }}</p>
     <ul v-if="store.grants.length" class="divide-y divide-slate-200 text-sm dark:divide-slate-800">
-      <li v-for="g in store.grants" :key="g.reader.slug" class="flex flex-wrap items-center gap-3 py-2" :data-test="`grant-${g.reader.slug}`">
-        <span :id="`grant-${g.reader.slug}`" class="font-medium">{{ g.reader.name }}</span>
-        <code class="text-xs text-slate-500">{{ g.reader.slug }}</code>
+      <li v-for="g in store.grants" :key="g.reader" class="flex flex-wrap items-center gap-3 py-2" :data-test="`grant-${g.reader}`">
+        <!-- The reader's name only once it follows (a grant must not disclose a private space's name). -->
+        <span v-if="g.name" :id="`grant-${g.reader}`" class="font-medium">{{ g.name }}</span>
+        <code :id="g.name ? undefined : `grant-${g.reader}`" class="text-xs text-slate-500">{{ g.reader }}</code>
         <span class="text-xs" :class="g.followed ? 'text-emerald-700 dark:text-emerald-400' : 'text-slate-500'">
           {{ g.followed ? t("sharing.followsYou") : t("sharing.pending") }}
         </span>
         <span class="text-xs text-slate-500">{{ formatDate(g.created_at, locale) }}</span>
         <div class="ml-auto">
           <ConfirmButton
-            :message="t('sharing.confirmRevoke', { name: g.reader.name })"
+            :message="t('sharing.confirmRevoke', { name: g.name ?? g.reader })"
             :confirm-label="t('common.revoke')"
             :disabled="revoke.busy.value"
-            :describedby="`grant-${g.reader.slug}`"
-            @confirm="revoke.run(() => store.revoke(g.reader.slug))"
+            :describedby="`grant-${g.reader}`"
+            @confirm="revoke.run(() => store.revoke(g.reader))"
           >
             {{ t("common.revoke") }}
           </ConfirmButton>

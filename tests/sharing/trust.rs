@@ -27,7 +27,17 @@ async fn a_grant_is_offered_followed_and_revoked() {
         .owner(p, Method::POST, "/api/sharing/grants", grant("tg-r"))
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.text());
-    assert_eq!(res.json()["followed"], false);
+    let view = res.json();
+    assert_eq!(view["followed"], false);
+    // The reader's name stays undisclosed until it follows.
+    assert_eq!(view["reader"], "tg-r");
+    assert_eq!(view["name"], serde_json::Value::Null);
+    let listed = c
+        .owner(p, Method::GET, "/api/sharing/grants", None)
+        .await
+        .json();
+    assert_eq!(listed["items"][0]["reader"], "tg-r");
+    assert_eq!(listed["items"][0]["name"], serde_json::Value::Null);
     let again = c
         .owner(p, Method::POST, "/api/sharing/grants", grant("tg-r"))
         .await;
@@ -73,6 +83,7 @@ async fn a_grant_is_offered_followed_and_revoked() {
         .await
         .json();
     assert_eq!(grants["items"][0]["followed"], true);
+    assert!(grants["items"][0]["name"].is_string(), "{grants}");
     assert_eq!(
         c.read(r, "/api/shared/tg-p/topics").await.status,
         StatusCode::OK

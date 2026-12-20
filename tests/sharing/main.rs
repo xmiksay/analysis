@@ -1,6 +1,6 @@
 //! Phase 11 — public and shared spaces, as one test binary: the trust
 //! routes (`trust.rs`), reads of followed spaces and their isolation
-//! (`reader.rs`, `links.rs`) and the public pages on the base host
+//! (`reader.rs`, `summaries.rs`, `links.rs`) and the public pages on the base host
 //! (`public.rs`).
 
 #[path = "../common/mod.rs"]
@@ -9,6 +9,7 @@ mod common;
 mod links;
 mod public;
 mod reader;
+mod summaries;
 mod trust;
 
 use axum::Router;

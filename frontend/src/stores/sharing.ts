@@ -47,8 +47,14 @@ export const useSharingStore = defineStore("sharing", () => {
     await Promise.all([loadGrants(), loadFollowers()]);
   }
 
+  /** A refused follow (the offer revoked, the space gone private) reloads the lists too, keeping its own error. */
   async function follow(publisher: string): Promise<void> {
-    await send("put", "/api/sharing/follows/{publisher}", { params: { publisher } });
+    try {
+      await send("put", "/api/sharing/follows/{publisher}", { params: { publisher } });
+    } catch (e) {
+      await loadAvailable().catch(() => undefined);
+      throw e;
+    }
     await loadAvailable();
   }
 

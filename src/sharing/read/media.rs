@@ -22,7 +22,7 @@ use crate::{attachments, media};
 const CANDIDATES: u64 = 20;
 
 async fn shown(db: &impl ConnectionTrait, p: &Publisher, needle: &str) -> Result<(), AppError> {
-    if content::texts_containing(db, p.id(), needle, 1)
+    if content::texts_containing(db, p.id(), &[needle], 1)
         .await?
         .is_empty()
     {
@@ -71,10 +71,17 @@ pub async fn chart_shared(
     p: &Publisher,
     source: &str,
 ) -> Result<bool, AppError> {
-    let Some(needle) = source.lines().map(str::trim).find(|l| !l.is_empty()) else {
+    // Every line of the block narrows the candidates, so one shared copy is
+    // found among many texts that start a chart alike.
+    let needles: Vec<&str> = source
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    if needles.is_empty() {
         return Ok(false);
-    };
-    let texts = content::texts_containing(db, p.id(), needle, CANDIDATES).await?;
+    }
+    let texts = content::texts_containing(db, p.id(), &needles, CANDIDATES).await?;
     Ok(texts.iter().any(|t| {
         fences::find(t, options())
             .iter()

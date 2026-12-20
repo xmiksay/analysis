@@ -13,7 +13,7 @@
   "supersededBy": "Read instead:",
   "unavailableTitle": "Not available",
   "unavailable": "This space is not available: it is not followed, or it no longer shares with this space.",
-  "unavailableLink": "Unavailable: the space is no longer followed or shared, or the record is gone.",
+  "unavailableLink": "Unavailable: the space is no longer followed or shared, or the record is gone",
   "unavailableRecord": "This record is not available: it does not exist or is not shared.",
   "followed": "Followed spaces",
   "spaces": "Spaces",

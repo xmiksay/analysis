@@ -3,6 +3,7 @@ import { computed, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useAction } from "@/composables/useAction";
 import { useContextStore } from "@/stores/context";
+import { useFollowsStore } from "@/stores/follows";
 import { useSharedStore } from "@/stores/shared";
 import SharedUnavailable from "./SharedUnavailable.vue";
 
@@ -11,6 +12,7 @@ const props = defineProps<{ space: string }>();
 const { t } = useI18n();
 const store = useSharedStore();
 const context = useContextStore();
+const follows = useFollowsStore();
 const load = useAction();
 
 const tree = computed(() => (store.tree?.space.slug === props.space.toLowerCase() ? store.tree : null));
@@ -18,6 +20,8 @@ const tree = computed(() => (store.tree?.space.slug === props.space.toLowerCase(
 const unavailable = computed(() => load.error.value?.status === 404);
 
 watch(() => props.space.toLowerCase(), (space) => void load.run(() => store.loadTree(space)), { immediate: true });
+// A space that stopped sharing may still be listed in the sidebar: reload it (secondary, a failure keeps the list).
+watch(unavailable, (gone) => void (gone && follows.load(true).catch(() => undefined)));
 </script>
 
 <template>

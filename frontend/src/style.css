@@ -28,8 +28,7 @@
     @apply text-xs text-slate-500;
   }
   /* A cross-space link the reader may not open (no longer followed or shared). */
-  .markdown .md-unavailable,
-  .unavailable {
+  .markdown .md-unavailable {
     @apply cursor-help text-slate-500 line-through decoration-dotted;
   }
   .markdown img {

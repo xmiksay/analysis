@@ -51,7 +51,10 @@ pub async fn replace(
         .collect();
     let known = repo::existing(txn, space_id, &all).await?;
     if changed {
-        repo::replace(txn, space_id, from, &all, &cross).await?;
+        let (own, other) = own_space(txn, space_id, &cross).await?;
+        let mut stored = all.clone();
+        stored.extend(own.into_iter().filter(|t| !all.contains(t)));
+        repo::replace(txn, space_id, from, &stored, &other).await?;
     }
     let texts: Vec<&str> = texts.iter().map(|(_, md)| *md).collect();
     let unavailable: HashSet<String> =
@@ -72,6 +75,22 @@ pub async fn replace(
         warnings.extend(paths.map(|p| Warning::link_unknown(field, &p)));
     }
     Ok(warnings)
+}
+
+/// `cross` split into links to the own space's records (`/@{own slug}/…`,
+/// stored as internal links so they count as backlinks) and the others.
+async fn own_space(
+    db: &impl ConnectionTrait,
+    space_id: Uuid,
+    cross: &[CrossTarget],
+) -> Result<(Vec<Target>, Vec<CrossTarget>), AppError> {
+    if cross.is_empty() {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let slug = crate::space::service::load(db, space_id).await?.slug;
+    let (own, other): (Vec<CrossTarget>, Vec<CrossTarget>) =
+        cross.iter().cloned().partition(|c| c.space == slug);
+    Ok((own.into_iter().map(|c| c.target).collect(), other))
 }
 
 /// The records linking to `target` (not `me`): at most [`BACKLINKS_MAX`],

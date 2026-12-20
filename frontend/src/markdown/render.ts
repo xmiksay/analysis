@@ -159,7 +159,9 @@ function closing(meta: LinkMeta | null, ctx: Ctx): string {
     ? ` <a href="${md.utils.escapeHtml(meta.original)}" target="_blank" rel="${EXT_REL}" class="md-original">` +
       `${md.utils.escapeHtml(ctx.originalLabel)}${EXT_ICON}</a>`
     : "";
-  return meta?.unavailable ? "</span>" : `${icon}</a>${original}`;
+  // The tooltip alone is not announced reliably: screen readers get the label as visually hidden text.
+  if (meta?.unavailable) return `<span class="sr-only"> (${md.utils.escapeHtml(ctx.unavailableLabel)})</span></span>`;
+  return `${icon}</a>${original}`;
 }
 
 const ctxOf = (env: unknown) => (env as { ctx: Ctx }).ctx;

@@ -22,7 +22,16 @@ const TOPIC: SharedTopicDetail = {
   topic: TREE.items[0]!,
   description: `Intro ![fig](/api/shared/pub/figures/${ID}/${SHA}) and [gone](/@other/analyses/x)`,
   children: ["gas"],
-  pages: [{ slug: "outlook", title: "Outlook", summary: "Short", position: 0, updated_at: AT }],
+  pages: [
+    {
+      slug: "outlook",
+      title: "Outlook",
+      summary: "Short, [lost](/@other/topics/z)",
+      position: 0,
+      updated_at: AT,
+      cross_links: [{ path: "/@other/topics/z", space: "other", kind: "topic", key: "z", available: false }],
+    },
+  ],
   cross_links: [{ path: "/@other/analyses/x", space: "other", kind: "analysis", key: "x", available: false }],
   updated_at: AT,
 };
@@ -91,10 +100,12 @@ describe("reader views of a followed space", () => {
     const { wrapper } = await mountApp("/@pub/topics/energy", spaceCtx("owner"));
     const desc = wrapper.find("[data-test=description]");
     expect(desc.find("img").attributes("src")).toBe(`/api/shared/pub/figures/${ID}/${SHA}`);
-    expect(desc.find("[data-test=unavailable]").text()).toBe("gone");
+    expect(desc.find("[data-test=unavailable]").text()).toMatch(/^gone \(Unavailable/);
     expect(wrapper.find("[data-test=actions]").exists()).toBe(false);
     expect(wrapper.find("[data-test=children] a").attributes("href")).toBe("/@pub/topics/gas");
     expect(wrapper.find("[data-test=page-outlook] a").attributes("href")).toBe("/@pub/topics/energy/overview/outlook");
+    // A page summary's own cross links mute its unavailable ones.
+    expect(wrapper.find("[data-test=page-outlook] [data-test=unavailable]").text()).toMatch(/^lost/);
     expect(wrapper.find("[data-test=topic-analyses]").attributes("href")).toBe("/@pub/analyses?topic=energy");
   });
 
@@ -132,7 +143,12 @@ describe("reader views of a followed space", () => {
   });
 
   it("lists analyses filtered by the publisher's topics", async () => {
-    const item = { ...ANALYSIS, status: "active" as const };
+    const item = {
+      ...ANALYSIS,
+      status: "active" as const,
+      summary: "See [z](/@other/analyses/z).",
+      cross_links: [{ path: "/@other/analyses/z", space: "other", kind: "analysis" as const, key: "z", available: false }],
+    };
     const fn = mockApi({
       ...base,
       "GET /api/shared/pub/analyses?topic=gas&offset=0&limit=50": { body: { items: [item], total: 1 } },
@@ -141,6 +157,7 @@ describe("reader views of a followed space", () => {
     expect(calls(fn)).toContain("GET /api/shared/pub/analyses?topic=gas&offset=0&limit=50");
     expect(wrapper.find("[data-test=filter-topic]").findAll("option").map((o) => o.text().trim())).toEqual(["any", "Energy", "Gas"]);
     expect(wrapper.find("[data-test=analysis-old] a").attributes("href")).toBe("/@pub/analyses/old");
+    expect(wrapper.find("[data-test=analysis-old] [data-test=unavailable]").text()).toMatch(/^z/);
   });
 
   it("reads a link into the own space through the own routes", async () => {

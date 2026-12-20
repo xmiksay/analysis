@@ -11,7 +11,8 @@ import { useSharingStore } from "@/stores/sharing";
 const { t } = useI18n();
 const store = useSharingStore();
 const follows = useFollowsStore();
-const act = useAction();
+const followAct = useAction();
+const unfollowAct = useAction();
 
 type Available = { space: SpaceRef; description: string; offer: boolean };
 
@@ -31,14 +32,20 @@ const available = computed<Available[]>(() => {
   <section class="space-y-3" data-test="available">
     <h2 class="text-lg font-semibold">{{ t("sharing.available") }}</h2>
     <p class="text-sm text-slate-500">{{ t("sharing.availableHint") }}</p>
-    <p v-if="act.message.value" class="error" role="alert" data-test="follow-error">{{ act.message.value }}</p>
+    <p v-if="followAct.message.value" class="error" role="alert" data-test="follow-error">{{ followAct.message.value }}</p>
     <ul v-if="available.length" class="divide-y divide-slate-200 text-sm dark:divide-slate-800">
       <li v-for="a in available" :key="a.space.slug" class="flex flex-wrap items-center gap-3 py-2" :data-test="`available-${a.space.slug}`">
         <span class="font-medium">{{ a.space.name }}</span>
         <code class="text-xs text-slate-500">{{ a.space.slug }}</code>
         <span class="text-xs text-slate-500">{{ a.offer ? t("sharing.offer") : t("sharing.public") }}</span>
         <span v-if="a.description" class="w-full text-slate-600 dark:text-slate-400">{{ a.description }}</span>
-        <button type="button" class="btn ml-auto" :disabled="act.busy.value" data-test="follow" @click="act.run(() => store.follow(a.space.slug))">
+        <button
+          type="button"
+          class="btn ml-auto"
+          :disabled="followAct.busy.value"
+          data-test="follow"
+          @click="followAct.run(() => store.follow(a.space.slug))"
+        >
           {{ t("sharing.follow") }}
         </button>
       </li>
@@ -48,6 +55,7 @@ const available = computed<Available[]>(() => {
 
   <section class="space-y-3" data-test="follows">
     <h2 class="text-lg font-semibold">{{ t("sharing.follows") }}</h2>
+    <p v-if="unfollowAct.message.value" class="error" role="alert" data-test="unfollow-error">{{ unfollowAct.message.value }}</p>
     <ul v-if="follows.follows.length" class="divide-y divide-slate-200 text-sm dark:divide-slate-800">
       <li v-for="f in follows.follows" :key="f.publisher.slug" class="flex flex-wrap items-center gap-3 py-2" :data-test="`follow-${f.publisher.slug}`">
         <RouterLink :id="`follow-${f.publisher.slug}`" :to="`/@${f.publisher.slug}/`" class="link font-medium">{{ f.publisher.name }}</RouterLink>
@@ -57,9 +65,9 @@ const available = computed<Available[]>(() => {
           <ConfirmButton
             :message="t('sharing.confirmUnfollow', { name: f.publisher.name })"
             :confirm-label="t('sharing.unfollow')"
-            :disabled="act.busy.value"
+            :disabled="unfollowAct.busy.value"
             :describedby="`follow-${f.publisher.slug}`"
-            @confirm="act.run(() => store.unfollow(f.publisher.slug))"
+            @confirm="unfollowAct.run(() => store.unfollow(f.publisher.slug))"
           >
             {{ t("sharing.unfollow") }}
           </ConfirmButton>

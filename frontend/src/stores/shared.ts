@@ -49,11 +49,26 @@ export const useSharedStore = defineStore("shared", () => {
   return { tree, title, loadTree, topic, loadTopic, page, loadPage, analysis, loadAnalysis };
 });
 
-/** A followed space's analyses list (`space` travels with the query). */
-export const useSharedAnalysesStore = defineStore("sharedAnalyses", () =>
-  pagedList(
+/**
+ * A followed space's analyses list (`space` travels with the query). Another space's list is cleared at once:
+ * the previous space's items never show under this one while its answer is pending.
+ */
+export const useSharedAnalysesStore = defineStore("sharedAnalyses", () => {
+  const list = pagedList(
     ({ space, ...query }: SharedAnalysesQuery & { space: string }) => get("/api/shared/{space}/analyses", { params: { space }, query }),
     (a) => a.slug,
     SHARED_ANALYSES_PAGE,
-  ),
-);
+  );
+  let space: string | null = null;
+
+  function load(query: SharedAnalysesQuery & { space: string }): Promise<void> {
+    if (query.space !== space) {
+      space = query.space;
+      list.items.value = [];
+      list.total.value = 0;
+    }
+    return list.load(query);
+  }
+
+  return { ...list, load };
+});

@@ -130,25 +130,45 @@ pub async fn cross_links(
     Ok(report(&cross, &resolved))
 }
 
-/// A text of publisher `p` (`texts` joined as paragraphs) made readable in
-/// `style`, and its cross-space links with whether the reader may open them.
+/// A text of publisher `p` made readable in `style`, and its cross-space
+/// links with whether the reader may open them.
 pub async fn shared(
     db: &impl ConnectionTrait,
     p: &Publisher,
     style: &Style<'_>,
     md: &str,
 ) -> Result<(String, Vec<CrossLink>), AppError> {
-    let found = extract(md);
+    Ok(shared_all(db, p, style, &[md])
+        .await?
+        .pop()
+        .unwrap_or_default())
+}
+
+/// [`shared`] for each of `mds` (a page of a list), with one news lookup and
+/// one cross-link resolution for all of them.
+pub async fn shared_all(
+    db: &impl ConnectionTrait,
+    p: &Publisher,
+    style: &Style<'_>,
+    mds: &[&str],
+) -> Result<Vec<(String, Vec<CrossLink>)>, AppError> {
+    let found: Vec<_> = mds.iter().map(|md| extract(md)).collect();
     let news: Vec<Uuid> = found
-        .internal
         .iter()
+        .flat_map(|f| &f.internal)
         .filter(|t| t.kind == LinkTo::News)
         .filter_map(|t| Uuid::parse_str(&t.key).ok())
         .collect();
     let urls = content::news_urls(db, p.id(), &news).await?;
+    let mut seen = HashSet::new();
+    let cross: Vec<CrossTarget> = found
+        .iter()
+        .flat_map(|f| f.cross.iter().cloned())
+        .filter(|c| seen.insert(c.clone()))
+        .collect();
     let resolved = match style {
-        Style::Reader(scope) => for_reader(db, scope, &found.cross).await?,
-        Style::Web => for_web(db, &found.cross).await?,
+        Style::Reader(scope) => for_reader(db, scope, &cross).await?,
+        Style::Web => for_web(db, &cross).await?,
     };
     let (links, images) = match style {
         Style::Reader(_) => (
@@ -158,37 +178,38 @@ pub async fn shared(
         Style::Web => (format!("/p/{}", p.slug()), format!("/p/{}", p.slug())),
     };
     let reader = matches!(style, Style::Reader(_));
-    let text = rewrite(
-        md,
-        |dest| match classify(dest) {
-            Href::Internal(t) => match t.kind {
-                LinkTo::Analysis | LinkTo::Topic | LinkTo::OverviewPage => {
-                    Action::Dest(format!("{links}{}", t.path()))
-                }
-                LinkTo::News => Uuid::parse_str(&t.key)
-                    .ok()
-                    .and_then(|id| urls.get(&id))
-                    .and_then(|u| safe_url(u))
-                    .map_or(Action::Text, Action::Dest),
-                LinkTo::Review | LinkTo::Attachment => Action::Text,
-            },
-            Href::Cross(c) => match resolved.get(&c) {
-                Some(Some(d)) => Action::Dest(d.clone()),
-                // The reader's UI marks it unavailable (`cross_links`).
-                _ if reader => Action::Keep,
-                _ => Action::Text,
-            },
-            Href::External(_) => Action::Keep,
-            Href::Other if public_link(dest) => Action::Keep,
-            Href::Malformed(_) | Href::Other => Action::Text,
-        },
-        |src| match record_image(src) {
-            Some(ImageRef::Media(key)) => Action::Dest(format!("{images}/media/{key}")),
-            Some(ImageRef::Figure { attachment, sha256 }) => {
-                Action::Dest(format!("{images}/figures/{attachment}/{sha256}"))
+    let link = |dest: &str| match classify(dest) {
+        Href::Internal(t) => match t.kind {
+            LinkTo::Analysis | LinkTo::Topic | LinkTo::OverviewPage => {
+                Action::Dest(format!("{links}{}", t.path()))
             }
+            LinkTo::News => Uuid::parse_str(&t.key)
+                .ok()
+                .and_then(|id| urls.get(&id))
+                .and_then(|u| safe_url(u))
+                .map_or(Action::Text, Action::Dest),
+            LinkTo::Review | LinkTo::Attachment => Action::Text,
+        },
+        Href::Cross(c) => match resolved.get(&c) {
+            Some(Some(d)) => Action::Dest(d.clone()),
+            // The reader's UI marks it unavailable (`cross_links`).
+            _ if reader => Action::Keep,
             _ => Action::Text,
         },
-    );
-    Ok((text, report(&found.cross, &resolved)))
+        Href::External(_) => Action::Keep,
+        Href::Other if public_link(dest) => Action::Keep,
+        Href::Malformed(_) | Href::Other => Action::Text,
+    };
+    let image = |src: &str| match record_image(src) {
+        Some(ImageRef::Media(key)) => Action::Dest(format!("{images}/media/{key}")),
+        Some(ImageRef::Figure { attachment, sha256 }) => {
+            Action::Dest(format!("{images}/figures/{attachment}/{sha256}"))
+        }
+        _ => Action::Text,
+    };
+    Ok(mds
+        .iter()
+        .zip(&found)
+        .map(|(md, f)| (rewrite(md, &link, &image), report(&f.cross, &resolved)))
+        .collect())
 }

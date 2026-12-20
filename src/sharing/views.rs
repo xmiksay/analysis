@@ -33,9 +33,12 @@ pub struct SharedTopics {
 pub struct SharedPageSummary {
     pub slug: String,
     pub title: String,
+    /// Markdown, its links made readable here.
     pub summary: String,
     pub position: i32,
     pub updated_at: DateTime<Utc>,
+    /// The summary's links to other spaces' records.
+    pub cross_links: Vec<CrossLink>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -122,10 +125,15 @@ pub struct SharedAnalysisItem {
     pub confidence: Confidence,
     pub keywords: Vec<String>,
     pub topics: Vec<String>,
+    /// The summary's links to other spaces' records.
+    pub cross_links: Vec<CrossLink>,
     pub updated_at: DateTime<Utc>,
 }
 
+/// Only these: the own space's filters (`status`, `tag`, …) are rejected
+/// (MCP `list_analyses` with `space` fails visibly instead of ignoring them).
 #[derive(Debug, Default, Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
 #[into_params(parameter_in = Query)]
 pub struct SharedAnalysesQuery {
     /// Topic slug of the publisher: analyses linked to it or its descendants.

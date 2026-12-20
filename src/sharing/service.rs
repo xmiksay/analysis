@@ -99,6 +99,15 @@ async fn other(
     Ok(s)
 }
 
+fn grant_view(r: &PeerRow) -> GrantView {
+    GrantView {
+        reader: r.slug.clone(),
+        name: r.flag.then(|| r.name.clone()),
+        followed: r.flag,
+        created_at: r.created_at,
+    }
+}
+
 pub async fn grants(
     db: &impl ConnectionTrait,
     publisher: Uuid,
@@ -106,11 +115,7 @@ pub async fn grants(
     Ok(repo::grants(db, publisher)
         .await?
         .iter()
-        .map(|r| GrantView {
-            reader: space_ref(r),
-            followed: r.flag,
-            created_at: r.created_at,
-        })
+        .map(grant_view)
         .collect())
 }
 
@@ -134,11 +139,7 @@ pub async fn grant(
         .await?
         .into_iter()
         .find(|g| g.id == r.id)
-        .map(|g| GrantView {
-            reader: space_ref(&g),
-            followed: g.flag,
-            created_at: g.created_at,
-        })
+        .map(|g| grant_view(&g))
         .ok_or_else(|| anyhow::anyhow!("the grant just written"))?;
     txn.commit().await?;
     Ok((view, created))

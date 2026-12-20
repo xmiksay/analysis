@@ -106,6 +106,8 @@ fn html_response(body: String, indexable: bool) -> Response {
         h.insert(header::CONTENT_SECURITY_POLICY, csp);
     }
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static(CACHE_PAGE));
+    // The labels follow `Accept-Language`: a shared cache keys on it.
+    h.insert(header::VARY, HeaderValue::from_static("accept-language"));
     robots(&mut res, indexable);
     res
 }
@@ -179,7 +181,7 @@ async fn index(
             limit: Some(LATEST),
             ..SharedAnalysesQuery::default()
         };
-        let latest = read::analyses(&state.db, &p, &q).await?;
+        let latest = read::analyses(&state.db, &p, &Style::Web, &q).await?;
         let base = state.hosts.base_url();
         let s = site(&base, &p, lang);
         let body = html::index(&s, p.description(), &topics.items, &latest.items);
@@ -202,7 +204,7 @@ async fn topic(
             limit: Some(TOPIC_ANALYSES),
             ..SharedAnalysesQuery::default()
         };
-        let analyses = read::analyses(&state.db, &p, &q).await?;
+        let analyses = read::analyses(&state.db, &p, &Style::Web, &q).await?;
         let base = state.hosts.base_url();
         let s = site(&base, &p, lang);
         let md = with_blocks(

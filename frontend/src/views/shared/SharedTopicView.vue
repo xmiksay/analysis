@@ -53,7 +53,7 @@ watch([space, () => props.slug], ([s, slug]) => void load.run(() => store.loadTo
               <RouterLink :to="`${base}/topics/${slug}/overview/${p.slug}`" class="font-medium hover:underline">{{ p.title }}</RouterLink>
               <span class="text-xs text-slate-500">{{ formatDate(p.updated_at, locale) }}</span>
             </div>
-            <Markdown v-if="p.summary" :source="p.summary" :shared="space" :cross-links="d.cross_links" class="prose-sm" />
+            <Markdown v-if="p.summary" :source="p.summary" :shared="space" :cross-links="p.cross_links" class="prose-sm" />
           </li>
         </ul>
         <p v-else class="text-sm text-slate-500">{{ t("shared.noPages") }}</p>

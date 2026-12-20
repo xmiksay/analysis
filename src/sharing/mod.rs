@@ -54,7 +54,11 @@ pub enum FollowVia {
 /// A read grant the space gave.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct GrantView {
-    pub reader: SpaceRef,
+    /// The reader space's slug.
+    pub reader: String,
+    /// Its name, only once it follows (a grant must not disclose the name
+    /// of a private space).
+    pub name: Option<String>,
     /// The reader accepted it (follows the space).
     pub followed: bool,
     pub created_at: DateTime<Utc>,

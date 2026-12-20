@@ -112,6 +112,7 @@ export const topicDetail = (slug: string, o: Partial<TopicDetail> = {}): TopicDe
   series: [],
   backlinks: [],
   backlinks_total: 0,
+  cross_links: [],
   ...o,
 });
 

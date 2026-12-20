@@ -154,7 +154,7 @@ pub static TOOLS: &[ToolDef] = &[
         tool(
             "list_analyses",
             Read,
-            "Analyses, newest update first (default status active; limit 1–200, default 50); `space`: a followed space's (topic, q).",
+            "Analyses, newest update first (default status active; limit 1–200, default 50); `space`: a followed space's, then only topic, q, limit, offset (any other filter is refused).",
             &[],
             Some("list_analyses"),
         ),

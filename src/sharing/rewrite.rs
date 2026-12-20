@@ -163,12 +163,26 @@ fn apply(md: &str, mut edits: Vec<Edit>) -> String {
             // Inside an edit already made: never writes a byte twice.
             continue;
         }
-        out.push_str(md.get(copied..e.range.start).unwrap_or_default());
-        out.push_str(&e.with);
+        push(&mut out, md.get(copied..e.range.start).unwrap_or_default());
+        push(&mut out, &e.with);
         copied = e.range.end;
     }
-    out.push_str(md.get(copied..).unwrap_or_default());
+    push(&mut out, md.get(copied..).unwrap_or_default());
     out
+}
+
+/// Appends `chunk`; a `!` that would now open an image (`[x](/attachments/1)`
+/// as text `!` before a link) is escaped first.
+fn push(out: &mut String, chunk: &str) {
+    if chunk.starts_with('[')
+        && let Some(head) = out.strip_suffix('!')
+    {
+        let slashes = head.bytes().rev().take_while(|b| *b == b'\\').count();
+        if slashes % 2 == 0 {
+            out.insert(out.len() - 1, '\\');
+        }
+    }
+    out.push_str(chunk);
 }
 
 #[cfg(test)]
@@ -232,6 +246,25 @@ mod tests {
             md,
             "[a](</y%3E%20[z](/w)%20%3Cq>) [https\\:\\/\\/a\\.cz](</y%3E%20[z](/w)%20%3Cq>)"
         );
+    }
+
+    #[test]
+    fn a_bang_before_a_rewritten_link_never_makes_an_image() {
+        assert_eq!(
+            links("[!](/attachments/1)[c](/topics/a)"),
+            "\\![c](</@pub/topics/a>)"
+        );
+        assert_eq!(
+            links("[!](/attachments/1)[e](https://e.cz)"),
+            "\\![e](https://e.cz)"
+        );
+        assert_eq!(
+            links("[wow!](/attachments/1)[c](/topics/a)"),
+            "wow\\![c](</@pub/topics/a>)"
+        );
+        // Escaped already, or not before a link: left alone.
+        assert_eq!(links("\\![c](/topics/a)"), "\\![c](</@pub/topics/a>)");
+        assert_eq!(links("[!](/attachments/1) [c]"), "! [c]");
     }
 
     #[test]

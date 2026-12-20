@@ -1,7 +1,7 @@
 # Public and shared spaces (phase 11)
 
 Part of the API reference ([`../api.md`](../api.md)). Decisions: [`../plan.md`](../plan.md) → Public and
-shared spaces (phase 11). Module: `src/sharing/` ([`../architecture.md`](../architecture.md)).
+shared spaces (phase 11). Module: `src/sharing/` ([`../architecture/sharing.md`](../architecture/sharing.md)).
 
 A space can read another space's **results** — its topics (the tree), the topics' overview pages and its
 analyses that are not retracted — never its source material (news, articles, attachments, feeds, sources,
@@ -33,8 +33,8 @@ publisher's current version.
 | Route (space host) | Minimum | Answer |
 |---|---|---|
 | `PUT /api/sharing` | owner, no token | `{visibility?, indexable?, description?}`, a merge ([`domain.md`](domain.md#merge-writes): `null` = `private` / `false` / empty) → `SpaceInfo` (`GET /api/context` carries the same fields); `422 description too_long` |
-| `GET /api/sharing/grants` | owner, no token | `{items: [{reader: {slug, name}, followed, created_at}], total}`, by reader slug |
-| `POST /api/sharing/grants` | owner, no token | `{reader}` (a space slug) → `201` the grant, `200` when it existed; `422 reader unknown` (no such space) / `self`; `422 too_many_grants` |
+| `GET /api/sharing/grants` | owner, no token | `{items: [GrantView], total}`, by reader slug; `GrantView` = `{reader, name, followed, created_at}`: `reader` the slug, `name` only once it follows (else `null`: a grant must not disclose a private space's name) |
+| `POST /api/sharing/grants` | owner, no token | `{reader}` (a space slug) → `201` the `GrantView`, `200` when it existed; `422 reader unknown` (no such space) / `self`; `422 too_many_grants` |
 | `DELETE /api/sharing/grants/{reader}` | owner, no token | `204`, the reader's follow ends too; no grant → `404` |
 | `GET /api/sharing/offers` | owner, no token | grants to this space it does not follow yet: `{items: [{publisher: {slug, name}, description, created_at}], total}` |
 | `GET /api/sharing/directory` | owner, no token | the public spaces but this one, by name: `{items: [{space: {slug, name}, description, followed}], total}` |
@@ -60,20 +60,21 @@ and every content write keeps its own `space_id`.
 | Route (space host, viewer+, API tokens too) | Answer |
 |---|---|
 | `GET /api/shared/{space}/topics` | `{space: {slug, name}, items: [{slug, parent, title, position}]}`: the whole tree, flat |
-| `GET /api/shared/{space}/topics/{slug}` | `{space, topic, description, children, pages: [{slug, title, summary, position, updated_at}], cross_links, updated_at}` (no review, staleness, series or backlinks) |
+| `GET /api/shared/{space}/topics/{slug}` | `{space, topic, description, children, pages: [{slug, title, summary, position, updated_at, cross_links}], cross_links, updated_at}` (no review, staleness, series or backlinks; each page summary rewritten with its own `cross_links`) |
 | `GET /api/shared/{space}/topics/{slug}/overview/{page}` | `{space, topic, topic_title, slug, title, position, summary, body, updated_at, cross_links}` |
-| `GET /api/shared/{space}/analyses?topic=&q=&limit=&offset=` | `Paged` of `{slug, title, summary, status, relevance, impact, confidence, keywords, topics, updated_at}`: active and superseded, newest update first (`topic`: the publisher's slug incl. descendants, `422 topic unknown`) |
+| `GET /api/shared/{space}/analyses?topic=&q=&limit=&offset=` | `Paged` of `{slug, title, summary, status, relevance, impact, confidence, keywords, topics, cross_links, updated_at}`: active and superseded, newest update first (`topic`: the publisher's slug incl. descendants, `422 topic unknown`); each summary rewritten with its own `cross_links`; any other parameter (the own list's `status`, `tag`, …) → `422 {field} unknown` |
 | `GET /api/shared/{space}/analyses/{slug}` | `{space, slug, title, summary, body, status, supersedes, superseded_by, relevance, impact, confidence, keywords, topics, sources: [{url, domain, title, published_at}], news: [{title, url}], cross_links, created_at, updated_at}`; retracted → `404`; supersede links name only shared analyses |
 | `GET /api/shared/{space}/figures/{id}/{sha256}` | a figure of the publisher's attachment, only while one of its shared texts shows it (`/api/attachments/{id}/figures/{sha256}` in a summary, body or topic description); else `404` |
 | `GET /api/shared/{space}/media/{key}` | the publisher's article image `key` on the same condition (its stored blob, else fetched through the image proxy's rules: `502 media_unavailable`) |
-| `POST /api/render?space={space}` | a chart block of the publisher's shared text drawn with **its** series ([`series.md`](series.md)); a chart that no shared text holds → an error box (the series stay unlisted); a mermaid block as without `space` |
+| `POST /api/render?space={space}` | a chart block of the publisher's shared text drawn with **its** series ([`series.md`](series.md)); a chart that no shared text holds → an error box (the series stay unlisted); a mermaid block as without `space`. The shared texts holding every non-empty line of the block are read (20 at most, in a fixed order), then the block is matched exactly |
 
 Images are served `nosniff`, with the sandbox CSP, `Cache-Control: private, max-age=3600`. Nothing lists
 a publisher's attachments, media or series.
 
 ### A shared text, as the reader gets it
 
-The texts (topic descriptions, page summaries and bodies, analysis summaries and bodies) are rewritten on
+The texts (topic descriptions, page summaries and bodies, analysis summaries and bodies — also the summaries
+of the lists: a topic's pages, the analyses, MCP `get_topic` / `list_analyses` with `space`) are rewritten on
 read (`sharing::rewrite`, pure; markdown links and images only, code untouched):
 
 | In the publisher's text | Reader (`/api/shared/…`) | Public web (`/p/…`) |
@@ -87,14 +88,15 @@ read (`sharing::rewrite`, pure; markdown links and images only, code untouched):
 | `http(s)` / `mailto:` links | kept | kept |
 
 A rewritten destination is written in `<…>` with `<`, `>`, spaces and `\` percent-encoded, so a stored
-URL cannot inject markdown.
+URL cannot inject markdown; a `!` right before a rewritten link (the text of a link before it) is escaped,
+so a link never turns into an image.
 
 **In the UI** (phase 11 part B): the owner's Sharing tab of the settings manages all of the above; the
 reader views live at the SPA routes `/@{space}/`, `/@{space}/topics/{slug}`,
 `/@{space}/topics/{slug}/overview/{page}`, `/@{space}/analyses` and `/@{space}/analyses/{slug}` (exactly the
 paths of the cross-space links below, so a link opens its reader view), framed as "{name} · shared"; a
 `404` there reads "not available: not followed or no longer shared". A `/@{own slug}/…` path is redirected
-to the own route. Followed spaces are listed in the sidebar.
+to the own route. Followed spaces are listed in the sidebar. A grant lists the reader by its slug until it follows.
 
 ## Cross-space links
 
@@ -105,9 +107,10 @@ case-insensitive, one trailing `/` and a `#fragment` allowed, as the record path
 are malformed: a `link_unknown` warning, never stored.
 
 - **Stored** with their target space: `links.to_space` (the own space's links have `''`). They never
-  count as backlinks of the own space's records.
+  count as backlinks of the own space's records. A `/@{own slug}/…` link is stored as the own link
+  (`to_space = ''`), so it counts as a backlink like `/…`.
 - **Resolved at read time with the reader's permission**: every record view of the own space (analysis,
-  news item, overview page, review, attachment) carries `cross_links: [{path, space, kind, key,
+  news item, overview page, review, attachment, topic — its description) carries `cross_links: [{path, space, kind, key,
   available}]` — `available` when the target is the own space's record or a shared record (an analysis
   not retracted, a topic, an overview page) of a space it follows now. When the follow or the grant ends,
   the link stays in the text and turns unavailable; nothing is copied.
@@ -122,13 +125,17 @@ own slug and followed slugs, or `*` (the own space and every followed one); defa
 Followed spaces contribute their topics, overview pages and analyses that are not retracted (no news,
 attachments); every hit carries `space` (its slug). The `topic` and `tag` filters are the own space's:
 with either, followed spaces drop out. A slug that is neither the own nor a followed space → `422 spaces
-unknown`.
+unknown`. A hit's `snippet` is `ts_headline` over the stored text, not rewritten: plain text with only the
+match marks (`<b>`), which the UI escapes (`snippetHtml`), so a followed space's snippet never links
+anywhere; a path in it is the publisher's own, never one to follow.
 
 ## MCP
 
 The read tools `list_topics`, `get_topic`, `get_overview_page`, `list_analyses` and `get_analysis` take an
 optional `space` (a followed space's slug): the result is then the reader route's (above), errors alike
-(`not_found` for a space not followed). `search` takes `spaces` (default: the own space only, so the agent
+(`not_found` for a space not followed). `list_analyses` with `space` takes only `topic` (the publisher's),
+`q`, `limit`, `offset`; the own list's filters (`status`, `tag`, `relevance`, …) are refused (`validation`,
+`{field}: unknown`). `search` takes `spaces` (default: the own space only, so the agent
 stays focused). `list_followed_spaces` lists the follows. No tool manages trust, and no write tool takes a
 space. [`mcp.md`](mcp.md).
 
@@ -159,6 +166,10 @@ English by `Accept-Language`; OG `title`, `description`, `site_name`.
 - **Images and charts** are drawn on request through the renderer's cache (charts 60 s, diagrams a day),
   not frozen: a public page always shows the current version, and nothing is stored per page.
 - **Caching**: pages, sitemap and drawings `public, max-age=60` (a turn to private takes effect within a
-  minute in shared caches), images `public, max-age=300`.
+  minute in shared caches), images `public, max-age=300`. The pages carry `Vary: Accept-Language` (their
+  labels follow it).
 - **Rate limit**: the ingress limits `/p/` per client IP like `/s/` (60/min, burst 30;
   [`../deploy.md`](../deploy.md)).
+- **Known limit**: an anonymous `/p/{space}/figures/…` or `/media/…` request scans the publisher's shared
+  texts (`strpos`) to check the image is shown, and an image not stored is fetched through the publisher's
+  image proxy slots; left to the ingress rate limit for now.

@@ -53,6 +53,22 @@ async fn read_tools_take_a_followed_space() {
             assert_eq!(e["code"], "not_found", "{tool} {other}");
         }
     }
+    // The own space's filters do not apply to a followed space: refused, not
+    // silently dropped.
+    for (name, value) in [("status", "active"), ("tag", "x"), ("relevance", "high")] {
+        let e = v
+            .err("list_analyses", json!({"space": "mcp-pub", (name): value}))
+            .await;
+        assert_eq!(e["fields"][name], "unknown", "{name}: {e}");
+    }
+    let got = v
+        .ok(
+            "list_analyses",
+            json!({"space": "mcp-pub", "topic": "t", "q": "gadgets"}),
+        )
+        .await;
+    assert_eq!(got["total"], 1, "{got}");
+
     // Without `space`: the own space, as before (it has no topic `t`).
     let own = v.err("get_topic", json!({"slug": "t"})).await;
     assert_eq!(own["code"], "not_found");

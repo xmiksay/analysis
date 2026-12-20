@@ -222,6 +222,28 @@ async fn charts_draw_the_publishers_series_for_its_shared_texts() {
 }
 
 #[tokio::test]
+async fn a_shared_chart_is_found_among_many_starting_alike() {
+    let c = Ctx::new("rk").await;
+    let (r, p) = (&c.r, &c.p);
+    c.write(p, "/api/series/v", json!({"name": "V", "unit": "%"}))
+        .await;
+    // More texts than the candidates read, every one starting a chart alike.
+    for i in 0..25 {
+        let body = format!("```chart\nseries: v\nfrom: 2024-01-{:02}\n```\n", i + 1);
+        c.analysis(p, &format!("d{i}"), &body).await;
+    }
+    c.analysis(p, "real", "```chart\nseries: v\nfrom: 2025-06-30\n```\n")
+        .await;
+    c.trust().await;
+    let res = req(Method::POST, &r.host(), "/api/render?space=rk-p")
+        .session(&r.viewer.session)
+        .json(json!({"kind": "chart", "source": "series: v\nfrom: 2025-06-30\n"}))
+        .send(&c.app)
+        .await;
+    assert_eq!(res.header("x-render-status"), "ok", "{}", res.text());
+}
+
+#[tokio::test]
 async fn the_search_merges_followed_spaces() {
     let c = Ctx::new("rs").await;
     let (r, p) = (&c.r, &c.p);

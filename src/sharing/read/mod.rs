@@ -77,21 +77,34 @@ pub async fn topic(
         .filter(|c| c.parent_id == Some(t.id))
         .map(|c| c.slug.clone())
         .collect();
-    let pages = pages::repo::of_topic(db, p.id(), t.id)
+    let rows: Vec<_> = pages::repo::of_topic(db, p.id(), t.id)
         .await?
         .into_iter()
         .filter_map(|pg| match (pg.kind, pg.slug, pg.title) {
-            (PageKind::Page, Some(slug), Some(title)) => Some(SharedPageSummary {
-                slug,
-                title,
-                summary: pg.summary,
-                position: pg.position,
-                updated_at: pg.version_at,
-            }),
+            (PageKind::Page, Some(slug), Some(title)) => {
+                Some((slug, title, pg.summary, pg.position, pg.version_at))
+            }
             _ => None,
         })
         .collect();
-    let (description, cross_links) = text::shared(db, p, style, &t.description).await?;
+    let mut mds: Vec<&str> = vec![&t.description];
+    mds.extend(rows.iter().map(|r| r.2.as_str()));
+    let mut out = text::shared_all(db, p, style, &mds).await?.into_iter();
+    let (description, cross_links) = out.next().unwrap_or_default();
+    let pages = rows
+        .into_iter()
+        .zip(out)
+        .map(
+            |((slug, title, _, position, updated_at), (summary, cross_links))| SharedPageSummary {
+                slug,
+                title,
+                summary,
+                position,
+                updated_at,
+                cross_links,
+            },
+        )
+        .collect();
     Ok(SharedTopicDetail {
         space: space_ref(p),
         topic: tree_item(&t, &slugs),
@@ -112,9 +125,9 @@ async fn texts<const N: usize>(
 ) -> Result<([String; N], Vec<CrossLink>), AppError> {
     let mut out: [String; N] = std::array::from_fn(|_| String::new());
     let mut cross: Vec<CrossLink> = Vec::new();
-    for (i, md) in parts.iter().enumerate() {
-        let (t, c) = text::shared(db, p, style, md).await?;
-        out[i] = t;
+    let done = text::shared_all(db, p, style, &parts).await?;
+    for (slot, (t, c)) in out.iter_mut().zip(done) {
+        *slot = t;
         for link in c {
             if !cross.iter().any(|x| x.path == link.path) {
                 cross.push(link);
@@ -213,6 +226,7 @@ pub async fn analysis(
 pub async fn analyses(
     db: &impl ConnectionTrait,
     p: &Publisher,
+    style: &Style<'_>,
     f: &SharedAnalysesQuery,
 ) -> Result<Paged<SharedAnalysisItem>, AppError> {
     let page = Page::new(f.limit, f.offset)?;
@@ -231,18 +245,22 @@ pub async fn analyses(
         ..Filter::default()
     };
     let (rows, total) = analyses::repo::list(db, p.id(), filter, page.limit, page.offset).await?;
+    let summaries: Vec<&str> = rows.iter().map(|a| a.summary.as_str()).collect();
+    let texts = text::shared_all(db, p, style, &summaries).await?;
     let items = rows
         .into_iter()
-        .map(|a| SharedAnalysisItem {
+        .zip(texts)
+        .map(|(a, (summary, cross_links))| SharedAnalysisItem {
             slug: a.slug,
             title: a.title,
-            summary: a.summary,
+            summary,
             status: a.status,
             relevance: a.relevance,
             impact: a.impact,
             confidence: a.confidence,
             keywords: a.keywords,
             topics: a.topics,
+            cross_links,
             updated_at: a.updated_at,
         })
         .collect();
