@@ -7,6 +7,9 @@
 //!   `blob_sha256` released (the GC frees the blob), `file_deleted_at` set.
 //! - The queue's columns (`extract_lease_until`, `extract_attempts`) and its
 //!   index go; `extract_status` no longer takes `pending`.
+//! - `news.article_attempts`: the article fetcher's claims of a `pending`
+//!   article without a recorded result (it now extracts fetched PDFs in
+//!   process; one that kills the process fails after a few claims).
 //!
 //! Other files (images, ZIPs, plain files never extracted, failed PDFs) stay
 //! as they are. `down()` restores the schema, not the dropped files.
@@ -30,6 +33,12 @@ enum Attachments {
     ExtractLeaseUntil,
     ExtractAttempts,
     CreatedAt,
+}
+
+#[derive(DeriveIden, Clone, Copy)]
+enum News {
+    Table,
+    ArticleAttempts,
 }
 
 // Raw SQL: data updates (one joined to the other through a CTE), and the
@@ -77,10 +86,32 @@ impl MigrationTrait for Migration {
                     .drop_column(Attachments::ExtractAttempts)
                     .take(),
             )
+            .await?;
+        manager
+            .alter_table(
+                Table::alter()
+                    .table(News::Table)
+                    .add_column(
+                        ColumnDef::new(News::ArticleAttempts)
+                            .small_integer()
+                            .not_null()
+                            .default(0)
+                            .check(Expr::col(News::ArticleAttempts).gte(0)),
+                    )
+                    .take(),
+            )
             .await
     }
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        manager
+            .alter_table(
+                Table::alter()
+                    .table(News::Table)
+                    .drop_column(News::ArticleAttempts)
+                    .take(),
+            )
+            .await?;
         manager.get_connection().execute_unprepared(DOWN).await?;
         manager
             .alter_table(

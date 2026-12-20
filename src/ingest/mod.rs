@@ -8,8 +8,8 @@
 //!   same lease and slots.
 //! - **Articles** ([`articles`]): every [`ARTICLE_TICK`] the same with
 //!   `pending` articles (lease column `article_lease_until`, so a crashed
-//!   worker's rows are claimed again after [`ARTICLE_LEASE`]), one per free
-//!   [`fetch::ARTICLE_SLOTS`].
+//!   worker's rows are claimed again after [`ARTICLE_LEASE`], at most
+//!   [`ARTICLE_ATTEMPTS`] times), one per free [`fetch::ARTICLE_SLOTS`].
 //!
 //! Both fetch through [`fetch::Fetcher`] (egress rule, timeouts, size caps)
 //! and run their CPU work through [`off_runtime`]. Tests drive them through
@@ -42,6 +42,14 @@ pub const ARTICLE_TICK: Duration = Duration::from_secs(10);
 /// + 10 s processing + DB).
 pub const FEED_LEASE: chrono::Duration = chrono::Duration::minutes(10);
 pub const ARTICLE_LEASE: chrono::Duration = chrono::Duration::minutes(10);
+/// Claims of one article without a recorded result before it fails with
+/// [`INTERRUPTED`]: a fetched PDF that kills the process (OOM) is not
+/// claimed forever. Low, because a claim that found no extraction slot
+/// (`503 busy` after 10 s, retried after the lease) also counts.
+pub const ARTICLE_ATTEMPTS: i16 = 3;
+/// The stored error of an article claimed [`ARTICLE_ATTEMPTS`] times
+/// without a result.
+pub const INTERRUPTED: &str = "processing interrupted";
 /// The stored error when parsing / converting ran out of time.
 pub const PROCESSING_TIMED_OUT: &str = "processing timed out";
 

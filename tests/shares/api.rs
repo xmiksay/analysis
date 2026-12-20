@@ -177,6 +177,8 @@ async fn a_figure_is_frozen_from_its_blob() {
         filename: "n.txt".into(),
         source: AttachmentSource::Upload,
         origin_url: None,
+        base: None,
+        served_html: false,
         title: None,
         description: None,
         tags: Vec::new(),

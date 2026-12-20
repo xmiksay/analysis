@@ -10,6 +10,7 @@ use sea_orm::{
 use uuid::Uuid;
 
 use super::AttachmentSummary;
+use crate::domain::kinds::ExtractStatus;
 use crate::domain::tags::repo::live_slugs;
 use crate::entity::attachment::{self, Column};
 use crate::entity::attachment_figure;
@@ -136,6 +137,24 @@ pub async fn update_meta(
     am.title = Set(title);
     am.description = Set(description);
     am.tags = Set(tags);
+    am.updated_at = Set(now);
+    am.update(db).await
+}
+
+/// The locked legacy row `a` extracted at last: `ok` with `markdown`, its
+/// stored file dropped (the blob is the GC's once no row holds it).
+pub async fn set_extracted(
+    db: &impl ConnectionTrait,
+    a: AttachmentModel,
+    markdown: String,
+    now: DateTime<Utc>,
+) -> Result<AttachmentModel, DbErr> {
+    let mut am: attachment::ActiveModel = a.into();
+    am.extract_status = Set(ExtractStatus::Ok);
+    am.extract_error = Set(None);
+    am.markdown = Set(Some(markdown));
+    am.blob_sha256 = Set(None);
+    am.file_deleted_at = Set(Some(now));
     am.updated_at = Set(now);
     am.update(db).await
 }

@@ -110,9 +110,11 @@ So the pod's memory limit should be **2Gi** (request 256Mi), or **1.5Gi** with
 current 512Mi limit is too low for the worst case — raise it in Sourcelab/deploy. A hostile PDF can still exceed the extraction's share
 (huge embedded images, many rendered regions: pdf2md has no limits of its own,
 [xmiksay/pdfparser#1](https://github.com/xmiksay/pdfparser/issues/1)). An OOM kill restarts the pod; an
-upload that caused it is lost (nothing was stored; the client sees the connection fail). A fetched PDF
-article that caused it is claimed again after its lease — if it kills the process each time, disable
-fetching for its source.
+upload that caused it is lost (nothing was stored; the client sees the connection fail), and every other
+request or job in flight with it. A fetched PDF article that caused it is claimed again after its 10-minute
+lease, at most 3 times in all; then it fails with `processing interrupted` and stays failed until someone
+refetches it (or its domain) — so one such PDF restarts the pod at most 3 times per refetch. If restarts
+recur, look for news items `failed` with `processing interrupted` and disable fetching for their source.
 A timed-out extraction cannot be cancelled either: it keeps its slot (WARN `a PDF extraction outlived its
 timeout`, every minute, with the stuck and busy slot counts) until pdfium returns; a restart frees it.
 

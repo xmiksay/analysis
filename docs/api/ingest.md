@@ -210,8 +210,18 @@ figures as `/api/attachments/{id}/figures/{sha256}` images). Only its markdown a
 file — or the attachment the space already has of these bytes (another article of the same PDF shares it).
 The item gets `article_source: pdf`, `article_attachment` (its id) and `ok` with the markdown at once. A
 failed extraction fails the item with that fixed text (`not a readable PDF`, …; a previous article kept)
-and creates no attachment; a known legacy PDF whose extraction failed before #13 fails it with that
-error. No extraction slot free within 10 s: nothing is recorded, the item is claimed again after its lease.
+and creates no attachment; a known legacy PDF whose extraction failed before #13 is extracted again (on
+success that attachment becomes `ok` in place, [`attachments.md`](attachments.md#the-record); else the item
+fails with the new error). No extraction slot free within 10 s: nothing is recorded, the item is claimed
+again after its lease.
+
+**Attempts.** Every claim of a `pending` article counts (`news.article_attempts`); a recorded result, a
+refetch or an article written via the API resets the count. An item claimed **3 times** without a recorded
+result (`ingest::ARTICLE_ATTEMPTS`) whose last lease ran out fails with `processing interrupted` (a previous
+article kept) before the next claim, and is not claimed again until refetched: a PDF that kills the process
+(OOM, [`attachments.md`](attachments.md#extraction)) costs at most 3 restarts. The limit is low on purpose
+but not 1: a claim that found no extraction slot free (`503 busy` after 10 s) records nothing either and
+counts as an attempt.
 
 Without a blob storage the item is `failed`, `PDF articles need the blob storage`; beyond the space's 1000
 attachments, `too_many_attachments`. A refetch (also the domain-wide one) drops `article_attachment` and

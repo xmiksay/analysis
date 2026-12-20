@@ -29,6 +29,8 @@ pub async fn targets(db: &DatabaseConnection, storage: &Storage, f: &Fixture) ->
         filename: "image.png".into(),
         source: AttachmentSource::Upload,
         origin_url: None,
+        base: None,
+        served_html: false,
         title: None,
         description: None,
         tags: Vec::new(),

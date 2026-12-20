@@ -30,7 +30,10 @@ stack (workers and blocking threads) as a backstop for the parsers (feed XML, ma
 - **Article worker**: the same drain over `pending` articles (lease `article_lease_until`, fair across
   spaces, oldest first within one), 4 at a time, and writes the result only `WHERE article_status =
   'pending' AND article_lease_until = <its lease>`: a refetch, a manual article or a newer claim meanwhile
-  wins over a late result. A crashed worker's rows are claimed again after 10 minutes. No other lock: it
+  wins over a late result. A crashed worker's rows are claimed again after 10 minutes; each claim counts
+  `article_attempts` (reset by a result, a refetch, a manual article), and before claiming the worker fails
+  rows claimed `ARTICLE_ATTEMPTS` = 3 times whose lease ran out (`processing interrupted`; up to 100, id
+  order, `SKIP LOCKED`), so a PDF that kills the process is not claimed forever. No other lock: it
   updates one row. Per claim one query looks up the source record of now (exactly `news.domain`; none →
   the defaults): `fetch_articles = false` or `ignore` stores `none` without fetching; otherwise
   the `.md` variant is tried first when set (any failure falls back to the page), the site's

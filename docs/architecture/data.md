@@ -75,7 +75,9 @@ concurrent writers are ordered.
   extraction drops its file (`blob_sha256` → `NULL`, `file_deleted_at` set: the GC frees the blob); the
   columns `extract_lease_until` / `extract_attempts` and the index `attachments_extract_pending` go,
   `extract_status` loses `pending` (raw SQL: data updates, the replaced check). Images and legacy files
-  keep theirs. `down()` restores the schema, not the dropped files.
+  keep theirs. `news.article_attempts smallint NOT NULL DEFAULT 0` (`CHECK >= 0`): the article fetcher's
+  claims of a `pending` article without a recorded result (failed at 3, `processing interrupted`).
+  `down()` restores the schema (drops `article_attempts`), not the dropped files.
 - `m20261218_000001_auth_spaces` (uuid keys, `timestamptz`):
 
 | Table | Holds |
@@ -107,7 +109,7 @@ concurrent writers are ordered.
 | `tags` | space-global: `(space_id, slug)` key (slug immutable, DB check of its shape, 1–40), `name`, `description` (≤ 4 KiB), `color` (`#rrggbb`) |
 | `topics` | tree: `parent_id` → `(space_id, id)` (`NO ACTION`: no delete with children), `slug` unique per space, `title`, `description`, `position`, `tags text[]` (GIN) |
 | `sources` | per exact source domain: `(space_id, domain)` key (normalized, ≤ 500 per space), `relevance`, `include` / `exclude` (`text[]`, ≤ 20 each; selectors parsed by the API), `try_md_variant`, `user_agent` (≤ 200) / `accept_language` (≤ 100; printable ASCII checks), `fetch_articles`, `images` (`link` / `proxy`; phase 6), `created_at` / `updated_at` (phase 3 created it as `source_relevance`, with `topic_source_relevance` for topic overrides; phase 4b merged and dropped them) |
-| `news` | `url`, `canonical_url` (unique per space; both ≤ 2048 bytes, a `CHECK` that keeps the btree key small), `domain`, `title`, `summary`, `published_at`, `status`, article markdown / status / error / source, `article_lease_until` (phase 4), `article_attachment` (phase 8: the attachment a fetched PDF was extracted into), `feed_id` (FK to `feeds`, set null on delete) + `guid` (≤ 1024 bytes; unique per feed), `tags text[]` (GIN), `tsv` |
+| `news` | `url`, `canonical_url` (unique per space; both ≤ 2048 bytes, a `CHECK` that keeps the btree key small), `domain`, `title`, `summary`, `published_at`, `status`, article markdown / status / error / source, `article_lease_until` (phase 4), `article_attempts` (#13: claims without a recorded result), `article_attachment` (phase 8: the attachment a fetched PDF was extracted into), `feed_id` (FK to `feeds`, set null on delete) + `guid` (≤ 1024 bytes; unique per feed), `tags text[]` (GIN), `tsv` |
 | `feeds` | `url` unique per space (≤ 2048 bytes, ≤ 200 feeds per space), `title` (≤ 500, empty = from the feed), `poll_interval_minutes` (5–1440), `enabled`, `articles` (`auto` / `feed` / `fetch`), `etag` / `last_modified` (≤ 1024 bytes), `last_polled_at`, `next_poll_at` (due time), `poll_lease_until` (a poll in progress), `last_error` (≤ 1024 bytes) / `last_error_at`, `consecutive_failures` |
 | `news_topics` | triage links (cascade from both sides) |
 | `analyses` | `slug` unique per space, texts, `status`, `supersedes_id` (`ON DELETE SET NULL`), `relevance`, `impact`, `confidence`, `tags text[]` (GIN), `keywords text[]` (≤ 30), `tsv` |

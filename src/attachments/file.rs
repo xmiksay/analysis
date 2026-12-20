@@ -35,42 +35,83 @@ impl Kind {
 }
 
 /// The kind of `bytes` sent as `filename`, `None` when it is not accepted.
-/// The bytes decide (never the client's or the server's type): a PDF
-/// signature, a raster image ([`crate::media::sniff`]), else UTF-8 text
-/// without control characters. Text is HTML when, after a BOM and white
-/// space, it starts with `<!doctype html` or `<html` (any case), or its name
-/// ends with `.html` / `.htm` / `.xhtml`.
-pub fn kind(bytes: &[u8], filename: &str) -> Option<Kind> {
+/// The bytes decide acceptance (never the client's or the server's type): a
+/// PDF signature, a raster image ([`crate::media::sniff`]), else UTF-8 text
+/// without control characters that is not SVG ([`is_svg`]). Text is HTML
+/// when it starts with an HTML tag ([`starts_html`]), its name ends with
+/// `.html` / `.htm` / `.xhtml`, or `served_html` (a download's server said
+/// `text/html`: a hint between text and HTML only).
+pub fn kind(bytes: &[u8], filename: &str, served_html: bool) -> Option<Kind> {
+    let name = filename.to_ascii_lowercase();
     if bytes.starts_with(crate::ingest::fetch::PDF_MAGIC) {
         Some(Kind::Pdf)
     } else if let Some(image) = crate::media::sniff(bytes) {
         Some(Kind::Image(image))
-    } else if bytes.is_empty() || !is_text(bytes) {
+    } else if bytes.is_empty() || !is_text(bytes) || is_svg(bytes, &name) {
         None
-    } else if is_html(bytes, filename) {
+    } else if served_html
+        || starts_html(bytes)
+        || [".html", ".htm", ".xhtml"]
+            .iter()
+            .any(|e| name.ends_with(e))
+    {
         Some(Kind::Html)
     } else {
         Some(Kind::Text)
     }
 }
 
-fn is_html(bytes: &[u8], filename: &str) -> bool {
-    let head = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
-    let start = head
+/// The text after a BOM, white space, `<!-- … -->` comments and an `<?xml
+/// … ?>` declaration (on the first 64 KiB); empty when one of them is not
+/// closed there.
+fn prolog_skipped(bytes: &[u8]) -> &[u8] {
+    let head = bytes.get(..64 * 1024).unwrap_or(bytes);
+    let mut rest = head.strip_prefix(b"\xef\xbb\xbf").unwrap_or(head);
+    loop {
+        rest = rest.trim_ascii_start();
+        let end = if starts_ci(rest, b"<!--") {
+            b"-->".as_slice()
+        } else if starts_ci(rest, b"<?xml") {
+            b"?>".as_slice()
+        } else {
+            return rest;
+        };
+        rest = match rest.windows(end.len()).position(|w| w == end) {
+            Some(i) => rest.get(i + end.len()..).unwrap_or_default(),
+            None => return &[],
+        };
+    }
+}
+
+fn starts_ci(s: &[u8], prefix: &[u8]) -> bool {
+    s.get(..prefix.len())
+        .is_some_and(|h| h.eq_ignore_ascii_case(prefix))
+}
+
+/// `s` starts with `<tag` (any case) followed by its end: white space, `>`,
+/// `/` or the end of `s` (`<header` is no `<head`).
+fn starts_tag(s: &[u8], tag: &[u8]) -> bool {
+    starts_ci(s, tag)
+        && s.get(tag.len())
+            .is_none_or(|&b| b.is_ascii_whitespace() || b == b'>' || b == b'/')
+}
+
+/// After the prolog: `<!doctype html`, `<html`, `<head` or `<body`.
+fn starts_html(bytes: &[u8]) -> bool {
+    let rest = prolog_skipped(bytes);
+    [&b"<!doctype html"[..], b"<html", b"<head", b"<body"]
         .iter()
-        .position(|b| !b.is_ascii_whitespace())
-        .unwrap_or(head.len());
-    let head = head.get(start..).unwrap_or_default();
-    let starts = |tag: &[u8]| {
-        head.get(..tag.len())
-            .is_some_and(|h| h.eq_ignore_ascii_case(tag))
-    };
-    let name = filename.to_ascii_lowercase();
-    starts(b"<!doctype html")
-        || starts(b"<html")
-        || [".html", ".htm", ".xhtml"]
-            .iter()
-            .any(|e| name.ends_with(e))
+        .any(|tag| starts_tag(rest, tag))
+}
+
+/// SVG (text, but an image the system does not take): `<svg` or `<!doctype
+/// svg` after the prolog, or a `.svg` / `.svgz` name.
+fn is_svg(bytes: &[u8], name: &str) -> bool {
+    let rest = prolog_skipped(bytes);
+    starts_tag(rest, b"<svg")
+        || starts_tag(rest, b"<!doctype svg")
+        || name.ends_with(".svg")
+        || name.ends_with(".svgz")
 }
 
 /// UTF-8 (a sequence cut at the end allowed) without C0 controls but `\t`,
@@ -151,13 +192,15 @@ mod tests {
 
     #[test]
     fn kinds_by_their_bytes() {
-        assert_eq!(kind(b"%PDF-1.7\n...", "x.txt"), Some(Kind::Pdf));
+        assert_eq!(kind(b"%PDF-1.7\n...", "x.txt", true), Some(Kind::Pdf));
         assert_eq!(
-            kind(b"\x89PNG\r\n\x1a\n....", "x.pdf"),
+            kind(b"\x89PNG\r\n\x1a\n....", "x.pdf", false),
             Some(Kind::Image("image/png"))
         );
-        assert_eq!(kind("plain čeština\n".as_bytes(), "a.md"), Some(Kind::Text));
-        assert_eq!(kind(b"<svg onload=x>", "a.svg"), Some(Kind::Text));
+        assert_eq!(
+            kind("plain čeština\n".as_bytes(), "a.md", false),
+            Some(Kind::Text)
+        );
         for refused in [
             &b"PK\x03\x04rest"[..],
             &[0x1f, 0x8b, 8, 0],
@@ -165,12 +208,36 @@ mod tests {
             &[0xff, 0xfe, 0x00],
             b"",
         ] {
-            assert_eq!(kind(refused, "a.txt"), None, "{refused:?}");
+            assert_eq!(kind(refused, "a.txt", true), None, "{refused:?}");
         }
         // A multi-byte character cut by the window is still text.
         let mut long = "a".repeat(64 * 1024 - 1).into_bytes();
         long.extend("č".as_bytes());
-        assert_eq!(kind(&long, "a"), Some(Kind::Text));
+        assert_eq!(kind(&long, "a", false), Some(Kind::Text));
+    }
+
+    #[test]
+    fn svg_is_refused() {
+        for (bytes, name) in [
+            (&b"<svg onload=x>"[..], "a.txt"),
+            (
+                b"\xef\xbb\xbf <SVG xmlns='http://www.w3.org/2000/svg'/>",
+                "a",
+            ),
+            (b"<?xml version=\"1.0\"?>\n<!-- by hand -->\n<svg>", "a"),
+            (
+                b"<!DOCTYPE svg PUBLIC \"-//W3C//DTD SVG 1.1//EN\"><svg>",
+                "a",
+            ),
+            (b"plain words", "Logo.SVG"),
+            (b"plain words", "logo.svgz"),
+        ] {
+            // Also when a server calls it HTML.
+            assert_eq!(kind(bytes, name, true), None, "{name}: {bytes:?}");
+        }
+        // `<svgx` is no SVG tag; an SVG inside HTML is HTML.
+        assert_eq!(kind(b"<svgx>", "a", false), Some(Kind::Text));
+        assert_eq!(kind(b"<html><svg>", "a", false), Some(Kind::Html));
     }
 
     #[test]
@@ -179,19 +246,32 @@ mod tests {
             (&b"<!DOCTYPE html><p>x"[..], "a.txt"),
             (b"\xef\xbb\xbf \n <html lang=cs>", "a"),
             (b"<HTML>", "page"),
+            (b"<html", "page"),
+            (b"<head><title>x</title></head>", "a"),
+            (b"<BODY class=x>", "a"),
+            (b"<body/>", "a"),
+            (b"<!-- a --> <!-- b -->\n<!doctype html>", "a"),
+            (b"<?xml version=\"1.0\"?><!-- c --><html xmlns=x>", "a"),
             (b"<p>x</p>", "Page.HTM"),
             (b"plain", "a.xhtml"),
             (b"plain", "a.html"),
         ] {
-            assert_eq!(kind(bytes, name), Some(Kind::Html), "{name}");
+            assert_eq!(kind(bytes, name, false), Some(Kind::Html), "{name}");
         }
         for (bytes, name) in [
             (&b"<p>x</p>"[..], "a.md"),
             (b"text <html>", "a.txt"),
             (b"<htm", "a"),
+            (b"<header>x</header>", "a"),
+            (b"<bodyguard>", "a"),
+            (b"<!-- never closed <html>", "a"),
+            (b"<?xml version=\"1.0\"?><note/>", "a"),
         ] {
-            assert_eq!(kind(bytes, name), Some(Kind::Text), "{name}");
+            assert_eq!(kind(bytes, name, false), Some(Kind::Text), "{name}");
         }
+        // The server's `text/html` tells HTML from text, never more.
+        assert_eq!(kind(b"<p>x</p>", "a.md", true), Some(Kind::Html));
+        assert_eq!(kind(b"bin\x00ary", "a.html", true), None);
         assert_eq!(Kind::Html.content_type(), HTML);
         assert_eq!(Kind::Image("image/gif").content_type(), "image/gif");
     }

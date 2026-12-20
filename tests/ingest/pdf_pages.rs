@@ -1,11 +1,12 @@
 //! Test server routes for attachments: the fixture PDF (sent as a generic
 //! type: the bytes decide), a corrupt one, one with too many pages, a PDF and
-//! a file over the caps, and a feed whose articles are PDFs.
+//! a file over the caps, HTML pages (one behind a redirect, one known only
+//! by its `Content-Type`), and a feed whose articles are PDFs.
 
 use axum::Router;
 use axum::extract::State;
 use axum::http::header;
-use axum::response::{IntoResponse, Response};
+use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::get;
 
 use crate::server::{St, channel, item, xml};
@@ -37,6 +38,24 @@ pub fn routes() -> Router<St> {
             get(|| async {
                 let html = "<html><body><h1>Page</h1><a href=\"../other\">other</a></body></html>";
                 ([(header::CONTENT_TYPE, "text/html")], html).into_response()
+            }),
+        )
+        .route(
+            "/files/moved",
+            get(|| async { Redirect::temporary("/files/deep/dir/page") }),
+        )
+        .route(
+            "/files/deep/dir/page",
+            get(|| async {
+                let html = "<html><h1>Moved</h1><a href=\"../other\">other</a></html>";
+                ([(header::CONTENT_TYPE, "text/html")], html).into_response()
+            }),
+        )
+        .route(
+            "/files/fragment",
+            get(|| async {
+                let html = "<p>A <a href=\"x\">fragment</a></p>";
+                ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], html).into_response()
             }),
         )
         .route("/pdfs", get(feed))

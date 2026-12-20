@@ -1,6 +1,7 @@
 //! `m20261230_000001_markdown_only` over the data it finds (a binary of its
 //! own: `migration.rs` is at the size cap): an `ok` PDF loses its file, a
-//! pending one fails with its news, legacy files and images keep theirs.
+//! pending one fails with its news, legacy files and images keep theirs;
+//! `news.article_attempts` comes and goes.
 
 #[path = "common/mod.rs"]
 mod common;
@@ -79,6 +80,7 @@ async fn documents_keep_only_markdown() {
         "SELECT (SELECT markdown FROM attachments WHERE title = 'ok') AS md, \
            (SELECT extract_error FROM attachments WHERE title = 'pending') AS error, \
            (SELECT article_status || ':' || article_error FROM news) AS news, \
+           (SELECT article_attempts FROM news) AS attempts, \
            (SELECT count(*) FROM information_schema.columns WHERE table_schema = current_schema() \
              AND table_name = 'attachments' AND column_name LIKE 'extract_%') AS columns",
     )
@@ -92,6 +94,7 @@ async fn documents_keep_only_markdown() {
         r.try_get::<String>("", "news").expect("news"),
         "failed:processing interrupted"
     );
+    assert_eq!(r.try_get::<i16>("", "attempts").expect("attempts"), 0);
     // `extract_status` and `extract_error` stay; the queue's columns are gone.
     assert_eq!(r.try_get::<i64>("", "columns").expect("columns"), 2);
     let pending = "UPDATE attachments SET extract_status = 'pending' WHERE title = 'zip'";
@@ -106,6 +109,14 @@ async fn documents_keep_only_markdown() {
         )
         .await
         .expect("pending allowed");
+    let gone = row(
+        &db,
+        "SELECT count(*) AS n FROM information_schema.columns \
+         WHERE table_schema = current_schema() AND table_name = 'news' \
+           AND column_name = 'article_attempts'",
+    )
+    .await;
+    assert_eq!(gone.try_get::<i64>("", "n").expect("n"), 0);
     db.conn
         .execute_unprepared("UPDATE attachments SET extract_status = 'none' WHERE title = 'zip'")
         .await

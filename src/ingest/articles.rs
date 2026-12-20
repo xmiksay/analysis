@@ -12,7 +12,7 @@ use url::Url;
 use super::convert::{Filter, Format};
 use super::fetch::{self, Body, Conditional, Fetched, Fetcher, Headers, PDF_MAGIC, Target};
 use super::repo::{self, ArticleClaim, Outcome, Stored};
-use super::{ARTICLE_LEASE, Slot, drain, markdown, off_runtime};
+use super::{ARTICLE_ATTEMPTS, ARTICLE_LEASE, INTERRUPTED, Slot, drain, markdown, off_runtime};
 use crate::attachments::service::{self as attachments, save};
 use crate::domain::kinds::ArticleSource;
 use crate::domain::kinds::AttachmentSource;
@@ -37,9 +37,17 @@ pub enum Article {
 }
 
 /// Claims up to `limit` pending articles, leased for [`ARTICLE_LEASE`] (a
-/// crashed worker's claims become claimable again after it).
+/// crashed worker's claims become claimable again after it); first fails
+/// those claimed [`ARTICLE_ATTEMPTS`] times without a result ([`INTERRUPTED`]).
 pub async fn claim(db: &impl ConnectionTrait, limit: u64) -> Result<Vec<ArticleClaim>, AppError> {
-    Ok(repo::claim_articles(db, ARTICLE_LEASE, limit).await?)
+    let failed = repo::fail_interrupted_articles(db, ARTICLE_ATTEMPTS, INTERRUPTED).await?;
+    if failed > 0 {
+        tracing::warn!(
+            failed,
+            "articles failed after {ARTICLE_ATTEMPTS} interrupted attempts"
+        );
+    }
+    Ok(repo::claim_articles(db, ARTICLE_LEASE, ARTICLE_ATTEMPTS, limit).await?)
 }
 
 /// The `.md` variant of a page: a path ending with `/` gets `index.md`, an
@@ -186,6 +194,9 @@ async fn pdf(
         bytes: body.bytes.into(),
         source: AttachmentSource::Fetch,
         origin_url: Some(claim.url.clone()),
+        // A PDF: no links to resolve, never HTML.
+        base: None,
+        served_html: false,
         title: None,
         description: None,
         tags: Vec::new(),

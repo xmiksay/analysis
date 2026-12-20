@@ -134,7 +134,7 @@ pub async fn delete(
     post, path = "/api/attachments/from-url", tag = "attachments", request_body = FromUrlInput,
     responses(
         (status = 201, description = "Downloaded and stored as the upload (editor+); an HTML \
-            page's relative links resolve against the URL", body = Saved<AttachmentView>),
+            page's relative links resolve against the URL answered after redirects", body = Saved<AttachmentView>),
         (status = 200, description = "The space has these bytes: that attachment, unchanged",
             body = Saved<AttachmentView>),
         (status = 409, description = "`storage_not_configured`", body = ErrorBody),
@@ -159,13 +159,15 @@ pub async fn from_url(
         .ok_or(AppError::Conflict(STORAGE_NOT_CONFIGURED))?;
     let url = upload::url(&body.url)?;
     let _permit = upload::permit(&state).await?;
-    let (bytes, filename) = upload::download(&state.fetcher, &url).await?;
+    let d = upload::download(&state.fetcher, &url).await?;
     let creator = crate::domain::pages::service::actor(&state.db, &scope.0).await?;
     let new = save::NewFile {
-        bytes,
-        filename,
+        bytes: d.bytes,
+        filename: d.filename,
         source: crate::domain::kinds::AttachmentSource::Url,
         origin_url: Some(url),
+        base: Some(d.url),
+        served_html: d.served_html,
         title: body.title,
         description: body.description,
         tags: body.tags.unwrap_or_default(),

@@ -68,8 +68,19 @@ pub fn url(raw: &str) -> Result<String, AppError> {
     }
 }
 
-/// The file at `url` (through the egress rule, 60 s, 50 MiB) and its name.
-pub async fn download(fetcher: &Fetcher, url: &str) -> Result<(Bytes, String), AppError> {
+/// A downloaded file.
+pub struct Download {
+    pub bytes: Bytes,
+    /// The last segment of `url`.
+    pub filename: String,
+    /// The URL answered, after redirects (an HTML page's link base).
+    pub url: url::Url,
+    /// The server said `text/html` (a hint between text and HTML only).
+    pub served_html: bool,
+}
+
+/// The file at `url` (through the egress rule, 60 s, 50 MiB).
+pub async fn download(fetcher: &Fetcher, url: &str) -> Result<Download, AppError> {
     let fetched = fetcher
         .get(
             url,
@@ -79,7 +90,12 @@ pub async fn download(fetcher: &Fetcher, url: &str) -> Result<(Bytes, String), A
         )
         .await;
     match fetched {
-        Ok(Fetched::Body(body)) => Ok((body.bytes.into(), file::filename_of(&body.url))),
+        Ok(Fetched::Body(body)) => Ok(Download {
+            filename: file::filename_of(&body.url),
+            served_html: is_html_type(body.content_type.as_deref()),
+            bytes: body.bytes.into(),
+            url: body.url,
+        }),
         Ok(Fetched::NotModified) => Err(AppError::BadGateway("download_failed")),
         Err(FetchError::Refused | FetchError::PrivateAddress) => {
             Err(AppError::field("url", "not_allowed"))
@@ -90,6 +106,13 @@ pub async fn download(fetcher: &Fetcher, url: &str) -> Result<(Bytes, String), A
             Err(AppError::BadGateway("download_failed"))
         }
     }
+}
+
+/// A `Content-Type` of `text/html` (parameters and case aside).
+fn is_html_type(content_type: Option<&str>) -> bool {
+    content_type
+        .and_then(|t| t.split(';').next())
+        .is_some_and(|t| t.trim().eq_ignore_ascii_case("text/html"))
 }
 
 /// The parts of an upload.
@@ -204,6 +227,8 @@ pub async fn upload(
         filename,
         source: AttachmentSource::Upload,
         origin_url: None,
+        base: None,
+        served_html: false,
         title: f.title,
         description: f.description,
         tags: f.tags,

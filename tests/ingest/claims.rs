@@ -1,9 +1,10 @@
 //! The claims: due feeds only, `SKIP LOCKED` between concurrent claimers,
-//! the lease (database time), fairness across spaces, poll-now's lease.
+//! the lease (database time), fairness across spaces, poll-now's lease, an
+//! article's attempt limit.
 
-use analysis::ingest::{articles, poll};
+use analysis::ingest::{ARTICLE_ATTEMPTS, INTERRUPTED, articles, poll};
 use axum::http::{Method, StatusCode};
-use sea_orm::TransactionTrait;
+use sea_orm::{ConnectionTrait, Statement, TransactionTrait};
 use serde_json::json;
 
 use crate::Ctx;
@@ -128,4 +129,88 @@ async fn a_busy_space_does_not_starve_another() {
     assert_eq!(first[0].space_id, c.f.space.id);
     let second = articles::claim(&c.db.conn, 1).await.expect("claim");
     assert_eq!(second[0].space_id, b.space.id);
+}
+
+/// A pending article (refetched by the editor); its id.
+async fn pending_article(c: &Ctx, n: u32) -> String {
+    let url = format!("{}/article/{n}", c.srv.local);
+    let res = c
+        .call(
+            Method::PUT,
+            "/api/news",
+            Some(json!({"url": url, "title": "A"})),
+        )
+        .await;
+    let id = res.json()["id"].as_str().expect("id").to_string();
+    let res = c
+        .call(Method::POST, &format!("/api/news/{id}/refetch"), None)
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.text());
+    id
+}
+
+async fn attempts(c: &Ctx, id: &str) -> i16 {
+    let sql = format!("SELECT article_attempts AS n FROM news WHERE id = '{id}'");
+    c.db.conn
+        .query_one(Statement::from_string(
+            c.db.conn.get_database_backend(),
+            sql,
+        ))
+        .await
+        .expect("attempts")
+        .expect("a row")
+        .try_get("", "n")
+        .expect("n")
+}
+
+#[tokio::test]
+async fn an_article_claimed_without_result_fails_after_three_attempts() {
+    let c = Ctx::new("attempts").await;
+    let id = pending_article(&c, 1).await;
+    // Each claim ends without a result (the process killed), its lease runs out.
+    for n in 1..=ARTICLE_ATTEMPTS {
+        let claimed = articles::claim(&c.db.conn, 10).await.expect("claim");
+        assert_eq!(claimed.len(), 1, "attempt {n}");
+        assert_eq!(attempts(&c, &id).await, n);
+        c.expire_leases().await;
+    }
+    assert!(
+        articles::claim(&c.db.conn, 10)
+            .await
+            .expect("claim")
+            .is_empty()
+    );
+    let n = c.json(&format!("/api/news/{id}")).await;
+    assert_eq!(n["article_status"], "failed");
+    assert_eq!(n["article_error"], INTERRUPTED);
+    assert_eq!(attempts(&c, &id).await, 0);
+    assert!(
+        articles::claim(&c.db.conn, 10)
+            .await
+            .expect("claim")
+            .is_empty()
+    );
+
+    // A refetch starts over.
+    let res = c
+        .call(Method::POST, &format!("/api/news/{id}/refetch"), None)
+        .await;
+    assert_eq!(res.status, StatusCode::OK);
+    assert_eq!(attempts(&c, &id).await, 0);
+}
+
+#[tokio::test]
+async fn a_stored_article_resets_its_attempts() {
+    let c = Ctx::new("attempts-ok").await;
+    let id = pending_article(&c, 2).await;
+    assert_eq!(
+        articles::claim(&c.db.conn, 10).await.expect("claim").len(),
+        1
+    );
+    c.expire_leases().await;
+    // The second claim stores its result.
+    assert_eq!(c.fetch_articles().await, 1);
+    let n = c.json(&format!("/api/news/{id}")).await;
+    assert_eq!(n["article_status"], "ok", "{n}");
+    assert_eq!(attempts(&c, &id).await, 0);
 }

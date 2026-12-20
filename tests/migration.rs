@@ -195,7 +195,7 @@ async fn source_relevance_rows_become_sources() {
     let db = TestDb::new().await;
     let space = common::seed::Fixture::new(&db.conn, "mig").await.space.id;
     // Back to before the sources migration (the MCP, media, links, blobs, attachments,
-    // shares and series ones come after it).
+    // shares, series, sharing and markdown-only ones come after it).
     Migrator::down(&db.conn, Some(10)).await.expect("down");
     let topic = uuid::Uuid::new_v4();
     db.conn
@@ -292,7 +292,7 @@ async fn store_sources_become_proxy_on_rollback() {
         ))
         .await
         .expect("a store source");
-    // The attachments, shares and series migrations come after it.
+    // The attachments, shares, series, sharing and markdown-only migrations come after it.
     Migrator::down(&db.conn, Some(6)).await.expect("down");
     let row = db
         .conn
@@ -331,7 +331,7 @@ async fn pdf_articles_lose_their_source_on_rollback() {
         ))
         .await
         .expect("a PDF article");
-    // The shares and series migrations come after it.
+    // The shares, series, sharing and markdown-only migrations come after it.
     Migrator::down(&db.conn, Some(5)).await.expect("down");
     let row = db
         .conn
@@ -376,7 +376,7 @@ async fn shares_roll_back() {
         ))
         .await
         .expect("a share");
-    // The series migration comes after it.
+    // The series, sharing and markdown-only migrations come after it.
     Migrator::down(&db.conn, Some(4)).await.expect("down");
     let row = db
         .conn

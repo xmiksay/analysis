@@ -3649,7 +3649,7 @@ export interface operations {
                     "application/json": components["schemas"]["Saved_AttachmentView"];
                 };
             };
-            /** @description Downloaded and stored as the upload (editor+); an HTML page's relative links resolve against the URL */
+            /** @description Downloaded and stored as the upload (editor+); an HTML page's relative links resolve against the URL answered after redirects */
             201: {
                 headers: {
                     [name: string]: unknown;

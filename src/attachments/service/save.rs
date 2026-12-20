@@ -6,7 +6,11 @@
 //! extraction `422 file <its fixed text>`; nothing is created then.
 //!
 //! Bytes the space already has (SHA-256) return their attachment unchanged
-//! before any extraction. Blobs (an image, a PDF's figures) go first
+//! before any extraction — unless it is a legacy document whose extraction
+//! `failed`: then the bytes are extracted and, on success, that row becomes
+//! `ok` in place (its markdown and figures, its stored file dropped); a
+//! failure is the `422` of a new upload, the row left as it is. Blobs (an
+//! image, a PDF's figures) go first
 //! (`blobs::service::put`: each row, then its object), then in one
 //! transaction the attachment — under the space row's lock (the cap of
 //! [`MAX_ATTACHMENTS`] is exact), unless equal bytes won the race.
@@ -18,7 +22,7 @@ use std::path::Path;
 
 use bytes::Bytes;
 use chrono::Utc;
-use sea_orm::{DatabaseConnection, TransactionTrait};
+use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
 use url::Url;
 use uuid::Uuid;
 
@@ -50,7 +54,13 @@ pub struct NewFile {
     /// As sent (sanitized here).
     pub filename: String,
     pub source: AttachmentSource,
+    /// The URL requested (`origin_url` of the record).
     pub origin_url: Option<String>,
+    /// What an HTML page's relative links resolve against: a download's URL
+    /// after redirects (`None`: they are dropped).
+    pub base: Option<Url>,
+    /// A download's server said `text/html` ([`file::kind`]).
+    pub served_html: bool,
     /// Default: the file name.
     pub title: Option<String>,
     pub description: Option<String>,
@@ -74,6 +84,31 @@ enum Content {
     Document(Extracted),
 }
 
+/// A legacy document of these bytes whose extraction failed (no
+/// re-extraction route: an upload of its bytes retries it).
+fn is_retry(a: &AttachmentModel, kind: Kind) -> bool {
+    a.extract_status == ExtractStatus::Failed && !matches!(kind, Kind::Image(_))
+}
+
+/// The locked legacy row `a` turned `ok` with `done` (its figures' blob rows
+/// held, its file dropped).
+async fn extracted(
+    txn: &impl ConnectionTrait,
+    space_id: Uuid,
+    a: AttachmentModel,
+    done: Extracted,
+    now: chrono::DateTime<Utc>,
+) -> Result<AttachmentModel, AppError> {
+    for fig in &done.figures {
+        let (len, ct) = (fig.bytes.len(), fig.content_type);
+        blobs::service::keep(txn, space_id, &fig.sha256, len, ct).await?;
+    }
+    let figures = done.figures.into_iter().map(|f| f.sha256).collect();
+    let a = repo::set_extracted(txn, a, done.markdown, now).await?;
+    repo::insert_figures(txn, space_id, a.id, figures).await?;
+    Ok(a)
+}
+
 /// Stores `f` in the space: `(attachment, created, warnings)`. Bytes the
 /// space has already return their attachment unchanged (`created: false`;
 /// the metadata sent is then ignored). A new one beyond [`MAX_ATTACHMENTS`]
@@ -95,13 +130,16 @@ pub async fn save(
         f.description.as_deref(),
         validate::DESCRIPTION_MAX,
     )?;
-    let kind = file::kind(&f.bytes, &f.filename)
+    let kind = file::kind(&f.bytes, &f.filename, f.served_html)
         .ok_or_else(|| AppError::field("file", "unsupported_type"))?;
     let sha = sha256_hex(&f.bytes);
-    if let Some(a) = repo::find_by_sha(t.db, t.space_id, &sha).await? {
-        return Ok((a, false, Vec::new()));
-    }
-    let id = Uuid::new_v4();
+    // A legacy failed extraction of these bytes is extracted again, as `id`.
+    let retry = match repo::find_by_sha(t.db, t.space_id, &sha).await? {
+        Some(a) if is_retry(&a, kind) => Some(a.id),
+        Some(a) => return Ok((a, false, Vec::new())),
+        None => None,
+    };
+    let id = retry.unwrap_or_else(Uuid::new_v4);
     let size = f.bytes.len();
     let content = match kind {
         Kind::Image(content_type) => {
@@ -109,8 +147,7 @@ pub async fn save(
             Content::Image
         }
         Kind::Pdf | Kind::Text | Kind::Html => {
-            let base = f.origin_url.as_deref().and_then(|u| Url::parse(u).ok());
-            let done = extract::document(kind, id, f.bytes, base.as_ref(), t.temp_dir).await?;
+            let done = extract::document(kind, id, f.bytes, f.base.as_ref(), t.temp_dir).await?;
             let done = done.map_err(|error| AppError::field("file", error))?;
             for fig in &done.figures {
                 let (bytes, ct) = (fig.bytes.clone(), fig.content_type);
@@ -127,7 +164,14 @@ pub async fn save(
         existing = repo::lock_by_sha(&txn, t.space_id, &sha).await?;
     }
     if let Some(a) = existing {
-        // Equal bytes stored meanwhile; the blobs written here are the GC's.
+        let a = match content {
+            Content::Document(done) if a.id == id && is_retry(&a, kind) => {
+                extracted(&txn, t.space_id, a, done, now).await?
+            }
+            // Equal bytes stored (or extracted) meanwhile; the blobs written
+            // here are the GC's.
+            _ => a,
+        };
         txn.commit().await?;
         return Ok((a, false, Vec::new()));
     }

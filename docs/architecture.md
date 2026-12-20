@@ -313,7 +313,8 @@ news / the egress rule and ports with the flag off / isolation / 200 per space),
 conditional GET, redirects, backoff, limits, timeouts, dedup by GUID and canonical URL, ignore rule, triage
 order), `articles.rs` (ok / failed, refetch, lease recovery, markdown answers and `Accept`, processing
 timeout), `content.rs` (the `articles` setting), `claims.rs` (`SKIP LOCKED`: two claimers get disjoint
-feeds; leases vs interval change and poll-now; fairness across spaces; the worker drain), `sites.rs` (source
+feeds; leases vs interval change and poll-now; fairness across spaces; the worker drain; an article claimed 3
+times without a result fails `processing interrupted`, a stored one resets its attempts), `sites.rs` (source
 records at fetch time against `site_pages.rs`: selectors, include miss, `.md` variant, its skips and
 fallbacks, headers seen by the server, fetching disabled or `ignore`), `sites_api.rs` (records, validation,
 the 500 cap, the domain-wide refetch of the exact domain, space isolation), `media.rs` / `media_limits.rs`
@@ -327,8 +328,9 @@ object served through the proxy and stored again, `store` without a storage = pr
 `store` queues registered and failed images), `attachments.rs` (upload typed by the bytes — text and HTML kept as
 markdown, an image stored, the rest `unsupported_type` — and deduplicated, limits incl. the 1000 cap, an image's
 download headers, a document's `410`, the metadata merge, delete + GC, the removed file routes), `attachments_api.rs`
-(links and backlinks, list filters and search, `from-url` incl. an HTML page's links, a failed extraction and the
-egress rule), `attachments_pdf.rs` (pdfium from `make pdfium`, the fixture `tests/fixtures/report.pdf`: markdown +
+(links and backlinks, list filters and search, `from-url` incl. an HTML page's links — also behind a redirect —, a
+`text/html` answer without an HTML start, a failed extraction and the egress rule), `attachments_legacy.rs` (a legacy
+`failed` PDF extracted in place by an upload or a fetched article of its bytes; a failing retry leaves it), `attachments_pdf.rs` (pdfium from `make pdfium`, the fixture `tests/fixtures/report.pdf`: markdown +
 figures served, no blob of the PDF, dedup; a corrupt PDF, 301 pages, a page over the area cap, empty pages refused
 with nothing created; an unwritable temp dir → `503`), `attachments_limits.rs` (the stale temp file sweep, equal bytes
 and the cap under concurrent uploads), `pdf_articles.rs` (the article fetcher's PDFs against `pdf_pages.rs`: extracted
@@ -363,7 +365,7 @@ space's series, error boxes with `X-Render-Status`, the chart cache per space dr
 output / wall-clock limits within bounded time, the negative cache), `tests/shares/blocks.rs` (blocks frozen as SVG images
 served `image/svg+xml`, `render_failed`, a temporary failure → `503 render_busy` with nothing stored, the share PDF's and the
 export's `.svg` assets), `tests/mcp/series.rs` (the series tools equal REST, `delete_points` / `remove_series` behind the switch),
-`tests/migration_series.rs` (the series migration rolled back, non-finite values refused by the table); `tests/migration_markdown.rs` (#13's data migration: an `ok` PDF loses its file, a pending one fails with its news, legacy files and images keep theirs); the role table rows in `roles_series.rs`.
+`tests/migration_series.rs` (the series migration rolled back, non-finite values refused by the table); `tests/migration_markdown.rs` (#13's data migration: an `ok` PDF loses its file, a pending one fails with its news, legacy files and images keep theirs; `news.article_attempts` added and dropped); the role table rows in `roles_series.rs`.
 Unit tests: the period grammar, a write's points, `auto_bucket`, the series merge and query values, the chart block parser,
 ticks and labels, the chart snapshots, the sanitizer's XSS vectors (`render/sanitize/tests.rs`), fences, the cache, the mermaid pre-checks, child outcomes and negative cache.
 Phase 11 tests (`tests/sharing/`, `tests/mcp/shared.rs`, `tests/migration_sharing.rs`, `roles_sharing.rs`, unit

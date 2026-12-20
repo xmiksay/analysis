@@ -197,6 +197,21 @@ async fn files_are_downloaded_from_a_url() {
             .is_some_and(|m| m.contains(&other)),
         "{page}"
     );
+    // Behind a redirect: against the URL answered; `origin_url` the one asked.
+    let moved = format!("{}/files/moved", c.srv.local);
+    let page = from(json!({"url": moved})).await.json();
+    assert_eq!(page["origin_url"], moved);
+    let other = format!("[other]({}/files/deep/other)", c.srv.local);
+    let md = page["markdown"].as_str().unwrap_or_default();
+    assert!(md.contains(&other), "{page}");
+    // No HTML start: the server's `text/html` tells it from text.
+    let page = from(json!({"url": format!("{}/files/fragment", c.srv.local)})).await;
+    assert_eq!(page.status, StatusCode::CREATED, "{}", page.text());
+    let page = page.json();
+    assert_eq!(page["content_type"], "text/html; charset=utf-8");
+    let link = format!("[fragment]({}/files/x)", c.srv.local);
+    let md = page["markdown"].as_str().unwrap_or_default();
+    assert!(md.contains(&link), "{page}");
     // A failed extraction is refused with its reason.
     let bad = from(json!({"url": format!("{}/files/corrupt.pdf", c.srv.local)})).await;
     assert_eq!(bad.status, StatusCode::UNPROCESSABLE_ENTITY);

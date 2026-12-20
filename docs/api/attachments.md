@@ -10,20 +10,22 @@ tags) as in [`domain.md`](domain.md); how the blobs are stored and collected:
 
 ## What is accepted
 
-Typed by the **bytes** (never the client's or the server's claim), the file name only tells HTML from text:
+Accepted by the **bytes** (never the client's or the server's claim); the file name — and, for a
+download, the server's `Content-Type: text/html` — only tells HTML from text:
 
 | Kind | Detected | Kept | `content_type` |
 |---|---|---|---|
 | PDF | the `%PDF-` signature | markdown + figures ([below](#extraction)) | `application/pdf` |
-| HTML | UTF-8 text (no control characters but tab / line breaks, judged on the first 64 KiB) that starts — after a BOM and white space — with `<!doctype html` or `<html` (any case), or whose name ends with `.html` / `.htm` / `.xhtml` | markdown | `text/html; charset=utf-8` |
+| HTML | UTF-8 text (no control characters but tab / line breaks, judged on the first 64 KiB) that starts — after a BOM, white space, `<!-- … -->` comments and an `<?xml … ?>` declaration — with `<!doctype html`, `<html`, `<head` or `<body` (any case, the tag name ended by white space, `>` or `/`), whose name ends with `.html` / `.htm` / `.xhtml`, or that a download's server sent as `text/html` | markdown | `text/html; charset=utf-8` |
 | text / markdown | any other such UTF-8 text | markdown | `text/plain; charset=utf-8` |
 | image | the PNG / JPEG / GIF / WebP / AVIF signature | the file | `image/png` … |
 
-Anything else (ZIP, gzip, binary, an empty file, SVG — that is text) → `422` `file` `unsupported_type`;
-nothing is created. Attachments stored before #13 that are none of these (ZIPs, plain files never
-extracted, PDFs whose extraction failed) **stay as legacy**: readable, downloadable, deletable, but no new
-ones can be created and nothing extracts them again (to retry a failed PDF, delete it and upload it again:
-equal bytes would return the legacy one).
+Anything else (ZIP, gzip, binary, an empty file) → `422` `file` `unsupported_type`; so is **SVG**,
+though it is text: one that starts (after the same prolog) with `<svg` or `<!doctype svg`, or whose name
+ends with `.svg` / `.svgz`. Nothing is created. Attachments stored before #13 that are none of these (ZIPs,
+plain files never extracted, PDFs whose extraction failed) **stay as legacy**: readable, downloadable,
+deletable, but no new ones can be created. A legacy document whose extraction `failed` is extracted again
+when its bytes are uploaded, downloaded or fetched as an article again ([below](#the-record)).
 
 ## The record
 
@@ -51,14 +53,18 @@ bytes as another attachment (equal bytes: the same one) and leaves the old one �
 place. Every route that creates or serves a file needs the blob storage (`ANALYSIS__STORAGE_KIND`; an
 image and a PDF's figures live there); without it they answer `409 storage_not_configured`. Uploading bytes
 the space already has returns **that attachment, unchanged**, before any extraction (`200` instead of
-`201`; the title, description and tags sent are ignored — `PUT` changes them).
+`201`; the title, description and tags sent are ignored — `PUT` changes them). The one exception is a
+legacy document whose extraction `failed` (there is no re-extract route): the bytes are extracted, and on
+success **that attachment** becomes `ok` in place — its markdown and figures, `extract_error` cleared, its
+stored file dropped (`file_deleted_at` set, the blob left to the GC) — answered `200`; a failed extraction
+is the `422` of a new upload and leaves the attachment as it was.
 
 ## Routes
 
 | Route | Min | Notes |
 |---|---|---|
 | `POST /api/attachments` | editor | `multipart/form-data`: part `file` (with its file name; ≤ 50 MiB), optional `title`, `description`, `tags` (one part per slug; ≤ 64 KiB each) → `Saved<AttachmentView>` `201` / `200` (deduplicated). `400` not multipart; `422` `file` `required` / `too_large` / `too_many` (two files) / `unsupported_type` / an extraction's fixed text ([below](#extraction)), an unknown part `unknown`, `title` / `description` `too_long`, `tags` `too_many`; `422 too_many_attachments`; `503 busy` |
-| `POST /api/attachments/from-url` | editor | `{url, title?, description?, tags?}`: the server downloads it through the egress-guarded fetcher (the feeds' rule: public addresses, ports 80 / 443 / 8080 / 8443, ≤ 5 redirects each re-checked; 60 s; 50 MiB) → as the upload, `source: url`; an HTML page's relative links resolve against the URL. `422 url` `invalid` (not http(s)) / `too_long` (> 2048 bytes) / `not_allowed` (the egress rule) / `too_large`, the upload's `file` reasons; `502 download_failed` (status, timeout, connection; the cause only logged) |
+| `POST /api/attachments/from-url` | editor | `{url, title?, description?, tags?}`: the server downloads it through the egress-guarded fetcher (the feeds' rule: public addresses, ports 80 / 443 / 8080 / 8443, ≤ 5 redirects each re-checked; 60 s; 50 MiB) → as the upload, `source: url`, `origin_url` the URL sent; an HTML page's relative links resolve against the URL that answered (after redirects), and its `Content-Type: text/html` makes text without an HTML start HTML (never accepts anything). `422 url` `invalid` (not http(s)) / `too_long` (> 2048 bytes) / `not_allowed` (the egress rule) / `too_large`, the upload's `file` reasons; `502 download_failed` (status, timeout, connection; the cause only logged) |
 | `GET /api/attachments` | viewer | newest first, paged; `q` (full text: title, description, markdown), `tag`, `content_type` (a prefix: `application/pdf`, `image/`, `text/`); items without description and markdown, `tags` as slugs |
 | `GET /api/attachments/{id}` | viewer | `AttachmentView`: everything above, the whole markdown; `offset` / `limit` (characters, `limit` 1–100 000) return only that window of it (`next_offset`). `422 limit out_of_range` |
 | `PUT /api/attachments/{id}` | editor | `{title?, description?, tags?}`: a **merge** ([`domain.md`](domain.md#merge-writes)), update only (`404` for an unknown id; content comes by `POST`) → `Saved<AttachmentView>` `200` |
@@ -90,7 +96,7 @@ record, no blob.
 
 - **Text / markdown** goes through the converter's markdown side, **HTML** through its HTML side (scripts,
   styles, event handlers and raw HTML dropped; http(s) / mailto links only, relative links resolved against
-  the download URL or dropped for an upload): the first 4 MiB read, ≤ 1 MiB written (`*[Article
+  the download's final URL (after redirects) or dropped for an upload): the first 4 MiB read, ≤ 1 MiB written (`*[Article
   truncated]*`), images turned into links; 60 s.
 - **A PDF** goes through pdf2md (pdfium) on a temporary copy (`ANALYSIS__TEMP_DIR`): at most 300 pages, none
   larger than 2.1 million pt² (width × height: A2 fits), both read from the page tree first; 60 s in all.
@@ -111,7 +117,7 @@ The fixed texts (`fields.file` of the `422`; `extract_error` of a legacy `failed
 | `processing timed out` | the extraction took more than 60 s. pdfium cannot be stopped: the job runs on in the background holding its slot (and its temporary file) until pdfium returns — logged as a WARN every minute until it ends |
 | `processing failed` | the job ended abnormally (a panic in it, an I/O error inside pdf2md) |
 | `PDF support unavailable` | `libpdfium.so` could not be loaded (logged at ERROR) |
-| `processing interrupted` | legacy only: an extraction of the former background worker that never recorded a result, or that was still `pending` at the upgrade (the migration failed it, with the news items awaiting it) |
+| `processing interrupted` | legacy only: an extraction of the former background worker that never recorded a result, or that was still `pending` at the upgrade (the migration failed it, with the news items awaiting it). Also a news item's `article_error` when the article fetcher claimed it 3 times without recording a result ([`ingest.md`](ingest.md#pdf-articles)) |
 | `file missing in the storage` | legacy only (the former worker) |
 
 A temporary copy that cannot be written (the temp directory) is a transient `503 unavailable`.
@@ -120,6 +126,9 @@ A temporary copy that cannot be written (the temp directory) is a transient `503
 ([xmiksay/pdfparser#1](https://github.com/xmiksay/pdfparser/issues/1): limits, cancellation, a bytes API,
 the binding). The checks above bound pages and page size only. A hostile PDF can still use a lot of memory
 with a huge embedded image (pdf2md decodes every image XObject at full resolution) or many rendered vector
-regions, or keep a slot busy past the timeout; a process killed by it (OOM) loses only that request (the
-upload fails, nothing was stored; a fetched article is claimed again after its lease). Size the memory limit as
-in [`../deploy.md`](../deploy.md#blob-storage-phase-8).
+regions, or keep a slot busy past the timeout. A process killed by it (OOM) loses every request and job in
+flight, not only that one: the pod restarts. An upload that caused it is lost (nothing was stored), so a
+client retrying it kills the pod again. A fetched PDF article that caused it is claimed again after its
+10-minute lease, at most **3 times** in all; then it fails with `processing interrupted` and is not claimed
+again until refetched — so one hostile PDF costs at most 3 restarts per refetch. Size the memory limit as in
+[`../deploy.md`](../deploy.md#blob-storage-phase-8).
