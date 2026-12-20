@@ -12,8 +12,12 @@
 //! self-contained: its `use` paths start only from [`CONVERTER_ROOTS`] and it
 //! never names [`CONVERTER_FORBIDDEN`] (the app, html5ever's tree builder) —
 //! its tests included.
+//!
+//! Third rule (`sharing.rs`): reads across spaces go through
+//! `sharing::scope` (a `ReadScope` or a public space) only.
 
 mod converter;
+mod sharing;
 
 use std::path::{Path, PathBuf};
 

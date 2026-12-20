@@ -117,7 +117,7 @@ onMounted(() => feeds.load().catch(() => undefined));
 
       <section v-if="item.summary" class="space-y-2">
         <h2 class="text-lg font-semibold">{{ t("content.summary") }}</h2>
-        <Markdown :source="item.summary" :linked-news="item.linked_news" />
+        <Markdown :source="item.summary" :linked-news="item.linked_news" :cross-links="item.cross_links" />
       </section>
 
       <section class="space-y-2" data-test="article">
@@ -141,6 +141,7 @@ onMounted(() => feeds.load().catch(() => undefined));
           v-if="item.article_markdown"
           :source="item.article_markdown"
           :linked-news="item.linked_news"
+          :cross-links="item.cross_links"
           images
           :figures="item.article_attachment"
         />

@@ -18,6 +18,8 @@ use crate::domain::{
 };
 use crate::error::AppError;
 use crate::extract::{self, Body, Params, Rejected};
+use crate::sharing;
+use crate::sharing::routes::reader;
 use crate::space::scope::{Need, SpaceScope};
 
 /// Why a call failed: a domain error (a tool result with `isError`) or bad
@@ -72,6 +74,18 @@ impl Args {
         }
     }
 
+    /// An optional string argument, taken out of the rest.
+    fn optional(&mut self, name: &str) -> Result<Option<String>, Failure> {
+        match self.0.remove(name) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::String(s)) => Ok(Some(s)),
+            Some(_) => Err(Failure::Protocol(ErrorData::invalid_params(
+                format!("`{name}` must be a string"),
+                None,
+            ))),
+        }
+    }
+
     /// The other arguments as the operation's body / query input.
     fn rest<T: DeserializeOwned>(&mut self) -> Result<T, Failure> {
         Ok(extract::from_value(Value::Object(std::mem::take(
@@ -120,11 +134,23 @@ pub async fn call(state: &AppState, scope: &SpaceScope, name: &str, mut a: Args)
         "list_skills" => out(skills::routes::list(st(), need(s)?, Params(a.rest()?)).await),
         "get_skill" => out(skills::routes::get(st(), need(s)?, Path(a.key("slug")?)).await),
         "list_tags" => out(tags::routes::list(st(), need(s)?).await),
-        "list_topics" => out(topics::routes::list(st(), need(s)?).await),
-        "get_topic" => out(topics::routes::get(st(), need(s)?, Path(a.key("slug")?)).await),
+        "list_topics" => match a.optional("space")? {
+            Some(sp) => out(reader::topics(st(), need(s)?, Path(sp)).await),
+            None => out(topics::routes::list(st(), need(s)?).await),
+        },
+        "get_topic" => {
+            let slug = a.key("slug")?;
+            match a.optional("space")? {
+                Some(sp) => out(reader::topic(st(), need(s)?, Path((sp, slug))).await),
+                None => out(topics::routes::get(st(), need(s)?, Path(slug)).await),
+            }
+        }
         "get_overview_page" => {
-            let path = Path((a.key("topic")?, a.key("slug")?));
-            out(pages::routes::get_page(st(), need(s)?, path).await)
+            let (topic, slug) = (a.key("topic")?, a.key("slug")?);
+            match a.optional("space")? {
+                Some(sp) => out(reader::page(st(), need(s)?, Path((sp, topic, slug))).await),
+                None => out(pages::routes::get_page(st(), need(s)?, Path((topic, slug))).await),
+            }
         }
         "list_news" => out(news::routes::list(st(), need(s)?, Params(a.rest()?)).await),
         "get_news" => out(news::routes::get(st(), need(s)?, Path(a.key("id")?)).await),
@@ -134,8 +160,18 @@ pub async fn call(state: &AppState, scope: &SpaceScope, name: &str, mut a: Args)
             window.limit.get_or_insert(attachments::window::MCP_LIMIT);
             out(attachments::routes::get_one(st(), need(s)?, id, Params(window)).await)
         }
-        "list_analyses" => out(analyses::routes::list(st(), need(s)?, Params(a.rest()?)).await),
-        "get_analysis" => out(analyses::routes::get(st(), need(s)?, Path(a.key("slug")?)).await),
+        "list_analyses" => match a.optional("space")? {
+            Some(sp) => out(reader::analyses(st(), need(s)?, Path(sp), Params(a.rest()?)).await),
+            None => out(analyses::routes::list(st(), need(s)?, Params(a.rest()?)).await),
+        },
+        "get_analysis" => {
+            let slug = a.key("slug")?;
+            match a.optional("space")? {
+                Some(sp) => out(reader::analysis(st(), need(s)?, Path((sp, slug))).await),
+                None => out(analyses::routes::get(st(), need(s)?, Path(slug)).await),
+            }
+        }
+        "list_followed_spaces" => out(sharing::routes::list_follows(st(), need(s)?).await),
         "search" => out(search::routes::get_search(st(), need(s)?, Params(a.rest()?)).await),
         "work_queue" => out(staleness::routes::get_work_queue(st(), need(s)?).await),
         "list_feeds" => out(feeds::routes::list(st(), need(s)?).await),

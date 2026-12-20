@@ -32,7 +32,7 @@ describe("settings", () => {
     expect(pageCalls(fn)).toEqual([]);
   });
 
-  it("gives owners the general, authentication, e-mail and access tabs", async () => {
+  it("gives owners the general, authentication, e-mail, access and sharing tabs", async () => {
     mockApi({ "GET /api/space/settings": { body: SETTINGS } });
     const { wrapper } = await mountApp("/settings", spaceCtx("owner"));
     expect(wrapper.findAll("[data-test=tabs] button").map((b) => b.text())).toEqual([
@@ -40,6 +40,7 @@ describe("settings", () => {
       "Authentication",
       "E-mail",
       "Access",
+      "Sharing",
     ]);
     expect(wrapper.find("[data-test=rename-form]").exists()).toBe(true);
   });

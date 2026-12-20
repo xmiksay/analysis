@@ -248,6 +248,8 @@ pub async fn detail(
     let target = Target::new(LinkTo::Topic, t.slug.clone());
     let (backlinks, backlinks_total) =
         links::service::backlinks(db, space_id, &target, None).await?;
+    let cross_links =
+        crate::sharing::read::text::cross_links(db, space_id, &[&t.description]).await?;
     Ok(TopicDetail {
         topic,
         children,
@@ -256,5 +258,6 @@ pub async fn detail(
         series: linked,
         backlinks,
         backlinks_total,
+        cross_links,
     })
 }

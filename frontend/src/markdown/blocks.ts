@@ -59,8 +59,8 @@ function prune(): void {
  * while). `release` when the block goes away: a request nobody waits for any more is aborted. A failed request
  * (network, 4xx / 5xx) is not kept, so the next mount asks again.
  */
-export function acquire(kind: RenderKind, source: string): { promise: Promise<Rendered>; release: () => void } {
-  const key = `${kind}\n${source}`;
+export function acquire(kind: RenderKind, source: string, space?: string): { promise: Promise<Rendered>; release: () => void } {
+  const key = `${space ?? ""}\n${kind}\n${source}`;
   let entry = cache.get(key);
   if (entry?.settled && Date.now() - entry.at > TTL[kind]) {
     drop(key, entry);
@@ -72,7 +72,8 @@ export function acquire(kind: RenderKind, source: string): { promise: Promise<Re
   } else {
     const controller = new AbortController();
     const e: Entry = { kind, controller, refs: 0, settled: false, at: Date.now(), bytes: 0, promise: Promise.resolve({ svg: "", ok: false }) };
-    e.promise = postText("/api/render", { kind, source }, { accept: "image/svg+xml", signal: controller.signal }).then(
+    const query = space ? { space } : undefined;
+    e.promise = postText("/api/render", { kind, source }, { accept: "image/svg+xml", signal: controller.signal, query }).then(
       ({ text, headers }) => {
         e.settled = true;
         e.at = Date.now();
@@ -115,9 +116,10 @@ export type BlockLabels = Record<RenderKind, string> & { loading: string; failed
 /**
  * Draws one block into `el`: a loading line, then the SVG (the server's error box too, marked
  * `data-render-status="error"`); a failed request shows `failed` and unhides the block's source (`pre`), if `el`
- * holds one. Returns the cleanup: the answer is then ignored and an unshared request aborted.
+ * holds one. Returns the cleanup: the answer is then ignored and an unshared request aborted. `space`: a followed
+ * space whose shared text holds the block (its charts read that space's series).
  */
-export function mountBlock(el: HTMLElement, kind: RenderKind, source: string, labels: BlockLabels): () => void {
+export function mountBlock(el: HTMLElement, kind: RenderKind, source: string, labels: BlockLabels, space?: string): () => void {
   const status = document.createElement("p");
   status.className = "text-sm text-slate-500";
   status.setAttribute("data-test", "render-status");
@@ -125,7 +127,7 @@ export function mountBlock(el: HTMLElement, kind: RenderKind, source: string, la
   el.append(status);
   el.removeAttribute("data-render-status");
   el.setAttribute("aria-busy", "true");
-  const { promise, release } = acquire(kind, source);
+  const { promise, release } = acquire(kind, source, space);
   let gone = false;
   const done = (state: string) => {
     el.removeAttribute("aria-busy");
@@ -158,12 +160,12 @@ export function mountBlock(el: HTMLElement, kind: RenderKind, source: string, la
 }
 
 /** Fills every placeholder `renderMarkdown` left in `root` (`[data-render]` with its source in a hidden `pre`). */
-export function hydrateBlocks(root: HTMLElement, labels: BlockLabels): () => void {
+export function hydrateBlocks(root: HTMLElement, labels: BlockLabels, space?: string): () => void {
   const cleanups: (() => void)[] = [];
   for (const el of Array.from(root.querySelectorAll<HTMLElement>("[data-render]"))) {
     const kind = el.dataset.render;
     if ((kind !== "chart" && kind !== "mermaid") || el.hasAttribute("data-render-status") || el.hasAttribute("aria-busy")) continue;
-    cleanups.push(mountBlock(el, kind, el.querySelector("pre code")?.textContent ?? "", labels));
+    cleanups.push(mountBlock(el, kind, el.querySelector("pre code")?.textContent ?? "", labels, space));
   }
   return () => cleanups.forEach((c) => c());
 }

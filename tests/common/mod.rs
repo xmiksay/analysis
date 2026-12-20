@@ -12,6 +12,7 @@ pub mod mail;
 pub mod oidc;
 pub mod request;
 pub mod seed;
+pub mod sharing;
 
 use std::path::PathBuf;
 use std::sync::Arc;

@@ -2,6 +2,7 @@ use sea_orm::entity::prelude::*;
 
 use crate::space::access::AccessMode;
 use crate::space::role::Role;
+use crate::space::visibility::Visibility;
 
 /// A space with its own OIDC provider, optional SMTP and access policy.
 /// `oidc_client_secret` and `smtp_url` are encrypted (`crypto.rs`).
@@ -29,6 +30,13 @@ pub struct Model {
     pub mcp_remove_tools: bool,
     /// The MCP server's `tools/list` carries output schemas (default `false`).
     pub mcp_output_schemas: bool,
+    /// `private` (default) or `public`: readable by anyone on the web and by
+    /// any space that follows it without a grant (phase 11).
+    pub visibility: Visibility,
+    /// The public pages may be indexed (`index`, canonical URLs, a sitemap).
+    pub indexable: bool,
+    /// One line for the public directory (≤ 500 chars).
+    pub description: String,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

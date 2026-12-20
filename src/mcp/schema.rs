@@ -43,6 +43,14 @@ fn deref(schema: &'static Value) -> Option<&'static Value> {
     }
 }
 
+/// [`deref`] of a schema that is not the document's own.
+fn deref_owned(schema: &Value) -> Option<Value> {
+    match schema["$ref"].as_str() {
+        Some(r) => component(r.strip_prefix(COMPONENTS)?).cloned(),
+        None => Some(schema.clone()),
+    }
+}
+
 /// `value` with component refs pointed at `$defs`; collects their names.
 fn relink(value: &Value, refs: &mut BTreeSet<String>) -> Value {
     match value {
@@ -123,6 +131,13 @@ pub fn input(tool: &ToolDef) -> Map<String, Value> {
             required.extend(body["required"].as_array().into_iter().flatten().cloned());
         }
     }
+    if tool.shared.is_some() {
+        props.insert(
+            "space".into(),
+            json!({"type": "string", "description": "A followed space's slug \
+                (`list_followed_spaces`): read its shared record instead (read-only)"}),
+        );
+    }
     let mut root = json!({"type": "object", "properties": props, "additionalProperties": false});
     if !required.is_empty() {
         root["required"] = Value::Array(required);
@@ -134,9 +149,18 @@ pub fn input(tool: &ToolDef) -> Map<String, Value> {
 /// without descriptions: the structure is what a client validates, and every
 /// listed tool's schema costs the agent context.
 pub fn output(tool: &ToolDef) -> Option<Map<String, Value>> {
-    let op = operation(tool.op?)?;
-    let body = op.pointer("/responses/200/content/application~1json/schema")?;
-    let mut out = Value::Object(standalone(deref(body)?));
+    let body = |id: &str| {
+        operation(id)?
+            .pointer("/responses/200/content/application~1json/schema")
+            .cloned()
+    };
+    let own = body(tool.op?)?;
+    let root = match tool.shared {
+        // With `space` the result is the reader operation's body.
+        Some(shared) => json!({"anyOf": [own, body(shared)?]}),
+        None => deref_owned(&own)?,
+    };
+    let mut out = Value::Object(standalone(&root));
     undescribed(&mut out);
     match out {
         Value::Object(map) => Some(map),

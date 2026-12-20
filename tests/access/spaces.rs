@@ -23,7 +23,8 @@ async fn rename_validates_the_name() {
     assert_eq!(
         ok.json(),
         json!({"slug": "acme", "name": "Acme Corp", "managed_by_idp": false,
-               "mcp_remove_tools": false, "mcp_output_schemas": false})
+               "mcp_remove_tools": false, "mcp_output_schemas": false,
+                    "visibility": "private", "indexable": false, "description": ""})
     );
     for (bad, reason) in [(" ".to_string(), "required"), ("x".repeat(101), "too_long")] {
         let res = rename(bad).send(&app).await;

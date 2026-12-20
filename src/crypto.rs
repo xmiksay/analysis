@@ -208,6 +208,9 @@ mod tests {
             created_at: chrono::Utc::now(),
             mcp_remove_tools: false,
             mcp_output_schemas: false,
+            visibility: crate::space::visibility::Visibility::Private,
+            indexable: false,
+            description: String::new(),
         };
         let e = open_space_secret(&key(7), &s, Field::SmtpUrl, &stored).expect_err("wrong key");
         assert!(matches!(e, AppError::Unavailable(_)));

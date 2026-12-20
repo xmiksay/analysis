@@ -17,6 +17,7 @@ use uuid::Uuid;
 use crate::entity::{space, user};
 use crate::space::access::AccessMode;
 use crate::space::role::Role;
+use crate::space::visibility::Visibility;
 
 pub use users::UserModel;
 
@@ -95,6 +96,9 @@ pub async fn insert(db: &impl ConnectionTrait, new: NewSpace) -> Result<SpaceMod
         created_at: Set(chrono::Utc::now()),
         mcp_remove_tools: Set(false),
         mcp_output_schemas: Set(false),
+        visibility: Set(Visibility::Private),
+        indexable: Set(false),
+        description: Set(String::new()),
     }
     .insert(db)
     .await
@@ -114,6 +118,9 @@ pub struct SpaceUpdate {
     pub allowed_email_domains: Option<Vec<String>>,
     pub mcp_remove_tools: Option<bool>,
     pub mcp_output_schemas: Option<bool>,
+    pub visibility: Option<Visibility>,
+    pub indexable: Option<bool>,
+    pub description: Option<String>,
 }
 
 /// Updates the given columns of space `id`; returns the row as stored.
@@ -138,6 +145,9 @@ pub async fn update(
         allowed_email_domains: set(u.allowed_email_domains),
         mcp_remove_tools: set(u.mcp_remove_tools),
         mcp_output_schemas: set(u.mcp_output_schemas),
+        visibility: set(u.visibility),
+        indexable: set(u.indexable),
+        description: set(u.description),
         ..Default::default()
     }
     .update(db)

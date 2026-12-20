@@ -7,14 +7,17 @@ backend, Vue 3 SPA embedded in the binary. The system never calls an LLM.
 - Agreed scope, decisions and phases: [`docs/plan.md`](../docs/plan.md) — read before any feature work.
 - Architecture and module layout: [`docs/architecture.md`](../docs/architecture.md); database + concurrency
   [`docs/architecture/data.md`](../docs/architecture/data.md), ingest workers + converter
-  [`docs/architecture/ingest.md`](../docs/architecture/ingest.md).
+  [`docs/architecture/ingest.md`](../docs/architecture/ingest.md), public and shared spaces (the `sharing` module, its tests)
+  [`docs/architecture/sharing.md`](../docs/architecture/sharing.md).
 - HTTP routes, access model, role rules: [`docs/api.md`](../docs/api.md); the content routes (tags, topics, news,
   analyses, overview, search): [`docs/api/domain.md`](../docs/api/domain.md); attachments (upload, PDF
   extraction): [`docs/api/attachments.md`](../docs/api/attachments.md); feeds, article fetching, article images + the `/api/media/{key}` proxy, sources (relevance + fetch settings + images), triage:
   [`docs/api/ingest.md`](../docs/api/ingest.md); the MCP server (`/api/mcp`, tools, connecting Claude Code):
   [`docs/api/mcp.md`](../docs/api/mcp.md); shares and export (snapshots, the public `/s/{token}` on the base
   host, PDFs through mdcast): [`docs/api/shares.md`](../docs/api/shares.md); time series, ```` ```chart ```` /
-  ```` ```mermaid ```` blocks, `POST /api/render` and the SVG sanitizer: [`docs/api/series.md`](../docs/api/series.md).
+  ```` ```mermaid ```` blocks, `POST /api/render` and the SVG sanitizer: [`docs/api/series.md`](../docs/api/series.md);
+  public and shared spaces (visibility, grants, follows, `/api/shared/{space}/…`, cross-space links
+  `/@{space}/…`, the public pages `/p/{space}/…`): [`docs/api/spaces.md`](../docs/api/spaces.md).
 - Deployment (prod `analysis.sourcelab.cz` on release tags, test `analysis.sc-l.eu` on master builds; Argo CD,
   ansible, DNS, first space, upgrade / rollback / recovery): [`docs/deploy.md`](../docs/deploy.md).
 
@@ -46,7 +49,9 @@ Everything goes through `make` (`make help` lists targets). `CARGO_BUILD_JOBS=4`
   Node is `frontend/.nvmrc` = the `node:` image. Bump them together (`make pins-check`).
 - Integration tests need Postgres (`TEST_DATABASE_URL`); they fail, not skip, without it.
 - Every domain query is scoped by `space_id`; never trust an id from the client without its space. A handler
-  gets the space only through the `Viewer` / `Editor` / `Admin` / `Owner` extractors (`space/scope.rs`).
+  gets the space only through the `Viewer` / `Editor` / `Admin` / `Owner` extractors (`space/scope.rs`);
+  another space's records only through `sharing::scope` (a `ReadScope` or a public space: the `Publisher`
+  is built there alone, `src/layering/sharing.rs`). Writes never cross spaces.
 - Layers (`docs/architecture.md` → Layers): only a **repository** (`repo.rs` or a `repo/` directory) touches the
   database — `crate::entity`, SeaORM query builders / `ActiveModel`, `Statement` / raw SQL, `repo_util` (SQL
   builder), row locks (`SELECT … FOR [NO KEY] UPDATE / KEY SHARE`) and `ON CONFLICT` inserts. Elsewhere a `sea_orm::` path must be on the allowlist in `src/layering/`

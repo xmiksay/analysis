@@ -26,6 +26,7 @@ pub mod patch;
 pub mod render;
 pub mod repo_util;
 pub mod shares;
+pub mod sharing;
 pub mod shutdown;
 pub mod spa;
 pub mod space;

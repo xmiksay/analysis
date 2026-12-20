@@ -139,7 +139,7 @@ A tree per space: `parent_id` (same space), max depth 8 (a root is depth 1), `ti
 | Route | Min | Notes |
 |---|---|---|
 | `GET /api/topics` | viewer | `{items: [Topic], total}`, the whole tree as a flat list by `position`, then `title`; each has `id`, `parent_id`, `parent` (slug), `tags` (objects) and `series` (slugs of its linked time series, phase 10: [`series.md`](series.md)) |
-| `GET /api/topics/{slug}` | viewer | `{topic, children: [slug], pages: [{slug, title, summary, position, tags, updated_at, stale, newer_analyses}], review: {exists, summary, tags, updated_at, stale, newer_analyses}, series: [{slug, name, unit}], backlinks, backlinks_total}` (the links to `/topics/{slug}` itself, [Links](#links)) |
+| `GET /api/topics/{slug}` | viewer | `{topic, children: [slug], pages: [{slug, title, summary, position, tags, updated_at, stale, newer_analyses}], review: {exists, summary, tags, updated_at, stale, newer_analyses}, series: [{slug, name, unit}], backlinks, backlinks_total, cross_links}` (the links to `/topics/{slug}` itself, [Links](#links); `cross_links`: the description's links to other spaces, [`spaces.md`](spaces.md#cross-space-links)) |
 | `PUT /api/topics/{slug}` | editor | `{title?, description?, parent?, position?, tags?}` — a merge (`title` required for a new topic; `parent: null` moves it to the root; a new topic: root, position 0, no tags); answers `Topic` + `warnings`. Parent under the topic itself or its subtree → `409 topic_cycle`; deeper than 8 levels (the moved subtree counted) → `422 parent too_deep`; unknown parent → `422 parent unknown` |
 | `DELETE /api/topics/{slug}` | editor | `204`; a topic with subtopics → `409 topic_has_children`. Deletes its news / analysis links, its overview pages and review; never the news or analyses (an analysis may be left without topics until its next write) |
 
@@ -276,6 +276,12 @@ routes are exactly these):
   most 100; `backlinks_total` counts them all. `key` as in the table above (an overview page
   `{topic}/{page}`, a review its topic slug); a review's `title` is its topic's. A topic's backlinks are
   links to `/topics/{slug}` only, not to its pages or review.
+- **Cross-space links** (phase 11): `/@{space}/analyses/{slug}`, `/@{space}/topics/{slug}`,
+  `/@{space}/topics/{slug}/overview/{page}` link another space's shared records. They are stored with
+  their target space (never a backlink here), warn `link_unknown` when the space cannot read the target
+  at write time, and every view above carries **`cross_links`**: `[{path, space, kind, key, available}]`
+  — `available` while the record is this space's own or a shared record of a space it follows
+  ([`spaces.md`](spaces.md#cross-space-links)).
 - **`linked_news`** (analysis, overview page, review, news, attachment — its description and markdown): `[{url, id, title}]` — the external http(s)
   URLs of the record's texts whose [canonical form](#news) is the canonical URL of a stored news item of
   the space (a news item never lists itself); `url` as written (each distinct one once, in text order, so
@@ -313,11 +319,16 @@ number of news items in status `new`.
 
 ## Search
 
-`GET /api/search?q=&kind=&topic=&status=&tag=&relevance=&since=&until=&limit=&offset=` (viewer) → ranked
-`{items: [{kind, key, topic, title, snippet, rank, updated_at}], total}` over analyses (title, summary,
+`GET /api/search?q=&kind=&topic=&status=&tag=&relevance=&since=&until=&spaces=&limit=&offset=` (viewer) → ranked
+`{items: [{space, kind, key, topic, title, snippet, rank, updated_at}], total}` over analyses (title, summary,
 keywords, body), news (title, summary, article), overview pages (title, summary, body of the current version;
-reviews are not searched) and attachments (title, description, extracted markdown). `key`: the analysis slug,
-the news or attachment id, or `{topic}/{page}`; `topic` only for pages.
+reviews are not searched), attachments (title, description, extracted markdown) and topics (phase 11:
+title A, description B, matched on the fly). `key`: the analysis or topic slug,
+the news or attachment id, or `{topic}/{page}`; `topic` only for pages; `space`: the hit's space slug.
+`spaces` (phase 11): followed spaces too — their topics, overview pages and analyses that are not
+retracted — as a comma-separated list of slugs (the own one included or not) or `*`; default the own
+space only; another slug → `422 spaces unknown` ([`spaces.md`](spaces.md#search)). `topic` and `tag` are
+the own space's: with either, followed spaces drop out.
 Weights: titles A, summaries, attachment descriptions and analysis keywords B, bodies / articles / extracted
 markdown C (tags are not indexed); ordered by `ts_rank`, then newest. `snippet`
 is a `ts_headline` of the summary + body (an attachment: description + markdown), for an analysis its keywords first (so a keyword-only hit is highlighted too) (matches in `<b>…</b>`, original diacritics kept; the text is

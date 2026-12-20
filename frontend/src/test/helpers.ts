@@ -23,7 +23,19 @@ export function spaceCtx(role: Role | null, { loggedIn = true, managedByIdp = fa
   return {
     kind: "space",
     user: loggedIn ? ME : null,
-    space: role && loggedIn ? { slug: "acme", name: "Acme", managed_by_idp: managedByIdp, mcp_remove_tools: false, mcp_output_schemas: false } : null,
+    space:
+      role && loggedIn
+        ? {
+            slug: "acme",
+            name: "Acme",
+            managed_by_idp: managedByIdp,
+            mcp_remove_tools: false,
+            mcp_output_schemas: false,
+            visibility: "private",
+            indexable: false,
+            description: "",
+          }
+        : null,
     role: loggedIn ? role : null,
   };
 }
@@ -31,16 +43,20 @@ export function spaceCtx(role: Role | null, { loggedIn = true, managedByIdp = fa
 /** `text`: a non-JSON body (an SVG of `POST /api/render`) sent with `headers`. */
 export type Reply = { status?: number; body?: unknown; text?: string; headers?: Record<string, string> };
 
-/** Requests the layout makes on every member page: the sidebar's topic tree. */
-export const LAYOUT_CALLS = ["GET /api/topics"];
+/** Requests the layout makes on every member page: the sidebar's topic tree and followed spaces. */
+export const LAYOUT_CALLS = ["GET /api/topics", "GET /api/sharing/follows"];
 
 /**
  * Stubs `fetch` with replies keyed by `"METHOD /path?query"`, else by `"METHOD /path"`; anything else is a 404.
- * The sidebar's topic tree answers empty unless a reply is given. A function reply gets the parsed JSON body; it
+ * The sidebar's topic tree and followed spaces answer empty unless a reply is given. A function reply gets the parsed JSON body; it
  * may answer with a promise (a request held open, e.g. to act while it is in flight).
  */
 export function mockApi(replies: Record<string, Reply | ((body: unknown) => Reply | Promise<Reply>)>) {
-  const all: typeof replies = { "GET /api/topics": { body: { items: [], total: 0 } }, ...replies };
+  const all: typeof replies = {
+    "GET /api/topics": { body: { items: [], total: 0 } },
+    "GET /api/sharing/follows": { body: { items: [], total: 0 } },
+    ...replies,
+  };
   const fn = vi.fn((url: string, init?: RequestInit) => {
     const key = `${init?.method ?? "GET"} ${url}`;
     const entry = all[key] ?? all[key.split("?")[0]!];

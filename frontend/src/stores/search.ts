@@ -6,5 +6,5 @@ import { pagedList } from "./paged";
 export const SEARCH_PAGE = 20;
 
 export const useSearchStore = defineStore("search", () =>
-  pagedList((query: SearchQuery) => get("/api/search", { query }), (h) => `${h.kind}:${h.key}`, SEARCH_PAGE),
+  pagedList((query: SearchQuery) => get("/api/search", { query }), (h) => `${h.space}:${h.kind}:${h.key}`, SEARCH_PAGE),
 );

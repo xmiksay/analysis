@@ -9,6 +9,9 @@ export interface FilterField {
   options?: readonly { value: string; label: string }[];
   /** A select without the "any" option, defaulting to the first. */
   required?: boolean;
+  /** The field cannot be used with the other filters as set; `hint` says why. */
+  disabled?: boolean;
+  hint?: string;
 }
 
 /** `disabled`: the list is busy (e.g. a bulk run over its items), the filters cannot change meanwhile. */
@@ -39,11 +42,20 @@ function clear() {
     <fieldset class="flex flex-wrap items-end gap-3 text-sm" :disabled="disabled">
       <label v-for="f in fields" :key="f.key" class="flex flex-col gap-1">
         <span class="text-xs text-slate-500">{{ f.label }}</span>
-        <select v-if="f.options" v-model="draft[f.key]" class="input" :data-test="`filter-${f.key}`" @change="submit">
+        <select
+          v-if="f.options"
+          v-model="draft[f.key]"
+          class="input"
+          :data-test="`filter-${f.key}`"
+          :disabled="f.disabled"
+          :title="f.hint"
+          @change="submit"
+        >
           <option v-if="!f.required" value="">{{ t("filters.any") }}</option>
           <option v-for="o in f.options" :key="o.value" :value="o.value">{{ o.label }}</option>
         </select>
-        <input v-else v-model="draft[f.key]" type="search" class="input" :data-test="`filter-${f.key}`" />
+        <input v-else v-model="draft[f.key]" type="search" class="input" :data-test="`filter-${f.key}`" :disabled="f.disabled" />
+        <span v-if="f.hint" class="max-w-56 text-xs text-slate-500" :data-test="`hint-${f.key}`">{{ f.hint }}</span>
       </label>
       <button type="submit" class="btn-primary">{{ t("filters.apply") }}</button>
       <button type="button" class="btn" data-test="clear" @click="clear">{{ t("filters.clear") }}</button>

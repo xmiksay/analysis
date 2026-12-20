@@ -63,17 +63,26 @@ concurrent writers are ordered.
 - `m20261228_000001_series` (phase 10, [`../api/series.md`](../api/series.md)): the tables `series`,
   `series_topics` and `series_points` (below) and the index `series_topics_topic (space_id, topic_id)` (a
   topic's series); `down()` drops them.
+- `m20261229_000001_sharing` (phase 11, [`../api/spaces.md`](../api/spaces.md)): `spaces.visibility`
+  (`private | public`, default `private`), `spaces.indexable` (default `false`), `spaces.description`
+  (≤ 500 chars, default `''`) and the partial index `spaces_public (visibility) WHERE visibility =
+  'public'` (the directory); the tables `space_grants` and `space_follows` (below) with the indexes
+  `space_grants_reader (reader_space_id)` (offers, the cascade) and `space_follows_publisher
+  (publisher_space_id)` (followers, the cascade); `links.to_space` (raw SQL: the primary key is replaced
+  to include it). `down()` deletes the cross-space links, drops the tables and columns.
 - `m20261218_000001_auth_spaces` (uuid keys, `timestamptz`):
 
 | Table | Holds |
 |---|---|
-| `spaces` | `slug` (unique, DB check of the label shape), `name`; `mcp_remove_tools`, `mcp_output_schemas` (phase 5: the MCP server's `remove_*` tools on; `tools/list` with output schemas); OIDC `oidc_issuer`, `oidc_client_id`, `oidc_client_secret` (encrypted); `smtp_url` (encrypted) + `smtp_from` (both or neither); `access_mode` (`invite_only` / `open` / `idp`), `default_role` (viewer / editor), `allowed_email_domains` (`text[]`) |
+| `spaces` | `slug` (unique, DB check of the label shape), `name`; `mcp_remove_tools`, `mcp_output_schemas` (phase 5: the MCP server's `remove_*` tools on; `tools/list` with output schemas); `visibility`, `indexable`, `description` (phase 11); OIDC `oidc_issuer`, `oidc_client_id`, `oidc_client_secret` (encrypted); `smtp_url` (encrypted) + `smtp_from` (both or neither); `access_mode` (`invite_only` / `open` / `idp`), `default_role` (viewer / editor), `allowed_email_domains` (`text[]`) |
 | `users` | per space: `(space_id, issuer, subject)` unique = the identity; e-mail, `email_verified`, name refreshed on each login; `last_login_at` (each successful login); `role` (`NULL` = logged in, no access) |
 | `sessions` | `user_id`, `token_digest` (SHA-256 of the cookie), `created_at` (the login: `idp` mode's 24 h limit), `last_seen_at`, `expires_at` |
 | `login_states` | pending OIDC logins: `state` (key), `space_id`, nonce, PKCE verifier, `return_to`, 10-minute expiry |
 | `owner_grants` | `(space_id, email)` (lowercase), `created_at`: pending CLI owner grants, consumed by a verified login within 7 days of `created_at` (renewed by granting again), purged after |
 | `invitations` | `space_id`, e-mail, role, `token_digest`, `created_by`, `expires_at` (7 days) |
 | `api_tokens` | `space_id`, name, role (DB check: never `owner`), `prefix` (unique), `token_digest`, `created_by`, `last_used_at` |
+| `space_grants` | phase 11: `(publisher_space_id, reader_space_id)` key (a check: never itself), `created_at`, `created_by` (a user of the publisher, no foreign key); both spaces `ON DELETE CASCADE`; ≤ 100 per publisher (an app rule) |
+| `space_follows` | phase 11: `(reader_space_id, publisher_space_id)` key (never itself), `created_at`, `created_by` (a user of the reader, no foreign key); both spaces cascade; ≤ 100 per reader (an app rule); valid while a grant exists or the publisher is public — the writes that end that delete it in their transaction, and every read joins the condition again |
 
   Our credentials exist only as digests; the spaces' own secrets only encrypted. `created_by` of
   invitations and tokens is a composite FK `(space_id, created_by) → users (space_id, id)` (`ON DELETE SET
@@ -110,7 +119,7 @@ concurrent writers are ordered.
 | `series_topics` | phase 10: `(space_id, series_id, topic_id)` key, cascading from both the series and the topic |
 | `series_points` | phase 10: `(space_id, series_id, ts)` key (`timestamptz`), `value` `double precision` with a check `BETWEEN -f64::MAX AND f64::MAX` (NaN and ±infinity outside it; the app takes \|value\| ≤ 1e300), cascading with the series |
 | `jobs` | phase 8: the lease row of an instance-wide job, `name` key (`gc`), `lease_until`, `last_run_at` (the last completed run): one replica runs the daily GC |
-| `links` | phase 6: the internal links of the records' markdown ([`../api/domain.md`](../api/domain.md#links)): `(space_id, from_kind, from_id, to_kind, to_key)` key; `from_kind` `analysis \| overview_page \| review \| news \| attachment` (phase 8) + `from_id` (the row), `to_kind` `analysis \| news \| topic \| overview_page \| review \| attachment` + `to_key` (1–161 chars: a slug, a news / attachment id, `{topic}/{page}`). The target is a key, **no foreign key** (resolved at read time; a missing target stays). The source cascades: the stored generated columns `analysis_id`, `page_id` (pages and reviews), `news_id`, `attachment_id` are `from_id` for their kind only (else `NULL`, which a foreign key does not check), each a scoped FK `ON DELETE CASCADE` — every delete of a source (also a topic delete's pages, the space delete) takes its rows along, with no code per delete path |
+| `links` | phase 6: the internal links of the records' markdown ([`../api/domain.md`](../api/domain.md#links)): `(space_id, from_kind, from_id, to_space, to_kind, to_key)` key (phase 11: `to_space` = the target space's slug of a cross-space link `/@{space}/…`, `''` for the own space; backlinks read `to_space = ''` only); `from_kind` `analysis \| overview_page \| review \| news \| attachment` (phase 8) + `from_id` (the row), `to_kind` `analysis \| news \| topic \| overview_page \| review \| attachment` + `to_key` (1–161 chars: a slug, a news / attachment id, `{topic}/{page}`). The target is a key, **no foreign key** (resolved at read time; a missing target stays). The source cascades: the stored generated columns `analysis_id`, `page_id` (pages and reviews), `news_id`, `attachment_id` are `from_id` for their kind only (else `NULL`, which a foreign key does not check), each a scoped FK `ON DELETE CASCADE` — every delete of a source (also a topic delete's pages, the space delete) takes its rows along, with no code per delete path |
 | `page_versions` | every version: `summary`, `body`, author user / token id (no FK: history outlives them) + label, `created_at` |
 
   **Search**: `fts_unaccent(text)` (IMMUTABLE wrapper over `public.unaccent`) and `fts_doc(text | text[],
@@ -175,7 +184,9 @@ row → topics → feed (its delete) → attachments → news → analyses → p
 attachment figures** (a record's link rows, after the
 record; media rows inserted last, sorted by URL, `ON CONFLICT DO NOTHING`, then the existing ones of a `store` source locked in URL order to queue them; a `blobs` row before the row that references it; tags, sources and skills stand alone: no write locks them together with another kind; a series write takes
 its series row, for a new one the spaces row first, then its topics `KEY SHARE`, its link and point rows —
-nothing else locks series rows). Two rules keep a write from locking rows after others it already
+nothing else locks series rows). Phase 11's trust writes lock only spaces rows (a follow both of its
+spaces, in id order in one statement; a grant, a revoke or a visibility change the publisher's own),
+then their grant / follow rows; nothing else holds two spaces rows. Two rules keep a write from locking rows after others it already
 holds, the classic deadlock: a multi-row statement takes its rows in that one order, and a write whose
 row set depends on rows other writers change (the supersede edges) takes the space row instead of the
 rows. Whatever a `DELETE` cascades to (`SET NULL` / `CASCADE` over many rows, in scan order) is locked in
@@ -183,7 +194,7 @@ id order first, or is guarded by a lock taken before it (below).
 
 **What waits on the spaces row** (`FOR NO KEY UPDATE`): topic upserts and deletes, feed, source, skill and series
 creates, every analysis upsert and delete, member role changes and removals (also a demotion at login),
-token and invitation creates. Writes of different records otherwise never wait for each other.
+token and invitation creates, grant creates / revokes, visibility changes and follows (phase 11). Writes of different records otherwise never wait for each other.
 
 | Write | Locks | Why it is enough |
 |---|---|---|
@@ -201,6 +212,8 @@ token and invitation creates. Writes of different records otherwise never wait f
 | points write / period delete | the series row `FOR NO KEY UPDATE`; then the existing times counted, `INSERT … SELECT unnest … ON CONFLICT (space_id, series_id, ts) DO UPDATE` (distinct times: one statement touches a row once) / `DELETE` of the period, and `point_count` moved | the series' writers take turns, so `point_count` and the 1 000 000 cap are exact; a series delete (`DELETE`, cascading its points) waits for them |
 | member role change / removal, a demotion at login | the **spaces row** `FOR NO KEY UPDATE` | "at least one owner" spans the members' rows; chosen over locking the owner rows: one row whatever the members, and the set of owner rows itself changes under a promotion |
 | token / invitation create | the **spaces row** `FOR NO KEY UPDATE`, then the creator's role re-read and the cap checked against it | a demotion drops the grants above the new role under the same lock: a create in flight waits for it and is refused, never left above the role |
+| grant create / revoke, visibility change (phase 11) | the publisher's **spaces row** `FOR NO KEY UPDATE`; then count (create), insert `ON CONFLICT DO NOTHING`; a revoke deletes the grant and the reader's follow, a turn to private the follows without a grant | the grant cap (100) is exact; a follow being made holds this row too, so it waits or sees the change |
+| follow (phase 11) | both **spaces rows** `ORDER BY id FOR NO KEY UPDATE` (one statement), then the grant and the publisher's visibility read again, count, insert `ON CONFLICT DO NOTHING` | two follows in opposite directions take the rows in one order; a revoke or a turn to private waits or comes first: never a follow without a grant of a private space; the follow cap (100) is exact |
 | feed delete | the feed `FOR UPDATE` (an ingest's inserts of it wait), its news `ORDER BY id FOR NO KEY UPDATE`, then the delete | the FK's `SET NULL (feed_id)` would update the news in scan order, against writers holding them in id order |
 | domain-wide refetch, an analysis marking news `analyzed` | the news rows `ORDER BY id FOR NO KEY UPDATE` | multi-row updates in id order |
 | feed / article / image-store claims | `FOR UPDATE SKIP LOCKED` + leases (Ingest) | |

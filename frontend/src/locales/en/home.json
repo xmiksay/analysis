@@ -1,3 +1,5 @@
 {
-  "openSpace": "Open your space at {address}."
+  "openSpace": "Open your space at {address}.",
+  "directory": "Public spaces",
+  "directoryHint": "Results these spaces publish on the web."
 }

@@ -47,15 +47,16 @@ the OpenAPI document; its output schema is the REST operation's `200` body, list
 | `list_skills` | viewer | | skills without bodies (`GET /api/skills`) |
 | `get_skill` | viewer | `slug` | a skill with its body |
 | `list_tags` | viewer | | every tag |
-| `list_topics` | viewer | | the topic tree, flat |
-| `get_topic` | viewer | `slug` | topic + overview page summaries + review + staleness + backlinks |
-| `get_overview_page` | viewer | `topic`, `slug` | current version + staleness + backlinks, linked news |
+| `list_topics` | viewer | | the topic tree, flat; `space`: a followed space's (`GET /api/shared/{space}/topics`) |
+| `get_topic` | viewer | `slug` | topic + overview page summaries + review + staleness + backlinks; `space`: a followed space's topic |
+| `get_overview_page` | viewer | `topic`, `slug` | current version + staleness + backlinks, linked news; `space`: a followed space's page |
 | `list_news` | viewer | | filters `status`, `topic`, `tag`, `feed`, `domain`, `since`, `until`, `q`, `sort` |
 | `get_news` | viewer | `id` | with article, topics, analyses, backlinks, linked news |
 | `get_attachment` | viewer | `id` | an attachment's metadata, backlinks and extracted markdown (`GET /api/attachments/{id}`) in windows: `offset` / `limit` in characters (`limit` default **40 000**, max 100 000; REST without `limit`: the whole text), with `markdown_total` and `next_offset` (`null` at the end); never the file — the only attachment tool |
-| `list_analyses` | viewer | | filters `topic`, `status`, `tag`, `relevance`, `impact`, `since`, `until`, `q` |
-| `get_analysis` | viewer | `slug` | with topics, sources, news, supersede links, backlinks, linked news |
-| `search` | viewer | | full-text over analyses, news, overview pages, attachments |
+| `list_analyses` | viewer | | filters `topic`, `status`, `tag`, `relevance`, `impact`, `since`, `until`, `q`; `space`: a followed space's, then only `topic` (its slug), `q`, `limit`, `offset` — any other filter is refused (`validation`, `unknown`), never dropped |
+| `get_analysis` | viewer | `slug` | with topics, sources, news, supersede links, backlinks, linked news; `space`: a followed space's |
+| `search` | viewer | | full-text over analyses, news, overview pages, attachments, topics; `spaces`: followed spaces too (comma-separated slugs or `*`; default the own space only) |
+| `list_followed_spaces` | viewer | | the spaces this one follows (`GET /api/sharing/follows`): the `space` / `spaces` values |
 | `work_queue` | viewer | | untriaged news, stale pages / reviews |
 | `list_feeds` | viewer | | every feed with its poll state |
 | `list_sources` | viewer | | source records (`relevance` filter) |
@@ -110,9 +111,18 @@ The space's procedures for the agent (how to triage, how to write an analysis, �
 written by editors over REST / UI. The server's `instructions` (in `initialize`) say what the system is,
 that it never runs an LLM, that writes merge, to start with `list_skills` and load the relevant one
 with `get_skill`, to link records in markdown by their relative paths, `/attachments/{id}` included
-([`domain.md`](domain.md#links)), and that numbers over time live in series (`query_series` to cite a value
+([`domain.md`](domain.md#links)), and records of followed spaces by `/@{space}/…` (read with `space` /
+`spaces`, writes never reach another space), and that numbers over time live in series (`query_series` to cite a value
 with its dates), drawn in markdown with ```` ```chart ```` blocks, diagrams with ```` ```mermaid ````
 ([`series.md`](series.md)).
+
+### Followed spaces
+
+With `space` (phase 11, [`spaces.md`](spaces.md)) the five read tools above answer the reader routes
+`/api/shared/{space}/…` — the publisher's shared records, their texts rewritten for the reader — and a
+space this one does not follow is `not_found`, like an unknown one. The output schema of these tools is
+`anyOf` the own and the shared answer. No tool manages trust (grants, follows, visibility), and no write
+tool takes a space: writes stay in the own space.
 
 ## Results and errors
 

@@ -7,15 +7,16 @@ use std::collections::HashSet;
 use sea_orm::{ActiveEnum, ConnectionTrait, FromQueryResult};
 use uuid::Uuid;
 
-use super::{Backlink, Source, Target};
+use super::{Backlink, CrossTarget, Source, Target};
 use crate::domain::kinds::{LinkFrom, LinkTo};
 use crate::repo_util::Sql;
 
-/// Inserts `rows` in one statement (arrays unnested: any number of rows).
+/// Inserts `rows` (source, target space — `""` for the own one —, target) in
+/// one statement (arrays unnested: any number of rows).
 pub async fn insert(
     db: &impl ConnectionTrait,
     space_id: Uuid,
-    rows: &[(Source, Target)],
+    rows: &[(Source, &str, &Target)],
 ) -> anyhow::Result<()> {
     if rows.is_empty() {
         return Ok(());
@@ -24,31 +25,43 @@ pub async fn insert(
     let s = q.bind(space_id);
     let fk = q.bind(
         rows.iter()
-            .map(|(f, _)| f.kind.to_value())
+            .map(|(f, _, _)| f.kind.to_value())
             .collect::<Vec<_>>(),
     );
-    let fi = q.bind(rows.iter().map(|(f, _)| f.id).collect::<Vec<_>>());
+    let fi = q.bind(rows.iter().map(|(f, _, _)| f.id).collect::<Vec<_>>());
+    let ts = q.bind(
+        rows.iter()
+            .map(|(_, s, _)| s.to_string())
+            .collect::<Vec<_>>(),
+    );
     let tk = q.bind(
         rows.iter()
-            .map(|(_, t)| t.kind.to_value())
+            .map(|(_, _, t)| t.kind.to_value())
             .collect::<Vec<_>>(),
     );
-    let key = q.bind(rows.iter().map(|(_, t)| t.key.clone()).collect::<Vec<_>>());
+    let key = q.bind(
+        rows.iter()
+            .map(|(_, _, t)| t.key.clone())
+            .collect::<Vec<_>>(),
+    );
     q.push(&format!(
-        "INSERT INTO links (space_id, from_kind, from_id, to_kind, to_key) \
-         SELECT {s}, u.fk, u.fi, u.tk, u.key \
-         FROM unnest({fk}::text[], {fi}::uuid[], {tk}::text[], {key}::text[]) AS u(fk, fi, tk, key)"
+        "INSERT INTO links (space_id, from_kind, from_id, to_space, to_kind, to_key) \
+         SELECT {s}, u.fk, u.fi, u.ts, u.tk, u.key \
+         FROM unnest({fk}::text[], {fi}::uuid[], {ts}::text[], {tk}::text[], {key}::text[]) \
+           AS u(fk, fi, ts, tk, key)"
     ));
     db.execute(q.stmt()).await?;
     Ok(())
 }
 
-/// Replaces the rows of `from` by links to `targets` (distinct).
+/// Replaces the rows of `from` by links to `targets` and the records of
+/// other spaces `cross` (each distinct).
 pub async fn replace(
     db: &impl ConnectionTrait,
     space_id: Uuid,
     from: Source,
     targets: &[Target],
+    cross: &[CrossTarget],
 ) -> anyhow::Result<()> {
     let mut q = Sql::new("");
     let (s, k, id) = (q.bind(space_id), q.bind(from.kind), q.bind(from.id));
@@ -56,7 +69,11 @@ pub async fn replace(
         "DELETE FROM links WHERE space_id = {s} AND from_kind = {k} AND from_id = {id}"
     ));
     db.execute(q.stmt()).await?;
-    let rows: Vec<(Source, Target)> = targets.iter().map(|t| (from, t.clone())).collect();
+    let rows: Vec<(Source, &str, &Target)> = targets
+        .iter()
+        .map(|t| (from, "", t))
+        .chain(cross.iter().map(|c| (from, c.space.as_str(), &c.target)))
+        .collect();
     insert(db, space_id, &rows).await
 }
 
@@ -152,7 +169,8 @@ pub async fn backlinks(
         q.bind(target.kind),
         q.bind(target.key.clone()),
     );
-    let mut cond = format!("l.space_id = {s} AND l.to_kind = {tk} AND l.to_key = {key}");
+    let mut cond =
+        format!("l.space_id = {s} AND l.to_space = '' AND l.to_kind = {tk} AND l.to_key = {key}");
     if let Some(me) = me {
         let (k, id) = (q.bind(me.kind), q.bind(me.id));
         cond += &format!(" AND NOT (l.from_kind = {k} AND l.from_id = {id})");

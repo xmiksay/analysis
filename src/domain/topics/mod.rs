@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::domain::links::Backlink;
+use crate::domain::links::{Backlink, CrossLink};
 use crate::domain::series::SeriesRef;
 use crate::domain::tags::{Lookup, TagRef};
 use crate::patch::Patch;
@@ -135,4 +135,7 @@ pub struct TopicDetail {
     pub backlinks: Vec<Backlink>,
     /// Every such record.
     pub backlinks_total: u64,
+    /// The description's links to other spaces' records and whether this
+    /// space may open them now.
+    pub cross_links: Vec<CrossLink>,
 }

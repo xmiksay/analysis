@@ -45,7 +45,7 @@ watch(() => props.slug, (slug) => void load.run(() => store.loadDetail(slug)), {
         <RouterLink :to="{ path: '/news', query: { topic: slug } }" class="link">{{ t("nav.news") }}</RouterLink>
       </DetailHeader>
       <TagChips :tags="d.topic.tags" />
-      <Markdown v-if="d.topic.description" :source="d.topic.description" data-test="description" />
+      <Markdown v-if="d.topic.description" :source="d.topic.description" :cross-links="d.cross_links" data-test="description" />
 
       <section v-if="d.children.length" class="space-y-2" data-test="children">
         <h2 class="text-lg font-semibold">{{ t("topics.children") }}</h2>

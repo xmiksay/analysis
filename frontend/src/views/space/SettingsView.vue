@@ -7,9 +7,10 @@ import { useSettingsStore } from "@/stores/settings";
 import AccessSettings from "./settings/AccessSettings.vue";
 import GeneralSettings from "./settings/GeneralSettings.vue";
 import OidcSettings from "./settings/OidcSettings.vue";
+import SharingSettings from "./settings/SharingSettings.vue";
 import SmtpSettings from "./settings/SmtpSettings.vue";
 
-type Tab = "general" | "auth" | "email" | "access";
+type Tab = "general" | "auth" | "email" | "access" | "sharing";
 
 const { t } = useI18n();
 const context = useContextStore();
@@ -18,7 +19,7 @@ const { message, run } = useAction();
 
 const isOwner = computed(() => context.role === "owner");
 const tab = ref<Tab>("general");
-const TABS: Tab[] = ["general", "auth", "email", "access"];
+const TABS: Tab[] = ["general", "auth", "email", "access", "sharing"];
 
 // Only owners may read the identity provider, mail and access configuration.
 onMounted(() => {
@@ -45,6 +46,7 @@ onMounted(() => {
     </nav>
 
     <GeneralSettings v-if="tab === 'general'" />
+    <SharingSettings v-else-if="tab === 'sharing'" />
     <template v-else>
       <p v-if="message" data-test="settings-error" class="error">{{ message }}</p>
       <template v-else-if="store.settings">

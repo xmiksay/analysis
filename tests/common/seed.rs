@@ -43,6 +43,9 @@ pub async fn space_with(db: &DatabaseConnection, slug: &str, oidc: &OidcConfig) 
         created_at: Set(Utc::now()),
         mcp_remove_tools: Set(false),
         mcp_output_schemas: Set(false),
+        visibility: Set(analysis::space::visibility::Visibility::Private),
+        indexable: Set(false),
+        description: Set(String::new()),
     }
     .insert(db)
     .await

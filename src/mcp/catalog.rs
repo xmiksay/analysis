@@ -33,6 +33,9 @@ pub struct ToolDef {
     /// The REST operation (`operationId`): its query parameters / body fields
     /// are the other arguments, its `200` body the result.
     pub op: Option<&'static str>,
+    /// The reader operation of a followed space (`/api/shared/{space}/…`):
+    /// with the optional `space` argument the tool calls it instead.
+    pub shared: Option<&'static str>,
 }
 
 const SLUG: (&str, &str) = ("slug", "Slug");
@@ -57,6 +60,15 @@ const fn tool(
         description,
         keys,
         op,
+        shared: None,
+    }
+}
+
+/// `def` with an optional `space` argument: a followed space's `op`.
+const fn with_space(def: ToolDef, op: &'static str) -> ToolDef {
+    ToolDef {
+        shared: Some(op),
+        ..def
     }
 }
 
@@ -87,26 +99,35 @@ pub static TOOLS: &[ToolDef] = &[
         &[],
         Some("list_tags"),
     ),
-    tool(
-        "list_topics",
-        Read,
-        "The whole topic tree as a flat list (`parent_id` links it).",
-        &[],
-        Some("list_topics"),
+    with_space(
+        tool(
+            "list_topics",
+            Read,
+            "The whole topic tree as a flat list (`parent_id` links it); `space`: a followed space's.",
+            &[],
+            Some("list_topics"),
+        ),
+        "list_shared_topics",
     ),
-    tool(
-        "get_topic",
-        Read,
-        "A topic with its overview page summaries, review and their staleness.",
-        &[SLUG],
-        Some("get_topic"),
+    with_space(
+        tool(
+            "get_topic",
+            Read,
+            "A topic with its overview page summaries, review and their staleness; `space`: a followed space's topic.",
+            &[SLUG],
+            Some("get_topic"),
+        ),
+        "get_shared_topic",
     ),
-    tool(
-        "get_overview_page",
-        Read,
-        "An overview page's current version and staleness.",
-        &[TOPIC, PAGE],
-        Some("get_overview_page"),
+    with_space(
+        tool(
+            "get_overview_page",
+            Read,
+            "An overview page's current version and staleness; `space`: a followed space's page.",
+            &[TOPIC, PAGE],
+            Some("get_overview_page"),
+        ),
+        "get_shared_page",
     ),
     tool(
         "list_news",
@@ -129,26 +150,39 @@ pub static TOOLS: &[ToolDef] = &[
         &[ATTACHMENT_ID],
         Some("get_attachment"),
     ),
-    tool(
-        "list_analyses",
-        Read,
-        "Analyses, newest update first (default status active; limit 1–200, default 50).",
-        &[],
-        Some("list_analyses"),
+    with_space(
+        tool(
+            "list_analyses",
+            Read,
+            "Analyses, newest update first (default status active; limit 1–200, default 50); `space`: a followed space's, then only topic, q, limit, offset (any other filter is refused).",
+            &[],
+            Some("list_analyses"),
+        ),
+        "list_shared_analyses",
     ),
-    tool(
-        "get_analysis",
-        Read,
-        "An analysis with topics, cited sources, news and supersede links.",
-        &[SLUG],
-        Some("get_analysis"),
+    with_space(
+        tool(
+            "get_analysis",
+            Read,
+            "An analysis with topics, cited sources, news and supersede links; `space`: a followed space's.",
+            &[SLUG],
+            Some("get_analysis"),
+        ),
+        "get_shared_analysis",
     ),
     tool(
         "search",
         Read,
-        "Full-text search over analyses, news and overview pages (limit 1–50, default 20).",
+        "Full-text search over analyses, news, overview pages, attachments, topics; `spaces`: followed ones too (limit 1–50, default 20).",
         &[],
         Some("search"),
+    ),
+    tool(
+        "list_followed_spaces",
+        Read,
+        "The spaces this one follows: their slugs are the `space` of the read tools and the `spaces` of search.",
+        &[],
+        Some("list_follows"),
     ),
     tool(
         "work_queue",

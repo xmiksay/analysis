@@ -4,6 +4,7 @@ import { useI18n } from "vue-i18n";
 import { useRoute } from "vue-router";
 import AppHeader from "@/components/layout/AppHeader.vue";
 import SaveNotice from "@/components/SaveNotice.vue";
+import FollowedSpaces from "@/components/layout/FollowedSpaces.vue";
 import TopicTree from "@/components/layout/TopicTree.vue";
 import { useContextStore } from "@/stores/context";
 import NoAccessView from "@/views/space/NoAccessView.vue";
@@ -63,7 +64,10 @@ onBeforeUnmount(() => document.removeEventListener("keydown", onKeydown));
         class="lg:static lg:z-auto lg:block lg:w-60 lg:shrink-0 lg:overflow-visible lg:bg-transparent lg:p-0 lg:shadow-none dark:lg:bg-transparent"
         :class="drawer ? 'fixed inset-y-0 left-0 z-30 block w-72 overflow-y-auto bg-white p-4 shadow dark:bg-slate-900' : 'hidden'"
       >
-        <TopicTree />
+        <div class="space-y-6">
+          <TopicTree />
+          <FollowedSpaces />
+        </div>
       </aside>
       <main class="min-w-0 flex-1">
         <p v-if="context.failed" data-test="boot-error" class="error">{{ t("errors.boot") }}</p>

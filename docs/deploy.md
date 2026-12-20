@@ -25,7 +25,10 @@ Where each piece lives:
   Service; an Ingress for the base host and one pair for every space, `/` and `/api/auth` of `*.<host>`,
   all on the instance's wildcard Secret; the Traefik `RateLimit` middleware on `/api/auth/*`: average 10 per
   minute, burst 20, per client IP; phase 9: another on the base host's `/s/` — the public shares, their
-  images included —: average 60 per minute, burst 30, per client IP) and the two Applications (`apps/sites/analysis.yaml`) with their Image
+  images included —: average 60 per minute, burst 30, per client IP; phase 11: the base host's `/p/` —
+  the public spaces' pages, their sitemap, drawings and images ([`api/spaces.md`](api/spaces.md)) — needs
+  the same Ingress path with the same middleware (60 per minute, burst 30, per client IP; the deploy repo
+  change is made separately)) and the two Applications (`apps/sites/analysis.yaml`) with their Image
   Updater annotations.
 - **Sourcelab/ansible**: the Postgres roles + databases in `inventory/group_vars/pg` (`make dbhosts`; NAS
   dump only for prod); role `analysis` (`make services SERVICE=analysis`): per release the Secret

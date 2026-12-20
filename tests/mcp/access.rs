@@ -19,6 +19,7 @@ const READ: &[&str] = &[
     "get_topic",
     "list_analyses",
     "list_feeds",
+    "list_followed_spaces",
     "list_news",
     "list_series",
     "list_skills",
