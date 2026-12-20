@@ -53,8 +53,8 @@ pub const FIGURES_MAX: usize = 100;
 pub const FIGURE_MAX_BYTES: usize = 5 * 1024 * 1024;
 /// The extracted markdown (also a DB check).
 pub const MARKDOWN_MAX_BYTES: usize = 1024 * 1024;
-/// The converter's input: pdf2md's raw markdown is cut to it first.
-const INPUT_MAX_BYTES: usize = 4 * 1024 * 1024;
+/// The converter's input: pdf2md's raw markdown (a text document) is cut to it first.
+pub const INPUT_MAX_BYTES: usize = 4 * 1024 * 1024;
 /// The host of the figures' placeholder URLs in pdf2md's output (`.invalid`
 /// never resolves); absolute, so the converter keeps them as images.
 const FIGURE_HOST: &str = "figure.invalid";

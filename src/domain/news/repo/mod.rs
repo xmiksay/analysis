@@ -4,7 +4,7 @@ mod ingest;
 mod pdf;
 
 pub use ingest::{insert_many, known_canonical_urls, known_guids, lock_of_feed};
-pub use pdf::{attachment_deleted, finish_pdf_articles};
+pub use pdf::attachment_deleted;
 
 use chrono::{DateTime, Utc};
 use sea_orm::sea_query::{LockType, OnConflict};
@@ -178,8 +178,8 @@ pub async fn set_status_and_tags(
     am.update(db).await
 }
 
-/// Makes the article `pending` again (no error, no lease, no awaited
-/// attachment: claimable at once).
+/// Makes the article `pending` again (no error, no lease, no attachment:
+/// claimable at once).
 pub async fn set_article_pending(
     db: &impl ConnectionTrait,
     n: NewsModel,

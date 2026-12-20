@@ -100,7 +100,8 @@ describe("news item", () => {
     });
     const { wrapper } = await mountApp("/news/n1", spaceCtx("viewer"));
     expect(wrapper.find("[data-test=pdf-attachment]").attributes("href")).toBe(`/attachments/${att}`);
-    expect(wrapper.find("[data-test=pdf-download]").attributes("href")).toBe(`/api/attachments/${att}/file`);
+    // The PDF itself is not kept (#13): no download.
+    expect(wrapper.find("[data-test=pdf-download]").exists()).toBe(false);
     expect(wrapper.find("[data-test=article] img").attributes("src")).toBe(figure);
   });
 

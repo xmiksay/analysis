@@ -1,6 +1,5 @@
 //! Attachment reads and writes: the view and the list, the metadata merge,
-//! the delete, dropping the file, queueing the extraction again, and the
-//! stored file and figures. Storing a file: [`save`].
+//! the delete, and the stored file and figures. Storing a file: [`save`].
 //!
 //! Lock order: the attachment row first (a delete: then the news items
 //! referencing it, in id order), then what references it.
@@ -13,11 +12,10 @@ use futures_util::stream::BoxStream;
 use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
 use uuid::Uuid;
 
-use super::repo::{self, AttachmentModel, Change, Filter, Hold};
+use super::repo::{self, AttachmentModel, Filter, Hold};
 use super::window::MarkdownWindow;
 use super::{
     AttachmentInput, AttachmentSummary, AttachmentView, AttachmentsQuery, STORAGE_NOT_CONFIGURED,
-    file,
 };
 use crate::domain::kinds::{ExtractStatus, LinkFrom, LinkTo};
 use crate::domain::links::{self, Source, Target};
@@ -144,12 +142,7 @@ pub async fn update(
     let (tags, mut warnings) =
         tags::service::merge(&txn, space_id, &input.tags, Some(&a.tags)).await?;
     let changed = description != a.description;
-    let change = Change::Meta {
-        title,
-        description,
-        tags,
-    };
-    let a = repo::update(&txn, a, change, Utc::now()).await?;
+    let a = repo::update_meta(&txn, a, title, description, tags, Utc::now()).await?;
     let texts = [("description", a.description.as_str())];
     warnings.extend(links::service::replace(&txn, space_id, me(id), &texts, changed).await?);
     let item = view(&txn, a).await?;
@@ -157,9 +150,9 @@ pub async fn update(
     Ok(Saved { item, warnings })
 }
 
-/// Deletes the attachment: news awaiting its extraction become `failed`
-/// (`attachment deleted`), the others keep their article and lose the
-/// reference; its figures and links go with it, its blobs to the GC.
+/// Deletes the attachment: news items whose article it is keep their
+/// article and lose the reference; its figures and links go with it, its
+/// blobs to the GC.
 pub async fn delete(db: &DatabaseConnection, space_id: Uuid, id: Uuid) -> Result<(), AppError> {
     let txn = db.begin().await?;
     repo::lock(&txn, space_id, id, Hold::Delete)
@@ -169,57 +162,6 @@ pub async fn delete(db: &DatabaseConnection, space_id: Uuid, id: Uuid) -> Result
     repo::delete(&txn, space_id, id).await?;
     txn.commit().await?;
     Ok(())
-}
-
-/// "Keep only the markdown": drops the file (its blob goes to the GC) of an
-/// attachment whose extraction is `ok`; else `409 extraction_not_ok`, a
-/// dropped one `409 file_deleted`.
-pub async fn drop_file(
-    db: &DatabaseConnection,
-    space_id: Uuid,
-    id: Uuid,
-) -> Result<AttachmentView, AppError> {
-    let txn = db.begin().await?;
-    let a = repo::lock(&txn, space_id, id, Hold::Change)
-        .await?
-        .ok_or(AppError::NotFound)?;
-    if a.file_deleted_at.is_some() {
-        return Err(AppError::Conflict("file_deleted"));
-    }
-    if a.extract_status != ExtractStatus::Ok {
-        return Err(AppError::Conflict("extraction_not_ok"));
-    }
-    let a = repo::update(&txn, a, Change::DropFile, Utc::now()).await?;
-    let item = view(&txn, a).await?;
-    txn.commit().await?;
-    Ok(item)
-}
-
-/// Queues the extraction of a PDF again (the markdown stays until it ends):
-/// `409 not_a_pdf`, `file_deleted`, `storage_not_configured`.
-pub async fn extract_again(
-    db: &DatabaseConnection,
-    has_storage: bool,
-    space_id: Uuid,
-    id: Uuid,
-) -> Result<AttachmentView, AppError> {
-    let txn = db.begin().await?;
-    let a = repo::lock(&txn, space_id, id, Hold::Change)
-        .await?
-        .ok_or(AppError::NotFound)?;
-    if a.content_type != file::PDF {
-        return Err(AppError::Conflict("not_a_pdf"));
-    }
-    if a.file_deleted_at.is_some() {
-        return Err(AppError::Conflict("file_deleted"));
-    }
-    if !has_storage {
-        return Err(AppError::Conflict(STORAGE_NOT_CONFIGURED));
-    }
-    let a = repo::update(&txn, a, Change::Extract, Utc::now()).await?;
-    let item = view(&txn, a).await?;
-    txn.commit().await?;
-    Ok(item)
 }
 
 /// What `GET …/file` answers.
@@ -232,7 +174,7 @@ pub enum Served {
     NotModified { sha256: String },
 }
 
-/// The stored file: `410 file_deleted` once dropped, `409
+/// The stored file: `410 file_deleted` when it is not kept (documents), `409
 /// storage_not_configured` without a storage, `503` when the storage fails.
 pub async fn file(
     db: &impl ConnectionTrait,
@@ -291,26 +233,25 @@ pub async fn figure(
     Ok((bytes, content_type))
 }
 
-/// What a news article that is attachment `id` gets: `None` when it is
-/// gone; else the extraction's markdown, its error, or `None` while it is
-/// pending. The row is held `FOR SHARE` until the article is stored: an
-/// extraction recording its result (`FOR NO KEY UPDATE`) waits for that
-/// commit and then finds the article awaiting it, or this waits for the
-/// result — never a `pending` article whose extraction already ended
-/// (`FOR KEY SHARE` would not conflict with that update).
+/// The article text attachment `a` gives a news item: its markdown, or the
+/// error of a legacy PDF never extracted.
+pub fn article_text(a: &AttachmentModel) -> Result<String, String> {
+    match (a.extract_status, &a.markdown) {
+        (ExtractStatus::Ok, Some(md)) => Ok(md.clone()),
+        _ => Err(a
+            .extract_error
+            .clone()
+            .unwrap_or_else(|| super::pdf::NO_CONTENT.to_string())),
+    }
+}
+
+/// [`article_text`] of attachment `id`, `None` when it is gone. The row is
+/// held `FOR SHARE` until the article that references it is stored.
 pub async fn for_article(
     db: &impl ConnectionTrait,
     space_id: Uuid,
     id: Uuid,
-) -> Result<Option<Option<Result<String, String>>>, AppError> {
-    let Some(a) = repo::lock(db, space_id, id, Hold::Share).await? else {
-        return Ok(None);
-    };
-    Ok(Some(match (a.extract_status, a.markdown) {
-        (ExtractStatus::Pending, _) => None,
-        (ExtractStatus::Ok, Some(md)) => Some(Ok(md)),
-        (_, _) => Some(Err(a
-            .extract_error
-            .unwrap_or_else(|| super::pdf::NO_CONTENT.to_string()))),
-    }))
+) -> Result<Option<Result<String, String>>, AppError> {
+    let a = repo::lock(db, space_id, id, Hold::Share).await?;
+    Ok(a.as_ref().map(article_text))
 }

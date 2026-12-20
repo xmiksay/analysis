@@ -1,19 +1,32 @@
-//! Storing a file as an attachment: the blob (its row, then the object,
-//! through `blobs::service::put`), then in one transaction the attachment — a new one
-//! under the space row's lock (the cap of [`MAX_ATTACHMENTS`] is exact), or
-//! the one these bytes already are (deduplicated by SHA-256; a dropped file
-//! is stored again).
+//! Storing an upload as an attachment. Only four kinds are accepted
+//! ([`file::kind`]): a PDF, plain text / markdown and HTML are documents —
+//! their text is extracted at once ([`extract::document`]) and only the
+//! markdown and a PDF's figures are kept, never the bytes; a raster image is
+//! stored as a blob. Anything else is `422 file unsupported_type`, a failed
+//! extraction `422 file <its fixed text>`; nothing is created then.
 //!
-//! Lock order: the existing attachment, or the space row → the blob row →
-//! the new attachment → its links.
+//! Bytes the space already has (SHA-256) return their attachment unchanged
+//! before any extraction. Blobs (an image, a PDF's figures) go first
+//! (`blobs::service::put`: each row, then its object), then in one
+//! transaction the attachment — under the space row's lock (the cap of
+//! [`MAX_ATTACHMENTS`] is exact), unless equal bytes won the race.
+//!
+//! Lock order: the existing attachment, or the space row → the blob rows →
+//! the new attachment → its figures and links.
+
+use std::path::Path;
 
 use bytes::Bytes;
 use chrono::Utc;
 use sea_orm::{DatabaseConnection, TransactionTrait};
+use url::Url;
 use uuid::Uuid;
 
-use super::super::repo::{self, AttachmentModel, Change};
-use super::super::{FILE_MAX_BYTES, MAX_ATTACHMENTS, file};
+use super::super::extract;
+use super::super::file::{self, Kind};
+use super::super::pdf::Extracted;
+use super::super::repo::{self, AttachmentModel};
+use super::super::{FILE_MAX_BYTES, MAX_ATTACHMENTS};
 use crate::blobs;
 use crate::domain::kinds::{AttachmentSource, ExtractStatus, LinkFrom};
 use crate::domain::links::{self, Source};
@@ -21,7 +34,7 @@ use crate::domain::tags::{self, Warning};
 use crate::domain::validate;
 use crate::error::AppError;
 use crate::space;
-use crate::storage::Storage;
+use crate::storage::{Storage, sha256_hex};
 
 /// Who adds a file: `(user_id, token_id, label)` as `pages::service::actor`.
 pub type Creator = (Option<Uuid>, Option<Uuid>, String);
@@ -45,15 +58,28 @@ pub struct NewFile {
     pub creator: Creator,
 }
 
+/// Where a new attachment's content goes.
+pub struct Target<'a> {
+    pub db: &'a DatabaseConnection,
+    pub storage: &'a Storage,
+    /// A PDF's temporary copy (`ANALYSIS__TEMP_DIR`).
+    pub temp_dir: &'a Path,
+    pub space_id: Uuid,
+}
+
+/// What a new attachment keeps: an image's blob, or a document's markdown
+/// and figures.
+enum Content {
+    Image,
+    Document(Extracted),
+}
+
 /// Stores `f` in the space: `(attachment, created, warnings)`. Bytes the
 /// space has already return their attachment unchanged (`created: false`;
-/// its file stored again when it was dropped); the metadata sent is then
-/// ignored. A new one beyond [`MAX_ATTACHMENTS`] → `422
-/// too_many_attachments`.
+/// the metadata sent is then ignored). A new one beyond [`MAX_ATTACHMENTS`]
+/// → `422 too_many_attachments`.
 pub async fn save(
-    db: &DatabaseConnection,
-    storage: &Storage,
-    space_id: Uuid,
+    t: Target<'_>,
     f: NewFile,
 ) -> Result<(AttachmentModel, bool, Vec<Warning>), AppError> {
     if f.bytes.len() > FILE_MAX_BYTES {
@@ -69,54 +95,62 @@ pub async fn save(
         f.description.as_deref(),
         validate::DESCRIPTION_MAX,
     )?;
-    let content_type = file::sniff(&f.bytes);
+    let kind = file::kind(&f.bytes, &f.filename)
+        .ok_or_else(|| AppError::field("file", "unsupported_type"))?;
+    let sha = sha256_hex(&f.bytes);
+    if let Some(a) = repo::find_by_sha(t.db, t.space_id, &sha).await? {
+        return Ok((a, false, Vec::new()));
+    }
+    let id = Uuid::new_v4();
     let size = f.bytes.len();
-    let sha = blobs::service::put(db, storage, space_id, f.bytes, content_type).await?;
+    let content = match kind {
+        Kind::Image(content_type) => {
+            blobs::service::put(t.db, t.storage, t.space_id, f.bytes, content_type).await?;
+            Content::Image
+        }
+        Kind::Pdf | Kind::Text | Kind::Html => {
+            let base = f.origin_url.as_deref().and_then(|u| Url::parse(u).ok());
+            let done = extract::document(kind, id, f.bytes, base.as_ref(), t.temp_dir).await?;
+            let done = done.map_err(|error| AppError::field("file", error))?;
+            for fig in &done.figures {
+                let (bytes, ct) = (fig.bytes.clone(), fig.content_type);
+                blobs::service::put(t.db, t.storage, t.space_id, bytes, ct).await?;
+            }
+            Content::Document(done)
+        }
+    };
     let now = Utc::now();
-    let txn = db.begin().await?;
-    let mut existing = repo::lock_by_sha(&txn, space_id, &sha).await?;
+    let txn = t.db.begin().await?;
+    let mut existing = repo::lock_by_sha(&txn, t.space_id, &sha).await?;
     if existing.is_none() {
-        space::service::lock(&txn, space_id).await?;
-        existing = repo::lock_by_sha(&txn, space_id, &sha).await?;
+        space::service::lock(&txn, t.space_id).await?;
+        existing = repo::lock_by_sha(&txn, t.space_id, &sha).await?;
     }
     if let Some(a) = existing {
-        let a = if a.blob_sha256.is_none() {
-            blobs::service::keep(&txn, space_id, &sha, size, content_type).await?;
-            repo::update(&txn, a, Change::RestoreFile, now).await?
-        } else {
-            a
-        };
+        // Equal bytes stored meanwhile; the blobs written here are the GC's.
         txn.commit().await?;
         return Ok((a, false, Vec::new()));
     }
-    if repo::count(&txn, space_id).await? >= MAX_ATTACHMENTS {
+    if repo::count(&txn, t.space_id).await? >= MAX_ATTACHMENTS {
         return Err(AppError::Unprocessable("too_many_attachments"));
     }
-    let (tags, mut warnings) = tags::service::keep(&txn, space_id, &f.tags).await?;
-    blobs::service::keep(&txn, space_id, &sha, size, content_type).await?;
+    let (tags, mut warnings) = tags::service::keep(&txn, t.space_id, &f.tags).await?;
     let (user, token, label) = f.creator;
-    let extract_status = if content_type == file::PDF {
-        ExtractStatus::Pending
-    } else {
-        ExtractStatus::None
-    };
-    let a = AttachmentModel {
-        id: Uuid::new_v4(),
-        space_id,
+    let mut a = AttachmentModel {
+        id,
+        space_id: t.space_id,
         title,
         description,
         filename,
-        content_type: content_type.to_string(),
+        content_type: kind.content_type().to_string(),
         size: i64::try_from(size).unwrap_or(i64::MAX),
         sha256: sha.clone(),
-        blob_sha256: Some(sha),
+        blob_sha256: None,
         tags,
         source: f.source,
         origin_url: f.origin_url,
-        extract_status,
+        extract_status: ExtractStatus::None,
         extract_error: None,
-        extract_lease_until: None,
-        extract_attempts: 0,
         markdown: None,
         file_deleted_at: None,
         created_by_user_id: user,
@@ -125,13 +159,32 @@ pub async fn save(
         created_at: now,
         updated_at: now,
     };
+    let mut figures = Vec::new();
+    match content {
+        Content::Image => {
+            blobs::service::keep(&txn, t.space_id, &sha, size, kind.content_type()).await?;
+            a.blob_sha256 = Some(sha);
+        }
+        Content::Document(done) => {
+            for fig in &done.figures {
+                let (len, ct) = (fig.bytes.len(), fig.content_type);
+                blobs::service::keep(&txn, t.space_id, &fig.sha256, len, ct).await?;
+            }
+            figures = done.figures.into_iter().map(|f| f.sha256).collect();
+            a.extract_status = ExtractStatus::Ok;
+            a.markdown = Some(done.markdown);
+            // The bytes were never stored (the record's file check).
+            a.file_deleted_at = Some(now);
+        }
+    }
     let a = repo::insert(&txn, a).await?;
+    repo::insert_figures(&txn, t.space_id, a.id, figures).await?;
     let from = Source {
         kind: LinkFrom::Attachment,
         id: a.id,
     };
     let texts = [("description", a.description.as_str())];
-    warnings.extend(links::service::replace(&txn, space_id, from, &texts, true).await?);
+    warnings.extend(links::service::replace(&txn, t.space_id, from, &texts, true).await?);
     txn.commit().await?;
     Ok((a, true, warnings))
 }

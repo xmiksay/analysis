@@ -17,7 +17,31 @@ export function formatSize(bytes: number, locale: string): string {
 /** The app path of an attachment: the internal link the texts use (docs/api/domain.md → Links). */
 export const attachmentPath = (id: string) => `/attachments/${id}`;
 
-/** The download URL of the original file. */
+/**
+ * What an upload accepts (docs/api/attachments.md): PDF, plain text / markdown and HTML are kept as markdown only;
+ * raster images are stored as files. Anything else the server refuses (`unsupported_type`).
+ */
+export const ACCEPT = [
+  ".pdf,application/pdf",
+  ".txt,.md,.markdown,text/plain,text/markdown",
+  ".html,.htm,.xhtml,text/html",
+  "image/png,image/jpeg,image/gif,image/webp,image/avif",
+].join(",");
+
+/** The fixed texts of a failed extraction (`fields.file`) → their `errors.fields.file` key. */
+export const EXTRACTION_FAILURES: Readonly<Record<string, string>> = {
+  "not a readable PDF": "not_readable_pdf",
+  "more than 300 pages": "too_many_pages",
+  "page too large": "page_too_large",
+  "no readable content": "no_content",
+  "processing timed out": "timed_out",
+  "processing failed": "failed",
+  "PDF support unavailable": "pdf_unavailable",
+};
+
+export const isImage = (contentType: string) => contentType.startsWith("image/");
+
+/** The URL of a stored file (an image, or a legacy attachment that kept its file). */
 export const fileUrl = (id: string) => `/api/attachments/${id}/file`;
 
 /**

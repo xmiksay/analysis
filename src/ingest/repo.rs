@@ -176,8 +176,7 @@ pub async fn claim_articles(
 ) -> anyhow::Result<Vec<ArticleClaim>> {
     let mut q = Sql::new("");
     let (lease, limit) = (lease_sql(&mut q, lease), limit_sql(&mut q, limit));
-    // An item awaiting its attachment's extraction is not fetched again.
-    let free = "n.article_status = 'pending' AND n.article_attachment IS NULL \
+    let free = "n.article_status = 'pending' \
                 AND (n.article_lease_until IS NULL OR n.article_lease_until <= now())";
     q.push(&format!(
         "WITH due AS (SELECT id, space_id, created_at, row_number() OVER \
@@ -211,11 +210,11 @@ pub enum Outcome {
     Failed(String),
     /// The source settings disable fetching: `none`, the previous article kept.
     Disabled,
-    /// A PDF, stored as the `attachment`: its extraction's markdown (`ok`),
-    /// awaited (`pending`), or its error (`failed`, the previous article kept).
+    /// A PDF, stored as the `attachment`: its extracted markdown (`ok`), or
+    /// the error of a legacy one (`failed`, the previous article kept).
     Pdf {
         attachment: Uuid,
-        extracted: Option<Result<String, String>>,
+        extracted: Result<String, String>,
     },
 }
 
@@ -242,9 +241,8 @@ pub async fn store_article(
             attachment,
             extracted,
         } => match extracted {
-            Some(Ok(md)) => ("ok", Some(md), pdf, None, Some(attachment)),
-            Some(Err(e)) => ("failed", None, pdf, Some(e), Some(attachment)),
-            None => ("pending", None, pdf, None, Some(attachment)),
+            Ok(md) => ("ok", Some(md), pdf, None, Some(attachment)),
+            Err(e) => ("failed", None, pdf, Some(e), Some(attachment)),
         },
     };
     let (id, lease, status, markdown, source, error, attachment) = (

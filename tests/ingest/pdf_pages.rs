@@ -32,6 +32,13 @@ pub fn routes() -> Router<St> {
             get(|| async { octets(padded(51 * MIB)) }),
         )
         .route("/files/big.html", get(big_html))
+        .route(
+            "/files/docs/page",
+            get(|| async {
+                let html = "<html><body><h1>Page</h1><a href=\"../other\">other</a></body></html>";
+                ([(header::CONTENT_TYPE, "text/html")], html).into_response()
+            }),
+        )
         .route("/pdfs", get(feed))
 }
 

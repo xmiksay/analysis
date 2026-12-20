@@ -23,6 +23,7 @@ use crate::error::{AppError, ErrorBody};
 use crate::ingest::Fetcher;
 use crate::ingest::fetch::{Conditional, FetchError, Fetched, Headers, Target};
 use crate::space::scope::Editor;
+use crate::storage::Storage;
 
 /// Uploads / downloads buffered at once per process.
 pub const UPLOADS: usize = 3;
@@ -34,6 +35,16 @@ pub const READ_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 pub const BODY_MAX: usize = FILE_MAX_BYTES + 1024 * 1024;
 /// A text part (title, description, a tag).
 const TEXT_MAX: usize = 64 * 1024;
+
+/// Where an editor's upload goes.
+pub fn target<'a>(state: &'a AppState, storage: &'a Storage, scope: &Editor) -> save::Target<'a> {
+    save::Target {
+        db: &state.db,
+        storage,
+        temp_dir: &state.temp_dir,
+        space_id: scope.space_id,
+    }
+}
 
 /// One of the [`UPLOADS`]; `503 busy` after [`WAIT`].
 pub async fn permit(state: &AppState) -> Result<OwnedSemaphorePermit, AppError> {
@@ -156,18 +167,22 @@ async fn form(mut multipart: Multipart) -> Result<Form, AppError> {
     post, path = "/api/attachments", tag = "attachments",
     request_body(content = UploadForm, content_type = "multipart/form-data"),
     responses(
-        (status = 201, description = "Stored (editor+); typed by its bytes; a PDF's text is \
-            extracted next (`extract_status: pending`)", body = Saved<AttachmentView>),
-        (status = 200, description = "The space has these bytes: that attachment, unchanged \
-            (its file stored again if it was dropped)", body = Saved<AttachmentView>),
+        (status = 201, description = "Created (editor+), typed by its bytes: a PDF, text / \
+            markdown or HTML document is extracted now and only its markdown (+ a PDF's figures) \
+            kept, never the file; a raster image is stored", body = Saved<AttachmentView>),
+        (status = 200, description = "The space has these bytes: that attachment, unchanged",
+            body = Saved<AttachmentView>),
         (status = 400, description = "Not a multipart body", body = ErrorBody),
         (status = 408, description = "`request_timeout`: the body was not received within \
             5 minutes", body = ErrorBody),
         (status = 409, description = "`storage_not_configured`", body = ErrorBody),
         (status = 422, description = "`validation` (`file` = `required` / `too_large` (> 50 MiB) \
-            / `too_many`, `title`, `description`, `tags`, an unknown part = `unknown`); \
-            `too_many_attachments` (1000 per space)", body = ErrorBody),
-        (status = 503, description = "`busy`: no upload slot free within 30 s", body = ErrorBody),
+            / `too_many` / `unsupported_type` (not a PDF, text, HTML or raster image) / the \
+            extraction's fixed error text (`not a readable PDF`, `processing timed out` …), \
+            `title`, `description`, `tags`, an unknown part = `unknown`); \
+            `too_many_attachments` (1000 per space); nothing is created", body = ErrorBody),
+        (status = 503, description = "`busy`: no upload slot free within 30 s, or no \
+            extraction slot within 10 s", body = ErrorBody),
     )
 )]
 pub async fn upload(
@@ -194,7 +209,7 @@ pub async fn upload(
         tags: f.tags,
         creator,
     };
-    let (a, yes, warnings) = save::save(&state.db, &storage, scope.space_id, new).await?;
+    let (a, yes, warnings) = save::save(target(&state, &storage, &scope), new).await?;
     let item = service::view(&state.db, a).await?;
     Ok((created(yes), Json(Saved { item, warnings })))
 }

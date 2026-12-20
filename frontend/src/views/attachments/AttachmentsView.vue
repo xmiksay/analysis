@@ -71,7 +71,6 @@ onFilters((f) => void load.run(() => store.load(f)));
           <Badge v-if="a.extract_status !== 'none'" :tone="TONES.extractStatus[a.extract_status]" data-test="extract-status">
             {{ t(`attachments.extractStatus.${a.extract_status}`) }}
           </Badge>
-          <Badge v-if="a.file_deleted_at" tone="amber" data-test="file-deleted">{{ t("attachments.fileDeleted") }}</Badge>
         </div>
         <div class="flex flex-wrap gap-x-3 text-xs text-slate-500">
           <span class="break-all">{{ a.filename }}</span>

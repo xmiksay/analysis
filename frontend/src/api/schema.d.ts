@@ -84,22 +84,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/attachments/{id}/extract": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["extract_attachment"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/attachments/{id}/figures/{sha256}": {
         parameters: {
             query?: never;
@@ -126,7 +110,7 @@ export interface paths {
         get: operations["get_attachment_file"];
         put?: never;
         post?: never;
-        delete: operations["drop_attachment_file"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1462,18 +1446,20 @@ export interface components {
             /** @description Markdown. */
             description: string;
             extract_error?: string | null;
-            /** @description PDFs: `pending` → `ok` | `failed`; other files `none`. */
+            /** @description Documents `ok`; images `none`; legacy: `failed` (a PDF) or `none`. */
             extract_status: components["schemas"]["ExtractStatus"];
             /**
              * Format: date-time
-             * @description Set once the file was dropped ("keep only the markdown"): `GET …/file` answers 410.
+             * @description Set when the file is not stored (every document; legacy ones: when
+             *     it was dropped): `GET …/file` answers 410. `null`: downloadable.
              */
             file_deleted_at?: string | null;
             filename: string;
             /** Format: uuid */
             id: string;
             /**
-             * @description The extracted text (safe markdown; figures as `/api/attachments/{id}/figures/{sha256}` images);
+             * @description The extracted text of a document (safe markdown; a PDF's figures as
+             *     `/api/attachments/{id}/figures/{sha256}` images);
              *     with `limit` / `offset` only that window of it.
              */
             markdown?: string | null;
@@ -1626,10 +1612,12 @@ export interface components {
             } | null;
         };
         /**
-         * @description An attachment's text extraction (PDFs only; `none` for other files).
+         * @description An attachment's text extraction: `ok` for every document (PDF, text,
+         *     HTML), `none` for images and legacy files never extracted, `failed`
+         *     only for legacy PDFs (stored before attachments became markdown-only).
          * @enum {string}
          */
-        ExtractStatus: "pending" | "ok" | "failed" | "none";
+        ExtractStatus: "ok" | "failed" | "none";
         /**
          * @description A feed's articles: `auto` — the entry's content when it has at least
          *     1500 characters of text, else fetched; `feed` — the entry's content
@@ -1884,8 +1872,7 @@ export interface components {
             analyses: string[];
             /**
              * Format: uuid
-             * @description The attachment a fetched PDF became (`article_source: pdf`); while the
-             *     article is `pending`, its extraction is awaited.
+             * @description The attachment a fetched PDF was extracted into (`article_source: pdf`).
              */
             article_attachment?: string | null;
             article_error?: string | null;
@@ -2582,18 +2569,20 @@ export interface components {
             /** @description Markdown. */
             description: string;
             extract_error?: string | null;
-            /** @description PDFs: `pending` → `ok` | `failed`; other files `none`. */
+            /** @description Documents `ok`; images `none`; legacy: `failed` (a PDF) or `none`. */
             extract_status: components["schemas"]["ExtractStatus"];
             /**
              * Format: date-time
-             * @description Set once the file was dropped ("keep only the markdown"): `GET …/file` answers 410.
+             * @description Set when the file is not stored (every document; legacy ones: when
+             *     it was dropped): `GET …/file` answers 410. `null`: downloadable.
              */
             file_deleted_at?: string | null;
             filename: string;
             /** Format: uuid */
             id: string;
             /**
-             * @description The extracted text (safe markdown; figures as `/api/attachments/{id}/figures/{sha256}` images);
+             * @description The extracted text of a document (safe markdown; a PDF's figures as
+             *     `/api/attachments/{id}/figures/{sha256}` images);
              *     with `limit` / `offset` only that window of it.
              */
             markdown?: string | null;
@@ -2631,8 +2620,7 @@ export interface components {
             analyses: string[];
             /**
              * Format: uuid
-             * @description The attachment a fetched PDF became (`article_source: pdf`); while the
-             *     article is `pending`, its extraction is awaited.
+             * @description The attachment a fetched PDF was extracted into (`article_source: pdf`).
              */
             article_attachment?: string | null;
             article_error?: string | null;
@@ -3313,7 +3301,8 @@ export interface components {
             description?: string | null;
             /**
              * Format: binary
-             * @description The file (≤ 50 MiB); its part's file name is kept.
+             * @description The file (≤ 50 MiB): a PDF, text / markdown, HTML or a raster image;
+             *     its part's file name is kept (`.html` / `.htm` / `.xhtml` mark HTML).
              */
             file: string;
             /** @description One part per tag slug. */
@@ -3573,7 +3562,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The space has these bytes: that attachment, unchanged (its file stored again if it was dropped) */
+            /** @description The space has these bytes: that attachment, unchanged */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -3582,7 +3571,7 @@ export interface operations {
                     "application/json": components["schemas"]["Saved_AttachmentView"];
                 };
             };
-            /** @description Stored (editor+); typed by its bytes; a PDF's text is extracted next (`extract_status: pending`) */
+            /** @description Created (editor+), typed by its bytes: a PDF, text / markdown or HTML document is extracted now and only its markdown (+ a PDF's figures) kept, never the file; a raster image is stored */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -3618,7 +3607,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description `validation` (`file` = `required` / `too_large` (> 50 MiB) / `too_many`, `title`, `description`, `tags`, an unknown part = `unknown`); `too_many_attachments` (1000 per space) */
+            /** @description `validation` (`file` = `required` / `too_large` (> 50 MiB) / `too_many` / `unsupported_type` (not a PDF, text, HTML or raster image) / the extraction's fixed error text (`not a readable PDF`, `processing timed out` …), `title`, `description`, `tags`, an unknown part = `unknown`); `too_many_attachments` (1000 per space); nothing is created */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -3627,7 +3616,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description `busy`: no upload slot free within 30 s */
+            /** @description `busy`: no upload slot free within 30 s, or no extraction slot within 10 s */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -3651,7 +3640,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The space has these bytes: that attachment, unchanged (its file stored again if it was dropped) */
+            /** @description The space has these bytes: that attachment, unchanged */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -3660,7 +3649,7 @@ export interface operations {
                     "application/json": components["schemas"]["Saved_AttachmentView"];
                 };
             };
-            /** @description Downloaded and stored (editor+) */
+            /** @description Downloaded and stored as the upload (editor+); an HTML page's relative links resolve against the URL */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -3678,7 +3667,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description `validation` (`url` = `invalid` / `too_long` / `not_allowed` (the egress rule) / `too_large` (> 50 MiB), `title`, `description`, `tags`); `too_many_attachments` */
+            /** @description `validation` (`url` = `invalid` / `too_long` / `not_allowed` (the egress rule) / `too_large` (> 50 MiB), `file` = `unsupported_type` / an extraction's error text, `title`, `description`, `tags`); `too_many_attachments` */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -3696,7 +3685,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description `busy`: no upload slot free within 30 s */
+            /** @description `busy`: no upload slot free within 30 s, or no extraction slot within 10 s */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -3810,7 +3799,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Deleted with its figures and links; news awaiting its extraction become `failed` (editor+) */
+            /** @description Deleted with its figures and links; news items whose article it is keep the article (editor+) */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -3819,37 +3808,6 @@ export interface operations {
             };
             /** @description No such attachment */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    extract_attachment: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The extraction is `pending` again (the markdown stays until it ends) (editor+) */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AttachmentView"];
-                };
-            };
-            /** @description `not_a_pdf`, `file_deleted`, `storage_not_configured` */
-            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3945,37 +3903,6 @@ export interface operations {
             };
             /** @description `file_deleted`: only the markdown was kept */
             410: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-        };
-    };
-    drop_attachment_file: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Keep only the markdown: the file is dropped (`GET …/file` answers 410 from now on) (editor+) */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AttachmentView"];
-                };
-            };
-            /** @description `extraction_not_ok` (only an `ok` extraction may replace the file), `file_deleted` */
-            409: {
                 headers: {
                     [name: string]: unknown;
                 };

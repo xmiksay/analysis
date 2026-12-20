@@ -97,13 +97,20 @@ describe("AddAttachment", () => {
     });
   });
 
-  it("sends once while busy: the button is disabled and a second submit is ignored", async () => {
+  it("offers only the accepted kinds in the file picker", () => {
+    const { wrapper } = mountInForm();
+    const accept = wrapper.find("[data-test=file]").attributes("accept")!.split(",");
+    expect(accept).toEqual(expect.arrayContaining([".pdf", "text/plain", ".md", "text/html", ".htm", "image/png", "image/avif"]));
+    expect(accept).not.toContain("application/zip");
+  });
+
+  it("sends once while busy (a document is processed while the request waits)", async () => {
     let answer: (r: Reply) => void = () => {};
     const fn = mockApi({ "POST /api/attachments": () => new Promise<Reply>((resolve) => (answer = resolve)) });
     const { wrapper, done } = mountInForm();
     await pickFile(wrapper);
     await wrapper.find("[data-test=add-submit]").trigger("click");
-    expect(wrapper.find("[data-test=uploading]").text()).toBe("Uploading…");
+    expect(wrapper.find("[data-test=uploading]").text()).toBe("Uploading and processing… a document can take up to a minute.");
     expect(wrapper.find("[data-test=add-submit]").attributes("disabled")).toBeDefined();
     expect(wrapper.find("[data-test=mode-url]").attributes("disabled")).toBeDefined();
     // A disabled button ignores clicks, but Enter reaches the handler.

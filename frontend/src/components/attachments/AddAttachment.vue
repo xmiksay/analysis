@@ -6,12 +6,12 @@ import Field from "@/components/form/Field.vue";
 import TagSelect from "@/components/form/TagSelect.vue";
 import { useForm } from "@/composables/useForm";
 import { useAttachmentsStore, type AttachmentResult } from "@/stores/attachments";
-import { formatSize, MAX_FILE_BYTES } from "@/content/attachments";
+import { ACCEPT, EXTRACTION_FAILURES, formatSize, MAX_FILE_BYTES } from "@/content/attachments";
 
 /**
  * Adds an attachment: an uploaded file (picked or dropped) or a URL the server downloads, with an optional title
  * (and, unless `compact`, description and tags). Emits the result: `created` false = the space already had these
- * bytes and this is that attachment, unchanged.
+ * bytes and this is that attachment, unchanged. A document is converted to markdown while the request waits.
  */
 const props = defineProps<{ compact?: boolean }>();
 const emit = defineEmits<{ done: [result: AttachmentResult] }>();
@@ -35,8 +35,19 @@ const maxSize = computed(() => formatSize(MAX_FILE_BYTES, locale.value));
 const tooLarge = computed(() => !!file.value && file.value.size > MAX_FILE_BYTES);
 const fileError = computed(() => {
   if (dropError.value) return t(`errors.fields.file.${dropError.value}`);
-  return tooLarge.value ? t("errors.fields.file.too_large") : f.fieldError("file");
+  if (tooLarge.value) return t("errors.fields.file.too_large");
+  return reasonMessage(f.error.value?.fields.file);
 });
+
+/** A failed extraction answers one of a few fixed texts: localized when known, else shown as sent. */
+function reasonMessage(reason: string | undefined): string {
+  if (!reason) return "";
+  const key = EXTRACTION_FAILURES[reason];
+  if (key) return t(`errors.fields.file.${key}`);
+  return /^[a-z_]+$/.test(reason) ? f.fieldError("file") : reason;
+}
+/** A downloaded file is refused as `fields.file` too: shown at the URL, the only field of that mode. */
+const urlError = computed(() => f.fieldError("url") || reasonMessage(f.error.value?.fields.file));
 
 function pick(files: FileList | null | undefined) {
   dropError.value = "";
@@ -157,13 +168,14 @@ async function submit() {
             ref="input"
             type="file"
             class="mt-2 text-xs"
+            :accept="ACCEPT"
             :aria-label="t('attachments.file')"
             data-test="file"
             @change="pick(($event.target as HTMLInputElement).files)"
           />
         </div>
       </Field>
-      <Field v-else v-slot="{ control }" :label="t('attachments.url')" :hint="t('attachments.urlHint')" :error="f.fieldError('url')" name="url">
+      <Field v-else v-slot="{ control }" :label="t('attachments.url')" :hint="t('attachments.urlHint')" :error="urlError" name="url">
         <input v-bind="control" v-model="m.url" type="url" class="input font-mono" maxlength="2048" data-test="url" />
       </Field>
       <Field v-slot="{ control }" :label="t('attachments.title')" :hint="t('attachments.titleHint')" :error="f.fieldError('title')" name="title">

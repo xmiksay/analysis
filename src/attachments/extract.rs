@@ -1,50 +1,33 @@
-//! The extraction worker: turns the `pending` PDFs into markdown + figures.
-//! Runs only with a blob storage configured (the files are there).
-//!
-//! Like the article worker: claim one row per free slot (lease [`LEASE`],
-//! `FOR UPDATE SKIP LOCKED`, fair across spaces), read the file, extract it
-//! ([`pdf::extract`]: 60 s, 300 pages), write the figures' blobs
-//! (`blobs::service::put`: each row, then its object), then in one transaction, only under the claim's
-//! lease (else rolled back: the blobs are the GC's): the result on the
-//! attachment, the news items awaiting it (+ their links), the figures'
-//! blob rows and figure rows. A storage failure or an unwritable temporary
-//! file records nothing (logged; claimed again after the lease).
-//!
-//! Every claim counts as an attempt (`extract_attempts`, reset when a result
-//! is recorded): a PDF that kills the process (or fails transiently) each
-//! time is claimed at most [`ATTEMPTS`] times, then failed with
-//! [`INTERRUPTED`] at the start of a round, with the news awaiting it.
+//! A document's text, extracted while its upload (or the article fetcher's
+//! job) waits: a PDF through pdf2md ([`pdf::extract`]: 60 s, 300 pages, the
+//! figures), plain text / markdown and HTML through the converter (its
+//! markdown resp. HTML side). Either holds one of [`SLOTS`] process-wide
+//! extraction slots; none free within [`SLOT_WAIT`] → `503 busy`.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
-use sea_orm::{DatabaseConnection, TransactionTrait};
+use bytes::Bytes;
 use tokio::sync::Semaphore;
-use tokio::time::MissedTickBehavior;
+use url::Url;
+use uuid::Uuid;
 
-use super::pdf;
-use super::repo::{self, ExtractClaim};
-use crate::blobs;
-use crate::domain::news;
+use super::file::Kind;
+use super::pdf::{self, Extracted};
+use crate::domain::validate;
 use crate::error::AppError;
-use crate::ingest::{self, Slot};
-use crate::storage::{self, Storage};
+use crate::ingest::convert::{self, Filter, Format, ImageAction, Limits};
+use crate::ingest::markdown::TRUNCATED;
+use crate::ingest::{Slot, off_runtime};
 
-pub const TICK: Duration = Duration::from_secs(10);
-/// A crashed worker's claims are claimed again after it (≫ [`pdf::TIMEOUT`]).
-pub const LEASE: chrono::Duration = chrono::Duration::minutes(10);
 /// Extractions at once in this process (pdfium serializes its calls anyway).
 pub const SLOTS: usize = 2;
-/// The stored error of a claimed file the storage does not have.
-pub const MISSING: &str = "file missing in the storage";
-/// Claims of one extraction without a recorded result before it fails.
-pub const ATTEMPTS: i16 = 2;
-/// The stored error of an extraction given up after [`ATTEMPTS`].
-pub const INTERRUPTED: &str = "processing interrupted";
+/// How long a document waits for a slot.
+pub const SLOT_WAIT: Duration = Duration::from_secs(10);
 
-/// Process-wide: a timed-out extraction still running keeps its slot across
-/// rounds, so stuck jobs cannot pile up.
+/// Process-wide: a timed-out PDF extraction still running keeps its slot, so
+/// stuck jobs cannot pile up.
 static SLOTS_FREE: LazyLock<Arc<Semaphore>> = LazyLock::new(|| Arc::new(Semaphore::new(SLOTS)));
 
 /// The extraction slots in use (timed-out jobs still running included).
@@ -52,109 +35,116 @@ pub fn busy() -> usize {
     SLOTS - SLOTS_FREE.available_permits()
 }
 
-/// Extracts one claimed PDF (temporary file in `dir`) and records the
-/// result; `false` when the claim was lost meanwhile (nothing recorded).
-pub async fn process(
-    db: &DatabaseConnection,
-    storage: &Storage,
+async fn slot() -> Result<Slot, AppError> {
+    let wait = SLOTS_FREE.clone().acquire_owned();
+    match tokio::time::timeout(SLOT_WAIT, wait).await {
+        Ok(Ok(p)) => Ok(Arc::new(p)),
+        _ => Err(AppError::Busy(anyhow::anyhow!("no extraction slot free"))),
+    }
+}
+
+/// The document `bytes` of `kind` as attachment `id`'s markdown (+ a PDF's
+/// figures); relative links resolve against `base`, a PDF goes through a
+/// temporary file in `dir`. `Ok(Err)`: the fixed error text (the upload's
+/// 422), `Err`: no slot free (`503 busy`) or a transient failure. An image
+/// is not a document: `Ok(Err(`[`pdf::FAILED`]`))`.
+pub async fn document(
+    kind: Kind,
+    id: Uuid,
+    bytes: Bytes,
+    base: Option<&Url>,
     dir: &Path,
-    claim: &ExtractClaim,
-    slot: &Slot,
-) -> Result<bool, AppError> {
-    let key = storage::blob_key(claim.space_id, &claim.sha256);
-    let result = match storage.get(&key).await {
-        Ok(bytes) => pdf::extract(claim.id, bytes, dir, slot)
-            .await
-            .map_err(AppError::Unavailable)?,
-        Err(storage::Error::NotFound) => Err(MISSING),
-        Err(e) => return Err(AppError::Unavailable(e.into())),
+) -> Result<Result<Extracted, &'static str>, AppError> {
+    let format = match kind {
+        Kind::Pdf => {
+            let slot = slot().await?;
+            return pdf::extract(id, bytes, dir, &slot)
+                .await
+                .map_err(AppError::Unavailable);
+        }
+        Kind::Text => Format::Markdown,
+        Kind::Html => Format::Html,
+        Kind::Image(_) => return Ok(Err(pdf::FAILED)),
     };
-    let mut figures = Vec::new();
-    if let Ok(done) = &result {
-        for f in &done.figures {
-            let sha =
-                blobs::service::put(db, storage, claim.space_id, f.bytes.clone(), f.content_type)
-                    .await?;
-            figures.push((sha, f.bytes.len(), f.content_type));
-        }
-    }
-    if let Err(error) = &result {
-        tracing::debug!(attachment = %claim.id, %error, "extraction failed");
-    }
-    let text = result.as_ref().map(|d| d.markdown.as_str()).map_err(|e| *e);
-    let txn = db.begin().await?;
-    if !repo::record_extract(&txn, claim, text).await? {
-        txn.rollback().await?;
-        return Ok(false);
-    }
-    let finished = news::repo::finish_pdf_articles(&txn, claim.space_id, claim.id, text).await?;
-    for id in finished {
-        news::service::relink_id(&txn, claim.space_id, id).await?;
-    }
-    if result.is_ok() {
-        for (sha, size, content_type) in &figures {
-            blobs::service::keep(&txn, claim.space_id, sha, *size, content_type).await?;
-        }
-        let shas = figures.into_iter().map(|(sha, _, _)| sha).collect();
-        repo::replace_figures(&txn, claim.space_id, claim.id, shas).await?;
-    }
-    txn.commit().await?;
-    Ok(true)
+    let slot = slot().await?;
+    let base = base.cloned();
+    let done = off_runtime(pdf::TIMEOUT, &slot, move || {
+        text(&bytes, format, base.as_ref())
+    })
+    .await;
+    Ok(done.and_then(|r| r).map(|markdown| Extracted {
+        markdown,
+        figures: Vec::new(),
+    }))
 }
 
-/// Fails the extractions claimed [`ATTEMPTS`] times without a result, and
-/// the news items awaiting them; the number failed.
-pub async fn fail_interrupted(db: &DatabaseConnection) -> Result<usize, AppError> {
-    let txn = db.begin().await?;
-    let failed = repo::fail_interrupted(&txn, ATTEMPTS, INTERRUPTED).await?;
-    for a in &failed {
-        tracing::warn!(attachment = %a.id, attempts = ATTEMPTS, "PDF extraction interrupted every time: failed");
-        let news =
-            news::repo::finish_pdf_articles(&txn, a.space_id, a.id, Err(INTERRUPTED)).await?;
-        for id in news {
-            news::service::relink_id(&txn, a.space_id, id).await?;
-        }
+/// UTF-8 text in `format` as stored markdown: at most
+/// [`pdf::INPUT_MAX_BYTES`] read, at most 1 MiB written (`*[Article
+/// truncated]*`), safe as every stored markdown; its images become links
+/// (the extracted text shows no images of its own).
+pub fn text(bytes: &[u8], format: Format, base: Option<&Url>) -> Result<String, &'static str> {
+    let cut = bytes.get(..pdf::INPUT_MAX_BYTES).unwrap_or(bytes);
+    let input = String::from_utf8_lossy(cut);
+    let limits = Limits {
+        input_bytes: pdf::INPUT_MAX_BYTES,
+        output_bytes: pdf::MARKDOWN_MAX_BYTES - TRUNCATED.len(),
+        ..Limits::default()
+    };
+    let out = convert::convert(&input, format, base, &limits, &Filter::default());
+    if out.markdown.trim().is_empty() {
+        return Err(pdf::NO_CONTENT);
     }
-    txn.commit().await?;
-    Ok(failed.len())
+    let mut markdown = convert::rewrite_images(&out.markdown, |_| ImageAction::Link);
+    if out.truncated {
+        markdown.push_str(TRUNCATED);
+    }
+    Ok(validate::stored_text(markdown))
 }
 
-/// Fails the interrupted extractions, then extracts the pending PDFs, one
-/// per free slot, until none is claimable; the number claimed.
-pub async fn extract_due(
-    db: &DatabaseConnection,
-    storage: &Storage,
-    dir: &Path,
-) -> Result<usize, AppError> {
-    fail_interrupted(db).await?;
-    ingest::drain(
-        &SLOTS_FREE,
-        || async { Ok(repo::claim_extracts(db, LEASE, ATTEMPTS, 1).await?.pop()) },
-        |claim: ExtractClaim, slot| {
-            let (db, storage, dir) = (db.clone(), storage.clone(), dir.to_path_buf());
-            async move {
-                // The lease runs out and the extraction is claimed again.
-                if let Err(e) = process(&db, &storage, &dir, &claim, &slot).await {
-                    tracing::warn!(attachment = %claim.id, error = %e, "extraction not recorded");
-                }
-            }
-        },
-    )
-    .await
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-/// Starts the extraction worker (temporary files in `dir`, prepared first:
-/// [`super::temp::prepare`]).
-pub fn spawn(db: DatabaseConnection, storage: Storage, dir: PathBuf) {
-    tokio::spawn(async move {
-        super::temp::prepare(&dir).await;
-        let mut tick = tokio::time::interval(TICK);
-        tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
-        loop {
-            tick.tick().await;
-            if let Err(e) = extract_due(&db, &storage, &dir).await {
-                tracing::warn!(error = %e, "extraction round failed");
-            }
+    #[test]
+    fn html_is_sanitized_to_markdown() {
+        let html = b"<!doctype html><html><head><script>alert(1)</script></head><body>\
+            <h1>Report</h1><p onclick=x>Text <a href=\"javascript:x\">bad</a> \
+            <a href=\"/rel\">rel</a> <a href=\"https://a.cz/x\">ok</a></p>\
+            <img src=\"https://evil.example/t.png\" alt=\"t\"></body></html>";
+        let md = text(html, Format::Html, None).expect("markdown");
+        assert!(md.starts_with("# Report"), "{md}");
+        assert!(md.contains("[ok](https://a.cz/x)"), "{md}");
+        for gone in ["<", "alert", "javascript", "](/rel)", "![", "onclick"] {
+            assert!(!md.contains(gone), "{gone}: {md}");
         }
-    });
+        let base = Url::parse("https://a.cz/docs/").expect("url");
+        let md = text(html, Format::Html, Some(&base)).expect("markdown");
+        assert!(md.contains("[rel](https://a.cz/rel)"), "{md}");
+    }
+
+    #[test]
+    fn markdown_stays_markdown_without_raw_html() {
+        let md = text(
+            b"# Notes\n\n- a\n- b\n\n<script>x</script>\n\n![i](https://a.cz/i.png)",
+            Format::Markdown,
+            None,
+        )
+        .expect("markdown");
+        assert!(md.starts_with("# Notes"), "{md}");
+        assert!(md.contains("- a"), "{md}");
+        assert!(!md.contains("<script>") && !md.contains("!["), "{md}");
+    }
+
+    #[test]
+    fn empty_and_long_text() {
+        assert_eq!(text(b" \n\n", Format::Markdown, None), Err(pdf::NO_CONTENT));
+        assert_eq!(
+            text(b"<html><script>x</script></html>", Format::Html, None),
+            Err(pdf::NO_CONTENT)
+        );
+        let long = "word ".repeat(400_000);
+        let md = text(long.as_bytes(), Format::Markdown, None).expect("markdown");
+        assert!(md.len() <= pdf::MARKDOWN_MAX_BYTES);
+        assert!(md.ends_with(TRUNCATED));
+    }
 }

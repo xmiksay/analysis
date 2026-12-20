@@ -118,7 +118,15 @@
       "required": "Pick a file.",
       "too_large": "The file is larger than 50 MiB.",
       "too_many": "Send one file at a time.",
-      "folder": "A folder cannot be uploaded: drop a single file."
+      "folder": "A folder cannot be uploaded: drop a single file.",
+      "unsupported_type": "This file type is not accepted: upload a PDF, a text, markdown or HTML document, or an image (PNG, JPEG, GIF, WebP, AVIF).",
+      "not_readable_pdf": "The file is not a readable PDF.",
+      "too_many_pages": "The PDF has more than 300 pages.",
+      "page_too_large": "A page of the PDF is too large to process.",
+      "no_content": "The document has no readable content (e.g. a scan without a text layer).",
+      "timed_out": "Processing the document took too long. Try a smaller file.",
+      "failed": "The document could not be processed.",
+      "pdf_unavailable": "PDF processing is unavailable on this server right now."
     },
     "expires_at": {
       "in_past": "Pick an expiry in the future."
@@ -177,9 +185,7 @@
   "too_many_feeds": "The space already has the maximum of 200 feeds.",
   "too_many_sources": "The space already has the maximum of 500 source records.",
   "storage_not_configured": "No file storage is configured on this server: attachments are unavailable.",
-  "not_a_pdf": "Only a PDF can be extracted.",
   "file_deleted": "The original file was deleted: only the markdown is kept.",
-  "extraction_not_ok": "The file can be dropped only after a successful extraction.",
   "request_timeout": "The upload took too long (more than 5 minutes). Try again on a faster connection.",
   "too_many_attachments": "The space already has the maximum of 1000 attachments: delete some first.",
   "download_failed": "The file could not be downloaded from the URL (error status, timeout or connection).",

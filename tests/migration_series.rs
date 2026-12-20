@@ -40,7 +40,7 @@ async fn series_roll_back() {
             .await;
         assert!(res.is_err(), "{bad} stored");
     }
-    Migrator::down(&db.conn, Some(2)).await.expect("down");
+    Migrator::down(&db.conn, Some(3)).await.expect("down");
     let row = db
         .conn
         .query_one(Statement::from_string(

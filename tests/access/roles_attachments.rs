@@ -1,6 +1,6 @@
 //! The attachment rows of the role table: `viewer` to read, `editor` to
-//! write, API tokens allowed. Every cell gets a text attachment marked
-//! extracted (so its file may be dropped) with one figure.
+//! write, API tokens allowed. Every cell gets an image attachment (its file
+//! stored) with one figure.
 
 use axum::http::{Method, StatusCode};
 use sea_orm::{ConnectionTrait, DatabaseConnection};
@@ -19,13 +19,14 @@ pub struct Targets {
     pub figure: String,
 }
 
-const PNG: &[u8] = b"\x89PNG\r\n\x1a\n figure";
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n image";
+const FIGURE: &[u8] = b"\x89PNG\r\n\x1a\n figure";
 
 pub async fn targets(db: &DatabaseConnection, storage: &Storage, f: &Fixture) -> Targets {
     let space = f.space.id;
     let new = NewFile {
-        bytes: "notes".into(),
-        filename: "notes.txt".into(),
+        bytes: PNG.into(),
+        filename: "image.png".into(),
         source: AttachmentSource::Upload,
         origin_url: None,
         title: None,
@@ -33,25 +34,22 @@ pub async fn targets(db: &DatabaseConnection, storage: &Storage, f: &Fixture) ->
         tags: Vec::new(),
         creator: save::fetcher(),
     };
-    let (a, _, _) = save::save(db, storage, space, new)
-        .await
-        .expect("attachment");
-    let sha = blobs::service::put(db, storage, space, PNG.into(), "image/png")
+    let target = save::Target {
+        db,
+        storage,
+        temp_dir: &crate::common::temp_dir(),
+        space_id: space,
+    };
+    let (a, _, _) = save::save(target, new).await.expect("attachment");
+    let sha = blobs::service::put(db, storage, space, FIGURE.into(), "image/png")
         .await
         .expect("figure blob");
-    for sql in [
-        format!(
-            "UPDATE attachments SET extract_status = 'ok', markdown = 'x' WHERE id = '{}'",
-            a.id
-        ),
-        format!(
-            "INSERT INTO attachment_figures (space_id, attachment_id, sha256) \
-             VALUES ('{space}', '{}', '{sha}')",
-            a.id
-        ),
-    ] {
-        db.execute_unprepared(&sql).await.expect("seed");
-    }
+    let sql = format!(
+        "INSERT INTO attachment_figures (space_id, attachment_id, sha256) \
+         VALUES ('{space}', '{}', '{sha}')",
+        a.id
+    );
+    db.execute_unprepared(&sql).await.expect("seed");
     Targets {
         id: a.id.to_string(),
         figure: sha,
@@ -112,22 +110,9 @@ pub fn routes() -> Vec<Route> {
             |t| format!("/api/attachments/{}", t.attachments.id),
             S::NO_CONTENT,
         ),
-        // Not a PDF: the rule answers once the role allows.
-        write(
-            M::POST,
-            "/api/attachments/{id}/extract",
-            |t| format!("/api/attachments/{}/extract", t.attachments.id),
-            S::CONFLICT,
-        ),
         read("/api/attachments/{id}/file", |t| {
             format!("/api/attachments/{}/file", t.attachments.id)
         }),
-        write(
-            M::DELETE,
-            "/api/attachments/{id}/file",
-            |t| format!("/api/attachments/{}/file", t.attachments.id),
-            S::OK,
-        ),
         read("/api/attachments/{id}/figures/{sha256}", |t| {
             let a = &t.attachments;
             format!("/api/attachments/{}/figures/{}", a.id, a.figure)

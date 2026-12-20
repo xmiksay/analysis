@@ -90,8 +90,8 @@ read-only, so the chart must mount an `emptyDir` at **`/tmp`** with **`sizeLimit
 no `medium: Memory`, which would count against the memory limit): 2 extractions × 50 MiB in use (a
 timed-out one keeps its file until it ends, but also its slot, so never more than 2), the rest for copies a
 killed process left behind — the start removes ours (`analysis-{uuid}.pdf`) older than 1 h. The start also
-probe-writes the directory and logs an ERROR if it cannot (the server still starts); each extraction then
-fails transiently and, after its second attempt, ends `failed` (`processing interrupted`).
+probe-writes the directory and logs an ERROR if it cannot (the server still starts); each PDF upload then
+answers `503 unavailable` (nothing stored) and a fetched PDF article is retried after its lease.
 
 **Memory.** Everything large is buffered whole, and a buffer of a 50 MiB body may grow to 64 MiB. The worst
 case of one replica, all at once:
@@ -109,8 +109,10 @@ So the pod's memory limit should be **2Gi** (request 256Mi), or **1.5Gi** with
 `ANALYSIS__MERMAID_MEMORY_MB=256` (the mermaid share halves; still ample for real diagrams): the chart's
 current 512Mi limit is too low for the worst case — raise it in Sourcelab/deploy. A hostile PDF can still exceed the extraction's share
 (huge embedded images, many rendered regions: pdf2md has no limits of its own,
-[xmiksay/pdfparser#1](https://github.com/xmiksay/pdfparser/issues/1)). An OOM kill restarts the pod; the
-PDF that caused it is claimed once more, then fails as `processing interrupted` instead of crash-looping.
+[xmiksay/pdfparser#1](https://github.com/xmiksay/pdfparser/issues/1)). An OOM kill restarts the pod; an
+upload that caused it is lost (nothing was stored; the client sees the connection fail). A fetched PDF
+article that caused it is claimed again after its lease — if it kills the process each time, disable
+fetching for its source.
 A timed-out extraction cannot be cancelled either: it keeps its slot (WARN `a PDF extraction outlived its
 timeout`, every minute, with the stuck and busy slot counts) until pdfium returns; a restart frees it.
 

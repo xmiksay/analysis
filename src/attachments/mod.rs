@@ -1,12 +1,13 @@
-//! Attachments: files of a space (phase 8 part B), ≤ 50 MiB, ≤ 1000 per
-//! space, deduplicated by SHA-256 per space (the bytes once as a blob,
-//! `crate::blobs`). Uploaded, downloaded from a URL, or fetched as a news
-//! item's article (a PDF). Typed by their bytes ([`file::sniff`]), never by
-//! a client's claim. A PDF's text is extracted asynchronously ([`extract`]:
-//! the worker, [`pdf`]: pdf2md) into `markdown`, its figures kept as blobs
-//! and served at [`figure_path`]; "keep only the markdown" drops the file.
-//! Records link to one with `/attachments/{id}`; its description links like
-//! any record text.
+//! Attachments: documents and images of a space (phase 8 part B, #13),
+//! ≤ 50 MiB sent, ≤ 1000 per space, deduplicated by SHA-256 per space.
+//! Uploaded, downloaded from a URL, or fetched as a news item's article (a
+//! PDF). Typed by their bytes ([`file::kind`]), never by a client's claim:
+//! a PDF, text / markdown or HTML document is extracted at once
+//! ([`extract`], [`pdf`]: pdf2md) and only its `markdown` kept (a PDF's
+//! figures as blobs, served at [`figure_path`]), never the bytes; a raster
+//! image is stored as a blob (`crate::blobs`). Files stored before (#13)
+//! that are neither stay as read-only legacy. Records link to one with
+//! `/attachments/{id}`; its description links like any record text.
 
 pub mod extract;
 pub mod file;
@@ -74,7 +75,8 @@ pub struct FromUrlInput {
 /// The multipart body of `POST /api/attachments` (documentation only).
 #[derive(ToSchema)]
 pub struct UploadForm {
-    /// The file (≤ 50 MiB); its part's file name is kept.
+    /// The file (≤ 50 MiB): a PDF, text / markdown, HTML or a raster image;
+    /// its part's file name is kept (`.html` / `.htm` / `.xhtml` mark HTML).
     #[schema(value_type = String, format = Binary)]
     pub file: Vec<u8>,
     /// Default: the file name.
@@ -111,17 +113,19 @@ pub struct AttachmentView {
     pub source: AttachmentSource,
     /// The URL it was downloaded / fetched from.
     pub origin_url: Option<String>,
-    /// PDFs: `pending` → `ok` | `failed`; other files `none`.
+    /// Documents `ok`; images `none`; legacy: `failed` (a PDF) or `none`.
     pub extract_status: ExtractStatus,
     pub extract_error: Option<String>,
-    /// The extracted text (safe markdown; figures as `/api/attachments/{id}/figures/{sha256}` images);
+    /// The extracted text of a document (safe markdown; a PDF's figures as
+    /// `/api/attachments/{id}/figures/{sha256}` images);
     /// with `limit` / `offset` only that window of it.
     pub markdown: Option<String>,
     /// Characters of the whole markdown (`null`: none).
     pub markdown_total: Option<u64>,
     /// Where the next window of the markdown starts (`offset`); `null` at its end.
     pub next_offset: Option<u64>,
-    /// Set once the file was dropped ("keep only the markdown"): `GET …/file` answers 410.
+    /// Set when the file is not stored (every document; legacy ones: when
+    /// it was dropped): `GET …/file` answers 410. `null`: downloadable.
     pub file_deleted_at: Option<DateTime<Utc>>,
     /// The existing tags, in stored order.
     pub tags: Vec<TagRef>,

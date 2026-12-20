@@ -45,8 +45,10 @@ text_enum! {
 }
 
 text_enum! {
-    /// An attachment's text extraction (PDFs only; `none` for other files).
-    ExtractStatus { Pending, Ok, Failed, None }
+    /// An attachment's text extraction: `ok` for every document (PDF, text,
+    /// HTML), `none` for images and legacy files never extracted, `failed`
+    /// only for legacy PDFs (stored before attachments became markdown-only).
+    ExtractStatus { Ok, Failed, None }
 }
 
 text_enum! {

@@ -181,9 +181,26 @@ async fn files_are_downloaded_from_a_url() {
         (Some("report.pdf"), Some("report.pdf"))
     );
     assert_eq!(a["content_type"], "application/pdf");
+    assert_eq!(a["extract_status"], "ok");
     let copy = from(json!({"url": format!("{}/files/copy", c.srv.local), "title": "C"})).await;
     assert_eq!(copy.status, StatusCode::OK);
     assert_eq!(copy.json()["id"], a["id"]);
+    // An HTML page: its relative links resolve against the URL.
+    let page = from(json!({"url": format!("{}/files/docs/page", c.srv.local)})).await;
+    assert_eq!(page.status, StatusCode::CREATED, "{}", page.text());
+    let page = page.json();
+    assert_eq!(page["content_type"], "text/html; charset=utf-8");
+    let other = format!("[other]({}/files/other)", c.srv.local);
+    assert!(
+        page["markdown"]
+            .as_str()
+            .is_some_and(|m| m.contains(&other)),
+        "{page}"
+    );
+    // A failed extraction is refused with its reason.
+    let bad = from(json!({"url": format!("{}/files/corrupt.pdf", c.srv.local)})).await;
+    assert_eq!(bad.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(bad.json()["fields"]["file"], "not a readable PDF");
     for (url, field) in [
         (format!("{}/files/huge.pdf", c.srv.local), "too_large"),
         ("ftp://x.cz/a".to_string(), "invalid"),

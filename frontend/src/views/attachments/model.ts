@@ -16,13 +16,3 @@ export const toEditModel = (a: AttachmentView): EditModel => ({
   description: a.description,
   tags: a.tags.map((t) => t.slug),
 });
-
-/** The actions an attachment allows (the server's 409 rules, docs/api/attachments.md → Routes). */
-export function actionsOf(a: AttachmentView) {
-  const hasFile = !a.file_deleted_at;
-  return {
-    hasFile,
-    extract: hasFile && a.content_type === "application/pdf",
-    dropFile: hasFile && a.extract_status === "ok",
-  };
-}

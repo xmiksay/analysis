@@ -164,8 +164,7 @@ pub struct NewsView {
     /// entry's content), `pdf` (a fetched PDF, extracted); `null`: none, or
     /// written via the API.
     pub article_source: Option<ArticleSource>,
-    /// The attachment a fetched PDF became (`article_source: pdf`); while the
-    /// article is `pending`, its extraction is awaited.
+    /// The attachment a fetched PDF was extracted into (`article_source: pdf`).
     pub article_attachment: Option<Uuid>,
     /// The existing tags, in stored order.
     pub tags: Vec<TagRef>,

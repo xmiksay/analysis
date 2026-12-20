@@ -47,6 +47,8 @@ pub struct AppState {
     pub storage: Option<Storage>,
     /// Attachment uploads / downloads buffered at once (each up to 50 MiB).
     pub uploads: Arc<Semaphore>,
+    /// `ANALYSIS__TEMP_DIR`: the temporary copies of PDFs being extracted.
+    pub temp_dir: std::path::PathBuf,
     /// The PDF renderer of shares and exports (`ANALYSIS__MDCAST_URL`), if configured.
     pub pdf: Option<crate::mdcast::Renderer>,
     /// Chart / mermaid blocks to sanitized SVG, with their cache.
@@ -74,6 +76,7 @@ impl AppState {
             media_slots: Arc::default(),
             storage: None,
             uploads: Arc::new(Semaphore::new(attachments::routes::upload::UPLOADS)),
+            temp_dir: std::env::temp_dir(),
             pdf: None,
             render: Arc::new(crate::render::Renderer::for_this_binary(
                 crate::render::mermaid::DEFAULT_MEMORY_MB,

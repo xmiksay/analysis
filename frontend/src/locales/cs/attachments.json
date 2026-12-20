@@ -1,5 +1,5 @@
 {
-  "intro": "Soubory prostoru: nahrané, stažené z URL nebo stažené jako PDF článek. Z PDF se extrahuje markdown i s obrázky. Texty odkazují na přílohu jako /attachments/{id}.",
+  "intro": "Soubory prostoru: nahrané, stažené z URL nebo stažené jako PDF článek. Dokumenty (PDF, text, markdown, HTML) se ukládají jako markdown i s obrázky z PDF: původní soubor se neuchovává. Obrázky (PNG, JPEG, GIF, WebP, AVIF) se ukládají jako soubory. Texty odkazují na přílohu jako /attachments/{id}.",
   "none": "Žádné přílohy.",
   "add": "Přidat přílohu",
   "mode": {
@@ -7,18 +7,18 @@
     "url": "Stáhnout z URL"
   },
   "file": "Soubor",
-  "fileHint": "Nejvýše {max}. Přetáhněte ho sem nebo vyberte.",
+  "fileHint": "Dokument (PDF, text, markdown, HTML) se převede na markdown a původní soubor se neuchová; obrázek (PNG, JPEG, GIF, WebP, AVIF) se uloží. Nejvýše {max}. Přetáhněte ho sem nebo vyberte.",
   "drop": "Přetáhněte soubor sem",
   "url": "URL",
-  "urlHint": "Server soubor stáhne (jen veřejné http(s) adresy, nejvýše 50 MiB).",
+  "urlHint": "Server soubor stáhne (jen veřejné http(s) adresy, nejvýše 50 MiB): dokument se uloží jako markdown, obrázek jako soubor.",
   "title": "Název",
   "titleHint": "Prázdný: název souboru.",
   "description": "Popis",
   "descriptionHint": "Markdown; odkazy na záznamy se počítají jako zpětné odkazy.",
   "upload": "Nahrát",
   "download": "Přidat z URL",
-  "uploading": "Nahrávám…",
-  "downloading": "Stahuji…",
+  "uploading": "Nahrávám a zpracovávám… dokument může trvat až minutu.",
+  "downloading": "Stahuji a zpracovávám… dokument může trvat až minutu.",
   "existed": "Prostor už tento soubor měl: toto je existující příloha beze změny (zadaný název, popis a štítky se nepoužily; upravte je zde).",
   "contentType": "Typ",
   "contentTypes": {
@@ -27,7 +27,6 @@
     "text": "text"
   },
   "extractStatus": {
-    "pending": "extrahuje se",
     "ok": "extrahováno",
     "failed": "extrakce selhala",
     "none": "bez extrakce"
@@ -37,17 +36,12 @@
     "url": "staženo z URL",
     "fetch": "staženo jako článek"
   },
-  "fileDeleted": "soubor smazán",
-  "fileDeletedAt": "soubor smazán {at}: zůstal jen markdown",
   "addedBy": "přidal(a) {who}, {at}",
   "origin": "Původ",
-  "downloadFile": "Stáhnout originál",
+  "downloadFile": "Stáhnout soubor",
+  "markdownOnly": "uloženo jako markdown: původní soubor se neuchovává",
   "extracted": "Extrahovaný text",
   "characters": "{n} znaků",
-  "polling": "Čeká se na extrakci…",
-  "extract": "Extrahovat znovu",
-  "dropFile": "Ponechat jen markdown",
-  "confirmDropFile": "Trvale smazat původní soubor? Potom ho nepůjde stáhnout ani znovu extrahovat a žádná kopie nezůstane. Zůstane jen extrahovaný markdown ({n} znaků) — může být zkrácený nebo nedokonalý (rozvržení, tabulky, obrázky, text bez textové vrstvy).",
   "confirmDelete": "Smazat přílohu {title} i s jejím souborem a obrázky?",
   "edit": "Úprava: {title}"
 }

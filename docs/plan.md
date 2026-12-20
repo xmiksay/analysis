@@ -315,17 +315,31 @@ store` + GC, **B** attachments (backend), **C** the UI of both.
   by name, so no `ANALYSIS__PDFIUM_PATH`), 60 s, 300 pages; the markdown through the converter, ≤ 1 MiB; its
   figures to blobs in their own table (`attachment_figures`, cascading with the attachment — not `media`
   rows, which are never deleted), served at `/api/attachments/{id}/figures/{sha256}`; a "keep only markdown"
-  action (drop the file, keep the extracted text; only after an `ok` extraction); search over title,
+  action (drop the file, keep the extracted text; only after an `ok` extraction; superseded by #13 below); search over title,
   description and markdown; MCP read-only `get_attachment` only; the article fetcher turns a PDF answer (by
   its signature, ≤ 50 MiB) into an attachment (`source: fetch`) + the article's markdown once extracted
   (`pending` until then), linked by `article_attachment`. The UI is part C.
+- **Attachments are markdown-only (#13, decided after phase 11)**: the system keeps markdown, not original
+  documents. Accepted are only a PDF (pdf2md), plain text / markdown and HTML (the converter's markdown resp.
+  HTML side; HTML by `<!doctype html` / `<html` at the start or a `.html` / `.htm` / `.xhtml` name) — all
+  extracted **synchronously** while the upload / `from-url` request (or the article fetcher's job) waits,
+  under the same limits and the 2 extraction slots (none free within 10 s → `503 busy`); only the markdown
+  and a PDF's figures are kept, never the bytes (SHA-256 + size still recorded, dedup per space unchanged)
+  — and raster images, stored as files. Anything else → `422 file unsupported_type`; a failed extraction →
+  `422` with its fixed text; nothing created either way. A fetched PDF that fails fails its news item, no
+  attachment. Gone: the asynchronous extraction worker and its queue, re-extraction (`POST …/extract`) and
+  "keep only the markdown" (`DELETE …/file`). The migration `m20261230_000001_markdown_only` drops the file
+  of every `ok` extraction, fails the rows still `pending` (`processing interrupted`, with their news) and
+  leaves everything else (images, ZIPs, plain files, failed PDFs) as read-only legacy. Texts still cannot
+  embed image attachments (only `/api/media/` and PDF figures render): images are stored and downloadable,
+  the attachment page shows them.
 - **Part C, the UI** (built): `/attachments` in the navigation (list with `q` / `tag` / type filters, load
   more; editors upload — file input or drag & drop of one file (several files or a folder are refused before
   sending), 50 MiB checked before sending, no progress bar (`fetch`), aborted when the form goes away — or
   add from a URL, then land on the attachment; a `200` says it is the existing one, unchanged),
   `/attachments/:id` (download, description, extracted markdown with its figures, status / error, backlinks;
   editors edit — merge —, extract again, "keep only markdown" behind a confirmation that warns the file is
-  gone for good and the markdown may be truncated, delete). Figure images render only in their own
+  gone for good and the markdown may be truncated, delete; the last two removed by #13). Figure images render only in their own
   attachment's markdown and in a PDF article (which also links its attachment and the PDF download);
   every other image stays a link (only exact figure / `/api/media/{key}` paths show). The markdown editor gets
   an "attachment link" picker (a non-modal dialog: search or upload inline) that inserts
@@ -510,11 +524,10 @@ Later (not planned in detail): semantic search, OAuth for MCP, scheduled jobs / 
 
 ### Known follow-ups
 
-- Attachments: automatic deletion of an attachment fully replaced 1:1 by markdown with images — for now
-  the user decides ([#13](https://github.com/xmiksay/analysis/issues/13)).
 - pdfium / pdf2md: residual parser risks documented; upstream issue
   [xmiksay/pdfparser#1](https://github.com/xmiksay/pdfparser/issues/1) — bump pdf2md when a fixed version
-  is released ([#14](https://github.com/xmiksay/analysis/issues/14)).
+  is released ([#14](https://github.com/xmiksay/analysis/issues/14)); since #13 only new uploads benefit
+  (no original PDF is kept to extract again).
 - Deploy: move from namespace `sites` to `sourcelab` ([#15](https://github.com/xmiksay/analysis/issues/15)).
 - Deploy: a space on the main domain ([#16](https://github.com/xmiksay/analysis/issues/16)).
 - ~~Deploy: DNS-01 wildcard certificates~~ — done: `_acme-challenge.analysis` CNAMEs to the shared acme-dns

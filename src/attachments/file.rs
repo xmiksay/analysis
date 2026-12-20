@@ -1,5 +1,5 @@
-//! The pure rules of a stored file: its type by its bytes, its name, and the
-//! `Content-Disposition` of a download.
+//! The pure rules of a stored file: what an upload is (its [`Kind`], by its
+//! bytes), its name, and the `Content-Disposition` of a download.
 
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 
@@ -7,27 +7,70 @@ use crate::domain::validate;
 
 /// Characters of a stored file name.
 pub const FILENAME_MAX: usize = 255;
-/// The type of bytes nothing below recognizes.
-pub const OCTET_STREAM: &str = "application/octet-stream";
 pub const PDF: &str = "application/pdf";
+pub const TEXT: &str = "text/plain; charset=utf-8";
+pub const HTML: &str = "text/html; charset=utf-8";
 
-/// The type `bytes` show by their signature (never the client's or the
-/// server's claim): PDF, the raster images, ZIP, gzip, UTF-8 text without
-/// control characters; else [`OCTET_STREAM`].
-pub fn sniff(bytes: &[u8]) -> &'static str {
-    if bytes.starts_with(crate::ingest::fetch::PDF_MAGIC) {
-        PDF
-    } else if let Some(image) = crate::media::sniff(bytes) {
-        image
-    } else if bytes.starts_with(b"PK\x03\x04") {
-        "application/zip"
-    } else if bytes.starts_with(&[0x1f, 0x8b]) {
-        "application/gzip"
-    } else if !bytes.is_empty() && is_text(bytes) {
-        "text/plain; charset=utf-8"
-    } else {
-        OCTET_STREAM
+/// What an attachment may be made of: a document (its text kept as
+/// markdown, the bytes never stored) or a raster image (stored as it is).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Pdf,
+    /// Plain text or markdown (the converter's markdown side).
+    Text,
+    Html,
+    /// Its detected type (`image/png` …).
+    Image(&'static str),
+}
+
+impl Kind {
+    pub fn content_type(self) -> &'static str {
+        match self {
+            Kind::Pdf => PDF,
+            Kind::Text => TEXT,
+            Kind::Html => HTML,
+            Kind::Image(t) => t,
+        }
     }
+}
+
+/// The kind of `bytes` sent as `filename`, `None` when it is not accepted.
+/// The bytes decide (never the client's or the server's type): a PDF
+/// signature, a raster image ([`crate::media::sniff`]), else UTF-8 text
+/// without control characters. Text is HTML when, after a BOM and white
+/// space, it starts with `<!doctype html` or `<html` (any case), or its name
+/// ends with `.html` / `.htm` / `.xhtml`.
+pub fn kind(bytes: &[u8], filename: &str) -> Option<Kind> {
+    if bytes.starts_with(crate::ingest::fetch::PDF_MAGIC) {
+        Some(Kind::Pdf)
+    } else if let Some(image) = crate::media::sniff(bytes) {
+        Some(Kind::Image(image))
+    } else if bytes.is_empty() || !is_text(bytes) {
+        None
+    } else if is_html(bytes, filename) {
+        Some(Kind::Html)
+    } else {
+        Some(Kind::Text)
+    }
+}
+
+fn is_html(bytes: &[u8], filename: &str) -> bool {
+    let head = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
+    let start = head
+        .iter()
+        .position(|b| !b.is_ascii_whitespace())
+        .unwrap_or(head.len());
+    let head = head.get(start..).unwrap_or_default();
+    let starts = |tag: &[u8]| {
+        head.get(..tag.len())
+            .is_some_and(|h| h.eq_ignore_ascii_case(tag))
+    };
+    let name = filename.to_ascii_lowercase();
+    starts(b"<!doctype html")
+        || starts(b"<html")
+        || [".html", ".htm", ".xhtml"]
+            .iter()
+            .any(|e| name.ends_with(e))
 }
 
 /// UTF-8 (a sequence cut at the end allowed) without C0 controls but `\t`,
@@ -107,23 +150,50 @@ mod tests {
     use super::*;
 
     #[test]
-    fn types_by_signature() {
-        assert_eq!(sniff(b"%PDF-1.7\n..."), PDF);
-        assert_eq!(sniff(b"\x89PNG\r\n\x1a\n...."), "image/png");
-        assert_eq!(sniff(b"PK\x03\x04rest"), "application/zip");
-        assert_eq!(sniff(&[0x1f, 0x8b, 8, 0]), "application/gzip");
+    fn kinds_by_their_bytes() {
+        assert_eq!(kind(b"%PDF-1.7\n...", "x.txt"), Some(Kind::Pdf));
         assert_eq!(
-            sniff("plain čeština\n".as_bytes()),
-            "text/plain; charset=utf-8"
+            kind(b"\x89PNG\r\n\x1a\n....", "x.pdf"),
+            Some(Kind::Image("image/png"))
         );
-        assert_eq!(sniff(b"<svg onload=x>"), "text/plain; charset=utf-8");
-        assert_eq!(sniff(b"bin\x00ary"), OCTET_STREAM);
-        assert_eq!(sniff(&[0xff, 0xfe, 0x00]), OCTET_STREAM);
-        assert_eq!(sniff(b""), OCTET_STREAM);
+        assert_eq!(kind("plain čeština\n".as_bytes(), "a.md"), Some(Kind::Text));
+        assert_eq!(kind(b"<svg onload=x>", "a.svg"), Some(Kind::Text));
+        for refused in [
+            &b"PK\x03\x04rest"[..],
+            &[0x1f, 0x8b, 8, 0],
+            b"bin\x00ary",
+            &[0xff, 0xfe, 0x00],
+            b"",
+        ] {
+            assert_eq!(kind(refused, "a.txt"), None, "{refused:?}");
+        }
         // A multi-byte character cut by the window is still text.
         let mut long = "a".repeat(64 * 1024 - 1).into_bytes();
         long.extend("č".as_bytes());
-        assert_eq!(sniff(&long), "text/plain; charset=utf-8");
+        assert_eq!(kind(&long, "a"), Some(Kind::Text));
+    }
+
+    #[test]
+    fn html_by_its_start_or_its_name() {
+        for (bytes, name) in [
+            (&b"<!DOCTYPE html><p>x"[..], "a.txt"),
+            (b"\xef\xbb\xbf \n <html lang=cs>", "a"),
+            (b"<HTML>", "page"),
+            (b"<p>x</p>", "Page.HTM"),
+            (b"plain", "a.xhtml"),
+            (b"plain", "a.html"),
+        ] {
+            assert_eq!(kind(bytes, name), Some(Kind::Html), "{name}");
+        }
+        for (bytes, name) in [
+            (&b"<p>x</p>"[..], "a.md"),
+            (b"text <html>", "a.txt"),
+            (b"<htm", "a"),
+        ] {
+            assert_eq!(kind(bytes, name), Some(Kind::Text), "{name}");
+        }
+        assert_eq!(Kind::Html.content_type(), HTML);
+        assert_eq!(Kind::Image("image/gif").content_type(), "image/gif");
     }
 
     #[test]
