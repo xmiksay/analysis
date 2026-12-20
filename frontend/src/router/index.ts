@@ -102,6 +102,29 @@ const spaceRoutes: RouteRecordRaw[] = [
       props: true,
     },
   ]),
+  // A followed space's shared results, read-only (docs/api/spaces.md → Reading a followed space).
+  {
+    path: "/@:space",
+    component: () => import("@/views/shared/SharedSpaceView.vue"),
+    props: true,
+    children: [
+      { path: "", name: "shared", component: () => import("@/views/shared/SharedHomeView.vue"), props: true },
+      { path: "topics/:slug", name: "shared-topic", component: () => import("@/views/shared/SharedTopicView.vue"), props: true },
+      {
+        path: "topics/:slug/overview/:page",
+        name: "shared-page",
+        component: () => import("@/views/shared/SharedPageView.vue"),
+        props: true,
+      },
+      { path: "analyses", name: "shared-analyses", component: () => import("@/views/shared/SharedAnalysesView.vue"), props: true },
+      {
+        path: "analyses/:slug",
+        name: "shared-analysis",
+        component: () => import("@/views/shared/SharedAnalysisView.vue"),
+        props: true,
+      },
+    ],
+  },
   // Open to non-members too: accepting is how they become one.
   { path: "/invite/:token", name: "invite", component: () => import("@/views/space/InviteView.vue"), props: true },
   { path: "/members", name: "members", component: () => import("@/views/space/MembersView.vue") },
@@ -128,6 +151,12 @@ export function createAppRouter(history: RouterHistory, kind: "base" | "space") 
   const router = createRouter({ history, routes: kind === "space" ? spaceRoutes : baseRoutes });
 
   router.beforeEach((to) => {
+    // A cross-space link to the own space (`/@{own}/…`) is read through the own routes.
+    const own = useContextStore().space?.slug;
+    const space = to.params.space;
+    if (own && typeof space === "string" && space.toLowerCase() === own && to.path.startsWith("/@")) {
+      return { path: to.path.slice(space.length + 2) || "/", query: to.query, hash: to.hash, replace: true };
+    }
     const min = to.meta.minRole;
     // A non-member gets the no-access page from the layout on every route but the invitation.
     if (!min || useContextStore().can(min)) return true;

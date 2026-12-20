@@ -1,0 +1,28 @@
+{
+  "label": "{name} · sdílené",
+  "readOnly": "Výsledky sdílené jiným prostorem, jen ke čtení.",
+  "back": "Zpět do {name}",
+  "topics": "Témata",
+  "analyses": "Analýzy",
+  "noTopics": "Tento prostor nesdílí žádná témata.",
+  "noPages": "Žádné přehledové stránky.",
+  "children": "Podtémata",
+  "pages": "Přehledové stránky",
+  "updated": "Aktualizováno {at}",
+  "supersededBanner": "Tato analýza byla nahrazena.",
+  "supersededBy": "Čtěte místo ní:",
+  "unavailableTitle": "Nedostupné",
+  "unavailable": "Tento prostor není dostupný: nesledujete ho, nebo s tímto prostorem už nesdílí.",
+  "unavailableLink": "Nedostupné: prostor už nesledujete nebo nesdílí, nebo záznam neexistuje.",
+  "unavailableRecord": "Tento záznam není dostupný: neexistuje nebo není sdílený.",
+  "followed": "Sledované prostory",
+  "spaces": "Prostory",
+  "spacesOwn": "Jen tento prostor",
+  "spacesAll": "Tento a všechny sledované prostory",
+  "spacesOnly": "Jen {name}",
+  "spacesDisabled": "Filtry tématu a štítku hledají jen v tomto prostoru.",
+  "via": {
+    "grant": "udělené",
+    "public": "veřejný"
+  }
+}

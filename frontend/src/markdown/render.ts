@@ -1,5 +1,6 @@
 import MarkdownIt, { type Token } from "markdown-it";
-import type { LinkedNews } from "@/api/types";
+import type { CrossLink, LinkedNews } from "@/api/types";
+import { crossLinkKey } from "@/content/links";
 
 /**
  * Stored markdown is safe by construction at ingest, but the renderer is the last line (docs/api/ingest.md →
@@ -39,6 +40,17 @@ function isFigureOf(src: string, id: string): boolean {
   return src.startsWith(prefix) && /^[0-9a-f]{64}$/.test(src.slice(prefix.length));
 }
 
+/**
+ * An image of the followed space `space`'s shared text, as the server rewrote it (docs/api/spaces.md → A shared
+ * text): `/api/shared/{space}/figures/{id}/{sha256}` or `/api/shared/{space}/media/{key}`.
+ */
+function isSharedImage(src: string, space: string): boolean {
+  const prefix = `/api/shared/${space}/`;
+  if (!src.startsWith(prefix)) return false;
+  const rest = src.slice(prefix.length);
+  return /^figures\/[0-9a-f-]{36}\/[0-9a-f]{64}$/.test(rest) || MEDIA.test(`/api/${rest}`);
+}
+
 export interface RenderOptions {
   /** External URLs of the text that are stored news items: they link to the item, the original beside it. */
   linkedNews?: readonly LinkedNews[];
@@ -51,16 +63,29 @@ export interface RenderOptions {
    * its figures `/api/attachments/{id}/figures/{sha256}` show as images. Any other attachment's figure stays a link.
    */
   figures?: string | null;
+  /** The followed space whose shared text this is: its `/api/shared/{space}/…` images show as images. */
+  shared?: string | null;
+  /** The text's cross-space links (`/@{space}/…`): an unavailable one is muted text, not a link. */
+  crossLinks?: readonly CrossLink[];
+  /** The tooltip of an unavailable cross-space link. */
+  unavailableLabel?: string;
 }
 
-/** What a link's closing tag needs: the external icon, the original URL of a linked news item. */
-type LinkMeta = { external: boolean; original?: string };
+/**
+ * What a link's closing tag needs: the external icon, the original URL of a linked news item; `unavailable`: a
+ * cross-space link the reader may not open, rendered as a `span`.
+ */
+type LinkMeta = { external: boolean; original?: string; unavailable?: boolean };
 
 interface Ctx {
   news: Map<string, string>;
   originalLabel: string;
   images: boolean;
   figures: string | null;
+  shared: string | null;
+  /** Normalized paths of the unavailable cross-space links. */
+  unavailable: Set<string>;
+  unavailableLabel: string;
 }
 
 const EXT_ICON = '<span class="md-ext" aria-hidden="true">↗</span>';
@@ -68,6 +93,14 @@ const EXT_REL = "noopener noreferrer nofollow";
 
 /** Sets the link attributes of `href` on `tok` and returns what its closing tag needs. */
 function decorateLink(tok: Token, href: string, ctx: Ctx): LinkMeta {
+  if (ctx.unavailable.size && ctx.unavailable.has(crossLinkKey(href))) {
+    tok.tag = "span";
+    tok.attrs = null;
+    tok.attrSet("class", "md-unavailable");
+    tok.attrSet("title", ctx.unavailableLabel);
+    tok.attrSet("data-test", "unavailable");
+    return { external: false, unavailable: true };
+  }
   const newsId = ctx.news.get(href);
   if (newsId) {
     tok.attrSet("href", `/news/${newsId}`);
@@ -98,7 +131,11 @@ function decorate(tokens: Token[], ctx: Ctx): void {
         tok.meta = open.pop()?.meta ?? null;
       } else if (tok.type === "image") {
         const src = String(tok.attrGet("src") ?? "");
-        if ((ctx.images && isMedia(src)) || (ctx.figures && isFigureOf(src, ctx.figures))) {
+        if (
+          (ctx.images && isMedia(src)) ||
+          (ctx.figures && isFigureOf(src, ctx.figures)) ||
+          (ctx.shared && isSharedImage(src, ctx.shared))
+        ) {
           tok.attrSet("loading", "lazy");
           tok.attrSet("referrerpolicy", "no-referrer");
         } else if (open.length) {
@@ -122,7 +159,7 @@ function closing(meta: LinkMeta | null, ctx: Ctx): string {
     ? ` <a href="${md.utils.escapeHtml(meta.original)}" target="_blank" rel="${EXT_REL}" class="md-original">` +
       `${md.utils.escapeHtml(ctx.originalLabel)}${EXT_ICON}</a>`
     : "";
-  return `${icon}</a>${original}`;
+  return meta?.unavailable ? "</span>" : `${icon}</a>${original}`;
 }
 
 const ctxOf = (env: unknown) => (env as { ctx: Ctx }).ctx;
@@ -132,7 +169,8 @@ md.renderer.rules.link_close = (tokens, idx, _opts, env) => closing(tokens[idx]?
 md.renderer.rules.image_link = (tokens, idx, opts, env, self) => {
   const tok = tokens[idx]!;
   const alt = self.renderInlineAsText(tok.children ?? [], opts, env) || String(tok.attrGet("href"));
-  return `<a${self.renderAttrs(tok)}>${md.utils.escapeHtml(alt)}${closing(tok.meta as LinkMeta, ctxOf(env))}`;
+  const tag = (tok.meta as LinkMeta).unavailable ? "span" : "a";
+  return `<${tag}${self.renderAttrs(tok)}>${md.utils.escapeHtml(alt)}${closing(tok.meta as LinkMeta, ctxOf(env))}`;
 };
 
 md.renderer.rules.image_text = (tokens, idx, opts, env, self) =>
@@ -163,7 +201,18 @@ export function renderMarkdown(source: string, options: RenderOptions = {}): str
     news.set(n.url, n.id);
     news.set(md.normalizeLink(n.url), n.id);
   }
-  const env = { ctx: { news, originalLabel: options.originalLabel ?? "original", images: options.images ?? false, figures: options.figures ?? null } };
+  const unavailable = new Set((options.crossLinks ?? []).filter((l) => !l.available).map((l) => crossLinkKey(l.path)));
+  const env = {
+    ctx: {
+      news,
+      originalLabel: options.originalLabel ?? "original",
+      images: options.images ?? false,
+      figures: options.figures ?? null,
+      shared: options.shared ?? null,
+      unavailable,
+      unavailableLabel: options.unavailableLabel ?? "unavailable",
+    },
+  };
   const tokens = md.parse(source, env);
   decorate(tokens, env.ctx);
   return md.renderer.render(tokens, md.options, env);

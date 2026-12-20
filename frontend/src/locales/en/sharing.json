@@ -1,0 +1,39 @@
+{
+  "intro": "Share this space's results (topics, overview pages, analyses) with other spaces or the web. Readers only read; nothing is copied.",
+  "visibility": "Visibility",
+  "visibilities": {
+    "private": "Private",
+    "public": "Public"
+  },
+  "explain": {
+    "private": "Only spaces you grant read to can follow it.",
+    "public": "Anyone can read the results on the web ({url}), and any space can follow it without a grant. Turning private again ends follows without a grant."
+  },
+  "indexable": "Allow search engines to index the public pages",
+  "indexableHint": "Adds canonical URLs and a sitemap. Off by default: public pages are marked noindex.",
+  "indexableOnlyPublic": "Only takes effect while the space is public.",
+  "description": "Description",
+  "descriptionHint": "One line shown in the public directory and to spaces that may follow this one ({n}/500).",
+  "grants": "Read grants",
+  "grantsHint": "Spaces you allow to follow this one. They must accept (follow) before they read anything.",
+  "noGrants": "No grants.",
+  "reader": "Space slug",
+  "grant": "Grant read",
+  "granted": "Read granted to {slug}.",
+  "followsYou": "follows",
+  "pending": "not accepted yet",
+  "confirmRevoke": "Revoke read for {name}? Their follow ends now.",
+  "available": "Spaces you can follow",
+  "availableHint": "Spaces that granted this space read, and public spaces.",
+  "noAvailable": "No space offers its results to this one.",
+  "offer": "granted to you",
+  "public": "public",
+  "follow": "Follow",
+  "unfollow": "Unfollow",
+  "confirmUnfollow": "Stop following {name}?",
+  "follows": "Followed spaces",
+  "noFollows": "This space follows no other space.",
+  "followers": "Followers",
+  "followersHint": "Spaces that read this space's results.",
+  "noFollowers": "No space follows this one."
+}

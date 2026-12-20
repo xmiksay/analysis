@@ -27,10 +27,12 @@ attachments: files of a space (≤ 50 MiB, deduplicated), PDF text extracted to 
 PDF articles stored as attachments ([`docs/api/attachments.md`](docs/api/attachments.md));
 time series with bucketed reads and queries, chart / mermaid blocks drawn as sanitized SVG on the server
 ([`docs/api/series.md`](docs/api/series.md));
-phase 11 (backend; its UI is part B): public and shared spaces — a space's visibility and indexing, read
+phase 11: public and shared spaces — a space's visibility and indexing, read
 grants and follows between spaces, reads of a followed space's topics, overview pages and analyses, the
 merged search, cross-space links `/@{space}/…`, MCP `space`, and public pages `/p/{space}/` on the base
-host ([`docs/api/spaces.md`](docs/api/spaces.md));
+host ([`docs/api/spaces.md`](docs/api/spaces.md)); in the UI: the owner's Sharing settings tab, read-only views of a
+followed space under `/@{space}/`, followed spaces in the sidebar, a space filter in the search, and the
+public spaces listed on the base host's landing page;
 skills (procedures for the agent) and merge semantics for every upsert (omitted kept, `null` cleared, `[]`
 emptied); the MCP server for the agent at `/api/mcp` on a space host ([`docs/api/mcp.md`](docs/api/mcp.md):
 tools, auth, connecting Claude Code).

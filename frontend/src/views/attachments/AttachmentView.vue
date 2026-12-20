@@ -96,7 +96,7 @@ watch(() => props.id, () => void open(), { immediate: true });
 
       <section v-if="a.description" class="space-y-2" data-test="description">
         <h2 class="text-lg font-semibold">{{ t("attachments.description") }}</h2>
-        <Markdown :source="a.description" :linked-news="a.linked_news" />
+        <Markdown :source="a.description" :linked-news="a.linked_news" :cross-links="a.cross_links" />
       </section>
 
       <section v-if="a.extract_status !== 'none'" class="space-y-2" data-test="extraction">

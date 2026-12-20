@@ -1,0 +1,39 @@
+{
+  "intro": "Sdílejte výsledky tohoto prostoru (témata, přehledové stránky, analýzy) s jinými prostory nebo na webu. Čtenáři jen čtou, nic se nekopíruje.",
+  "visibility": "Viditelnost",
+  "visibilities": {
+    "private": "Soukromý",
+    "public": "Veřejný"
+  },
+  "explain": {
+    "private": "Sledovat ho mohou jen prostory, kterým udělíte čtení.",
+    "public": "Výsledky může na webu číst kdokoli ({url}) a sledovat ho může každý prostor i bez udělení. Návrat na soukromý ukončí sledování bez udělení."
+  },
+  "indexable": "Povolit vyhledávačům indexovat veřejné stránky",
+  "indexableHint": "Přidá kanonické URL a sitemap. Ve výchozím stavu vypnuto: veřejné stránky mají noindex.",
+  "indexableOnlyPublic": "Platí jen, dokud je prostor veřejný.",
+  "description": "Popis",
+  "descriptionHint": "Jeden řádek do veřejného adresáře a pro prostory, které mohou tento sledovat ({n}/500).",
+  "grants": "Udělená čtení",
+  "grantsHint": "Prostory, které smějí tento prostor sledovat. Než cokoli uvidí, musejí udělení přijmout (začít sledovat).",
+  "noGrants": "Žádná udělení.",
+  "reader": "Slug prostoru",
+  "grant": "Udělit čtení",
+  "granted": "Čtení uděleno prostoru {slug}.",
+  "followsYou": "sleduje",
+  "pending": "zatím nepřijato",
+  "confirmRevoke": "Odebrat čtení prostoru {name}? Jeho sledování tím skončí.",
+  "available": "Prostory, které můžete sledovat",
+  "availableHint": "Prostory, které tomuto prostoru udělily čtení, a veřejné prostory.",
+  "noAvailable": "Žádný prostor tomuto nenabízí své výsledky.",
+  "offer": "uděleno vám",
+  "public": "veřejný",
+  "follow": "Sledovat",
+  "unfollow": "Přestat sledovat",
+  "confirmUnfollow": "Přestat sledovat {name}?",
+  "follows": "Sledované prostory",
+  "noFollows": "Tento prostor nesleduje žádný jiný.",
+  "followers": "Sledující",
+  "followersHint": "Prostory, které čtou výsledky tohoto prostoru.",
+  "noFollowers": "Tento prostor nikdo nesleduje."
+}

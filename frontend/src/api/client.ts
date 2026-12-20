@@ -199,8 +199,9 @@ export async function sendForm<P extends keyof paths>(path: P, form: FormData, s
 export async function postText<P extends keyof paths>(
   path: P,
   body: JsonBody<Op<P, "post">>,
-  { accept = "*/*", signal }: { accept?: string; signal?: AbortSignal } = {},
+  { accept = "*/*", signal, query }: { accept?: string; signal?: AbortSignal; query?: QueryOf<Op<P, "post">> } = {},
 ): Promise<{ text: string; headers: Headers }> {
-  const res = await fetchOk(path, { method: "POST", body: JSON.stringify(body), headers: { Accept: accept }, signal });
+  const url = withQuery(path, query);
+  const res = await fetchOk(url, { method: "POST", body: JSON.stringify(body), headers: { Accept: accept }, signal });
   return { text: await res.text(), headers: res.headers };
 }

@@ -78,9 +78,9 @@ topics.load().catch(() => undefined);
       </p>
       <TagChips :tags="p.tags" />
       <section v-if="p.summary" class="rounded bg-slate-100 p-4 dark:bg-slate-900" data-test="summary">
-        <Markdown :source="p.summary" :linked-news="p.linked_news" />
+        <Markdown :source="p.summary" :linked-news="p.linked_news" :cross-links="p.cross_links" />
       </section>
-      <Markdown :source="p.body" :linked-news="p.linked_news" data-test="body" />
+      <Markdown :source="p.body" :linked-news="p.linked_news" :cross-links="p.cross_links" data-test="body" />
       <Backlinks :backlinks="p.backlinks" :total="p.backlinks_total" />
       <VersionHistory :target="target" />
     </article>

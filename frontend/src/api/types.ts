@@ -17,6 +17,24 @@ export type SpaceSettings = Schemas["SpaceSettings"];
 export type TokenInfo = Schemas["TokenInfo"];
 export type UserInfo = Schemas["UserInfo"];
 
+// Public and shared spaces (phase 11, docs/api/spaces.md).
+export type CrossLink = Schemas["CrossLink"];
+export type DirectoryEntry = Schemas["DirectoryEntry"];
+export type FollowView = Schemas["FollowView"];
+export type FollowerView = Schemas["FollowerView"];
+export type GrantView = Schemas["GrantView"];
+export type OfferView = Schemas["OfferView"];
+export type PublicSpace = Schemas["PublicSpace"];
+export type SharedAnalysis = Schemas["SharedAnalysis"];
+export type SharedAnalysisItem = Schemas["SharedAnalysisItem"];
+export type SharedPage = Schemas["SharedPage"];
+export type SharedTopic = Schemas["SharedTopic"];
+export type SharedTopicDetail = Schemas["SharedTopicDetail"];
+export type SharedTopics = Schemas["SharedTopics"];
+export type SharingInput = Schemas["SharingInput"];
+export type SpaceRef = Schemas["SpaceRef"];
+export type Visibility = Schemas["Visibility"];
+
 // Content (phase 3–5 routes).
 export type AnalysisInput = Schemas["AnalysisInput"];
 export type AnalysisRelevance = Schemas["AnalysisRelevance"];
@@ -103,4 +121,5 @@ export type SourcesQuery = QueryOf<"/api/sources">;
 export type AttachmentsQuery = QueryOf<"/api/attachments">;
 export type SharesQuery = QueryOf<"/api/shares">;
 export type SeriesQuery = QueryOf<"/api/series">;
+export type SharedAnalysesQuery = QueryOf<"/api/shared/{space}/analyses">;
 export type PointsQuery = QueryOf<"/api/series/{slug}/points">;

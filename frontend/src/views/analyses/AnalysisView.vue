@@ -80,10 +80,10 @@ watch(() => props.slug, (slug) => void load.run(() => store.loadDetail(slug)), {
       </div>
 
       <section v-if="a.summary" class="rounded bg-slate-100 p-4 dark:bg-slate-900" data-test="summary">
-        <Markdown :source="a.summary" :linked-news="a.linked_news" />
+        <Markdown :source="a.summary" :linked-news="a.linked_news" :cross-links="a.cross_links" />
       </section>
 
-      <Markdown :source="a.body" :linked-news="a.linked_news" data-test="body" />
+      <Markdown :source="a.body" :linked-news="a.linked_news" :cross-links="a.cross_links" data-test="body" />
 
       <section v-if="a.sources.length" class="space-y-2" data-test="sources">
         <h2 class="text-lg font-semibold">{{ t("analyses.sources") }}</h2>

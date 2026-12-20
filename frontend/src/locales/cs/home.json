@@ -1,3 +1,5 @@
 {
-  "openSpace": "Svůj prostor otevřete na adrese {address}."
+  "openSpace": "Svůj prostor otevřete na adrese {address}.",
+  "directory": "Veřejné prostory",
+  "directoryHint": "Výsledky, které tyto prostory zveřejňují na webu."
 }

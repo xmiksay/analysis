@@ -89,6 +89,13 @@ read (`sharing::rewrite`, pure; markdown links and images only, code untouched):
 A rewritten destination is written in `<…>` with `<`, `>`, spaces and `\` percent-encoded, so a stored
 URL cannot inject markdown.
 
+**In the UI** (phase 11 part B): the owner's Sharing tab of the settings manages all of the above; the
+reader views live at the SPA routes `/@{space}/`, `/@{space}/topics/{slug}`,
+`/@{space}/topics/{slug}/overview/{page}`, `/@{space}/analyses` and `/@{space}/analyses/{slug}` (exactly the
+paths of the cross-space links below, so a link opens its reader view), framed as "{name} · shared"; a
+`404` there reads "not available: not followed or no longer shared". A `/@{own slug}/…` path is redirected
+to the own route. Followed spaces are listed in the sidebar.
+
 ## Cross-space links
 
 `/@{space}/analyses/{slug}`, `/@{space}/topics/{slug}` and `/@{space}/topics/{slug}/overview/{page}` in

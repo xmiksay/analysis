@@ -1,0 +1,28 @@
+{
+  "label": "{name} · shared",
+  "readOnly": "Read-only results shared by another space.",
+  "back": "Back to {name}",
+  "topics": "Topics",
+  "analyses": "Analyses",
+  "noTopics": "This space shares no topics.",
+  "noPages": "No overview pages.",
+  "children": "Subtopics",
+  "pages": "Overview pages",
+  "updated": "Updated {at}",
+  "supersededBanner": "This analysis has been superseded.",
+  "supersededBy": "Read instead:",
+  "unavailableTitle": "Not available",
+  "unavailable": "This space is not available: it is not followed, or it no longer shares with this space.",
+  "unavailableLink": "Unavailable: the space is no longer followed or shared, or the record is gone.",
+  "unavailableRecord": "This record is not available: it does not exist or is not shared.",
+  "followed": "Followed spaces",
+  "spaces": "Spaces",
+  "spacesOwn": "This space only",
+  "spacesAll": "This and all followed spaces",
+  "spacesOnly": "Only {name}",
+  "spacesDisabled": "Topic and tag filters search this space only.",
+  "via": {
+    "grant": "granted",
+    "public": "public"
+  }
+}

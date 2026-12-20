@@ -1,4 +1,4 @@
-import type { Topic } from "@/api/types";
+import type { SharedTopic, Topic } from "@/api/types";
 
 export interface TopicNode {
   topic: Topic;
@@ -82,4 +82,27 @@ function findNode(nodes: readonly TopicNode[], slug: string): TopicNode | undefi
 export function subtreeSlugs(nodes: readonly TopicNode[], slug: string): Set<string> {
   const node = findNode(nodes, slug);
   return new Set([slug, ...(node ? flattenTree(node.children).map((f) => f.topic.slug) : [])]);
+}
+
+/**
+ * A followed space's flat topic list (by position, then title) in tree order with depths. A topic whose parent is
+ * missing is a root; one only reachable through a cycle is listed last as a root, so none is dropped.
+ */
+export function sharedTopicRows(items: readonly SharedTopic[]): { topic: SharedTopic; depth: number }[] {
+  const slugs = new Set(items.map((t) => t.slug));
+  const children = new Map<string, SharedTopic[]>();
+  for (const t of items) {
+    if (t.parent && slugs.has(t.parent)) children.set(t.parent, [...(children.get(t.parent) ?? []), t]);
+  }
+  const out: { topic: SharedTopic; depth: number }[] = [];
+  const seen = new Set<string>();
+  const walk = (t: SharedTopic, depth: number) => {
+    if (seen.has(t.slug)) return;
+    seen.add(t.slug);
+    out.push({ topic: t, depth });
+    for (const c of children.get(t.slug) ?? []) walk(c, depth + 1);
+  };
+  for (const t of items) if (!t.parent || !slugs.has(t.parent)) walk(t, 0);
+  for (const t of items) walk(t, 0);
+  return out;
 }

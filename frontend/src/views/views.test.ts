@@ -64,8 +64,8 @@ describe("search", () => {
       "GET /api/search?q=chip&kind=overview&offset=0&limit=20": {
         body: {
           items: [
-            { kind: "overview", key: "t/p", topic: "t", title: "P", snippet: "a <b>chip</b> <i>x</i>", rank: 1, updated_at: "2026-12-01T10:00:00Z" },
-            { kind: "news", key: "n-1", title: "N", snippet: "", rank: 0.5, updated_at: "2026-12-01T10:00:00Z" },
+            { space: "acme", kind: "overview", key: "t/p", topic: "t", title: "P", snippet: "a <b>chip</b> <i>x</i>", rank: 1, updated_at: "2026-12-01T10:00:00Z" },
+            { space: "acme", kind: "news", key: "n-1", title: "N", snippet: "", rank: 0.5, updated_at: "2026-12-01T10:00:00Z" },
           ],
           total: 2,
         },

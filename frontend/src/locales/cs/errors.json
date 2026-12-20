@@ -134,6 +134,13 @@
     "points": {
       "too_many": "Nejvýše 10 000 bodů v jednom zápisu.",
       "required": "Žádné body k zapsání."
+    },
+    "reader": {
+      "unknown": "Žádný prostor nemá tento slug.",
+      "self": "Prostor nemůže udělit čtení sám sobě."
+    },
+    "spaces": {
+      "unknown": "Vybraný prostor už nesledujete."
     }
   },
   "reasons": {
@@ -181,5 +188,7 @@
   "origin_gone": "Záznam byl smazán: odkaz si ponechá poslední kopii, dokud ho nezrušíte.",
   "too_many_shares": "Prostor už má maximum 1000 veřejných odkazů: nejdřív některé zrušte.",
   "too_many_series": "Prostor už má nejvyšší povolený počet 1000 řad: nejdřív některé smažte.",
-  "too_many_points": "Řada by měla víc než 1 000 000 bodů: nic se nezapsalo."
+  "too_many_points": "Řada by měla víc než 1 000 000 bodů: nic se nezapsalo.",
+  "too_many_grants": "Prostor už udělil čtení maximu 100 prostorů: nejdřív některá odeberte.",
+  "too_many_follows": "Prostor už sleduje maximum 100 prostorů: nejdřív některé přestaňte sledovat."
 }
