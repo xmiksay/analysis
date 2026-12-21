@@ -40,93 +40,58 @@ describe("attachment detail", () => {
     expect(wrapper.find("[data-test=actions]").exists()).toBe(false);
   });
 
-  it("shows a failed extraction's error and a dropped file", async () => {
-    mockApi({
-      [DETAIL]: { body: attachmentView("a1", { extract_status: "failed", extract_error: "no readable content", markdown: null, markdown_total: null, file_deleted_at: "2026-12-04T10:00:00Z" }) },
-    });
-    const { wrapper } = await mountApp("/attachments/a1", spaceCtx("editor"));
-    expect(wrapper.find("[data-test=extract-error]").text()).toBe("no readable content");
+  it("shows a document kept as markdown: no download, no image, no re-extract or drop action", async () => {
+    mockApi({ [DETAIL]: { body: attachmentView("a1", { file_deleted_at: "2026-12-04T10:00:00Z" }) } });
+    const { wrapper } = await mountApp("/attachments/a1", spaceCtx("owner"));
+    expect(wrapper.find("[data-test=markdown]").text()).toContain("Extracted text.");
     expect(wrapper.find("[data-test=download]").exists()).toBe(false);
-    expect(wrapper.find("[data-test=file-deleted]").exists()).toBe(true);
-    // Without the file nothing can be extracted or dropped.
-    expect(wrapper.find("[data-test=extract]").exists()).toBe(false);
-    expect(wrapper.find("[data-test=drop-file]").exists()).toBe(false);
-  });
-
-  it("offers neither extraction nor dropping for a file that is not a PDF", async () => {
-    mockApi({ [DETAIL]: { body: attachmentView("a1", { content_type: "image/png", extract_status: "none", markdown: null, markdown_total: null }) } });
-    const { wrapper } = await mountApp("/attachments/a1", spaceCtx("editor"));
+    expect(wrapper.find("[data-test=markdown-only]").text()).toContain("the original file is not stored");
+    expect(wrapper.find("[data-test=image]").exists()).toBe(false);
     expect(wrapper.find("[data-test=edit]").exists()).toBe(true);
-    expect(wrapper.find("[data-test=extraction]").exists()).toBe(false);
+    expect(wrapper.find("[data-test=delete]").exists()).toBe(true);
+    // The removed actions: extracting again and keeping only the markdown.
     expect(wrapper.find("[data-test=extract]").exists()).toBe(false);
     expect(wrapper.find("[data-test=drop-file]").exists()).toBe(false);
+    expect(wrapper.text()).not.toContain("Extract again");
+    expect(wrapper.text()).not.toContain("Keep only the markdown");
   });
 
-  it("extracts again and polls while pending", async () => {
-    const fn = mockApi({
-      [DETAIL]: { body: attachmentView("a1") },
-      "POST /api/attachments/a1/extract": { body: attachmentView("a1", { extract_status: "pending" }) },
+  it("shows an image attachment and its download", async () => {
+    mockApi({
+      [DETAIL]: { body: attachmentView("a1", { title: "Chart", content_type: "image/png", extract_status: "none", markdown: null, markdown_total: null }) },
+    });
+    const { wrapper } = await mountApp("/attachments/a1", spaceCtx("viewer"));
+    const img = wrapper.find("[data-test=image]");
+    expect(img.attributes("src")).toBe("/api/attachments/a1/file");
+    expect(img.attributes("alt")).toBe("Chart");
+    expect(wrapper.find("[data-test=download]").attributes("href")).toBe("/api/attachments/a1/file");
+    expect(wrapper.find("[data-test=extraction]").exists()).toBe(false);
+  });
+
+  it("keeps a legacy failed extraction's error and its downloadable file", async () => {
+    mockApi({
+      [DETAIL]: { body: attachmentView("a1", { extract_status: "failed", extract_error: "no readable content", markdown: null, markdown_total: null }) },
     });
     const { wrapper } = await mountApp("/attachments/a1", spaceCtx("editor"));
-    await wrapper.find("[data-test=extract]").trigger("click");
-    await flushPromises();
-    expect(pageCalls(fn)).toContain("POST /api/attachments/a1/extract");
-    expect(wrapper.find("[data-test=extract-status]").text()).toBe("extracting");
-    expect(wrapper.find("[data-test=polling]").exists()).toBe(true);
-    wrapper.unmount();
-  });
-
-  it("maps a refused extraction to its message", async () => {
-    mockApi({ [DETAIL]: { body: attachmentView("a1") }, "POST /api/attachments/a1/extract": { status: 409, body: { code: "file_deleted" } } });
-    const { wrapper } = await mountApp("/attachments/a1", spaceCtx("editor"));
-    await wrapper.find("[data-test=extract]").trigger("click");
-    await flushPromises();
-    expect(wrapper.find("[data-test=action-error]").text()).toBe("The original file was deleted: only the markdown is kept.");
+    expect(wrapper.find("[data-test=extract-status]").text()).toBe("extraction failed");
+    expect(wrapper.find("[data-test=extract-error]").text()).toBe("no readable content");
+    expect(wrapper.find("[data-test=download]").exists()).toBe(true);
+    expect(wrapper.find("[data-test=image]").exists()).toBe(false);
   });
 
   it("forgets a failed action when another attachment opens in the same view", async () => {
     mockApi({
       [DETAIL]: { body: attachmentView("a1") },
       "GET /api/attachments/b2": { body: attachmentView("b2", { title: "Other" }) },
-      "POST /api/attachments/a1/extract": { status: 409, body: { code: "file_deleted" } },
+      "DELETE /api/attachments/a1": { status: 409, body: { code: "conflict" } },
     });
     const { wrapper, router } = await mountApp("/attachments/a1", spaceCtx("editor"));
-    await wrapper.find("[data-test=extract]").trigger("click");
-    await flushPromises();
+    await confirmIn(wrapper, "[data-test=delete]");
     expect(wrapper.find("[data-test=action-error]").exists()).toBe(true);
     await router.push("/attachments/b2");
     await flushPromises();
     expect(wrapper.find("[data-test=heading]").text()).toBe("Other");
     expect(wrapper.find("[data-test=action-error]").exists()).toBe(false);
-  });
-
-  it("keeps only the markdown after a confirmation that warns the file is gone for good", async () => {
-    const fn = mockApi({
-      [DETAIL]: { body: attachmentView("a1", { markdown_total: 4200 }) },
-      "DELETE /api/attachments/a1/file": { body: attachmentView("a1", { markdown_total: 4200, file_deleted_at: "2026-12-04T10:00:00Z" }) },
-    });
-    const { wrapper } = await mountApp("/attachments/a1", spaceCtx("editor"));
-    await wrapper.find("[data-test=drop-file] [data-test=confirm-open]").trigger("click");
-    const message = wrapper.find("[data-test=drop-file] [data-test=confirm-message]").text();
-    expect(message).toContain("for good");
-    expect(message).toContain("4,200 characters");
-    expect(message).toContain("truncated or imperfect");
-    // Cancel sends nothing.
-    await wrapper.find("[data-test=drop-file] [data-test=confirm-no]").trigger("click");
-    expect(pageCalls(fn)).not.toContain("DELETE /api/attachments/a1/file");
-
-    await confirmIn(wrapper, "[data-test=drop-file]");
-    expect(pageCalls(fn)).toContain("DELETE /api/attachments/a1/file");
-    expect(wrapper.find("[data-test=download]").exists()).toBe(false);
-    expect(wrapper.find("[data-test=file-deleted]").exists()).toBe(true);
-    expect(wrapper.find("[data-test=drop-file]").exists()).toBe(false);
-  });
-
-  it("maps a refused drop (409 extraction_not_ok)", async () => {
-    mockApi({ [DETAIL]: { body: attachmentView("a1") }, "DELETE /api/attachments/a1/file": { status: 409, body: { code: "extraction_not_ok" } } });
-    const { wrapper } = await mountApp("/attachments/a1", spaceCtx("editor"));
-    await confirmIn(wrapper, "[data-test=drop-file]");
-    expect(wrapper.find("[data-test=action-error]").text()).toContain("only after a successful extraction");
   });
 
   it("deletes after a confirmation and goes to the list", async () => {

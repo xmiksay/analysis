@@ -177,14 +177,20 @@ async fn a_figure_is_frozen_from_its_blob() {
         filename: "n.txt".into(),
         source: AttachmentSource::Upload,
         origin_url: None,
+        base: None,
+        served_html: false,
         title: None,
         description: None,
         tags: Vec::new(),
         creator: save::fetcher(),
     };
-    let (a, _, _) = save::save(&c.db.conn, &storage, space, file)
-        .await
-        .expect("attachment");
+    let target = save::Target {
+        db: &c.db.conn,
+        storage: &storage,
+        temp_dir: &c.scratch.0,
+        space_id: space,
+    };
+    let (a, _, _) = save::save(target, file).await.expect("attachment");
     let sha = analysis::blobs::service::put(&c.db.conn, &storage, space, PNG.into(), "image/png")
         .await
         .expect("blob");

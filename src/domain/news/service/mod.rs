@@ -96,6 +96,7 @@ pub async fn upsert(
             article_markdown: article,
             article_error: None,
             article_lease_until: None,
+            article_attempts: 0,
             article_attachment: None,
             article_source: None,
             tags,

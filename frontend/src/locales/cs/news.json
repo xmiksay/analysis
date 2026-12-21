@@ -15,6 +15,5 @@
   "confirmDelete": "Smazat zprávu {title}?",
   "sourceSettings": "Nastavení zdroje",
   "pdfArticle": "Článek je PDF, převedené na markdown.",
-  "pdfAttachment": "Příloha",
-  "pdfDownload": "Stáhnout PDF"
+  "pdfAttachment": "Příloha"
 }

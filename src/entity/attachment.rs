@@ -18,7 +18,8 @@ pub struct Model {
     pub size: i64,
     /// SHA-256 of the bytes (unique per space).
     pub sha256: String,
-    /// The stored file (`blobs`); `None` once deleted (`file_deleted_at`).
+    /// The stored file (`blobs`): images and legacy files; `None` when not
+    /// kept (`file_deleted_at`: documents, from their creation).
     pub blob_sha256: Option<String>,
     /// Tag slugs (soft references).
     pub tags: Vec<String>,
@@ -26,11 +27,7 @@ pub struct Model {
     pub origin_url: Option<String>,
     pub extract_status: ExtractStatus,
     pub extract_error: Option<String>,
-    /// The extraction worker's lease of a `pending` row.
-    pub extract_lease_until: Option<DateTimeUtc>,
-    /// Claims of the pending extraction without a recorded result.
-    pub extract_attempts: i16,
-    /// The extracted text (PDFs).
+    /// The extracted text (PDF, text and HTML documents).
     pub markdown: Option<String>,
     pub file_deleted_at: Option<DateTimeUtc>,
     pub created_by_user_id: Option<Uuid>,

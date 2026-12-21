@@ -45,7 +45,7 @@ async fn sharing_rolls_back() {
     ] {
         assert!(db.conn.execute_unprepared(&bad).await.is_err(), "{bad}");
     }
-    Migrator::down(&db.conn, Some(1)).await.expect("down");
+    Migrator::down(&db.conn, Some(2)).await.expect("down");
     let row = db
         .conn
         .query_one(Statement::from_string(

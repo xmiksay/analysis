@@ -23,8 +23,8 @@ staleness, the agent's work queue and full-text search ([`docs/api/domain.md`](d
 Atom feeds polled by a background worker, full articles fetched as markdown, per-site fetch settings
 on the source record (CSS selectors, `.md` variant, headers, fetching off), article images proxied or —
 phase 8 — stored in an S3 / directory blob storage with a daily GC ([`docs/api/ingest.md`](docs/api/ingest.md));
-attachments: files of a space (≤ 50 MiB, deduplicated), PDF text extracted to markdown with its figures, fetched
-PDF articles stored as attachments ([`docs/api/attachments.md`](docs/api/attachments.md));
+attachments: documents kept as markdown only (PDF with its figures, text / markdown, HTML — the original is
+not stored) and images (≤ 50 MiB, deduplicated), fetched PDF articles extracted the same way ([`docs/api/attachments.md`](docs/api/attachments.md));
 time series with bucketed reads and queries, chart / mermaid blocks drawn as sanitized SVG on the server
 ([`docs/api/series.md`](docs/api/series.md));
 phase 11: public and shared spaces — a space's visibility and indexing, read
@@ -124,8 +124,8 @@ article fetcher (outbound http(s) to the feeds' and articles' hosts).
 The blob storage is optional: `ANALYSIS__STORAGE_KIND=s3` with `ANALYSIS__S3__ENDPOINT` / `BUCKET` /
 `REGION` / `PATH_STYLE` / `ACCESS_KEY_ID` / `SECRET_ACCESS_KEY` (any S3-compatible service; Garage needs
 path style), or `fs` with `ANALYSIS__STORAGE_DIR` for development. With it, a source's `images: store`
-keeps its article images (downloaded once by a background worker), attachments are stored there (a worker
-extracts PDFs: `libpdfium.so` must be on the loader's search path — the image has it, locally `make pdfium`; temporary copies go to `ANALYSIS__TEMP_DIR`, default the system temp directory)
+keeps its article images (downloaded once by a background worker), image attachments and PDF figures are stored there (uploads
+extract PDFs while they wait: `libpdfium.so` must be on the loader's search path — the image has it, locally `make pdfium`; temporary copies go to `ANALYSIS__TEMP_DIR`, default the system temp directory)
 and a daily GC deletes the blobs nothing references (`analysis gc [--dry-run]` runs it now); without it
 `store` behaves like `proxy` and attachments are off.
 

@@ -118,7 +118,15 @@
       "required": "Vyberte soubor.",
       "too_large": "Soubor je větší než 50 MiB.",
       "too_many": "Posílejte jeden soubor najednou.",
-      "folder": "Složku nahrát nelze: přetáhněte jeden soubor."
+      "folder": "Složku nahrát nelze: přetáhněte jeden soubor.",
+      "unsupported_type": "Tento typ souboru se nepřijímá: nahrajte PDF, textový, markdown nebo HTML dokument, nebo obrázek (PNG, JPEG, GIF, WebP, AVIF).",
+      "not_readable_pdf": "Soubor není čitelné PDF.",
+      "too_many_pages": "PDF má víc než 300 stran.",
+      "page_too_large": "Stránka PDF je pro zpracování příliš velká.",
+      "no_content": "Dokument nemá čitelný obsah (např. sken bez textové vrstvy).",
+      "timed_out": "Zpracování dokumentu trvalo příliš dlouho. Zkuste menší soubor.",
+      "failed": "Dokument se nepodařilo zpracovat.",
+      "pdf_unavailable": "Zpracování PDF teď na tomto serveru není k dispozici."
     },
     "expires_at": {
       "in_past": "Zvolte platnost v budoucnosti."
@@ -177,9 +185,7 @@
   "too_many_feeds": "Prostor už má maximum 200 feedů.",
   "too_many_sources": "Prostor už má maximum 500 záznamů zdrojů.",
   "storage_not_configured": "Na tomto serveru není nastavené úložiště souborů: přílohy nejsou k dispozici.",
-  "not_a_pdf": "Extrahovat lze jen PDF.",
   "file_deleted": "Původní soubor byl smazán: zůstal jen markdown.",
-  "extraction_not_ok": "Soubor lze smazat až po úspěšné extrakci.",
   "request_timeout": "Nahrávání trvalo příliš dlouho (přes 5 minut). Zkuste to znovu na rychlejším připojení.",
   "too_many_attachments": "Prostor už má maximum 1000 příloh: nejdřív nějaké smažte.",
   "download_failed": "Soubor z URL se nepodařilo stáhnout (chybový stav, vypršení času nebo spojení).",

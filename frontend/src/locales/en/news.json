@@ -15,6 +15,5 @@
   "confirmDelete": "Delete the news item {title}?",
   "sourceSettings": "Source settings",
   "pdfArticle": "The article is a PDF, extracted to markdown.",
-  "pdfAttachment": "Attachment",
-  "pdfDownload": "Download the PDF"
+  "pdfAttachment": "Attachment"
 }

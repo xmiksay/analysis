@@ -1,7 +1,8 @@
 //! Attachments over REST with a per-test `fs` storage: uploads typed by
-//! their bytes and deduplicated, the limits, downloads, the metadata merge,
-//! deletes (the blob released). Links, search and `from-url`:
-//! `attachments_api.rs`.
+//! their bytes (documents kept as markdown only, images stored, the rest
+//! refused) and deduplicated, the limits, downloads, the metadata merge,
+//! deletes (the blob released), the removed file routes. Links, search and
+//! `from-url`: `attachments_api.rs`; PDFs: `attachments_pdf.rs`.
 
 use analysis::blobs::gc;
 use axum::Router;
@@ -13,7 +14,9 @@ use crate::Ctx;
 use crate::common::TestResponse;
 use crate::common::request::{multipart, req};
 use crate::media_store::count;
-use crate::pdf_pages::REPORT;
+
+/// A raster image by its signature (stored as a file).
+pub const PNG: &[u8] = b"\x89PNG\r\n\x1a\n image bytes";
 
 /// A request as the space's editor to the app with the storage.
 pub async fn call(
@@ -93,16 +96,24 @@ async fn uploads_are_typed_by_their_bytes_and_deduplicated() {
         ("tags", "x"),
         ("tags", "nope"),
     ];
-    let res = upload(&c, &app, "C:\\docs\\report.bin", REPORT, &parts).await;
+    let res = upload(&c, &app, "C:\\docs\\notes.md", b"# Notes\n\nQ3.", &parts).await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.text());
     let a = res.json();
     assert_eq!(a["title"], "Q3 report");
-    assert_eq!(a["filename"], "report.bin");
-    assert_eq!(a["content_type"], "application/pdf");
-    assert_eq!(a["size"], REPORT.len());
-    assert_eq!(a["sha256"], analysis::storage::sha256_hex(REPORT));
+    assert_eq!(a["filename"], "notes.md");
+    assert_eq!(a["content_type"], "text/plain; charset=utf-8");
+    assert_eq!(a["size"], 12);
+    assert_eq!(
+        a["sha256"],
+        analysis::storage::sha256_hex(b"# Notes\n\nQ3.")
+    );
     assert_eq!(a["source"], "upload");
-    assert_eq!(a["extract_status"], "pending");
+    assert_eq!(a["extract_status"], "ok");
+    assert_eq!(a["markdown"], "# Notes\n\nQ3.");
+    assert!(
+        a["file_deleted_at"].is_string(),
+        "the text is not kept as a file"
+    );
     assert_eq!(a["tags"][0]["slug"], "x");
     assert_eq!(a["created_by"]["user_id"], c.f.editor.user.id.to_string());
     assert_eq!(
@@ -113,20 +124,55 @@ async fn uploads_are_typed_by_their_bytes_and_deduplicated() {
         ]
     );
     // The same bytes: the same attachment, unchanged.
-    let again = upload(&c, &app, "other.pdf", REPORT, &[("title", "Other")]).await;
+    let again = upload(
+        &c,
+        &app,
+        "other.txt",
+        b"# Notes\n\nQ3.",
+        &[("title", "Other")],
+    )
+    .await;
     assert_eq!(again.status, StatusCode::OK, "{}", again.text());
     let again = again.json();
     assert_eq!((&again["id"], &again["title"]), (&a["id"], &a["title"]));
     assert_eq!(count(&c, "SELECT count(*) FROM attachments").await, 1);
-    assert_eq!(count(&c, "SELECT count(*) FROM blobs").await, 1);
+    assert_eq!(count(&c, "SELECT count(*) FROM blobs").await, 0);
 
-    // The client's type and name never decide the type.
-    let html = created(&c, &app, "page.html", b"<script>alert(1)</script>").await;
-    assert_eq!(html["content_type"], "text/plain; charset=utf-8");
-    assert_eq!(html["extract_status"], "none");
-    assert_eq!(html["title"], "page.html");
-    let bin = created(&c, &app, "x", b"\x00\x01binary").await;
-    assert_eq!(bin["content_type"], "application/octet-stream");
+    // HTML by its start or its name, sanitized into markdown.
+    let page = b"<!DOCTYPE html><title>T</title><script>alert(1)</script>\
+        <h2 onclick=x>Hi</h2><a href=\"javascript:x\">bad</a> <img src=\"https://e.x/i.png\">";
+    let html = created(&c, &app, "page.txt", page).await;
+    assert_eq!(html["content_type"], "text/html; charset=utf-8");
+    assert_eq!(html["extract_status"], "ok");
+    let md = html["markdown"].as_str().expect("markdown");
+    assert!(md.contains("## Hi"), "{md}");
+    for gone in ["<", "alert", "javascript", "!["] {
+        assert!(!md.contains(gone), "{gone}: {md}");
+    }
+    let named = created(&c, &app, "frag.htm", b"<p>A <b>b</b></p>").await;
+    assert_eq!(named["content_type"], "text/html; charset=utf-8");
+    assert_eq!(named["markdown"], "A **b**");
+    // An image is stored as it is.
+    let img = created(&c, &app, "chart.bin", PNG).await;
+    assert_eq!(img["content_type"], "image/png");
+    assert_eq!(img["extract_status"], "none");
+    assert!(img["markdown"].is_null() && img["file_deleted_at"].is_null());
+    assert_eq!(count(&c, "SELECT count(*) FROM blobs").await, 1);
+    // Anything else is refused, whatever its name; nothing is created.
+    for (name, bytes) in [
+        ("x.pdf", &b"\x00\x01binary"[..]),
+        ("a.zip", b"PK\x03\x04rest"),
+        ("a.gz", &[0x1f, 0x8b, 8, 0]),
+        ("empty.txt", b""),
+    ] {
+        let res = upload(&c, &app, name, bytes, &[]).await;
+        assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{name}");
+        assert_eq!(res.json()["fields"]["file"], "unsupported_type", "{name}");
+    }
+    let empty = upload(&c, &app, "blank.md", b" \n\n", &[]).await;
+    assert_eq!(empty.json()["fields"]["file"], "no readable content");
+    assert_eq!(count(&c, "SELECT count(*) FROM attachments").await, 4);
+    assert_eq!(count(&c, "SELECT count(*) FROM blobs").await, 1);
 }
 
 #[tokio::test]
@@ -188,7 +234,7 @@ async fn uploads_respect_the_limits() {
 async fn files_download_safely() {
     let c = Ctx::new("att-file").await;
     let app = c.app_stored();
-    let a = created(&c, &app, "Zpráva Q3;x.pdf", REPORT).await;
+    let a = created(&c, &app, "Zpráva Q3;x.png", PNG).await;
     let id = a["id"].as_str().expect("id");
     let path = format!("/api/attachments/{id}/file");
     let res = req(Method::GET, &c.f.host(), &path)
@@ -196,11 +242,11 @@ async fn files_download_safely() {
         .send(&app)
         .await;
     assert_eq!(res.status, StatusCode::OK);
-    assert_eq!(res.body, REPORT);
-    assert_eq!(res.header("content-type"), "application/pdf");
+    assert_eq!(res.body, PNG);
+    assert_eq!(res.header("content-type"), "image/png");
     assert_eq!(
         res.header("content-disposition"),
-        "attachment; filename=\"Zpr_va Q3_x.pdf\"; filename*=UTF-8''Zpr%C3%A1va%20Q3%3Bx.pdf"
+        "attachment; filename=\"Zpr_va Q3_x.png\"; filename*=UTF-8''Zpr%C3%A1va%20Q3%3Bx.png"
     );
     assert_eq!(res.header("x-content-type-options"), "nosniff");
     assert!(res.header("content-security-policy").starts_with("sandbox"));
@@ -218,6 +264,12 @@ async fn files_download_safely() {
         .send(&c.app)
         .await;
     assert_eq!(res.json()["code"], "storage_not_configured");
+    // A document has no file.
+    let doc = created(&c, &app, "notes.txt", b"notes").await;
+    let doc_file = format!("/api/attachments/{}/file", doc["id"].as_str().expect("id"));
+    let res = call(&c, &app, Method::GET, &doc_file, None).await;
+    assert_eq!(res.status, StatusCode::GONE);
+    assert_eq!(res.json()["code"], "file_deleted");
     for bad in [
         "/api/attachments/nope/file",
         &format!("/api/attachments/{id}/figures/{}", "0".repeat(64)),
@@ -262,13 +314,13 @@ async fn metadata_writes_merge() {
 async fn deletes_release_the_blob() {
     let c = Ctx::new("att-del").await;
     let app = c.app_stored();
-    let a = created(&c, &app, "notes.txt", b"notes").await;
+    let a = created(&c, &app, "image.png", PNG).await;
     let path = format!("/api/attachments/{}", a["id"].as_str().expect("id"));
-    // Only an `ok` extraction may replace the file.
+    // Dropping the file and extracting again are gone.
     let res = call(&c, &app, Method::DELETE, &format!("{path}/file"), None).await;
-    assert_eq!(res.json()["code"], "extraction_not_ok");
+    assert_eq!(res.status, StatusCode::METHOD_NOT_ALLOWED);
     let res = call(&c, &app, Method::POST, &format!("{path}/extract"), None).await;
-    assert_eq!(res.json()["code"], "not_a_pdf");
+    assert_eq!(res.status, StatusCode::NOT_FOUND);
     let res = call(&c, &app, Method::DELETE, &path, None).await;
     assert_eq!(res.status, StatusCode::NO_CONTENT);
     assert_eq!(

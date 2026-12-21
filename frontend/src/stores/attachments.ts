@@ -62,7 +62,7 @@ export const useAttachmentsStore = defineStore("attachments", () => {
     return { saved, created };
   }
 
-  /** `signal` aborts the upload (an `ApiError` of code `aborted`). */
+  /** A document is extracted while the request waits (up to about a minute); `signal` aborts it (code `aborted`). */
   async function upload(file: File, fields: UploadFields = {}, signal?: AbortSignal): Promise<AttachmentResult> {
     const { status, body } = await sendForm("/api/attachments", uploadForm(file, fields), signal);
     return applyCreated({ saved: body, created: status === 201 });
@@ -81,16 +81,6 @@ export const useAttachmentsStore = defineStore("attachments", () => {
     return saved;
   }
 
-  /** A PDF's extraction runs again (`pending`; the markdown stays until it ends). */
-  async function extract(id: string): Promise<void> {
-    apply(await send("post", "/api/attachments/{id}/extract", { params: { id } }));
-  }
-
-  /** "Keep only the markdown": the file is gone for good. */
-  async function dropFile(id: string): Promise<void> {
-    apply(await send("delete", "/api/attachments/{id}/file", { params: { id } }));
-  }
-
   async function remove(id: string): Promise<void> {
     await send("delete", "/api/attachments/{id}", { params: { id } });
     list.items.value = list.items.value.filter((a) => a.id !== id);
@@ -103,5 +93,5 @@ export const useAttachmentsStore = defineStore("attachments", () => {
     return (await get("/api/attachments", { query: { q, limit: 20 } })).items;
   }
 
-  return { ...list, detail, loadDetail, upload, fromUrl, update, extract, dropFile, remove, find };
+  return { ...list, detail, loadDetail, upload, fromUrl, update, remove, find };
 });

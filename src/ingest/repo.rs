@@ -167,24 +167,50 @@ pub struct ArticleClaim {
     pub lease_until: DateTime<Utc>,
 }
 
-/// Claims up to `limit` `pending` articles that no live lease holds (fairly
-/// across spaces, oldest first within one) for `lease`.
+/// Fails with `error` up to 100 `pending` articles claimed `attempts` times
+/// without a recorded result whose last lease ran out (rows another writer
+/// holds are skipped); the number failed. The previous article is kept.
+pub async fn fail_interrupted_articles(
+    db: &impl ConnectionTrait,
+    attempts: i16,
+    error: &str,
+) -> anyhow::Result<u64> {
+    let mut q = Sql::new("");
+    let (attempts, error) = (q.bind(attempts), q.bind(error));
+    q.push(&format!(
+        "UPDATE news SET article_status = 'failed', article_error = {error}, \
+           article_lease_until = NULL, article_attempts = 0, updated_at = now() \
+         WHERE id IN (SELECT id FROM news WHERE article_status = 'pending' \
+           AND article_attempts >= {attempts} \
+           AND (article_lease_until IS NULL OR article_lease_until <= now()) \
+           ORDER BY id LIMIT 100 FOR NO KEY UPDATE SKIP LOCKED)"
+    ));
+    Ok(db.execute(q.stmt()).await?.rows_affected())
+}
+
+/// Claims up to `limit` `pending` articles that no live lease holds and that
+/// were claimed fewer than `attempts` times (fairly across spaces, oldest
+/// first within one) for `lease`, counting the attempt.
 pub async fn claim_articles(
     db: &impl ConnectionTrait,
     lease: chrono::Duration,
+    attempts: i16,
     limit: u64,
 ) -> anyhow::Result<Vec<ArticleClaim>> {
     let mut q = Sql::new("");
     let (lease, limit) = (lease_sql(&mut q, lease), limit_sql(&mut q, limit));
-    // An item awaiting its attachment's extraction is not fetched again.
-    let free = "n.article_status = 'pending' AND n.article_attachment IS NULL \
-                AND (n.article_lease_until IS NULL OR n.article_lease_until <= now())";
+    let free = format!(
+        "n.article_status = 'pending' AND n.article_attempts < {} \
+         AND (n.article_lease_until IS NULL OR n.article_lease_until <= now())",
+        q.bind(attempts)
+    );
     q.push(&format!(
         "WITH due AS (SELECT id, space_id, created_at, row_number() OVER \
            (PARTITION BY space_id ORDER BY created_at, id) AS rn FROM news n WHERE {free}), \
          busy AS (SELECT space_id, count(*) AS n FROM news WHERE article_status = 'pending' \
            AND article_lease_until > now() GROUP BY space_id) \
-         UPDATE news SET article_lease_until = {lease} WHERE id IN (SELECT n.id FROM news n \
+         UPDATE news SET article_lease_until = {lease}, \
+           article_attempts = article_attempts + 1 WHERE id IN (SELECT n.id FROM news n \
            JOIN due d ON d.id = n.id LEFT JOIN busy b ON b.space_id = d.space_id \
            WHERE d.rn <= {limit} AND {free} \
            ORDER BY d.rn + coalesce(b.n, 0), d.created_at LIMIT {limit} \
@@ -211,11 +237,11 @@ pub enum Outcome {
     Failed(String),
     /// The source settings disable fetching: `none`, the previous article kept.
     Disabled,
-    /// A PDF, stored as the `attachment`: its extraction's markdown (`ok`),
-    /// awaited (`pending`), or its error (`failed`, the previous article kept).
+    /// A PDF, stored as the `attachment`: its extracted markdown (`ok`), or
+    /// the error of a legacy one (`failed`, the previous article kept).
     Pdf {
         attachment: Uuid,
-        extracted: Option<Result<String, String>>,
+        extracted: Result<String, String>,
     },
 }
 
@@ -242,9 +268,8 @@ pub async fn store_article(
             attachment,
             extracted,
         } => match extracted {
-            Some(Ok(md)) => ("ok", Some(md), pdf, None, Some(attachment)),
-            Some(Err(e)) => ("failed", None, pdf, Some(e), Some(attachment)),
-            None => ("pending", None, pdf, None, Some(attachment)),
+            Ok(md) => ("ok", Some(md), pdf, None, Some(attachment)),
+            Err(e) => ("failed", None, pdf, Some(e), Some(attachment)),
         },
     };
     let (id, lease, status, markdown, source, error, attachment) = (
@@ -260,7 +285,8 @@ pub async fn store_article(
         "UPDATE news SET article_status = {status}, \
          article_markdown = coalesce({markdown}, article_markdown), \
          article_source = coalesce({source}, article_source), article_error = {error}, \
-         article_attachment = {attachment}, article_lease_until = NULL, updated_at = now() \
+         article_attachment = {attachment}, article_lease_until = NULL, \
+         article_attempts = 0, updated_at = now() \
          WHERE id = {id} AND article_status = 'pending' AND article_lease_until = {lease}"
     ));
     Ok(db.execute(q.stmt()).await?.rows_affected() == 1)

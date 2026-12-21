@@ -207,12 +207,24 @@ impl TestDb {
         app::router(state(self.conn.clone(), PUBLIC_URL, Some(mail)))
     }
 
-    /// The full router with a blob storage.
+    /// The full router with a blob storage (PDF copies under Cargo's `target/tmp`).
     pub fn app_with_storage(&self, storage: Storage) -> Router {
+        self.app_with_storage_in(storage, temp_dir())
+    }
+
+    /// The full router with a blob storage and PDF copies in `temp_dir`.
+    pub fn app_with_storage_in(&self, storage: Storage, temp_dir: PathBuf) -> Router {
         let mut s = state(self.conn.clone(), PUBLIC_URL, None);
         s.storage = Some(storage);
+        s.temp_dir = temp_dir;
         app::router(s)
     }
+}
+
+/// Cargo's `target/tmp`: the extraction's temporary copies in tests (never
+/// the system `/tmp`).
+pub fn temp_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
 }
 
 /// A directory of its own under Cargo's `target/tmp` (never the system

@@ -4,6 +4,7 @@ import { MAX_FILE_BYTES } from "@/content/attachments";
 import { calls, mockApi, mountApp, pageCalls, spaceCtx } from "@/test/helpers";
 import { attachmentSummary, attachmentView, page, tag } from "@/test/content";
 import { arrive } from "@/test/forms";
+import { setLocale } from "@/i18n";
 
 const LIST = "GET /api/attachments?offset=0&limit=50";
 const saved = (id: string, o = {}) => ({ ...attachmentView(id, o), warnings: [] });
@@ -28,7 +29,7 @@ async function openAdd(role: "editor" | "owner" = "editor", replies = {}) {
 describe("attachments list", () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it("lists the attachments with type, size, extraction and the file-deleted marker; loads more", async () => {
+  it("lists the attachments with type, size and extraction; loads more", async () => {
     const first = Array.from({ length: 50 }, (_, i) => attachmentSummary(`a${i}`));
     first[0] = attachmentSummary("a0", { title: "Report", file_deleted_at: "2026-12-04T10:00:00Z", size: 3 * 1024 * 1024 });
     mockApi({
@@ -42,7 +43,8 @@ describe("attachments list", () => {
     expect(row.text()).toContain("application/pdf");
     expect(row.text()).toContain("3 MiB");
     expect(row.find("[data-test=extract-status]").text()).toBe("extracted");
-    expect(row.find("[data-test=file-deleted]").exists()).toBe(true);
+    // A document never keeps its file: that is no marker of its own.
+    expect(row.find("[data-test=file-deleted]").exists()).toBe(false);
     expect(row.find("a").attributes("href")).toBe("/attachments/a0");
     await wrapper.find("[data-test=more]").trigger("click");
     await flushPromises();
@@ -155,6 +157,34 @@ describe("adding an attachment", () => {
     await wrapper.find("[data-test=add-submit]").trigger("click");
     await flushPromises();
     expect(wrapper.find("[data-test=field-file] [data-test=field-error]").text()).toBe("The file is larger than 50 MiB.");
+  });
+
+  it.each([
+    ["unsupported_type", "en", "This file type is not accepted"],
+    ["not a readable PDF", "en", "The file is not a readable PDF."],
+    ["more than 300 pages", "cs", "PDF má víc než 300 stran."],
+    ["processing timed out", "en", "took too long"],
+    ["something new", "en", "something new"],
+  ])("puts a refused file (%s) next to the file field, localized (%s)", async (reason, lang, text) => {
+    const { wrapper } = await openAdd("editor", {
+      "POST /api/attachments": { status: 422, body: { code: "validation", fields: { file: reason } } },
+    });
+    setLocale(lang as "cs" | "en");
+    await pickFile(wrapper, new File(["x"], "a.pdf"));
+    await wrapper.find("[data-test=add-submit]").trigger("click");
+    await flushPromises();
+    expect(wrapper.find("[data-test=field-file] [data-test=field-error]").text()).toContain(text);
+  });
+
+  it("shows a downloaded document's extraction failure at the URL", async () => {
+    const { wrapper } = await openAdd("editor", {
+      "POST /api/attachments/from-url": { status: 422, body: { code: "validation", fields: { file: "no readable content" } } },
+    });
+    await wrapper.find("[data-test=mode-url]").setValue(true);
+    await wrapper.find("[data-test=url]").setValue("https://x.cz/r.pdf");
+    await wrapper.find("[data-test=add-submit]").trigger("click");
+    await flushPromises();
+    expect(wrapper.find("[data-test=field-url] [data-test=field-error]").text()).toContain("no readable content");
   });
 
   it("downloads from a URL", async () => {

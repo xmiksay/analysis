@@ -51,8 +51,8 @@ has every request / response shape.
 
 New error codes: `409 topic_cycle`, `topic_has_children`, `supersede_cycle`, `news_analyzed`,
 `news_not_ignored`, `news_ignored`, `conflict` (a concurrent write won); `422 too_many_skills` (and the
-ingest's `too_many_feeds` / `too_many_sources`); `503 busy`. Attachments: `409 storage_not_configured`,
-`not_a_pdf`, `file_deleted`, `extraction_not_ok`; `410 file_deleted`; `422 too_many_attachments`; `502
+ingest's `too_many_feeds` / `too_many_sources`); `503 busy`. Attachments: `409 storage_not_configured`;
+`410 file_deleted`; `422 file unsupported_type` / an extraction's fixed text; `422 too_many_attachments`; `502
 download_failed`. New `validation` reasons: `invalid_chars`, `too_short`, `edge_hyphen` (slugs),
 `unknown` (a referenced row), `too_deep`, `too_many`, `self`, `out_of_range`, `invalid`.
 

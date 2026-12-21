@@ -146,7 +146,7 @@ pub static TOOLS: &[ToolDef] = &[
     tool(
         "get_attachment",
         Read,
-        "An attachment: metadata, backlinks and a PDF's extracted markdown in pages (offset/limit in chars, default 40000; next_offset). No file bytes.",
+        "An attachment: metadata, backlinks and a document's (PDF, text, HTML) extracted markdown in pages (offset/limit in chars, default 40000; next_offset). No file bytes.",
         &[ATTACHMENT_ID],
         Some("get_attachment"),
     ),

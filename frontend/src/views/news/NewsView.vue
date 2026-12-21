@@ -13,7 +13,7 @@ import TopicLinks from "@/components/content/TopicLinks.vue";
 import ShareActions from "@/components/shares/ShareActions.vue";
 import { useAction } from "@/composables/useAction";
 import { usePolling } from "@/composables/usePolling";
-import { attachmentPath, fileUrl } from "@/content/attachments";
+import { attachmentPath } from "@/content/attachments";
 import { TONES } from "@/content/enums";
 import { formatDate } from "@/format";
 import { useContextStore } from "@/stores/context";
@@ -135,7 +135,6 @@ onMounted(() => feeds.load().catch(() => undefined));
         <p v-if="item.article_source === 'pdf' && item.article_attachment" class="flex flex-wrap gap-3 text-sm" data-test="pdf-article">
           <span class="text-slate-500">{{ t("news.pdfArticle") }}</span>
           <RouterLink :to="attachmentPath(item.article_attachment)" class="link" data-test="pdf-attachment">{{ t("news.pdfAttachment") }}</RouterLink>
-          <a :href="fileUrl(item.article_attachment)" class="link" download data-test="pdf-download">{{ t("news.pdfDownload") }}</a>
         </p>
         <Markdown
           v-if="item.article_markdown"

@@ -162,7 +162,8 @@ async fn serve() -> Result<()> {
             let storage = Storage::new(c)?;
             tracing::info!(kind = storage.kind(), "blob storage");
             media::store::spawn(db.clone(), state.fetcher.clone(), storage.clone());
-            attachments::extract::spawn(db.clone(), storage.clone(), cfg.temp_dir.clone());
+            let dir = cfg.temp_dir.clone();
+            tokio::spawn(async move { attachments::temp::prepare(&dir).await });
             gc::spawn(db.clone(), storage.clone());
             state.storage = Some(storage);
         }
@@ -170,7 +171,13 @@ async fn serve() -> Result<()> {
             "no blob storage: images of `store` sources are proxied, attachments are off"
         ),
     }
-    ingest::spawn(db.clone(), state.fetcher.clone(), state.storage.clone());
+    state.temp_dir = cfg.temp_dir.clone();
+    ingest::spawn(
+        db.clone(),
+        state.fetcher.clone(),
+        state.storage.clone(),
+        cfg.temp_dir.clone(),
+    );
     match &cfg.mdcast {
         Some(c) => {
             // Operator-set (in-cluster): not subject to the egress rule of fetched content.

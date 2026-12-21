@@ -6,7 +6,7 @@ HTML / markdown converter. Their HTTP side: [`../api/ingest.md`](../api/ingest.m
 ## Workers
 
 `serve` spawns two Tokio tasks next to the cleanup (`ingest::spawn`), and with a blob storage the image
-store worker, the attachment extraction worker and the blob GC; tests never start them and drive the same functions directly. Tunables are constants in `ingest/` (not env): tick 30 s (feeds) / 10 s
+store worker and the blob GC (at start it also prepares the temp directory of PDF extraction); tests never start them and drive the same functions directly. Tunables are constants in `ingest/` (not env): tick 30 s (feeds) / 10 s
 (articles), 2 feed slots per process (`fetch::FEED_SLOTS`, shared with poll-now), 4 article slots
 (`fetch::ARTICLE_SLOTS`), 10-minute leases, 10 s of processing per job. `main` builds the Tokio runtime with a 16 MiB thread
 stack (workers and blocking threads) as a backstop for the parsers (feed XML, markdown).
@@ -30,7 +30,10 @@ stack (workers and blocking threads) as a backstop for the parsers (feed XML, ma
 - **Article worker**: the same drain over `pending` articles (lease `article_lease_until`, fair across
   spaces, oldest first within one), 4 at a time, and writes the result only `WHERE article_status =
   'pending' AND article_lease_until = <its lease>`: a refetch, a manual article or a newer claim meanwhile
-  wins over a late result. A crashed worker's rows are claimed again after 10 minutes. No other lock: it
+  wins over a late result. A crashed worker's rows are claimed again after 10 minutes; each claim counts
+  `article_attempts` (reset by a result, a refetch, a manual article), and before claiming the worker fails
+  rows claimed `ARTICLE_ATTEMPTS` = 3 times whose lease ran out (`processing interrupted`; up to 100, id
+  order, `SKIP LOCKED`), so a PDF that kills the process is not claimed forever. No other lock: it
   updates one row. Per claim one query looks up the source record of now (exactly `news.domain`; none →
   the defaults): `fetch_articles = false` or `ignore` stores `none` without fetching; otherwise
   the `.md` variant is tried first when set (any failure falls back to the page), the site's
@@ -47,26 +50,23 @@ stack (workers and blocking threads) as a backstop for the parsers (feed XML, ma
   failure records nothing (logged; claimed again after the lease) and ends the round: no further claims
   until the next tick. Queued rows wait while no storage is configured. The **blob GC**
   (`blobs::gc`) is spawned with it: [data → Blobs and the GC](data.md#blobs-and-the-gc).
-- **Extraction worker** (phase 8, `attachments::extract`; spawned only with a blob storage): every 10 s
-  the same drain over `attachments` `pending` with a stored file (lease `extract_lease_until`, 10 minutes,
-  fair across spaces), 2 extractions per process (`extract::SLOTS`, process-wide: a timed-out extraction
-  still running keeps its slot across rounds; it is logged as a WARN every minute, with the stuck and busy
-  slot counts, until pdfium returns: pdf2md cannot be cancelled,
-  [xmiksay/pdfparser#1](https://github.com/xmiksay/pdfparser/issues/1)). Every claim counts as an attempt
-  (`extract_attempts`, reset when a result is recorded); a round first fails the rows claimed twice
-  without a result whose lease ran out (`processing interrupted`, with the news items awaiting them), so a
-  PDF that kills the process does not crash-loop it. Each reads the file from the storage, writes it to a
-  temporary file (pdf2md reads paths; `ANALYSIS__TEMP_DIR`, removed when the job ends; at start the
-  directory is probed and our copies older than 1 h removed) and runs `attachments::pdf::extract`: pdfium
-  bound once through pdf2md, the page count and the page sizes first from the page tree (> 300: `more than
-  300 pages`, a page over 2.1 M pt²: `page too large`),
-  pdf2md's markdown with figure placeholders, the figures kept (≤ 100 raster, ≤ 5 MiB each), the text through
-  the converter's markdown side, ≤ 1 MiB — all within 60 s (`processing timed out`; the blocking job runs on
-  holding its slot and its file). The figures' objects are written (`blobs::service::put`), then one
-  transaction records the result under the lease, finishes the news items awaiting it (their article = the
-  markdown, or `failed` + the error; links replaced), keeps the figures' blob rows and replaces the figure
-  rows. A storage failure or an unwritable temporary file records nothing (claimed again after the lease:
-  another attempt).
+- **Document extraction** (phase 8, #13: not a worker — `attachments::extract::document`, called by the
+  upload / `from-url` request and by the article fetcher's job for a fetched PDF, which wait for it): 2
+  extractions per process (`extract::SLOTS`, process-wide; none free within `extract::SLOT_WAIT` = 10 s →
+  `503 busy`, the fetcher's item claimed again after its lease). A timed-out PDF extraction still running
+  keeps its slot; it is logged as a WARN every minute, with the stuck and busy slot counts, until pdfium
+  returns: pdf2md cannot be cancelled ([xmiksay/pdfparser#1](https://github.com/xmiksay/pdfparser/issues/1)).
+  Text / markdown and HTML go through the converter off the runtime (`ingest::off_runtime`, 60 s). A PDF is
+  written to a temporary file (pdf2md reads paths; `ANALYSIS__TEMP_DIR`, removed when the job ends; at start
+  the directory is probed and our copies older than 1 h removed) and runs `attachments::pdf::extract`:
+  pdfium bound once through pdf2md, the page count and the page sizes first from the page tree (> 300:
+  `more than 300 pages`, a page over 2.1 M pt²: `page too large`), pdf2md's markdown with figure
+  placeholders, the figures kept (≤ 100 raster, ≤ 5 MiB each), the text through the converter's markdown
+  side, ≤ 1 MiB — all within 60 s (`processing timed out`; the blocking job runs on holding its slot and its
+  file). On success `attachments::service::save` writes the figures' objects (`blobs::service::put`), then
+  one transaction inserts the attachment (no file), its figure rows and their blob rows; on failure nothing
+  is written. The former asynchronous extraction worker and its queue are gone (the migration
+  `m20261230_000001_markdown_only` failed the rows still `pending`).
 - **Egress** (`ingest::fetch::Fetcher`, one reqwest client in `AppState`, with its `Timeouts` and the feed
   slots): the URL and every redirect target (≤ 5) pass `egress::fetch_url_allowed` (http / https, ports 80 /
   443 / 8080 / 8443, no credentials, IP literals public), names resolve through `PublicResolver`; no proxy;

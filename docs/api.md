@@ -8,7 +8,7 @@ configuration: [`architecture.md`](architecture.md).
 |---|---|
 | this page | hosts, authentication, errors, the space / member / invitation / token routes, role rules |
 | [`api/domain.md`](api/domain.md) | the content of a space: merge writes, tags, topics, sources (relevance), news, analyses, overview pages, reviews, skills, staleness and the work queue, search |
-| [`api/attachments.md`](api/attachments.md) | files of a space (phase 8): upload, download from a URL, the stored file, PDF extraction and figures, "keep only the markdown" |
+| [`api/attachments.md`](api/attachments.md) | documents and images of a space (phase 8, #13): upload, download from a URL — PDF / text / HTML kept as markdown (PDF figures), images stored —, the accepted kinds, the extraction and its errors, the stored file |
 | [`api/mcp.md`](api/mcp.md) | the MCP server `/api/mcp`: auth, tools per role, the remove switch, results and errors, connecting Claude Code |
 | [`api/shares.md`](api/shares.md) | shares and export (phase 9): frozen snapshots, their REST routes, the public page `/s/{token}` on the base host, PDFs through mdcast, the direct export |
 | [`api/series.md`](api/series.md) | time series (phase 10): series, points, bucketed reads and queries, the time grammar; ```` ```chart ```` / ```` ```mermaid ```` blocks, `POST /api/render`, the SVG sanitizer |
@@ -134,12 +134,12 @@ With the flag, plain-http issuers are allowed on loopback only.
 | 409 | `last_owner` | the change would leave the space without an owner |
 | 409 | `managed_by_idp` | member / invitation change in a space whose roles come from the IdP (`idp` mode) |
 | 409 | `topic_cycle`, `topic_has_children`, `supersede_cycle`, `news_analyzed`, `news_not_ignored`, `news_ignored` | content rules, see [`api/domain.md`](api/domain.md) |
-| 409 | `storage_not_configured`, `not_a_pdf`, `file_deleted`, `extraction_not_ok` | attachment rules, see [`api/attachments.md`](api/attachments.md) |
+| 409 | `storage_not_configured` | attachment rules, see [`api/attachments.md`](api/attachments.md) |
 | 409 | `origin_gone` | `POST /api/shares/{id}/refresh`: the shared record was deleted |
 | 409 | `exists` | `POST /api/series`: a series of that slug exists (create only, nothing changed; [`api/series.md`](api/series.md)) |
 | 409 | `conflict` | a concurrent write changed a row the request depends on (a constraint it would now break); retry after re-reading |
 | 422 | `validation` | `fields: {field: reason}` (`required`, `too_long`, `invalid`, `mismatch`, `owner_not_allowed`; `unknown`: a body field the input does not have, on the content writes and `PUT /api/space`; content routes add more, see [`api/domain.md`](api/domain.md)) |
-| 410 | `file_deleted` | `GET /api/attachments/{id}/file` after "keep only the markdown" |
+| 410 | `file_deleted` | `GET /api/attachments/{id}/file` of an attachment that keeps no file (a document: markdown only) |
 | 422 | `too_many_feeds`, `too_many_sources`, `too_many_skills`, `too_many_attachments`, `too_many_shares`, `too_many_series` | a new record beyond the space's cap (200 feeds, 500 sources, 200 skills, 1000 attachments, 1000 shares, 1000 series) |
 | 422 | `too_many_grants`, `too_many_follows` | a read grant / follow beyond 100 per space ([`api/spaces.md`](api/spaces.md)) |
 | 422 | `too_many_points` | a points write would take a series past 1 000 000 points ([`api/series.md`](api/series.md)) |
@@ -150,7 +150,7 @@ With the flag, plain-http issuers are allowed on loopback only.
 | 503 | `unavailable` | the database is down; a provider's discovery failed at login; a space's stored secret cannot be decrypted (`ANALYSIS__SECRET_KEY` lost or changed: ERROR log naming the space and field, never the value — re-enter the secret, see Recovery in `architecture.md`) |
 | 503 | `pdf_unavailable` | a share PDF or export: no PDF service configured (`ANALYSIS__MDCAST_URL`), no render slot within 10 s, or mdcast failed (cause logged, never sent) |
 | 503 | `render_busy` | a share create / refresh or export: a chart / mermaid block failed for a moment (renderer busy or timed out, the database down) and is not frozen as an error; retry ([`api/series.md`](api/series.md#shares-and-pdfs)) |
-| 503 | `busy` | a transient database conflict (deadlock, serialization failure) between concurrent writes; no attachment upload slot free within 30 s; retry |
+| 503 | `busy` | a transient database conflict (deadlock, serialization failure) between concurrent writes; no attachment upload slot free within 30 s, or no extraction slot within 10 s; retry |
 
 C0 control characters other than `\t` / `\n` (Postgres cannot store `\0`) are dropped from every JSON body
 string and key (`\r` → `\n`) and every query parameter before validation: such a write succeeds without them.

@@ -131,7 +131,8 @@ pub async fn queue_refetch(
            WHERE space_id = {space} AND domain = {d} AND status <> 'ignored' \
            ORDER BY id FOR NO KEY UPDATE) \
          UPDATE news SET article_status = 'pending', article_error = NULL, \
-         article_lease_until = NULL, article_attachment = NULL, updated_at = now() \
+         article_lease_until = NULL, article_attempts = 0, article_attachment = NULL, \
+         updated_at = now() \
          WHERE id IN (SELECT id FROM locked)"
     ));
     Ok(db.execute(q.stmt()).await?.rows_affected())

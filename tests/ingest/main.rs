@@ -10,6 +10,7 @@ mod article_links;
 mod articles;
 mod attachments;
 mod attachments_api;
+mod attachments_legacy;
 mod attachments_limits;
 mod attachments_pdf;
 mod blob_gc;
@@ -173,7 +174,8 @@ impl Ctx {
     async fn fetch_articles_with(&self, storage: Option<&Storage>) -> usize {
         let mut total = 0;
         loop {
-            let n = worker::fetch_due(&self.db.conn, &self.fetcher, storage)
+            let store = storage.map(|s| (s, self.scratch.0.as_path()));
+            let n = worker::fetch_due(&self.db.conn, &self.fetcher, store)
                 .await
                 .expect("fetch round");
             if n == 0 {

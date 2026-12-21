@@ -4,13 +4,15 @@
 //! converted to safe markdown (HTML reduced by the settings' selectors), its
 //! images handled by the settings' `images` (registered with the article).
 
+use std::path::{Path, PathBuf};
+
 use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
 use url::Url;
 
 use super::convert::{Filter, Format};
 use super::fetch::{self, Body, Conditional, Fetched, Fetcher, Headers, PDF_MAGIC, Target};
 use super::repo::{self, ArticleClaim, Outcome, Stored};
-use super::{ARTICLE_LEASE, Slot, drain, markdown, off_runtime};
+use super::{ARTICLE_ATTEMPTS, ARTICLE_LEASE, INTERRUPTED, Slot, drain, markdown, off_runtime};
 use crate::attachments::service::{self as attachments, save};
 use crate::domain::kinds::ArticleSource;
 use crate::domain::kinds::AttachmentSource;
@@ -25,6 +27,9 @@ pub const UNSUPPORTED: &str = "unsupported content type";
 /// A PDF article without a blob storage to keep it in.
 pub const PDF_NO_STORAGE: &str = "PDF articles need the blob storage";
 
+/// The blob storage and the temp directory PDF articles need.
+pub type PdfStore<'a> = Option<(&'a Storage, &'a Path)>;
+
 /// A fetched article: converted, or a PDF (stored as an attachment).
 pub enum Article {
     Converted(Stored),
@@ -32,9 +37,17 @@ pub enum Article {
 }
 
 /// Claims up to `limit` pending articles, leased for [`ARTICLE_LEASE`] (a
-/// crashed worker's claims become claimable again after it).
+/// crashed worker's claims become claimable again after it); first fails
+/// those claimed [`ARTICLE_ATTEMPTS`] times without a result ([`INTERRUPTED`]).
 pub async fn claim(db: &impl ConnectionTrait, limit: u64) -> Result<Vec<ArticleClaim>, AppError> {
-    Ok(repo::claim_articles(db, ARTICLE_LEASE, limit).await?)
+    let failed = repo::fail_interrupted_articles(db, ARTICLE_ATTEMPTS, INTERRUPTED).await?;
+    if failed > 0 {
+        tracing::warn!(
+            failed,
+            "articles failed after {ARTICLE_ATTEMPTS} interrupted attempts"
+        );
+    }
+    Ok(repo::claim_articles(db, ARTICLE_LEASE, ARTICLE_ATTEMPTS, limit).await?)
 }
 
 /// The `.md` variant of a page: a path ending with `/` gets `index.md`, an
@@ -162,16 +175,18 @@ pub async fn fetch_markdown(
         .map(Article::Converted)
 }
 
-/// A fetched PDF stored as an attachment (or the one of these bytes):
-/// [`Outcome::Pdf`], completed in the article's transaction; a refusal (no
-/// storage, the space's cap) is the article's error.
+/// A fetched PDF extracted and stored as an attachment (or the one of these
+/// bytes): [`Outcome::Pdf`], completed in the article's transaction; a
+/// refusal (no storage, the space's cap, a failed extraction) is the
+/// article's error. No extraction slot free: an `Err` (retried after the
+/// lease).
 async fn pdf(
     db: &DatabaseConnection,
-    storage: Option<&Storage>,
+    store: PdfStore<'_>,
     claim: &ArticleClaim,
     body: Body,
 ) -> Result<Outcome, AppError> {
-    let Some(storage) = storage else {
+    let Some((storage, temp_dir)) = store else {
         return Ok(Outcome::Failed(PDF_NO_STORAGE.into()));
     };
     let new = save::NewFile {
@@ -179,17 +194,30 @@ async fn pdf(
         bytes: body.bytes.into(),
         source: AttachmentSource::Fetch,
         origin_url: Some(claim.url.clone()),
+        // A PDF: no links to resolve, never HTML.
+        base: None,
+        served_html: false,
         title: None,
         description: None,
         tags: Vec::new(),
         creator: save::fetcher(),
     };
-    match save::save(db, storage, claim.space_id, new).await {
+    let target = save::Target {
+        db,
+        storage,
+        temp_dir,
+        space_id: claim.space_id,
+    };
+    match save::save(target, new).await {
         Ok((a, _, _)) => Ok(Outcome::Pdf {
             attachment: a.id,
-            extracted: None,
+            extracted: attachments::article_text(&a),
         }),
         Err(AppError::Unprocessable(code)) => Ok(Outcome::Failed(code.into())),
+        // The extraction's fixed error text.
+        Err(AppError::Validation(fields)) => Ok(Outcome::Failed(
+            fields.into_values().next().unwrap_or_default(),
+        )),
         Err(e) => Err(e),
     }
 }
@@ -200,12 +228,12 @@ async fn pdf(
 /// the claim was lost meanwhile (refetched, written manually, deleted). The
 /// article's images follow the record's `images` (`media::rewrite`) and are
 /// registered, its links replaced, in the transaction that stores it. A PDF
-/// becomes an attachment first (`storage` needed); the article then takes its
-/// extracted markdown, or waits `pending` for it.
+/// is extracted into an attachment first (`store` needed); the article then
+/// takes its markdown.
 pub async fn process(
     db: &DatabaseConnection,
     fetcher: &Fetcher,
-    storage: Option<&Storage>,
+    store: PdfStore<'_>,
     claim: &ArticleClaim,
     slot: &Slot,
 ) -> Result<bool, AppError> {
@@ -219,7 +247,7 @@ pub async fn process(
                 (stored.markdown, refs) = media::rewrite(&stored.markdown, rules.images);
                 Outcome::Fetched(stored)
             }
-            Ok(Article::Pdf(body)) => pdf(db, storage, claim, body).await?,
+            Ok(Article::Pdf(body)) => pdf(db, store, claim, body).await?,
             Err(error) => {
                 tracing::debug!(news = %claim.id, %error, "article fetch failed");
                 Outcome::Failed(error)
@@ -253,16 +281,18 @@ pub async fn process(
 pub async fn fetch_due(
     db: &DatabaseConnection,
     fetcher: &Fetcher,
-    storage: Option<&Storage>,
+    store: PdfStore<'_>,
 ) -> Result<usize, AppError> {
+    let owned: Option<(Storage, PathBuf)> = store.map(|(s, d)| (s.clone(), d.to_path_buf()));
     drain(
         fetcher.article_slots(),
         || async { Ok(claim(db, 1).await?.pop()) },
         |c: ArticleClaim, slot| {
-            let (db, fetcher, storage) = (db.clone(), fetcher.clone(), storage.cloned());
+            let (db, fetcher, owned) = (db.clone(), fetcher.clone(), owned.clone());
             async move {
+                let store = owned.as_ref().map(|(s, d)| (s, d.as_path()));
                 // The lease runs out and the article is claimed again.
-                if let Err(e) = process(&db, &fetcher, storage.as_ref(), &c, &slot).await {
+                if let Err(e) = process(&db, &fetcher, store, &c, &slot).await {
                     tracing::warn!(news = %c.id, error = %e, "article not recorded");
                 }
             }

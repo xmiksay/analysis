@@ -4,7 +4,7 @@ mod ingest;
 mod pdf;
 
 pub use ingest::{insert_many, known_canonical_urls, known_guids, lock_of_feed};
-pub use pdf::{attachment_deleted, finish_pdf_articles};
+pub use pdf::attachment_deleted;
 
 use chrono::{DateTime, Utc};
 use sea_orm::sea_query::{LockType, OnConflict};
@@ -115,6 +115,7 @@ fn active(n: NewsModel) -> news::ActiveModel {
         article_status: Set(n.article_status),
         article_error: Set(n.article_error),
         article_lease_until: Set(n.article_lease_until),
+        article_attempts: Set(n.article_attempts),
         article_attachment: Set(n.article_attachment),
         article_source: Set(n.article_source),
         tags: Set(n.tags),
@@ -155,6 +156,7 @@ pub async fn update(
         am.article_status = Set(status);
         am.article_error = Set(None);
         am.article_lease_until = Set(None);
+        am.article_attempts = Set(0);
         am.article_source = Set(None);
         am.article_attachment = Set(None);
     }
@@ -178,8 +180,8 @@ pub async fn set_status_and_tags(
     am.update(db).await
 }
 
-/// Makes the article `pending` again (no error, no lease, no awaited
-/// attachment: claimable at once).
+/// Makes the article `pending` again (no error, no lease, no attachment:
+/// claimable at once).
 pub async fn set_article_pending(
     db: &impl ConnectionTrait,
     n: NewsModel,
@@ -189,6 +191,7 @@ pub async fn set_article_pending(
     am.article_status = Set(ArticleStatus::Pending);
     am.article_error = Set(None);
     am.article_lease_until = Set(None);
+    am.article_attempts = Set(0);
     am.article_attachment = Set(None);
     am.updated_at = Set(now);
     am.update(db).await
