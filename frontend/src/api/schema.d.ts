@@ -532,6 +532,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/series/snapshot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["series_snapshot"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/series/{slug}": {
         parameters: {
             query?: never;
@@ -574,6 +590,22 @@ export interface paths {
         get: operations["query_series"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/series/{slug}/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["sync_series"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1485,6 +1517,12 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
+        /** @description The credit line of a connector's source. */
+        Attribution: {
+            text: string;
+            /** @description Where the credit links to (ARAD asks for a link). */
+            url?: string | null;
+        };
         /** @description Who wrote a version: a user or an API token, with its label at the time. */
         Author: {
             label: string;
@@ -1509,6 +1547,11 @@ export interface components {
          * @enum {string}
          */
         Bucket: "none" | "day" | "week" | "month";
+        /**
+         * @description How a row's changes are expressed.
+         * @enum {string}
+         */
+        ChangeUnit: "pct" | "pp";
         /** @description A source an analysis cites, with its domain's relevance. */
         CitedSource: {
             domain: string;
@@ -1534,6 +1577,35 @@ export interface components {
         };
         /** @enum {string} */
         Confidence: "low" | "medium" | "high";
+        /** @description A validated connector, as stored and read. */
+        Connector: {
+            kind: components["schemas"]["ConnectorKind"];
+            /** @description The kind's parameters, normalized (e.g. `{"currency": "EUR"}`). */
+            params: Record<string, unknown>;
+            transform: components["schemas"]["ConnectorTransform"];
+        };
+        /** @description `connector` of a series write: replaces the stored one whole. */
+        ConnectorInput: {
+            kind: components["schemas"]["ConnectorKind"];
+            /**
+             * @description The kind's parameters (`cnb_fx`: `currency`; `cnb_pribor`: `tenor`
+             *     1d/1w/2w/1m/2m/3m/6m/9m/1y; `csu_cpi`: `index` (optional); `ecb`:
+             *     `key`; `fred`: `id`; `arad`: `indicator`; `tiingo` / `twelvedata`:
+             *     `symbol`; `cnb_repo`: none).
+             */
+            params?: Record<string, unknown> | null;
+            transform?: null | components["schemas"]["ConnectorTransform"];
+        };
+        /**
+         * @description The source of a connector.
+         * @enum {string}
+         */
+        ConnectorKind: "cnb_fx" | "cnb_repo" | "cnb_pribor" | "csu_cpi" | "ecb" | "fred" | "arad" | "tiingo" | "twelvedata";
+        /**
+         * @description What becomes of the fetched values.
+         * @enum {string}
+         */
+        ConnectorTransform: "none" | "yoy_pct";
         /**
          * @description What the SPA needs to boot: which host it runs on and, on a space host,
          *     who is logged in there and the space + their role (only for members).
@@ -1598,11 +1670,12 @@ export interface components {
              *     busy or failing), `render_busy` (503: a share / export block failed for a moment, retry),
              *     `internal` (500); the rule of a 409 (`last_owner`,
              *     `managed_by_idp`, `topic_cycle`, `topic_has_children`, `supersede_cycle`,
-             *     `news_analyzed`, `news_not_ignored`, `news_ignored`, `poll_in_progress`, `exists`,
+             *     `news_analyzed`, `news_not_ignored`, `news_ignored`, `poll_in_progress`,
+             *     `sync_in_progress`, `exists`,
              *     `storage_not_configured`, `not_a_pdf`, `file_deleted`, `extraction_not_ok`, or
              *     `conflict`: a concurrent change won), of a 410 (`file_deleted`), the reason of a 422
              *     (`oidc_discovery_failed`, `smtp_failed`, `smtp_not_configured`, `too_many_feeds`,
-             *     `too_many_attachments`), or of a 502 (`media_unavailable`: the image proxy's upstream
+             *     `too_many_attachments`, `connector_required`), or of a 502 (`media_unavailable`: the image proxy's upstream
              *     failed; `download_failed`: an attachment's URL).
              */
             code: string;
@@ -1618,6 +1691,13 @@ export interface components {
          * @enum {string}
          */
         ExtractStatus: "ok" | "failed" | "none";
+        /** @description A series whose last sync failed (the work queue). */
+        FailedSeries: {
+            error: string;
+            slug: string;
+            /** Format: date-time */
+            synced_at?: string | null;
+        };
         /**
          * @description A feed's articles: `auto` — the entry's content when it has at least
          *     1500 characters of text, else fetched; `feed` — the entry's content
@@ -2190,11 +2270,13 @@ export interface components {
         /** @description One page of a list and the number of all matching items. */
         Paged_SeriesSummary: {
             items: {
+                connector?: null | components["schemas"]["Connector"];
                 last?: null | components["schemas"]["Point"];
                 name: string;
                 /** Format: int64 */
                 point_count: number;
                 slug: string;
+                sync?: null | components["schemas"]["SyncState"];
                 topics: string[];
                 unit: string;
                 /** Format: date-time */
@@ -2349,39 +2431,84 @@ export interface components {
             /** Format: int64 */
             total: number;
         };
-        /** @description One value of a series at one instant. */
+        /** @description One value of a series at one instant, with the OHLCV it has. */
         Point: {
+            /** Format: double */
+            close?: number | null;
+            /** Format: double */
+            high?: number | null;
+            /** Format: double */
+            low?: number | null;
+            /**
+             * Format: double
+             * @description The OHLC of the point (or a bucket's: first open, highest high, lowest
+             *     low, last close), only where stored.
+             */
+            open?: number | null;
             /** Format: date-time */
             ts: string;
-            /** Format: double */
+            /**
+             * Format: double
+             * @description The value of the field read (`close` unless a `field` says otherwise).
+             */
             value: number;
+            /**
+             * Format: double
+             * @description The volume (a bucket's: the sum), only where stored.
+             */
+            volume?: number | null;
         };
+        /**
+         * @description The field of a series' points a read takes.
+         * @enum {string}
+         */
+        PointField: "close" | "open" | "high" | "low" | "volume" | "gap_pct";
         /** @description One point to write. */
         PointInput: {
+            /** Format: double */
+            high?: number | null;
+            /** Format: double */
+            low?: number | null;
+            /**
+             * Format: double
+             * @description `open`, `high`, `low`: all three or none, finite like `value`, with
+             *     `low ≤ min(open, value)` and `high ≥ max(open, value)`.
+             */
+            open?: number | null;
             /** @description RFC 3339, or `YYYY-MM-DD` (00:00 UTC). */
             ts: string;
             /**
              * Format: double
-             * @description Finite, |value| ≤ 1e300.
+             * @description Finite, |value| ≤ 1e300; the close of an OHLCV point.
              */
             value: number;
+            /**
+             * Format: double
+             * @description ≥ 0, ≤ 1e300; also alone.
+             */
+            volume?: number | null;
         };
         /** @description The points of a period, oldest first. */
         Points: {
             bucket: components["schemas"]["Bucket"];
+            field: components["schemas"]["PointField"];
             fn?: null | components["schemas"]["Agg"];
             /**
              * Format: date-time
              * @description The period as resolved (`null`: open).
              */
             from?: string | null;
-            /** @description A bucket's `ts` is its start. */
+            /**
+             * @description A bucket's `ts` is its start; its OHLCV: first open, highest high,
+             *     lowest low, last close, summed volume (of the points that have them).
+             */
             points: components["schemas"]["Point"][];
             series: string;
             /** Format: date-time */
             to?: string | null;
             /** @description More points (or buckets) lie before the first one returned (`limit`). */
             truncated: boolean;
+            /** @description The field's unit (`volume`: none, `gap_pct`: `%`). */
             unit: string;
         };
         PointsDeleted: {
@@ -2392,7 +2519,10 @@ export interface components {
         };
         /** @description `POST /api/series/{slug}/points`. */
         PointsInput: {
-            /** @description 1–10000 points; a time sent twice: the last one wins. Upserted by time. */
+            /**
+             * @description 1–10000 points; a time sent twice: the last one wins. Upserted by
+             *     time, whole: an omitted `open` … `volume` is stored empty.
+             */
             points: components["schemas"]["PointInput"][];
         };
         /** @description A points write. */
@@ -2449,15 +2579,20 @@ export interface components {
          * @description What a query computes over a period.
          * @enum {string}
          */
-        QueryFn: "avg" | "min" | "max" | "first" | "last" | "change" | "change_pct";
+        QueryFn: "avg" | "min" | "max" | "first" | "last" | "change" | "change_pct" | "gap_max" | "gaps";
         /** @description One number over a period and the points it rests on (to cite). */
         QueryResult: {
             at?: null | components["schemas"]["Point"];
             /**
              * Format: int64
-             * @description Points in the period.
+             * @description Points in the period (that have the field).
              */
             count: number;
+            /**
+             * @description The field `value`, `first`, `last` and `at` read (`gap_pct` for the
+             *     gap functions).
+             */
+            field: components["schemas"]["PointField"];
             first?: null | components["schemas"]["Point"];
             fn: components["schemas"]["QueryFn"];
             /**
@@ -2465,15 +2600,22 @@ export interface components {
              * @description The period as resolved (`null`: open).
              */
             from?: string | null;
+            /** @description `gap_max`: that gap (none: empty); `gaps`: the latest ≤ 100, newest first. */
+            gaps?: components["schemas"]["SeriesGap"][] | null;
             last?: null | components["schemas"]["Point"];
             series: string;
+            /**
+             * Format: double
+             * @description `gaps`: the threshold applied (%).
+             */
+            threshold?: number | null;
             /** Format: date-time */
             to?: string | null;
             unit: string;
             /**
              * Format: double
              * @description `null`: no point in the period, or no finite value (`change_pct` from 0
-             *     or beyond f64).
+             *     or beyond f64). `gaps`: how many gaps reach the threshold.
              */
             value?: number | null;
         };
@@ -2736,6 +2878,8 @@ export interface components {
         SearchKind: "analysis" | "news" | "overview" | "attachment" | "topic";
         /** @description A series as read. */
         Series: {
+            attribution?: null | components["schemas"]["Attribution"];
+            connector?: null | components["schemas"]["Connector"];
             /** Format: date-time */
             created_at: string;
             /** @description Markdown. */
@@ -2746,6 +2890,7 @@ export interface components {
             /** Format: int64 */
             point_count: number;
             slug: string;
+            sync?: null | components["schemas"]["SyncState"];
             /** @description Slugs of the linked topics, alphabetical. */
             topics: string[];
             /** @description Free text; empty: none. */
@@ -2755,6 +2900,7 @@ export interface components {
         };
         /** @description `POST /api/series`: a new series only (its slug taken: 409 `exists`). */
         SeriesCreate: {
+            connector?: null | components["schemas"]["ConnectorInput"];
             description?: string | null;
             /** @description ≤ 200 characters (missing / `null`: 422 `required`). */
             name?: string | null;
@@ -2765,8 +2911,23 @@ export interface components {
             /** @description As in [`SeriesInput`]. */
             unit?: string | null;
         };
+        /** @description A gap: a point's open against the previous point's close. */
+        SeriesGap: {
+            /**
+             * Format: double
+             * @description `(open − prev.value) / |prev.value| × 100` (`null`: beyond ±1e300).
+             */
+            gap_pct?: number | null;
+            /** @description The point that opened apart (`value` = close, with its OHLCV). */
+            point: components["schemas"]["Point"];
+            /** @description The previous point (its `value` is the close the gap starts from). */
+            prev: components["schemas"]["Point"];
+            /** Format: date-time */
+            ts: string;
+        };
         /** @description A partial write: an omitted field is kept (see [`Patch`]). */
         SeriesInput: {
+            connector?: null | components["schemas"]["ConnectorInput"];
             /** @description Markdown, ≤ 2000 characters (`null`: empty). */
             description?: string | null;
             /** @description ≤ 200 characters; required for a new series (`null`: 422 `required`). */
@@ -2783,13 +2944,68 @@ export interface components {
             slug: string;
             unit: string;
         };
+        SeriesSnapshot: {
+            /**
+             * Format: date-time
+             * @description The instant the periods count back from.
+             */
+            as_of: string;
+            /** @description By slug. */
+            rows: components["schemas"]["SeriesSnapshotRow"][];
+            /** @description More than 50 series matched (the first 50 by slug are shown). */
+            truncated: boolean;
+        };
+        /** @description One series summed up; changes rounded to 2 decimals. */
+        SeriesSnapshotRow: {
+            /**
+             * Format: double
+             * @description Against the previous point.
+             */
+            change_1d?: number | null;
+            /**
+             * Format: double
+             * @description Against the last point at or before now − 1 month / 1 year / 5 years.
+             */
+            change_1m?: number | null;
+            /** Format: double */
+            change_1y?: number | null;
+            /** Format: double */
+            change_5y?: number | null;
+            change_unit: components["schemas"]["ChangeUnit"];
+            last?: null | components["schemas"]["Point"];
+            /**
+             * Format: date-time
+             * @description `%` series: when the value last changed (the first point of the
+             *     current run of equal values).
+             */
+            last_change?: string | null;
+            max_52w?: null | components["schemas"]["Point"];
+            /** Format: date-time */
+            max_gap_at?: string | null;
+            /**
+             * Format: double
+             * @description The largest |gap| of the last month (%), and its date.
+             */
+            max_gap_pct?: number | null;
+            min_52w?: null | components["schemas"]["Point"];
+            name: string;
+            series: string;
+            unit: string;
+            /**
+             * Format: double
+             * @description The last point's volume ÷ the average volume of the last 3 months.
+             */
+            volume_ratio?: number | null;
+        };
         /** @description A list item: no description, no points. */
         SeriesSummary: {
+            connector?: null | components["schemas"]["Connector"];
             last?: null | components["schemas"]["Point"];
             name: string;
             /** Format: int64 */
             point_count: number;
             slug: string;
+            sync?: null | components["schemas"]["SyncState"];
             topics: string[];
             unit: string;
             /** Format: date-time */
@@ -3170,6 +3386,46 @@ export interface components {
             page?: string | null;
             topic: string;
         };
+        /** @description `POST /api/series/{slug}/sync`. */
+        SyncInput: {
+            /** @description Fetch the full 10 years instead of the last 10 days (default `false`). */
+            backfill?: boolean | null;
+        };
+        /**
+         * @description A sync started: it runs in the background; `GET /api/series/{slug}`
+         *     shows its outcome (`sync`).
+         */
+        SyncStarted: {
+            backfill: boolean;
+            series: string;
+        };
+        /** @description The last and the next sync of a series with a connector. */
+        SyncState: {
+            /** @description The next run fetches 10 years. */
+            backfill: boolean;
+            /**
+             * Format: date-time
+             * @description The next run (daily 23:30 Europe/Prague; at once after a change).
+             */
+            due_at?: string | null;
+            /**
+             * @description Why the last run failed (`key_missing`, `rate_limited`, `HTTP 404` …);
+             *     `null`: it succeeded.
+             */
+            error?: string | null;
+            /** @description A run holds the series now. */
+            in_progress: boolean;
+            /**
+             * Format: int32
+             * @description Points the last run wrote.
+             */
+            points?: number | null;
+            /**
+             * Format: date-time
+             * @description When the last run ended (success or not).
+             */
+            synced_at?: string | null;
+        };
         Tag: {
             color: string;
             /** Format: date-time */
@@ -3351,6 +3607,8 @@ export interface components {
         /** @enum {string} */
         WarningCode: "unknown_tag" | "link_unknown";
         WorkQueue: {
+            /** @description Series whose last connector sync failed, by slug. */
+            failed_series: components["schemas"]["FailedSeries"][];
             /**
              * Format: int64
              * @description News waiting for triage (status `new`).
@@ -5037,6 +5295,40 @@ export interface operations {
             };
         };
     };
+    series_snapshot: {
+        parameters: {
+            query?: {
+                /** @description Only series linked to this topic or one of its subtopics (unknown → 422). */
+                topic?: string;
+                /** @description Only these series: slugs, comma-separated (≤ 50; unknown → 422). */
+                series?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description ≤ 50 series by slug summed up: last value, changes 1d / 1m / 1y / 5y (`%` series: percentage points and the date of the last change), 52-week range, volume against its 3-month average, the last month's largest gap (viewer+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SeriesSnapshot"];
+                };
+            };
+            /** @description `validation` (`topic` = `unknown`, `series` = `unknown` / `too_many`) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     get_series: {
         parameters: {
             query?: never;
@@ -5092,7 +5384,7 @@ export interface operations {
                     "application/json": components["schemas"]["Series"];
                 };
             };
-            /** @description `validation` (`slug`, `name` = `required` / `too_long`, `unit` / `description` = `too_long`, `topics` = `unknown` / `too_many`); `too_many_series` (a new series beyond 1000 per space) */
+            /** @description `validation` (`slug` (`reserved`: `snapshot` for a new series), `name` = `required` / `too_long`, `unit` / `description` = `too_long`, `topics` = `unknown` / `too_many`, `connector.params.{name}` = `required` / `invalid` / `unknown`); `too_many_series` (a new series beyond 1000 per space) */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -5151,6 +5443,8 @@ export interface operations {
                 fn?: components["schemas"]["Agg"];
                 /** @description 1–10000, default 1000: the latest points (or buckets) of the period. */
                 limit?: number;
+                /** @description The field `value` reads (default `close`); points without it are left out. */
+                field?: components["schemas"]["PointField"];
             };
             header?: never;
             path: {
@@ -5160,7 +5454,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The latest `limit` points (or buckets) of the period, oldest first (viewer+) */
+            /** @description The latest `limit` points (or buckets) of the period that have the `field`, oldest first, with their OHLCV (viewer+) */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -5204,7 +5498,7 @@ export interface operations {
                     "application/json": components["schemas"]["PointsWritten"];
                 };
             };
-            /** @description `validation` (`points` = `required` / `too_many`, `points[i].ts` = `invalid`, `points[i].value` = `out_of_range`); `too_many_points` (the series would hold over 1 000 000) */
+            /** @description `validation` (`points` = `required` / `too_many`, `points[i].ts` = `invalid`, `points[i].{value,open,high,low,volume}` = `out_of_range`, `points[i].{open,high,low}` = `required` (one of the three sent), `points[i].low` / `.high` = `invalid` (not below / above open and value)); `too_many_points` (the series would hold over 1 000 000) */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -5257,6 +5551,13 @@ export interface operations {
                 /** @description As in `GET …/points`. */
                 from?: string;
                 to?: string;
+                /**
+                 * @description The field `fn` reads (default `close`); `gap_max` / `gaps` read
+                 *     `gap_pct` (another field: 422).
+                 */
+                field?: components["schemas"]["PointField"];
+                /** @description `gaps`: the least |gap| in % (0–1000, default 2). */
+                threshold?: number;
             };
             header?: never;
             path: {
@@ -5266,7 +5567,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description One number over the period with the first / last (and for min / max the extreme) point it rests on (viewer+) */
+            /** @description One number over the period of a field with the first / last (and for min / max / gap_max the extreme) point it rests on; the gaps of `gap_max` / `gaps` (viewer+) */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -5275,7 +5576,60 @@ export interface operations {
                     "application/json": components["schemas"]["QueryResult"];
                 };
             };
-            /** @description `validation` (`from` / `to`) */
+            /** @description `validation` (`from` / `to`, `field` = `invalid` (not `gap_pct` with a gap function), `threshold` = `out_of_range`) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    sync_series: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SyncInput"];
+            };
+        };
+        responses: {
+            /** @description Started in the background (editor+): the last 10 days, or 10 years with `backfill`; `GET /api/series/{slug}` shows the outcome (`sync`) */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncStarted"];
+                };
+            };
+            /** @description No such series */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `sync_in_progress`: a run holds the series */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `connector_required`: the series has no connector */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -7263,7 +7617,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Stale pages / reviews and untriaged news (viewer+) */
+            /** @description Stale pages / reviews, untriaged news and series whose last sync failed (viewer+) */
             200: {
                 headers: {
                     [name: string]: unknown;

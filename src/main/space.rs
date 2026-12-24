@@ -52,7 +52,7 @@ impl OidcArgs {
     fn config(self) -> Result<OidcConfig> {
         let secret = match self.secret.value {
             Some(v) => v,
-            None => read_secret()?,
+            None => read_secret("OIDC client secret")?,
         };
         Ok(OidcConfig {
             issuer: self.issuer.trim().to_string(),
@@ -63,15 +63,15 @@ impl OidcArgs {
 }
 
 /// One line of stdin; typed at a terminal, without echo.
-fn read_secret() -> Result<String> {
+fn read_secret(what: &str) -> Result<String> {
     if std::io::stdin().is_terminal() {
-        return rpassword::prompt_password("OIDC client secret: ")
-            .context("read the client secret from the terminal");
+        return rpassword::prompt_password(format!("{what}: "))
+            .with_context(|| format!("read the {what} from the terminal"));
     }
     let mut line = String::new();
     std::io::stdin()
         .read_line(&mut line)
-        .context("read the client secret from stdin")?;
+        .with_context(|| format!("read the {what} from stdin"))?;
     Ok(line)
 }
 
@@ -111,6 +111,9 @@ pub enum SpaceCommand {
     /// The access mode (recovery from a misconfigured policy, e.g. `idp`).
     #[command(subcommand)]
     Mode(ModeCommand),
+    /// API keys of the series connector providers (fred, arad, tiingo, twelvedata).
+    #[command(subcommand)]
+    ConnectorKey(ConnectorKeyCommand),
     /// List spaces.
     List,
     /// Delete a space with all its data.
@@ -148,6 +151,23 @@ pub enum OwnerCommand {
         #[arg(long)]
         email: String,
     },
+}
+
+#[derive(Subcommand)]
+pub enum ConnectorKeyCommand {
+    /// Store (or replace) a provider's key, read from stdin (kept out of the shell history).
+    Set {
+        slug: String,
+        /// fred, arad, tiingo or twelvedata.
+        provider: String,
+        /// Read the key from the first line of stdin (a terminal: prompted, not echoed).
+        #[arg(long, required = true)]
+        stdin: bool,
+    },
+    /// Delete a provider's key (its series then fail with `key_missing`).
+    Unset { slug: String, provider: String },
+    /// The providers with a key (never the keys).
+    List { slug: String },
 }
 
 #[derive(Subcommand)]
@@ -228,6 +248,16 @@ pub async fn run(cmd: SpaceCommand) -> Result<()> {
             let domains =
                 allowed_domains.map(|d| d.into_iter().filter(|d| !d.trim().is_empty()).collect());
             cli::set_mode(&db, &slug, mode, role, domains).await
+        }
+        SpaceCommand::ConnectorKey(ConnectorKeyCommand::Set { slug, provider, .. }) => {
+            let secret = read_secret("API key")?;
+            cli::set_connector_key(&db, key, &slug, &provider, &secret).await
+        }
+        SpaceCommand::ConnectorKey(ConnectorKeyCommand::Unset { slug, provider }) => {
+            cli::unset_connector_key(&db, &slug, &provider).await
+        }
+        SpaceCommand::ConnectorKey(ConnectorKeyCommand::List { slug }) => {
+            cli::list_connector_keys(&db, &slug).await
         }
         SpaceCommand::List => cli::list(&db).await,
         SpaceCommand::Delete { slug, yes } => cli::delete(&db, &slug, yes).await,

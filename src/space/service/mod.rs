@@ -4,6 +4,7 @@
 //! commands. No HTTP types: the routes and the CLI call these.
 
 pub mod admin;
+pub mod connector_keys;
 pub mod invitations;
 pub mod login;
 pub mod members;

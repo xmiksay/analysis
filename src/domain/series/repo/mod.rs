@@ -1,6 +1,10 @@
-//! Data access of `series` and `series_topics`; the points: [`points`].
+//! Data access of `series` and `series_topics`; the points: [`points`], their
+//! gaps: [`gaps`], the agent's summary: [`snapshot`].
 
+pub mod gaps;
 pub mod points;
+pub mod snapshot;
+pub mod sync;
 
 use chrono::{DateTime, Utc};
 use sea_orm::sea_query::LockType;
@@ -107,6 +111,7 @@ pub async fn insert(
         point_count: Set(0),
         created_at: Set(now),
         updated_at: Set(now),
+        ..Default::default()
     }
     .insert(db)
     .await

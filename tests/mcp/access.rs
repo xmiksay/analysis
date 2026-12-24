@@ -28,12 +28,14 @@ const READ: &[&str] = &[
     "list_topics",
     "query_series",
     "search",
+    "series_snapshot",
     "work_queue",
 ];
 const WRITE: &[&str] = &[
     "refetch_article",
     "refetch_source_articles",
     "set_source",
+    "sync_series",
     "triage_news",
     "upsert_analysis",
     "upsert_feed",

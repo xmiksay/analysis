@@ -153,12 +153,17 @@ impl Client<'_> {
 
     /// A successful call: its `structuredContent`, checked against the tool's
     /// full output schema (whether `tools/list` carries it or not) and equal
-    /// to the text content.
+    /// to the text content (`series_snapshot`: its last line, after the table).
     pub async fn ok(&self, name: &str, args: Value) -> Value {
         let r = self.call(name, args).await;
         assert_eq!(r["isError"], false, "{name}: {r}");
         let structured = r["structuredContent"].clone();
-        let text = r["content"][0]["text"].as_str().expect("text content");
+        let mut text = r["content"][0]["text"].as_str().expect("text content");
+        if name == "series_snapshot" {
+            let (table, json) = text.rsplit_once('\n').expect("table, then JSON");
+            assert!(table.starts_with("Series snapshot as of "), "{table}");
+            text = json;
+        }
         assert_eq!(
             serde_json::from_str::<Value>(text).expect("json text"),
             structured

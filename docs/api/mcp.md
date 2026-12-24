@@ -39,7 +39,7 @@ Arguments are natural keys plus the fields of the REST operation's query string 
 validation, limits and defaults (lists: `limit` 1–200, default 50, `offset`; `search`: 1–50, default
 20). Writes **merge** ([`domain.md`](domain.md#merge-writes)): an omitted field keeps its value, `null`
 clears it (or resets it to its default), `[]` empties a list. The input schema of each tool is built from
-the OpenAPI document; its output schema is the REST operation's `200` body, listed only while the space's
+the OpenAPI document; its output schema is the REST operation's `200` (`sync_series`: `202`) body, listed only while the space's
 `mcp_output_schemas` is on (see below). Both are built once per process.
 
 | Tool | Role | Keys | What (REST equivalent) |
@@ -57,14 +57,15 @@ the OpenAPI document; its output schema is the REST operation's `200` body, list
 | `get_analysis` | viewer | `slug` | with topics, sources, news, supersede links, backlinks, linked news; `space`: a followed space's |
 | `search` | viewer | | full-text over analyses, news, overview pages, attachments, topics; `spaces`: followed spaces too (comma-separated slugs or `*`; default the own space only) |
 | `list_followed_spaces` | viewer | | the spaces this one follows (`GET /api/sharing/follows`): the `space` / `spaces` values |
-| `work_queue` | viewer | | untriaged news, stale pages / reviews |
+| `work_queue` | viewer | | untriaged news, stale pages / reviews, series whose last sync failed (`failed_series`) |
 | `list_feeds` | viewer | | every feed with its poll state |
 | `list_sources` | viewer | | source records (`relevance` filter) |
 | `get_source` | viewer | `domain` | the record or its defaults |
 | `list_series` | viewer | | time series (`topic` filter incl. subtopics; [`series.md`](series.md)) |
-| `get_series` | viewer | `slug` | a series with topics, point count, first / last point |
-| `get_points` | viewer | `slug` | `GET /api/series/{slug}/points`: `from`, `to` (dates, RFC 3339, `now`, `-30d` / `-6m` / `-1y`), `bucket`, `fn`, `limit` |
-| `query_series` | viewer | `slug` | `GET /api/series/{slug}/query`: one number (`fn`) over a period with the first / last (min / max) point it rests on |
+| `get_series` | viewer | `slug` | a series with topics, point count, first / last point, its connector, attribution and sync state |
+| `get_points` | viewer | `slug` | `GET /api/series/{slug}/points`: `from`, `to` (dates, RFC 3339, `now`, `-30d` / `-6m` / `-1y`), `bucket`, `fn`, `limit`, `field` (`close` / `open` / `high` / `low` / `volume` / `gap_pct`); points with their OHLCV, buckets with their candle |
+| `query_series` | viewer | `slug` | `GET /api/series/{slug}/query`: one number (`fn`) of a `field` over a period with the first / last (min / max) point it rests on; `gap_max`, `gaps` (`threshold` %, default 2: ≤ 100 newest first) |
+| `series_snapshot` | viewer | | `GET /api/series/snapshot`: `topic` (incl. subtopics) and / or `series` (`a,b`), ≤ 50 rows; the text is a markdown table, then the JSON ([`series.md`](series.md#snapshot)) |
 | `upsert_tag` | editor | `slug` | `PUT /api/tags/{slug}` |
 | `upsert_topic` | editor | `slug` | `PUT /api/topics/{slug}` |
 | `triage_news` | editor | `id` | topics, tags and / or status (`ignored`, `new` = restore): `PUT /api/news/{id}/topics` |
@@ -76,8 +77,9 @@ the OpenAPI document; its output schema is the REST operation's `200` body, list
 | `upsert_feed` | editor | (`url` in the body) | `PUT /api/feeds` |
 | `set_source` | editor | `domain` | `PUT /api/sources/{domain}` |
 | `refetch_source_articles` | editor | `domain` | `POST /api/sources/{domain}/refetch` |
-| `upsert_series` | editor | `slug` | `PUT /api/series/{slug}` |
-| `write_points` | editor | `slug` | `POST /api/series/{slug}/points` (≤ 10 000 points, upserted by time) |
+| `upsert_series` | editor | `slug` | `PUT /api/series/{slug}` (`connector` `{kind, params, transform}`: [`series.md`](series.md#connectors)) |
+| `write_points` | editor | `slug` | `POST /api/series/{slug}/points` (≤ 10 000 points `{ts, value, open?, high?, low?, volume?}`, upserted by time, whole) |
+| `sync_series` | editor | `slug` | `POST /api/series/{slug}/sync` (`backfill`): starts a sync in the background → `{series, backfill}`; `get_series` shows the outcome |
 | `remove_tag` | editor + switch | `slug` | `DELETE /api/tags/{slug}` |
 | `remove_topic` | editor + switch | `slug` | `DELETE /api/topics/{slug}` |
 | `remove_analysis` | editor + switch | `slug` | `DELETE /api/analyses/{slug}` |
@@ -89,7 +91,8 @@ the OpenAPI document; its output schema is the REST operation's `200` body, list
 
 Tool annotations: read tools `readOnlyHint`; every write and remove `destructiveHint` (a merge clears data
 with `null` / `[]`) and `idempotentHint` (the same arguments twice leave the same state), except the two
-`refetch_*` (each call queues a fetch that replaces the stored article): not idempotent. None is
+`refetch_*` (each call queues a fetch that replaces the stored article) and `sync_series` (each call
+fetches again): not idempotent. None is
 open-world.
 
 ### The remove switch
@@ -112,8 +115,8 @@ written by editors over REST / UI. The server's `instructions` (in `initialize`)
 that it never runs an LLM, that writes merge, to start with `list_skills` and load the relevant one
 with `get_skill`, to link records in markdown by their relative paths, `/attachments/{id}` included
 ([`domain.md`](domain.md#links)), and records of followed spaces by `/@{space}/…` (read with `space` /
-`spaces`, writes never reach another space), and that numbers over time live in series (`query_series` to cite a value
-with its dates), drawn in markdown with ```` ```chart ```` blocks, diagrams with ```` ```mermaid ````
+`spaces`, writes never reach another space), and that numbers over time live in series (`series_snapshot` for a
+topic's numbers at a glance, `query_series` to cite a value with its dates), drawn in markdown with ```` ```chart ```` blocks, diagrams with ```` ```mermaid ````
 ([`series.md`](series.md)).
 
 ### Followed spaces

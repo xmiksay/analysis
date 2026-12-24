@@ -2,6 +2,7 @@
 //! grants (sessions and pending logins: `auth::repo`). Plain queries over any
 //! connection or transaction; the rules live in `space::service`.
 
+pub mod connector_keys;
 pub mod grants;
 pub mod invitations;
 pub mod tokens;

@@ -1,7 +1,7 @@
 //! The body of a ```` ```chart ```` block (pure): `key: value` lines.
 //!
 //! ```text
-//! series: cnb-eur-buy, cnb-eur-sell   # required: 1–8 series slugs
+//! series: cnb-eur-buy, nvda.volume    # required: 1–8 series (field paths)
 //! from: -1y                           # optional: a period bound (series::period)
 //! to: 2026-12-01                      # optional
 //! bucket: auto                        # auto (default) | none | day | week | month
@@ -17,7 +17,7 @@
 use chrono::Utc;
 
 use crate::domain::series::period::Period;
-use crate::domain::series::{Agg, Bucket};
+use crate::domain::series::{Agg, Bucket, FieldPath};
 use crate::space::slug;
 
 /// Series per chart.
@@ -34,7 +34,8 @@ pub enum ChartBucket {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ChartSpec {
-    pub series: Vec<String>,
+    /// A slug draws the close; `slug.field` that field.
+    pub series: Vec<FieldPath>,
     /// Raw period bounds, resolved when the data are read (`-30d` moves).
     pub from: Option<String>,
     pub to: Option<String>,
@@ -86,11 +87,12 @@ pub fn parse(body: &str) -> Result<ChartSpec, String> {
         match key {
             "series" => {
                 for s in value.split(',').map(str::trim) {
-                    if slug::shape(s, 1, crate::domain::validate::SLUG_MAX).is_err() {
+                    let path = FieldPath::parse(s).ok_or_else(|| bad("series field"))?;
+                    if slug::shape(&path.slug, 1, crate::domain::validate::SLUG_MAX).is_err() {
                         return Err(bad("series slug"));
                     }
-                    if !spec.series.iter().any(|x| x == s) {
-                        spec.series.push(s.to_string());
+                    if !spec.series.contains(&path) {
+                        spec.series.push(path);
                     }
                 }
                 if spec.series.len() > MAX_SERIES {
@@ -151,14 +153,18 @@ mod tests {
     #[test]
     fn reads_every_key() {
         let s = parse(
-            "# EUR\nseries: cnb-eur-buy, cnb-eur-sell , cnb-eur-buy\nfrom: -1y        # or a date\n\
+            "# EUR\nseries: cnb-eur-buy, cnb-eur-sell , cnb-eur-buy.close, nvda.volume\n\
+             from: -1y        # or a date\n\
              to: 2026-12-01\nbucket: week\nfn: last\ntitle: EUR#1 rates # comment\narea: yes\n",
         )
         .expect("spec");
         assert_eq!(
             s,
             ChartSpec {
-                series: vec!["cnb-eur-buy".into(), "cnb-eur-sell".into()],
+                series: ["cnb-eur-buy", "cnb-eur-sell", "nvda.volume"]
+                    .into_iter()
+                    .map(|p| FieldPath::parse(p).expect(p))
+                    .collect(),
                 from: Some("-1y".into()),
                 to: Some("2026-12-01".into()),
                 bucket: ChartBucket::Fixed(Bucket::Week),
@@ -184,6 +190,8 @@ mod tests {
         assert_eq!(err("series a"), "line 1: expected `key: value`");
         assert_eq!(err("series: A_B"), "line 1: invalid series slug");
         assert_eq!(err("series: a,,b"), "line 1: invalid series slug");
+        assert_eq!(err("series: a.vol"), "line 1: invalid series field");
+        assert_eq!(err("series: .open"), "line 1: invalid series slug");
         assert_eq!(err("series: a\nfrom: yesterday"), "line 2: invalid from");
         assert_eq!(err("series: a\nto: -1q"), "line 2: invalid to");
         assert_eq!(err("series: a\nbucket: hour"), "line 2: invalid bucket");

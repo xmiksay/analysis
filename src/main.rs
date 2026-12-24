@@ -178,6 +178,7 @@ async fn serve() -> Result<()> {
         state.storage.clone(),
         cfg.temp_dir.clone(),
     );
+    analysis::domain::series::sync::spawn(state.clone());
     match &cfg.mdcast {
         Some(c) => {
             // Operator-set (in-cluster): not subject to the egress rule of fetched content.

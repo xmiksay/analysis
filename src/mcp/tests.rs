@@ -93,9 +93,7 @@ fn annotations_follow_the_effect() {
     for t in TOOLS {
         let want = match t.access {
             Access::Read => (Some(true), None, None),
-            Access::Write if t.name.starts_with("refetch_") => {
-                (Some(false), Some(true), Some(false))
-            }
+            Access::Write if build::refetches(t.name) => (Some(false), Some(true), Some(false)),
             Access::Write | Access::Remove => (Some(false), Some(true), Some(true)),
         };
         assert_eq!(hints(t.name), want, "{}", t.name);

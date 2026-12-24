@@ -4,6 +4,7 @@ pub mod auth;
 pub mod blobs;
 pub mod cleanup;
 pub mod config;
+pub mod connectors;
 pub mod crypto;
 pub mod db;
 pub mod domain;

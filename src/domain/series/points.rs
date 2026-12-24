@@ -1,11 +1,12 @@
-//! Points of a write and the bucket choice of a chart (pure).
+//! Points of a write, how they are read and the bucket choice of a chart
+//! (pure).
 
 use std::collections::BTreeMap;
 
 use chrono::{DateTime, Utc};
 
 use super::period::instant;
-use super::{Bucket, MAX_WRITE, Point, PointInput};
+use super::{Agg, Bucket, MAX_WRITE, Point, PointField, PointInput};
 use crate::error::AppError;
 
 /// The largest magnitude of a value: a sum of a full series (1 000 000
@@ -14,8 +15,9 @@ pub const VALUE_MAX: f64 = 1e300;
 
 /// The points of a write, by time; a time sent twice: the last one wins.
 /// Empty → 422 `points` = `required`, over [`MAX_WRITE`] `too_many`; an
-/// unreadable time `points[i].ts` = `invalid`, a value that is not finite or
-/// beyond [`VALUE_MAX`] `points[i].value` = `out_of_range`.
+/// unreadable time `points[i].ts` = `invalid`, a number that is not finite or
+/// beyond [`VALUE_MAX`] (`volume` also below 0) `points[i].{field}` =
+/// `out_of_range`; OHLC: [`check_ohlc`].
 pub fn prepare(input: &[PointInput]) -> Result<Vec<Point>, AppError> {
     if input.is_empty() {
         return Err(AppError::field("points", "required"));
@@ -23,22 +25,74 @@ pub fn prepare(input: &[PointInput]) -> Result<Vec<Point>, AppError> {
     if input.len() > MAX_WRITE {
         return Err(AppError::field("points", "too_many"));
     }
-    let mut by_ts: BTreeMap<DateTime<Utc>, f64> = BTreeMap::new();
+    let mut by_ts: BTreeMap<DateTime<Utc>, Point> = BTreeMap::new();
     for (i, p) in input.iter().enumerate() {
         let ts =
             instant(&p.ts).ok_or_else(|| AppError::field(&format!("points[{i}].ts"), "invalid"))?;
-        if !p.value.is_finite() || p.value.abs() > VALUE_MAX {
-            return Err(AppError::field(
-                &format!("points[{i}].value"),
-                "out_of_range",
-            ));
+        let numbers = [
+            ("value", Some(p.value)),
+            ("open", p.open),
+            ("high", p.high),
+            ("low", p.low),
+            ("volume", p.volume),
+        ];
+        for (name, v) in numbers {
+            let Some(v) = v else { continue };
+            let below = name == "volume" && v < 0.0;
+            if !v.is_finite() || v.abs() > VALUE_MAX || below {
+                return Err(AppError::field(
+                    &format!("points[{i}].{name}"),
+                    "out_of_range",
+                ));
+            }
         }
-        by_ts.insert(ts, p.value);
+        check_ohlc(p)
+            .map_err(|(name, reason)| AppError::field(&format!("points[{i}].{name}"), reason))?;
+        by_ts.insert(
+            ts,
+            Point {
+                ts,
+                value: p.value,
+                open: p.open,
+                high: p.high,
+                low: p.low,
+                close: None,
+                volume: p.volume,
+            },
+        );
     }
-    Ok(by_ts
-        .into_iter()
-        .map(|(ts, value)| Point { ts, value })
-        .collect())
+    Ok(by_ts.into_values().collect())
+}
+
+/// `open`, `high`, `low` all three or none (the first missing: `required`);
+/// with them `low ≤ min(open, value)` (else `low` = `invalid`) and
+/// `high ≥ max(open, value)` (else `high` = `invalid`).
+pub fn check_ohlc(p: &PointInput) -> Result<(), (&'static str, &'static str)> {
+    let (Some(open), Some(high), Some(low)) = (p.open, p.high, p.low) else {
+        if p.open.is_none() && p.high.is_none() && p.low.is_none() {
+            return Ok(());
+        }
+        let missing = [("open", p.open), ("high", p.high), ("low", p.low)]
+            .into_iter()
+            .find(|(_, v)| v.is_none())
+            .map_or("open", |(name, _)| name);
+        return Err((missing, "required"));
+    };
+    if low > open.min(p.value) {
+        return Err(("low", "invalid"));
+    }
+    if high < open.max(p.value) {
+        return Err(("high", "invalid"));
+    }
+    Ok(())
+}
+
+/// How a series is read: which field, bucketed how.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Read {
+    pub field: PointField,
+    pub bucket: Bucket,
+    pub agg: Agg,
 }
 
 /// Points per series a chart draws at most (`bucket: auto`).
@@ -69,6 +123,17 @@ mod tests {
         PointInput {
             ts: ts.into(),
             value,
+            ..PointInput::default()
+        }
+    }
+
+    fn ohlcv(open: f64, high: f64, low: f64, close: f64, volume: Option<f64>) -> PointInput {
+        PointInput {
+            open: Some(open),
+            high: Some(high),
+            low: Some(low),
+            volume,
+            ..input("2026-01-01", close)
         }
     }
 
@@ -108,6 +173,67 @@ mod tests {
             assert_eq!(reason(e), "points[0].value out_of_range", "{v}");
         }
         assert!(prepare(&[input("2026-01-01", -1e300)]).is_ok());
+    }
+
+    #[test]
+    fn ohlcv_points_are_validated() {
+        let got = prepare(&[ohlcv(10.0, 12.0, 9.0, 11.0, Some(1e6))]).expect("ohlcv");
+        let p = got[0];
+        assert_eq!(
+            (p.value, p.open, p.high, p.low, p.volume),
+            (11.0, Some(10.0), Some(12.0), Some(9.0), Some(1e6))
+        );
+        // The extremes may equal open or close; a volume alone is fine.
+        assert!(prepare(&[ohlcv(10.0, 11.0, 10.0, 11.0, None)]).is_ok());
+        let vol = PointInput {
+            volume: Some(0.0),
+            ..input("2026-01-01", 1.0)
+        };
+        assert!(prepare(&[vol]).is_ok());
+        let e = |p: PointInput| reason(prepare(&[input("2026-01-02", 1.0), p]).expect_err("bad"));
+        let partial = PointInput {
+            open: Some(1.0),
+            low: Some(1.0),
+            ..input("2026-01-01", 1.0)
+        };
+        assert_eq!(e(partial), "points[1].high required");
+        let only_low = PointInput {
+            low: Some(1.0),
+            ..input("2026-01-01", 1.0)
+        };
+        assert_eq!(e(only_low), "points[1].open required");
+        assert_eq!(
+            e(ohlcv(10.0, 12.0, 10.5, 11.0, None)),
+            "points[1].low invalid"
+        );
+        assert_eq!(
+            e(ohlcv(10.0, 12.0, 9.0, 8.0, None)),
+            "points[1].low invalid"
+        );
+        assert_eq!(
+            e(ohlcv(10.0, 10.5, 9.0, 11.0, None)),
+            "points[1].high invalid"
+        );
+        assert_eq!(
+            e(ohlcv(13.0, 12.0, 9.0, 11.0, None)),
+            "points[1].high invalid"
+        );
+        assert_eq!(
+            e(ohlcv(10.0, 12.0, 9.0, 11.0, Some(-1.0))),
+            "points[1].volume out_of_range"
+        );
+        assert_eq!(
+            e(ohlcv(f64::NAN, 12.0, 9.0, 11.0, None)),
+            "points[1].open out_of_range"
+        );
+        assert_eq!(
+            e(ohlcv(10.0, 2e300, 9.0, 11.0, None)),
+            "points[1].high out_of_range"
+        );
+        assert_eq!(
+            e(ohlcv(10.0, 12.0, 9.0, 11.0, Some(f64::INFINITY))),
+            "points[1].volume out_of_range"
+        );
     }
 
     #[test]

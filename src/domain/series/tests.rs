@@ -25,7 +25,59 @@ fn stored() -> SeriesModel {
         point_count: 0,
         created_at: now,
         updated_at: now,
+        connector_kind: None,
+        connector_params: None,
+        connector_transform: None,
+        connector_version: 0,
+        sync_due_at: None,
+        sync_backfill: false,
+        sync_lease_until: None,
+        synced_at: None,
+        sync_error: None,
+        synced_points: None,
     }
+}
+
+#[test]
+fn the_stored_connector_reads_back_with_its_sync_state() {
+    let now = Utc::now();
+    let mut s = stored();
+    assert_eq!(super::connector::view(&s, now), (None, None, None));
+    s.connector_kind = Some("cnb_fx".into());
+    s.connector_params = Some(serde_json::json!({"currency": "EUR"}));
+    s.connector_transform = Some("none".into());
+    s.sync_lease_until = Some(now + chrono::Duration::minutes(1));
+    s.sync_error = Some("HTTP 500".into());
+    s.synced_points = Some(3);
+    let (c, a, state) = super::connector::view(&s, now);
+    let c = c.expect("connector");
+    assert_eq!(c.param("currency"), "EUR");
+    assert_eq!(a.expect("attribution").text, "Zdroj: ČNB");
+    let state = state.expect("state");
+    assert!(state.in_progress);
+    assert_eq!(
+        (state.error.as_deref(), state.points),
+        (Some("HTTP 500"), Some(3))
+    );
+    // A stored kind this build does not know reads as none.
+    s.connector_kind = Some("gone".into());
+    assert_eq!(super::connector::of(&s), None);
+}
+
+#[test]
+fn a_connector_is_a_merge_field() {
+    assert!(parse("{}").connector.is_missing());
+    assert!(matches!(
+        parse(r#"{"connector": null}"#).connector,
+        crate::patch::Patch::Null
+    ));
+    let set = parse(r#"{"connector": {"kind": "fred", "params": {"id": "DGS10"}}}"#);
+    assert!(matches!(set.connector, crate::patch::Patch::Value(_)));
+    assert!(serde_json::from_str::<SeriesInput>(r#"{"connector": {"kind": "nope"}}"#).is_err());
+    assert!(
+        serde_json::from_str::<SeriesInput>(r#"{"connector": {"kind": "ecb", "url": "x"}}"#)
+            .is_err()
+    );
 }
 
 #[test]
@@ -75,12 +127,12 @@ fn merge_validates_the_merged_series() {
 }
 
 fn point(ts: &str, value: f64) -> Point {
-    Point {
-        ts: DateTime::parse_from_rfc3339(ts)
+    Point::new(
+        DateTime::parse_from_rfc3339(ts)
             .expect(ts)
             .with_timezone(&Utc),
         value,
-    }
+    )
 }
 
 #[test]

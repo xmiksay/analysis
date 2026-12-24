@@ -2,24 +2,35 @@
 //! description, M:N topics) and their points — `(timestamptz, f64)`, upserted
 //! by time, deleted by period —, read raw or bucketed by day / week / month
 //! and queried for one number (avg, min, max, first, last, change,
-//! change_pct) with the points it rests on. Charts in markdown read them
-//! (`crate::render::chart`). Limits: [`MAX_SERIES`] per space, [`MAX_POINTS`]
-//! per series, [`MAX_WRITE`] points per write.
+//! change_pct, gaps: [`query`]) with the points it rests on. Charts in
+//! markdown read them (`crate::render::chart`). Phase 12: points may carry
+//! OHLCV, read by field ([`field`]); [`snapshot`] sums series up for the
+//! agent. Limits: [`MAX_SERIES`] per space, [`MAX_POINTS`] per series,
+//! [`MAX_WRITE`] points per write.
 
+pub mod connector;
+pub mod field;
 pub mod period;
 pub mod points;
+pub mod query;
 pub mod repo;
 pub mod routes;
 pub mod service;
+pub mod snapshot;
+pub mod sync;
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
+use crate::connectors::{Attribution, Connector, ConnectorInput};
 use crate::domain::validate;
 use crate::error::AppError;
 use crate::patch::Patch;
 use repo::SeriesModel;
+
+pub use field::{FieldPath, PointField};
+pub use query::{QueryFn, QueryResult, SeriesGap, SeriesQuery, compute};
 
 /// Series per space.
 pub const MAX_SERIES: u64 = 1000;
@@ -52,6 +63,11 @@ pub struct SeriesInput {
     #[serde(default)]
     #[schema(value_type = Option<Vec<String>>)]
     pub topics: Patch<Vec<String>>,
+    /// The source that keeps it current, replaced whole (`null`: none; the
+    /// points stay). A new or changed one syncs at once, 10 years back.
+    #[serde(default)]
+    #[schema(value_type = Option<ConnectorInput>)]
+    pub connector: Patch<ConnectorInput>,
 }
 
 /// `POST /api/series`: a new series only (its slug taken: 409 `exists`).
@@ -71,6 +87,9 @@ pub struct SeriesCreate {
     /// Topic slugs (≤ 100; unknown: 422).
     #[serde(default)]
     pub topics: Option<Vec<String>>,
+    /// As in [`SeriesInput`].
+    #[serde(default)]
+    pub connector: Option<ConnectorInput>,
 }
 
 impl SeriesCreate {
@@ -81,6 +100,7 @@ impl SeriesCreate {
             unit: self.unit.map_or(Patch::Missing, Patch::Value),
             description: self.description.map_or(Patch::Missing, Patch::Value),
             topics: self.topics.map_or(Patch::Missing, Patch::Value),
+            connector: self.connector.map_or(Patch::Missing, Patch::Value),
         };
         (self.slug, input)
     }
@@ -115,11 +135,36 @@ impl SeriesInput {
     }
 }
 
-/// One value of a series at one instant.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
+/// One value of a series at one instant, with the OHLCV it has.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct Point {
     pub ts: DateTime<Utc>,
+    /// The value of the field read (`close` unless a `field` says otherwise).
     pub value: f64,
+    /// The OHLC of the point (or a bucket's: first open, highest high, lowest
+    /// low, last close), only where stored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub high: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub low: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub close: Option<f64>,
+    /// The volume (a bucket's: the sum), only where stored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume: Option<f64>,
+}
+
+impl Point {
+    /// A point without OHLCV.
+    pub fn new(ts: DateTime<Utc>, value: f64) -> Self {
+        Self {
+            ts,
+            value,
+            ..Self::default()
+        }
+    }
 }
 
 /// A series as read.
@@ -138,6 +183,12 @@ pub struct Series {
     pub first: Option<Point>,
     /// The latest point.
     pub last: Option<Point>,
+    /// Its source (`null`: points written by hand only).
+    pub connector: Option<Connector>,
+    /// The credit line of the connector's source.
+    pub attribution: Option<Attribution>,
+    /// The connector's sync (`null` without one).
+    pub sync: Option<connector::SyncState>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -152,6 +203,9 @@ pub struct SeriesSummary {
     pub point_count: u64,
     /// The latest point (`null`: none yet).
     pub last: Option<Point>,
+    /// As in [`Series`].
+    pub connector: Option<Connector>,
+    pub sync: Option<connector::SyncState>,
     pub updated_at: DateTime<Utc>,
 }
 
@@ -234,13 +288,17 @@ pub struct PointsQuery {
     pub agg: Option<Agg>,
     /// 1–10000, default 1000: the latest points (or buckets) of the period.
     pub limit: Option<u64>,
+    /// The field `value` reads (default `close`); points without it are left out.
+    pub field: Option<PointField>,
 }
 
 /// The points of a period, oldest first.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct Points {
     pub series: String,
+    /// The field's unit (`volume`: none, `gap_pct`: `%`).
     pub unit: String,
+    pub field: PointField,
     pub bucket: Bucket,
     /// The bucket function (`null` without buckets).
     #[serde(rename = "fn")]
@@ -248,7 +306,8 @@ pub struct Points {
     /// The period as resolved (`null`: open).
     pub from: Option<DateTime<Utc>>,
     pub to: Option<DateTime<Utc>>,
-    /// A bucket's `ts` is its start.
+    /// A bucket's `ts` is its start; its OHLCV: first open, highest high,
+    /// lowest low, last close, summed volume (of the points that have them).
     pub points: Vec<Point>,
     /// More points (or buckets) lie before the first one returned (`limit`).
     pub truncated: bool,
@@ -258,18 +317,30 @@ pub struct Points {
 #[derive(Clone, Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PointsInput {
-    /// 1–10000 points; a time sent twice: the last one wins. Upserted by time.
+    /// 1–10000 points; a time sent twice: the last one wins. Upserted by
+    /// time, whole: an omitted `open` … `volume` is stored empty.
     pub points: Vec<PointInput>,
 }
 
 /// One point to write.
-#[derive(Clone, Debug, Deserialize, ToSchema)]
+#[derive(Clone, Debug, Default, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PointInput {
     /// RFC 3339, or `YYYY-MM-DD` (00:00 UTC).
     pub ts: String,
-    /// Finite, |value| ≤ 1e300.
+    /// Finite, |value| ≤ 1e300; the close of an OHLCV point.
     pub value: f64,
+    /// `open`, `high`, `low`: all three or none, finite like `value`, with
+    /// `low ≤ min(open, value)` and `high ≥ max(open, value)`.
+    #[serde(default)]
+    pub open: Option<f64>,
+    #[serde(default)]
+    pub high: Option<f64>,
+    #[serde(default)]
+    pub low: Option<f64>,
+    /// ≥ 0, ≤ 1e300; also alone.
+    #[serde(default)]
+    pub volume: Option<f64>,
 }
 
 /// A points write.
@@ -296,81 +367,6 @@ pub struct PointsRange {
 pub struct PointsDeleted {
     pub deleted: u64,
     pub point_count: u64,
-}
-
-/// What a query computes over a period.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum QueryFn {
-    Avg,
-    Min,
-    Max,
-    First,
-    Last,
-    /// The last point's value minus the first one's.
-    Change,
-    /// `change` in percent of |first| (`null` when the first value is 0 or the
-    /// ratio is beyond a finite number).
-    ChangePct,
-}
-
-/// `GET /api/series/{slug}/query`.
-#[derive(Debug, Deserialize, IntoParams)]
-#[into_params(parameter_in = Query)]
-pub struct SeriesQuery {
-    #[serde(rename = "fn")]
-    #[param(rename = "fn")]
-    pub func: QueryFn,
-    /// As in `GET …/points`.
-    pub from: Option<String>,
-    pub to: Option<String>,
-}
-
-/// One number over a period and the points it rests on (to cite).
-#[derive(Debug, Serialize, ToSchema)]
-pub struct QueryResult {
-    pub series: String,
-    pub unit: String,
-    #[serde(rename = "fn")]
-    pub func: QueryFn,
-    /// The period as resolved (`null`: open).
-    pub from: Option<DateTime<Utc>>,
-    pub to: Option<DateTime<Utc>>,
-    /// `null`: no point in the period, or no finite value (`change_pct` from 0
-    /// or beyond f64).
-    pub value: Option<f64>,
-    /// Points in the period.
-    pub count: u64,
-    /// The first and last point of the period.
-    pub first: Option<Point>,
-    pub last: Option<Point>,
-    /// `min` / `max`: the (earliest) point of that value.
-    pub at: Option<Point>,
-}
-
-/// The `QueryResult` value of `func` (pure): from the first and last point,
-/// the extreme point (`min` / `max`) or the mean; `None` when it is not a
-/// finite number (`change_pct` from 0, or a ratio beyond f64 such as
-/// 1e300 / 1e-300).
-pub fn compute(
-    func: QueryFn,
-    first: Option<Point>,
-    last: Option<Point>,
-    extreme: Option<Point>,
-    mean: Option<f64>,
-) -> Option<f64> {
-    let v = match func {
-        QueryFn::Avg => mean,
-        QueryFn::Min | QueryFn::Max => extreme.map(|p| p.value),
-        QueryFn::First => first.map(|p| p.value),
-        QueryFn::Last => last.map(|p| p.value),
-        QueryFn::Change => Some(last?.value - first?.value),
-        QueryFn::ChangePct => {
-            let (f, l) = (first?.value, last?.value);
-            (f != 0.0).then(|| (l - f) / f.abs() * 100.0)
-        }
-    };
-    v.filter(|v| v.is_finite())
 }
 
 #[cfg(test)]

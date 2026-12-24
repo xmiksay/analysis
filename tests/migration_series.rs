@@ -1,5 +1,5 @@
-//! The phase 10 migration rolled back and forth (a binary of its own:
-//! `migration.rs` is at the size cap).
+//! The series migrations (phase 10, phase 12 OHLCV and connectors) rolled back and forth (a
+//! binary of its own: `migration.rs` is at the size cap).
 
 #[path = "common/mod.rs"]
 mod common;
@@ -40,7 +40,7 @@ async fn series_roll_back() {
             .await;
         assert!(res.is_err(), "{bad} stored");
     }
-    Migrator::down(&db.conn, Some(3)).await.expect("down");
+    Migrator::down(&db.conn, Some(5)).await.expect("down");
     let row = db
         .conn
         .query_one(Statement::from_string(
@@ -53,5 +53,117 @@ async fn series_roll_back() {
         .expect("row");
     assert!(row.try_get::<bool>("", "gone").expect("gone"));
     assert_eq!(row.try_get::<i64>("", "topics").expect("topics"), 1);
+    Migrator::up(&db.conn, None).await.expect("up again");
+}
+
+/// `m20261231_000001_series_ohlcv`: the table refuses a partial OHLC and a
+/// negative volume; rolled back, the points keep their values.
+#[tokio::test]
+async fn ohlcv_roll_back() {
+    let db = TestDb::new().await;
+    let space = common::seed::Fixture::new(&db.conn, "mig-ohlcv")
+        .await
+        .space
+        .id;
+    let series = uuid::Uuid::new_v4();
+    let insert = |day: u32, cols: &str, vals: &str| {
+        format!(
+            "INSERT INTO series_points (space_id, series_id, ts, value{cols}) \
+             VALUES ('{space}', '{series}', '2026-01-{day:02}', 1.5{vals})"
+        )
+    };
+    db.conn
+        .execute_unprepared(&format!(
+            "INSERT INTO series (id, space_id, slug, name, point_count) \
+               VALUES ('{series}', '{space}', 's', 'S', 2); {}; {}",
+            insert(1, ", open, high, low, volume", ", 1, 2, 1, 10"),
+            insert(2, ", volume", ", 0"),
+        ))
+        .await
+        .expect("points");
+    for (cols, vals) in [
+        (", open, high", ", 1, 2"),
+        (", low", ", 1"),
+        (", volume", ", -1"),
+        (", open, high, low", ", 'NaN', 2, 1"),
+    ] {
+        let res = db.conn.execute_unprepared(&insert(3, cols, vals)).await;
+        assert!(res.is_err(), "{cols} {vals} stored");
+    }
+    Migrator::down(&db.conn, Some(2)).await.expect("down");
+    let row = db
+        .conn
+        .query_one(Statement::from_string(
+            db.conn.get_database_backend(),
+            "SELECT count(*) AS n, \
+               (SELECT count(*) FROM information_schema.columns \
+                WHERE table_schema = current_schema() AND table_name = 'series_points' \
+                  AND column_name = 'volume') AS cols \
+             FROM series_points",
+        ))
+        .await
+        .expect("query")
+        .expect("row");
+    assert_eq!(row.try_get::<i64>("", "n").expect("n"), 2);
+    assert_eq!(row.try_get::<i64>("", "cols").expect("cols"), 0);
+    Migrator::up(&db.conn, None).await.expect("up again");
+}
+
+/// `m20270101_000001_series_connectors`: the table refuses a partial or
+/// unknown connector, a non-object params and a key of an unknown provider;
+/// rolled back, the series stays and the keys are gone.
+#[tokio::test]
+async fn connectors_roll_back() {
+    let db = TestDb::new().await;
+    let space = common::seed::Fixture::new(&db.conn, "mig-conn")
+        .await
+        .space
+        .id;
+    let series = uuid::Uuid::new_v4();
+    db.conn
+        .execute_unprepared(&format!(
+            "INSERT INTO series (id, space_id, slug, name, point_count, connector_kind, \
+               connector_params, connector_transform, sync_due_at) \
+             VALUES ('{series}', '{space}', 's', 'S', 0, 'cnb_fx', '{{\"currency\": \"EUR\"}}', \
+               'none', now()); \
+             INSERT INTO connector_keys (space_id, provider, secret) \
+               VALUES ('{space}', 'fred', '\\x00'::bytea)"
+        ))
+        .await
+        .expect("a connector and a key");
+    for bad in [
+        "connector_kind = NULL",
+        "connector_kind = 'stooq'",
+        "connector_params = '[1]'",
+        "connector_transform = 'log'",
+        "sync_error = ''",
+        "synced_points = -1",
+    ] {
+        let res = db
+            .conn
+            .execute_unprepared(&format!("UPDATE series SET {bad} WHERE id = '{series}'"))
+            .await;
+        assert!(res.is_err(), "{bad} stored");
+    }
+    let res = db
+        .conn
+        .execute_unprepared(&format!(
+            "INSERT INTO connector_keys (space_id, provider, secret) \
+             VALUES ('{space}', 'yahoo', '\\x00'::bytea)"
+        ))
+        .await;
+    assert!(res.is_err(), "unknown provider stored");
+    Migrator::down(&db.conn, Some(1)).await.expect("down");
+    let row = db
+        .conn
+        .query_one(Statement::from_string(
+            db.conn.get_database_backend(),
+            "SELECT count(*) AS n, to_regclass('connector_keys') IS NULL AS gone FROM series",
+        ))
+        .await
+        .expect("query")
+        .expect("row");
+    assert_eq!(row.try_get::<i64>("", "n").expect("n"), 1);
+    assert!(row.try_get::<bool>("", "gone").expect("gone"));
     Migrator::up(&db.conn, None).await.expect("up again");
 }

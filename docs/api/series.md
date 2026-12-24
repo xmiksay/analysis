@@ -1,7 +1,8 @@
 # Time series, charts and diagrams (phase 10)
 
 Part of the API reference ([`../api.md`](../api.md)). Decisions: [`../plan.md`](../plan.md) → Time series,
-charts and diagrams (phase 10). Space hosts only; reads need `viewer`, writes `editor`, API tokens act with
+charts and diagrams (phase 10); OHLCV points, gaps, the snapshot, connectors and their sync: phase 12 A
+([`../plan/series-connectors.md`](../plan/series-connectors.md)). Space hosts only; reads need `viewer`, writes `editor`, API tokens act with
 their role (as every content route, [`domain.md`](domain.md#conventions)).
 
 ## Series
@@ -13,33 +14,143 @@ points write moves `updated_at`). At most **1000 series per space** (`422 too_ma
 
 | Route | Min | Notes |
 |---|---|---|
-| `GET /api/series?topic=&limit=&offset=` | viewer | `Paged<SeriesSummary>` by slug (`slug, name, unit, topics, point_count, last, updated_at`; `last`: the latest point `{ts, value}` or `null`, read for the whole page in one statement); `topic` includes its subtopics (unknown → `422 topic unknown`) |
-| `POST /api/series` | editor | **create only**: `{slug, name, unit?, description?, topics?}` → `201` + `Series`; a series of that slug exists → `409 exists`, nothing changed (the CSV import uses it, so it never renames a series); otherwise the `422`s of a new series' `PUT` (`slug` = `invalid_chars` …, `name` = `required`, `too_many_series`) |
-| `GET /api/series/{slug}` | viewer | `Series`: + `description`, `first` / `last` point |
-| `PUT /api/series/{slug}` | editor | `{name?, unit?, description?, topics?}` — a merge ([`domain.md`](domain.md#merge-writes)): `name` required for a new series; `unit` / `description` `null` → empty; `topics` sent replaces the links (`null` / `[]`: none; an unknown slug → `422 topics unknown`); `201` / `200` + `Series` |
+| `GET /api/series?topic=&limit=&offset=` | viewer | `Paged<SeriesSummary>` by slug (`slug, name, unit, topics, point_count, last, connector, sync, updated_at`; `last`: the latest point `{ts, value}` or `null`, read for the whole page in one statement); `topic` includes its subtopics (unknown → `422 topic unknown`) |
+| `POST /api/series` | editor | **create only**: `{slug, name, unit?, description?, topics?, connector?}` → `201` + `Series`; a series of that slug exists → `409 exists`, nothing changed (the CSV import uses it, so it never renames a series); otherwise the `422`s of a new series' `PUT` (`slug` = `invalid_chars` … / `reserved`, `name` = `required`, `too_many_series`) |
+| `GET /api/series/snapshot?topic=&series=` | viewer | the agent's summary of ≤ 50 series ([Snapshot](#snapshot)) |
+| `GET /api/series/{slug}` | viewer | `Series`: + `description`, `first` / `last` point, `connector`, `attribution`, `sync` ([Connectors](#connectors)) |
+| `PUT /api/series/{slug}` | editor | `{name?, unit?, description?, topics?, connector?}` — a merge ([`domain.md`](domain.md#merge-writes)): `name` required for a new series (the slug `snapshot` is the route above: a new series of it → `422 slug reserved`, through `POST` or MCP `upsert_series`); `unit` / `description` `null` → empty; `topics` sent replaces the links (`null` / `[]`: none; an unknown slug → `422 topics unknown`); `connector` replaces the stored one whole (`null`: none, the points stay; a bad param → `422 connector.params.{name}` = `required` / `invalid` / `unknown`); `201` / `200` + `Series` |
 | `DELETE /api/series/{slug}` | editor | `204`, with its points and topic links |
 | `PUT /api/series/{slug}/topics/{topic}` | editor | links one topic, idempotent → `204`; under the series row lock and the topic `FOR KEY SHARE`, one `ON CONFLICT DO NOTHING` insert (no read-modify-write of `topics`); an unknown series or topic → `404`, the series' 101st topic → `422 topics too_many` |
 | `DELETE /api/series/{slug}/topics/{topic}` | editor | unlinks one topic (not linked: unchanged) → `204`; an unknown series or topic → `404` |
+| `POST /api/series/{slug}/sync` | editor | `{backfill?: bool}` → `202 {series, backfill}`: a sync now, in the background (the last 10 days; `backfill` or a pending one: 10 years); a run in progress → `409 sync_in_progress`, no connector → `422 connector_required`, an unknown series → `404` |
 
 Topics show their series: `GET /api/topics` items and the detail's `topic` carry `series` (slugs), the
 detail `GET /api/topics/{slug}` also `series: [{slug, name, unit, last}]` (the series linked to the topic
 itself; `last` as in the list).
 A topic delete removes its links, never the series.
 
+## Connectors
+
+A series has at most one **connector**, `{kind, params, transform}`: a named source with a fixed URL (no
+user-given URL; every request through the fetcher's egress rule, timeout and size cap) that the server
+syncs itself. `transform`: `none` (default) or `yoy_pct` — each value as its change in % against the value
+one year earlier (the latest within 7 days before that date: a monthly series finds the same month);
+values without such a base are not written.
+
+| `kind` | `params` | Source (fetched) | Writes | Key |
+|---|---|---|---|---|
+| `cnb_fx` | `currency` (ISO 4217, not CZK) | ČNB yearly FX file `rok.txt?rok=` per year of the window | CZK per 1 unit, per day | — |
+| `cnb_repo` | — | ČNB `vyvoj_repo_historie.txt` | a point per change; a backfill also the last change before the window | — |
+| `cnb_pribor` | `tenor`: `1d` `1w` `2w` `1m` `2m` `3m` `6m` `9m` `1y` | ČNB yearly PRIBOR file `rok.txt?year=` (the daily file answers the last fixing for any later date) | PRIBOR per day | — |
+| `csu_cpi` | `index`: COICOP code, default `0` (total) | ČSÚ open data `CEN0101E` CSV (~70 MB, streamed, only the wanted rows kept; a daily run reads it only once the last point is ≥ 60 days old — a month is published ~40 days after its first day) | the base index of the latest base year, a point per month | — |
+| `ecb` | `key`: `FLOW.DIMENSIONS` (`EST.B.EU000A2X2A25.WT`) | ECB Data Portal SDMX CSV, data only | as published (daily / monthly / quarterly / annual) | — |
+| `fred` | `id` (`DGS10`) | FRED `series/observations` JSON | as published (`.` skipped) | `fred` |
+| `arad` | `indicator` | ČNB ARAD REST `/data` (`;`-separated, windows-1250, per ARAD-REST-API 1.4) | as published | `arad` |
+| `tiingo` | `symbol` | Tiingo EOD prices (adjusted OHLCV) | OHLCV per day | `tiingo` |
+| `twelvedata` | `symbol` | Twelve Data `time_series` 1day `adjust=all` | OHLCV per day | `twelvedata` |
+
+Params are normalized (codes upper-case) and validated per kind. **Keys** are per space, encrypted like the
+OIDC secret, set by the instance admin over the CLI only (`analysis space connector-key set <slug>
+<provider> --stdin`, `unset`, `list` — names only); a keyed connector without its key fails with
+`key_missing`. **`attribution`** `{text, url}` per kind (drawn under charts in part B and on the series page):
+`Zdroj: ČNB` (`cnb_*`), `Zdroj: ČNB ARAD` (url `https://www.cnb.cz/arad/`), `Zdroj: ČSÚ`, `Source: ECB
+statistics`, `Source: FRED, Federal Reserve Bank of St. Louis` (`; Freddie Mac` for `MORTGAGE30US`),
+`Source: Tiingo`, `Source: Twelve Data`.
+
+**Sync** (`sync` of a series with a connector): `{due_at, backfill, in_progress, synced_at, error, points}`
+— the next run, whether it fetches 10 years, a run holding the series (its lease), the last run's end,
+its error (`null`: success) and the points it wrote. A worker syncs due series **daily at 23:30
+Europe/Prague**, rewriting the **last 10 days** — reaching back to the series' last stored point when that
+is older (a monthly or quarterly value is dated the first of its period and published weeks later); a new or
+changed connector (kind, params or transform) is due at once with a **10-year backfill**, which stays pending
+until a run of it succeeds; a split since the last stored point (Tiingo `splitFactor` ≠ 1 dated after it; Twelve
+Data: the stored close of a day in the window moved by more than 20 % by the new adjustment — no split
+endpoint is asked) fetches the whole 10 years again, once. Setting a provider's key makes the series that
+failed with `key_missing` / `key_unreadable` due at once. A run whose connector was changed or removed
+meanwhile writes nothing (`superseded`, not stored). Per provider one request at a time per process with a pause
+(Tiingo 75 s, Twelve Data 8 s, ARAD 5 s, others 1–2 s); a provider's `429` fails its remaining series of
+the round with `rate_limited` (due again the next day). Errors: `key_missing`, `key_unreadable`,
+`rate_limited`, `HTTP {status}`, `timed out`, `connection failed`, `invalid response: …`, a refused points
+write (`points[3].low invalid`, `too_many_points`). The work queue lists series whose last run failed
+(`failed_series: [{slug, error, synced_at}]`).
+
 ## Points
 
 A point is `(ts, value)`: `ts` a `timestamptz`, `value` a finite `f64` with |value| ≤ 1e300 (so no
 aggregate overflows). Several points per day are fine; a series holds at most **1 000 000** points.
 
+**OHLCV** (phase 12): a point may also carry `open`, `high`, `low` (all three or none) and `volume` (also
+alone), each finite and ≤ 1e300 in magnitude, `volume` ≥ 0. `value` is then the **close**, so every read,
+query and chart works unchanged on any series; a scalar series simply has none of them. No series kind.
+
 | Route | Min | Notes |
 |---|---|---|
-| `POST /api/series/{slug}/points` | editor | `{points: [{ts, value}]}`, 1–10 000 per write, **upserted by time** (a time sent twice: the last wins) → `{written, created, point_count}` (`written`: distinct times; `created`: new ones). `422`: `points` = `required` / `too_many`, `points[i].ts` = `invalid`, `points[i].value` = `out_of_range`, `too_many_points` (the series would pass 1 000 000; nothing written) |
+| `POST /api/series/{slug}/points` | editor | `{points: [{ts, value, open?, high?, low?, volume?}]}`, 1–10 000 per write, **upserted by time** and **whole** (an omitted `open` … `volume` is stored empty; a time sent twice: the last wins) → `{written, created, point_count}` (`written`: distinct times; `created`: new ones). `422`: `points` = `required` / `too_many`, `points[i].ts` = `invalid`, `points[i].{value,open,high,low,volume}` = `out_of_range` (not finite, beyond 1e300, a negative volume), `points[i].{open,high,low}` = `required` (one or two of the three sent: the first missing), `points[i].low` = `invalid` (`low > min(open, value)`), `points[i].high` = `invalid` (`high < max(open, value)`), `too_many_points` (the series would pass 1 000 000; nothing written) |
 | `DELETE /api/series/{slug}/points?from=&to=` | editor | the points of the period (inclusive) → `{deleted, point_count}`; at least one bound (`422 from required`) |
-| `GET /api/series/{slug}/points?from=&to=&bucket=&fn=&limit=` | viewer | the **latest** `limit` points (1–10 000, default 1000) of the period, oldest first, `truncated: true` when earlier ones were left out. `bucket` `none` (default) / `day` / `week` (ISO, from Monday) / `month`, all UTC; a bucket's `ts` is its start, its value by `fn`: `avg` (default), `min`, `max`, `first`, `last`, `sum` → `{series, unit, bucket, fn, from, to, points, truncated}` |
-| `GET /api/series/{slug}/query?fn=&from=&to=` | viewer | one number over the period: `fn` `avg`, `min`, `max`, `first`, `last`, `change` (last − first), `change_pct` ((last − first) / \|first\| × 100; `null` from 0 or when the ratio is beyond a finite number, e.g. 1e-300 → 1e300) → `{series, unit, fn, from, to, value, count, first, last, at}`: `first` / `last` are the period's first and last point (what a change rests on), `at` the point of a `min` / `max` (the earliest of equal values) — so the agent can cite the dates. No point in the period: `value: null`, `count: 0` |
+| `GET /api/series/{slug}/points?from=&to=&bucket=&fn=&limit=&field=` | viewer | the **latest** `limit` points (1–10 000, default 1000) of the period that have the `field` ([Fields](#fields)), oldest first, `truncated: true` when earlier ones were left out. `bucket` `none` (default) / `day` / `week` (ISO, from Monday) / `month`, all UTC; a bucket's `ts` is its start, its `value` by `fn` over the field: `avg` (default), `min`, `max`, `first`, `last`, `sum` → `{series, unit, field, bucket, fn, from, to, points, truncated}` (`unit`: the field's — the series' for prices, none for `volume`, `%` for `gap_pct`). Each point `{ts, value}` also carries the OHLCV it has — `open`, `high`, `low`, `close` (= the close, with an open), `volume`; keys absent when empty —; a **bucket's candle**, whatever `fn`: open = the first open, high = the max, low = the min, close = the last close (of its points with OHLC), volume = the sum |
+| `GET /api/series/{slug}/query?fn=&from=&to=&field=&threshold=` | viewer | one number over the period of a field ([Query](#query)) |
+
+### Fields
+
+A **field path** `{slug}.{field}` names one field of a series' points: `close` (= `value`), `open`, `high`,
+`low`, `volume`, `gap_pct`; a bare slug is `close`. Chart blocks take field paths in `series`
+(`nvda, nvda.volume`); `GET …/points` and `…/query` take the field as `field` (default `close`; an unknown
+one `400`). Points without the field are left out of a read (a `volume` read lists the points with a volume).
+
+**Gap**: `gap_pct(t) = (open(t) − close(prev)) / |close(prev)| × 100`, `prev` the series' previous point
+(also one before the period: the window starts there), derived in SQL with the window `lag`, never stored;
+`null` (the point has no gap) without an open or a previous point, or when the previous close is 0. Computed
+in `numeric` — float8 would raise on 1e300 / 1e-300 —, rounded to 1e-10 %, and beyond ±1e300 it is
+`null` in `gap_pct` (still found by `gap_max` / `gaps`).
+
+### Query
+
+`GET /api/series/{slug}/query` → `{series, unit, fn, field, from, to, value, count, first, last, at,
+threshold?, gaps?}`:
+
+- `fn` `avg`, `min`, `max`, `first`, `last`, `change` (last − first), `change_pct` ((last − first) /
+  \|first\| × 100; `null` from 0 or when the ratio is beyond a finite number, e.g. 1e-300 → 1e300) over
+  `field` (default `close`): `first` / `last` are the period's first and last point that have the field
+  (what a change rests on; their `value` is the field's), `at` the point of a `min` / `max` (the earliest
+  of equal values) — so the agent can cite the dates. `count`: the period's points that have the field. No
+  point: `value: null`, `count: 0`.
+- `fn=gap_max`: the largest |gap| of the period (the earliest of equal ones): `value` = that gap (signed,
+  %), `at` = its point with `value` = the gap, `gaps: [{ts, gap_pct, prev, point}]` — `prev` the previous
+  point `{ts, value}` (the close the gap starts from), `point` the point that opened apart (`value` = its
+  close, with its OHLCV) —, `[]` without a gap. `field` is `gap_pct` (another one sent: `422 field
+  invalid`); `count`, `first`, `last` are the gap points'.
+- `fn=gaps&threshold=` (%, 0–1000, default 2; else `422 threshold out_of_range`): `value` = how many gaps of
+  the period reach |gap| ≥ `threshold`, `threshold` as applied, `gaps` the **latest 100** of them, newest
+  first (each as above).
+- `threshold` and `gaps` are absent for the other functions.
 
 A point write holds the series row (`FOR NO KEY UPDATE`): the writes of one series take turns and its
 `point_count` stays exact ([data → Concurrency](../architecture/data.md#concurrency)).
+
+### Snapshot
+
+`GET /api/series/snapshot?topic=&series=` (viewer; MCP `series_snapshot`): the series linked to `topic` or
+one of its subtopics (unknown → `422 topic unknown`) and / or the slugs of `series` (comma-separated, ≤ 50;
+`422 series unknown` / `too_many`), every series of the space without either; **≤ 50 by slug**
+(`truncated: true` past that) → `{as_of, rows, truncated}`. A row, computed in **one statement** (per
+series a few primary-key probes and short range scans: 52 weeks, 3 months, the last month), derived
+numbers rounded to 2 decimals:
+
+| Field | Meaning |
+|---|---|
+| `series`, `name`, `unit` | the series |
+| `last` | the latest point (with its OHLCV), `null` without points |
+| `change_1d` | against the **previous point** |
+| `change_1m`, `change_1y`, `change_5y` | against the last point **at or before now − 1 month / 1 year / 5 years** (`null` without one) |
+| `change_unit` | `pct` (% of \|base\|; `null` from 0) or, for a series of unit `%`, `pp` (percentage points: the difference) |
+| `min_52w`, `max_52w` | the lowest / highest point of the last 52 weeks (the earliest of equal ones) |
+| `last_change` | `%` series only: when its value last changed — the first point of the current run of equal values |
+| `volume_ratio` | the last point's volume ÷ the average volume of the last 3 months (×) |
+| `max_gap_pct`, `max_gap_at` | the largest \|gap\| of the last month and its date |
+
+MCP `series_snapshot` returns the same JSON as structured content; its text is a **markdown table**
+(`Series | Unit | Last | Date | 1d | 1m | 1y | 5y | 52w min–max | Changed | Vol ×3m | Max gap 1m`,
+changes as `+1.25 %` / `-0.25 pb`) followed by that JSON on the last line.
 
 ### Time grammar
 
@@ -59,7 +170,7 @@ string `chart` draws a line chart of the space's series:
 
 ````markdown
 ```chart
-series: cnb-eur-buy, cnb-eur-sell
+series: cnb-eur-buy, cnb-eur-sell   # or field paths: nvda, nvda.volume
 from: -1y        # or a date
 to: 2026-12-01   # optional
 bucket: auto     # auto | none | day | week | month
@@ -71,7 +182,8 @@ area: false      # optional: fill under the lines
 
 - `key: value` lines; `#` at a line's start or after a blank starts a comment (so `title: Top #1` is
   `Top`; write `Top#1` or no `#`). Keys lowercase, each at most once; `series` required.
-- ≤ 8 series, ≤ 2 distinct units: the first unit is the left axis, the second the right one.
+- ≤ 8 series (field paths: `nvda.volume` draws that field as a line, named "NVDA volume"; a field's unit
+  is as in [Fields](#fields)), ≤ 2 distinct units: the first unit is the left axis, the second the right one.
 - `bucket: auto` (default) keeps ≤ ~1000 points per series: every point when they fit, else days, weeks or
   months (the coarsest any of the series needs); each series draws at most its latest 1000 points or
   buckets.
@@ -155,6 +267,6 @@ or export answers `503 render_busy` (try again). Details: [`shares.md`](shares.m
 
 ## MCP
 
-`list_series`, `get_series`, `get_points`, `query_series` (viewer), `upsert_series`, `write_points`
-(editor), `delete_points` and `remove_series` (editor, only with the space's `mcp_remove_tools` on):
+`list_series`, `get_series`, `get_points`, `query_series`, `series_snapshot` (viewer), `upsert_series`, `write_points`,
+`sync_series` (editor), `delete_points` and `remove_series` (editor, only with the space's `mcp_remove_tools` on):
 [`mcp.md`](mcp.md).
