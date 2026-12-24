@@ -93,7 +93,7 @@ async fn steps_rebase_and_their_limits() {
     let (svg, error) = render(&c, "series: nvda, rate\nrebase: true").await;
     assert!(!error, "{svg}");
     assert!(
-        svg.contains(">NVDA (%)</text>") && svg.contains(">Rate (%)</text>"),
+        svg.contains(">NVDA (% change)</text>") && svg.contains(">Rate (% change)</text>"),
         "{svg}"
     );
     // Credits in series order, ARAD as a link.
@@ -114,7 +114,7 @@ async fn steps_rebase_and_their_limits() {
     let refused = [
         (
             "series: nvda, flat\nrebase: true",
-            "`flat` starts at 0 in the period",
+            "`flat` is 0 at the rebase date 2026-01-05",
         ),
         (
             "series: nvda\nstyle: candle\nrebase: true",
@@ -132,4 +132,65 @@ async fn steps_rebase_and_their_limits() {
         let (svg, error) = render(&c, source).await;
         assert!(error && svg.contains(msg), "{source}: {svg}");
     }
+}
+
+/// The start of each line's path (`M x y`).
+fn starts(svg: &str) -> Vec<&str> {
+    svg.split("<path d=\"M")
+        .skip(1)
+        .filter_map(|p| p.split('L').next())
+        .collect()
+}
+
+/// The right axis' tick labels sit at x = 742.
+const RIGHT_AXIS: &str = "<text x=\"742\"";
+
+#[tokio::test]
+async fn axes_buckets_and_limits() {
+    let c = seeded("chart-axes").await;
+    // Weekly volume bars are the weeks' sums (5000, 700), not their means.
+    let (svg, error) = render(&c, "series: nvda\nbars: nvda.volume\nbucket: week").await;
+    assert!(!error && svg.contains(">5000</text>"), "{svg}");
+    // A rebased line never shares the axis of a level in %.
+    let (svg, error) = render(&c, "series: nvda\nrebase: true\nbars: nvda.gap_pct").await;
+    assert!(!error && svg.contains(RIGHT_AXIS), "{svg}");
+    assert!(svg.contains(">NVDA gap_pct (%)</text>"), "{svg}");
+    // One base date: `late` starts on 01-07, so both lines start there at 0 %.
+    c.ok("/api/series/late", json!({"name": "Late"})).await;
+    let late = json!([{"ts": "2026-01-07", "value": 8.0}, {"ts": "2026-01-12", "value": 10.0}]);
+    write(&c, "late", late).await;
+    let (svg, error) = render(&c, "series: nvda, late\nrebase: true").await;
+    assert!(!error, "{svg}");
+    let s = starts(&svg);
+    assert!(s.len() == 2 && s[0] == s[1], "{s:?}");
+    // A unit-less price and its volume: two axes, the volume on the right.
+    c.ok("/api/series/idx", json!({"name": "Index"})).await;
+    let t0 = chrono::DateTime::parse_from_rfc3339("2020-01-01T00:00:00Z").expect("t0");
+    let idx: Vec<Value> = (0..300)
+        .map(|i| {
+            let day = t0 + chrono::Duration::days(i);
+            let o = 100.0 + i as f64;
+            bar(&day.to_rfc3339(), o, o + 2.0, o - 1.0, o + 1.0, 10.0)
+        })
+        .collect();
+    write(&c, "idx", Value::Array(idx)).await;
+    let (svg, error) = render(
+        &c,
+        "series: idx\nstyle: candle\nbars: idx.volume\nbucket: none",
+    )
+    .await;
+    assert!(!error && svg.contains(RIGHT_AXIS), "{svg}");
+    // Candles stop at 250 (the latest) even unbucketed: 250 + the legend's.
+    assert_eq!(svg.matches(HOLLOW).count(), 251, "candles");
+    let (svg, error) = render(&c, "series: idx, nvda\nbars: idx.volume").await;
+    assert!(error && svg.contains("found none, USD, volume"), "{svg}");
+    // `style: candle` on a series without OHLC: an error box; without points: no data.
+    let (svg, error) = render(&c, "series: rate\nstyle: candle").await;
+    assert!(
+        error && svg.contains("`rate` has no OHLC data in the period"),
+        "{svg}"
+    );
+    c.ok("/api/series/empty", json!({"name": "Empty"})).await;
+    let (svg, error) = render(&c, "series: empty\nstyle: candle").await;
+    assert!(!error && svg.contains(">No data<"), "{svg}");
 }

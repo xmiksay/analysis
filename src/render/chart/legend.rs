@@ -6,6 +6,7 @@ use std::fmt::Write as _;
 
 use super::svg::{AXIS, DOWN, Line, Mark, PALETTE, TEXT, UP, W, n};
 use crate::connectors::Attribution;
+use crate::render::sanitize::absolute_http;
 use crate::render::xml_escape as esc;
 
 const CREDIT_SIZE: f64 = 11.0;
@@ -95,12 +96,6 @@ pub(super) fn items(
     }
 }
 
-/// An absolute http(s) link, normalized as the sanitizer writes it.
-fn link(url: &str) -> Option<String> {
-    let u = url::Url::parse(url).ok()?;
-    (matches!(u.scheme(), "http" | "https") && u.has_host()).then(|| u.to_string())
-}
-
 /// The credits under the legend's `legend_rows`.
 pub(super) fn credits(
     s: &mut String,
@@ -113,7 +108,7 @@ pub(super) fn credits(
         let y = n(bottom + 36.0 + 20.0 * legend_rows as f64 + 16.0 * *row as f64);
         let text = esc(&a.text);
         let x = n(*x);
-        match a.url.as_deref().and_then(link) {
+        match a.url.as_deref().and_then(absolute_http) {
             Some(href) => {
                 let _ = write!(
                     s,
@@ -140,11 +135,11 @@ mod tests {
     #[test]
     fn links_are_absolute_http() {
         assert_eq!(
-            link("https://www.cnb.cz/arad/").as_deref(),
+            absolute_http("https://www.cnb.cz/arad/").as_deref(),
             Some("https://www.cnb.cz/arad/")
         );
         assert_eq!(
-            link("HTTP://Example.com").as_deref(),
+            absolute_http("HTTP://Example.com").as_deref(),
             Some("http://example.com/")
         );
         for bad in [
@@ -154,7 +149,7 @@ mod tests {
             "data:text/html,x",
             "",
         ] {
-            assert_eq!(link(bad), None, "{bad}");
+            assert_eq!(absolute_http(bad), None, "{bad}");
         }
     }
 

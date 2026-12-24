@@ -219,7 +219,13 @@ fn href(element: &str, value: &str, prefix: &str) -> Option<String> {
     if APP_PATHS.iter().any(|p| v.starts_with(p)) {
         return app_path(v).then(|| v.to_string());
     }
-    let u = url::Url::parse(v).ok()?;
+    absolute_http(v)
+}
+
+/// `v` as an absolute `http(s)` URL with a host, normalized as the sanitizer
+/// writes it (also what the chart renderer links its credits with).
+pub fn absolute_http(v: &str) -> Option<String> {
+    let u = url::Url::parse(v.trim()).ok()?;
     (matches!(u.scheme(), "http" | "https") && u.has_host()).then(|| u.to_string())
 }
 

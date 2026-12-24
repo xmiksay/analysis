@@ -112,13 +112,28 @@ fn charts() -> Vec<(&'static str, Chart)> {
         )],
         ..Chart::default()
     };
-    let mut a = series("2026-01-01T00:00:00Z", 60, |i| 50.0 + i as f64 * 0.4);
-    let mut b = series("2026-01-01T00:00:00Z", 60, |i| 200.0 - i as f64);
-    let path = |s: &str| crate::domain::series::FieldPath::parse(s).expect(s);
-    super::super::rebase(&path("a"), &mut a).expect("a");
-    super::super::rebase(&path("b"), &mut b).expect("b");
+    // `b` starts 10 days later: both rebased from its first day.
+    let (pa, pb) = (
+        crate::domain::series::FieldPath::parse("a").expect("a"),
+        crate::domain::series::FieldPath::parse("b").expect("b"),
+    );
+    let mut both = vec![
+        (
+            &pa,
+            series("2026-01-01T00:00:00Z", 60, |i| 50.0 + i as f64 * 0.4),
+        ),
+        (
+            &pb,
+            series("2026-01-11T00:00:00Z", 50, |i| 200.0 - i as f64),
+        ),
+    ];
+    super::super::rebase::rebase(&mut both).expect("rebased");
+    let [(_, a), (_, b)] = [both.remove(0), both.remove(0)];
     let rebased = Chart {
-        lines: vec![line("A", "%", Axis::Left, a), line("B", "%", Axis::Left, b)],
+        lines: vec![
+            line("A", "% change", Axis::Left, a),
+            line("B", "% change", Axis::Left, b),
+        ],
         attribution: vec![
             credit("Source: Twelve Data", None),
             credit("Zdroj: ČNB ARAD", Some("https://www.cnb.cz/arad/")),
@@ -216,4 +231,18 @@ fn credits_link_only_http() {
     assert!(!svg.contains("<a ") && svg.contains(">Bad</text>"), "{svg}");
     chart.attribution.clear();
     assert!(!draw(&chart).contains("Bad"));
+}
+
+#[test]
+fn one_close_pair_keeps_the_bars_wide() {
+    let mut pts = series("2026-01-01T00:00:00Z", 10, |i| i as f64 + 1.0);
+    // Two points an hour apart among daily ones.
+    pts.insert(1, Point::new(at("2026-01-01T01:00:00Z"), 1.5));
+    let bars = vec![marked(Mark::Bar, line("V", "", Axis::Left, pts))];
+    assert_eq!(slot_ms(&bars), Some(86_400_000));
+    let svg = draw(&Chart {
+        lines: bars,
+        ..Chart::default()
+    });
+    assert!(!svg.contains("width=\"1\" height"), "{svg}");
 }

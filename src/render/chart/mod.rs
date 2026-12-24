@@ -1,16 +1,18 @@
 //! ```` ```chart ```` blocks: the body ([`spec`]), the series' data read for
-//! it (≤ 8 series or field paths `slug.field`, ≤ 2 units — left and right
-//! axis —, `auto` buckets keeping ≤ 1000 points per series, ≤ 250 candles)
-//! and our own SVG chart ([`svg`]: lines, steps, bars, candles, the
-//! sources' credits).
+//! it (≤ 8 series or field paths `slug.field`, ≤ 2 axes — left and right —,
+//! `auto` buckets keeping ≤ 1000 points per series, ≤ 250 candles) and our
+//! own SVG chart ([`svg`]: lines, steps, bars, candles, the sources'
+//! credits).
 
 mod legend;
 mod marks;
+mod rebase;
 pub mod spec;
 pub mod svg;
 pub mod ticks;
 
 use chrono::Utc;
+use futures_util::{StreamExt as _, TryStreamExt as _, stream};
 use sea_orm::ConnectionTrait;
 use uuid::Uuid;
 
@@ -22,11 +24,41 @@ use crate::domain::series::period::Period;
 use crate::domain::series::points::Read;
 use crate::domain::series::points::{CHART_CANDLES, CHART_POINTS, auto_bucket};
 use crate::domain::series::service::{self as series, points};
-use crate::domain::series::{Bucket, FieldPath, Point, PointField, repo::SeriesModel};
+use crate::domain::series::{Agg, Bucket, FieldPath, Point, PointField, repo::SeriesModel};
 
-/// Units per chart (one per axis).
+/// Axes per chart.
 const MAX_UNITS: usize = 2;
-const REBASED_UNIT: &str = "%";
+/// Reads of one chart at once.
+const PARALLEL: usize = 4;
+
+/// What a value axis measures: a unit, volumes (never on a price axis, even
+/// of a unit-less series) or rebased lines (never with a level in `%`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Measure {
+    Level(String),
+    Volume,
+    Rebased,
+}
+
+impl Measure {
+    /// The unit shown on its axis and in the legend.
+    fn unit(&self) -> &str {
+        match self {
+            Self::Level(u) => u,
+            Self::Volume => "",
+            Self::Rebased => "% change",
+        }
+    }
+
+    /// Its name in the error of too many axes.
+    fn name(&self) -> &str {
+        match self {
+            Self::Level(u) if u.is_empty() => "none",
+            Self::Volume => "volume",
+            other => other.unit(),
+        }
+    }
+}
 
 /// Why a chart cannot be drawn: a message for its reader, or an internal
 /// failure (logged, never shown).
@@ -47,7 +79,28 @@ struct Wanted<'a> {
     path: &'a FieldPath,
     model: SeriesModel,
     mark: Mark,
-    unit: String,
+    rebased: bool,
+    measure: Measure,
+}
+
+impl Wanted<'_> {
+    /// Points drawn at most: legible candles, else [`CHART_POINTS`].
+    fn limit(&self) -> u64 {
+        match self.mark {
+            Mark::Candle => CHART_CANDLES,
+            _ => CHART_POINTS,
+        }
+    }
+
+    /// How a bucket is read: a volume bar sums its bucket, whatever `fn`.
+    fn read(&self, bucket: Bucket, agg: Agg) -> Read {
+        let volume_bar = self.mark == Mark::Bar && self.path.field == PointField::Volume;
+        Read {
+            field: self.path.field,
+            bucket,
+            agg: if volume_bar { Agg::Sum } else { agg },
+        }
+    }
 }
 
 /// The bucket of a chart's series: fixed, or for `auto` the coarsest any
@@ -59,19 +112,20 @@ async fn bucket(
     period: Period,
 ) -> Result<Bucket, Failed> {
     let ChartBucket::Fixed(b) = spec.bucket else {
-        let mut out = Bucket::None;
-        for w in series {
+        let spans = series.iter().map(|w| async move {
             let span = points::span(db, &w.model, w.path.field, period).await?;
-            if let (Some(first), Some(last)) = (span.first, span.last) {
-                let limit = match w.mark {
-                    Mark::Candle => CHART_CANDLES,
-                    _ => CHART_POINTS,
-                };
-                let count = u64::try_from(span.count).unwrap_or(0);
-                out = out.max(auto_bucket(limit, count, first, last));
-            }
-        }
-        return Ok(out);
+            let count = u64::try_from(span.count).unwrap_or(0);
+            Ok::<_, Failed>(match (span.first, span.last) {
+                (Some(first), Some(last)) => auto_bucket(w.limit(), count, first, last),
+                _ => Bucket::None,
+            })
+        });
+        // Futures built up front (lazy): a closure over `&Wanted` would not be `Send`.
+        let needs: Vec<Bucket> = stream::iter(spans.collect::<Vec<_>>())
+            .buffered(PARALLEL)
+            .try_collect()
+            .await?;
+        return Ok(needs.into_iter().max().unwrap_or(Bucket::None));
     };
     Ok(b)
 }
@@ -90,29 +144,6 @@ fn marks(spec: &ChartSpec) -> Vec<(&FieldPath, Mark)> {
     series
         .chain(spec.bars.iter().map(|p| (p, Mark::Bar)))
         .collect()
-}
-
-/// `points` as % change from the first one (none: unchanged); a first value
-/// of 0, or a change beyond a finite number, cannot be rebased.
-fn rebase(path: &FieldPath, points: &mut [Point]) -> Result<(), Failed> {
-    let Some(base) = points.first().map(|p| p.value) else {
-        return Ok(());
-    };
-    if base == 0.0 {
-        return Err(Failed::Spec(format!(
-            "`{path}` starts at 0 in the period: it cannot be rebased"
-        )));
-    }
-    for p in points.iter_mut() {
-        let pct = (p.value - base) / base.abs() * 100.0;
-        if !pct.is_finite() {
-            return Err(Failed::Spec(format!(
-                "`{path}` changes too much to be rebased"
-            )));
-        }
-        *p = Point::new(p.ts, pct);
-    }
-    Ok(())
 }
 
 /// The distinct credits of the series' connectors, in series order.
@@ -144,56 +175,89 @@ pub async fn render(
             .find(|s| s.slug == path.slug)
             .ok_or_else(|| Failed::Spec(format!("unknown series `{}`", path.slug)))?;
         let rebased = spec.rebase && mark != Mark::Bar;
+        let measure = match path.field {
+            _ if rebased => Measure::Rebased,
+            PointField::Volume => Measure::Volume,
+            f => Measure::Level(f.unit(&s.unit)),
+        };
         ordered.push(Wanted {
             path,
             mark,
-            unit: if rebased {
-                REBASED_UNIT.into()
-            } else {
-                path.field.unit(&s.unit)
-            },
+            rebased,
+            measure,
             model: s.clone(),
         });
     }
-    let mut units: Vec<&str> = Vec::new();
+    let mut axes: Vec<&Measure> = Vec::new();
     for w in &ordered {
-        if !units.contains(&w.unit.as_str()) {
-            units.push(&w.unit);
+        if !axes.contains(&&w.measure) {
+            axes.push(&w.measure);
         }
     }
-    if units.len() > MAX_UNITS {
+    if axes.len() > MAX_UNITS {
+        let names: Vec<&str> = axes.iter().map(|m| m.name()).collect();
         return Err(Failed::Spec(format!(
             "at most {MAX_UNITS} units per chart (found {})",
-            units.join(", ")
+            names.join(", ")
         )));
     }
-    let left = units.first().map(|u| u.to_string()).unwrap_or_default();
+    let left = axes.first().map(|m| (*m).clone());
     let period = Period::parse(spec.from.as_deref(), spec.to.as_deref(), Utc::now())
         .map_err(|_| Failed::Spec("invalid period".into()))?;
     let bucket = bucket(db, &spec, &ordered, period).await?;
-    let mut lines = Vec::with_capacity(ordered.len());
-    for w in &ordered {
-        let read = Read {
-            field: w.path.field,
-            bucket,
-            agg: spec.agg,
-        };
-        let (mut pts, _) = points::latest(db, &w.model, period, read, CHART_POINTS).await?;
-        if spec.rebase && w.mark != Mark::Bar {
-            rebase(w.path, &mut pts)?;
+    let reads: Vec<_> = ordered
+        .iter()
+        .map(|w| async move {
+            let read = w.read(bucket, spec.agg);
+            Ok::<_, Failed>(
+                points::latest(db, &w.model, period, read, w.limit())
+                    .await?
+                    .0,
+            )
+        })
+        .collect();
+    let mut read: Vec<Vec<Point>> = stream::iter(reads).buffered(PARALLEL).try_collect().await?;
+    for (w, pts) in ordered.iter().zip(&read) {
+        let no_ohlc = !pts.iter().any(|p| svg::ohlc(p).is_some());
+        if w.mark == Mark::Candle && !pts.is_empty() && no_ohlc {
+            return Err(Failed::Spec(format!(
+                "`{}` has no OHLC data in the period",
+                w.path
+            )));
         }
+    }
+    if spec.rebase {
+        let mut lines: Vec<(&FieldPath, Vec<Point>)> = ordered
+            .iter()
+            .zip(read.iter_mut())
+            .filter(|(w, _)| w.rebased)
+            .map(|(w, pts)| (w.path, std::mem::take(pts)))
+            .collect();
+        rebase::rebase(&mut lines).map_err(Failed::Spec)?;
+        let mut rebased = lines.into_iter();
+        for (w, pts) in ordered.iter().zip(read.iter_mut()) {
+            if !w.rebased {
+                continue;
+            }
+            if let Some((_, r)) = rebased.next() {
+                *pts = r;
+            }
+        }
+    }
+    let mut lines = Vec::with_capacity(ordered.len());
+    for (w, pts) in ordered.iter().zip(read) {
         let name = match w.path.field {
             PointField::Close => w.model.name.clone(),
             f => format!("{} {}", w.model.name, f.name()),
         };
         lines.push(Line {
             name,
-            axis: if w.unit == left {
+            axis: if Some(&w.measure) == left.as_ref() {
                 Axis::Left
             } else {
                 Axis::Right
             },
-            unit: w.unit.clone(),
+            unit: w.measure.unit().to_string(),
             mark: w.mark,
             points: pts,
         });
@@ -208,54 +272,7 @@ pub async fn render(
 
 #[cfg(test)]
 mod tests {
-    use chrono::{Duration, TimeZone};
-
     use super::*;
-
-    fn pts(values: &[f64]) -> Vec<Point> {
-        let t0 = Utc
-            .with_ymd_and_hms(2026, 1, 1, 0, 0, 0)
-            .single()
-            .expect("t0");
-        values
-            .iter()
-            .enumerate()
-            .map(|(i, v)| Point::new(t0 + Duration::days(i as i64), *v))
-            .collect()
-    }
-
-    fn values(p: &[Point]) -> Vec<f64> {
-        p.iter().map(|p| p.value).collect()
-    }
-
-    #[test]
-    fn rebases_from_the_first_point() {
-        let path = FieldPath::parse("a").expect("path");
-        let mut p = pts(&[50.0, 75.0, 25.0]);
-        rebase(&path, &mut p).expect("rebased");
-        assert_eq!(values(&p), [0.0, 50.0, -50.0]);
-        // A negative base: the change against its magnitude.
-        let mut neg = pts(&[-4.0, -2.0, -6.0]);
-        rebase(&path, &mut neg).expect("rebased");
-        assert_eq!(values(&neg), [0.0, 50.0, -50.0]);
-        let mut empty = Vec::new();
-        assert!(rebase(&path, &mut empty).is_ok());
-        let msg = |r: Result<(), Failed>| match r {
-            Err(Failed::Spec(m)) => m,
-            other => format!("{other:?}"),
-        };
-        let mut zero = pts(&[0.0, 1.0]);
-        assert_eq!(
-            msg(rebase(&path, &mut zero)),
-            "`a` starts at 0 in the period: it cannot be rebased"
-        );
-        let mut huge = pts(&[1e-300, 1e300]);
-        let vol = FieldPath::parse("a.volume").expect("path");
-        assert_eq!(
-            msg(rebase(&vol, &mut huge)),
-            "`a.volume` changes too much to be rebased"
-        );
-    }
 
     #[test]
     fn marks_follow_the_style() {

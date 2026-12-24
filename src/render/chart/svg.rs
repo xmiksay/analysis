@@ -148,9 +148,10 @@ pub(super) fn colors(lines: &[Line]) -> Vec<&'static str> {
         .collect()
 }
 
-/// The shortest time between neighbouring bars or candles of a series (ms).
-fn slot_ms(lines: &[Line]) -> Option<i64> {
-    lines
+/// The typical time between neighbouring bars or candles of a series (ms):
+/// the median gap, so one close pair does not shrink them all.
+pub(super) fn slot_ms(lines: &[Line]) -> Option<i64> {
+    let mut gaps: Vec<i64> = lines
         .iter()
         .filter(|l| slotted(l))
         .flat_map(|l| {
@@ -163,7 +164,9 @@ fn slot_ms(lines: &[Line]) -> Option<i64> {
                 .collect::<Vec<_>>()
         })
         .filter(|d| *d > 0)
-        .min()
+        .collect();
+    gaps.sort_unstable();
+    gaps.get(gaps.len() / 2).copied()
 }
 
 /// The time axis: the drawn points, with half a slot of room around bars
