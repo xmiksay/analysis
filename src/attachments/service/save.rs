@@ -40,7 +40,7 @@ use crate::error::AppError;
 use crate::space;
 use crate::storage::{Storage, sha256_hex};
 
-/// Who adds a file: `(user_id, token_id, label)` as `pages::service::actor`.
+/// Who adds a file: `(user_id, token_id, label)` as `domain::authors::actor`.
 pub type Creator = (Option<Uuid>, Option<Uuid>, String);
 
 /// The creator of the files the article fetcher stores.

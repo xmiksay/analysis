@@ -171,9 +171,10 @@ calls an LLM. Automatic jobs beyond feed polling (and possibly an in-system agen
 - **Review** — per topic, one short markdown digest of current trends, versioned, staleness as for pages.
 - **Skills** — per space, procedures the agent loads (e.g. "how to triage", "how to write an analysis"):
   `slug` (the topic slug rules), `name`, `description` (one line, ≤ 300 chars: when to load it), `body`
-  (markdown, the analysis / page body limits), timestamps; ≤ 200 per space. No versions, no audit (not
-  needed now). Editors write them (UI / REST); over MCP the agent only lists and reads them, and the MCP
-  server's instructions point it to them.
+  (markdown, the analysis / page body limits), timestamps; ≤ 200 per space. Versioned like overview pages
+  since phase 13 (a version per changed name / description / body with its author; editors restore one).
+  Editors write them (UI / REST); over MCP the agent lists, reads and, with an editor token, writes them
+  (`upsert_skill`, phase 13; no MCP delete or restore), and the MCP server's instructions point it to them.
 - All texts are **markdown**, stored raw, rendered and sanitized in the UI.
 - **Links between records** (phase 6) — markdown links with relative UI paths (`/analyses/{slug}`,
   `/news/{id}`, `/topics/{slug}`, `/topics/{slug}/overview/{page}`, `/topics/{slug}/review`) are the

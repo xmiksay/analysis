@@ -51,6 +51,26 @@ async fn existing_skills_get_one_unknown_version() {
         .expect("row");
     assert_eq!(total.try_get::<i64>("", "n").expect("n"), 2);
 
+    // A version's name and description follow the skills' rules.
+    let long = "n".repeat(201);
+    let insert = |name: &str, description: &str| {
+        format!(
+            "INSERT INTO skill_versions (id, space_id, skill_slug, name, description, body, \
+               author_label) VALUES ('{}', '{space}', 'a', '{name}', E'{}', 'B', 'x')",
+            uuid::Uuid::new_v4(),
+            description.replace('\n', "\\n"),
+        )
+    };
+    let ok = insert("N", "D");
+    db.conn
+        .execute_unprepared(&ok)
+        .await
+        .expect("a valid version");
+    for (name, description) in [("", "D"), (long.as_str(), "D"), ("N", "a\nb"), ("N", "")] {
+        let bad = insert(name, description);
+        assert!(db.conn.execute_unprepared(&bad).await.is_err(), "{bad}");
+    }
+
     // A skill cannot point at a version that does not exist (checked at commit).
     let dangling = format!(
         "UPDATE skills SET version_id = '{}' WHERE slug = 'a'",

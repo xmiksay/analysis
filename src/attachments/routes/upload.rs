@@ -221,7 +221,7 @@ pub async fn upload(
     let _permit = permit(&state).await?;
     let f = read_form(multipart, READ_TIMEOUT).await?;
     let (bytes, filename) = f.file.ok_or_else(|| AppError::field("file", "required"))?;
-    let creator = crate::domain::pages::service::actor(&state.db, &scope.0).await?;
+    let creator = crate::domain::authors::actor(&state.db, &scope.0).await?;
     let new = save::NewFile {
         bytes,
         filename,

@@ -6,6 +6,7 @@
 //! `viewer`, writes `editor`; API tokens act with their role.
 
 pub mod analyses;
+pub mod authors;
 pub mod feeds;
 pub mod kinds;
 pub mod links;

@@ -10,7 +10,7 @@ use super::repo::{self, SkillModel, SkillVersionModel};
 use super::{
     MAX_SKILLS, Skill, SkillInput, SkillSummary, SkillVersionSummary, SkillVersionView, author,
 };
-use crate::domain::pages::service::actor;
+use crate::domain::authors::actor;
 use crate::domain::paging::{Page, Paged};
 use crate::domain::validate;
 use crate::error::AppError;
@@ -41,26 +41,13 @@ async fn find(
 
 /// The skill of a path slug, or 404.
 pub async fn get(db: &impl ConnectionTrait, space_id: Uuid, slug: &str) -> Result<Skill, AppError> {
-    let s = find(db, space_id, slug).await?;
-    view(db, s).await
+    view(db, space_id, validate::path_slug(slug)?).await
 }
 
-async fn view(db: &impl ConnectionTrait, s: SkillModel) -> Result<Skill, AppError> {
-    // The deferred foreign key keeps the current version while the skill
-    // exists: a missing one means the skill was deleted since it was read.
-    let v = repo::version(db, s.space_id, &s.slug, s.version_id)
-        .await?
-        .ok_or(AppError::NotFound)?;
-    Ok(Skill {
-        slug: s.slug,
-        name: s.name,
-        description: s.description,
-        body: s.body,
-        version_id: s.version_id,
-        author: author(&v),
-        created_at: s.created_at,
-        updated_at: s.updated_at,
-    })
+/// The skill with its current version's author (one joined read), or 404.
+async fn view(db: &impl ConnectionTrait, space_id: Uuid, slug: &str) -> Result<Skill, AppError> {
+    let row = repo::find_with_author(db, space_id, slug).await?;
+    row.map(Skill::from).ok_or(AppError::NotFound)
 }
 
 /// Creates the skill `slug` or changes the fields sent (merged over the
@@ -83,8 +70,8 @@ pub async fn upsert(
         existing = repo::find_for_update(&txn, space_id, &slug).await?;
     }
     let created = existing.is_none();
-    let saved = write(&txn, scope, &slug, existing, input).await?;
-    let skill = view(&txn, saved).await?;
+    write(&txn, scope, &slug, existing, input).await?;
+    let skill = view(&txn, space_id, &slug).await?;
     txn.commit().await?;
     Ok((skill, created))
 }
@@ -107,8 +94,8 @@ pub async fn restore(
     let v = repo::version(&txn, space_id, slug, id)
         .await?
         .ok_or(AppError::NotFound)?;
-    let saved = write(&txn, scope, slug, Some(s), SkillInput::of_version(&v)).await?;
-    let skill = view(&txn, saved).await?;
+    write(&txn, scope, slug, Some(s), SkillInput::of_version(&v)).await?;
+    let skill = view(&txn, space_id, slug).await?;
     txn.commit().await?;
     Ok(skill)
 }
@@ -121,23 +108,23 @@ async fn write(
     slug: &str,
     existing: Option<SkillModel>,
     input: SkillInput,
-) -> Result<SkillModel, AppError> {
+) -> Result<(), AppError> {
     let space_id = scope.space_id;
     let fields = input.merge(existing.as_ref())?;
     let now = Utc::now();
     let changed = existing.as_ref().is_none_or(|s| !fields.same_as(s));
-    let version_id = changed.then(Uuid::new_v4);
+    // The id of the version a changed text stores (a new skill always does).
+    let id = Uuid::new_v4();
     let saved = match existing {
-        Some(s) => repo::update(txn, s, fields, version_id, now).await?,
+        Some(s) => repo::update(txn, s, fields, changed.then_some(id), now).await?,
         None => {
             if repo::count(txn, space_id).await? >= MAX_SKILLS {
                 return Err(AppError::Unprocessable("too_many_skills"));
             }
-            let id = version_id.unwrap_or_else(Uuid::new_v4);
             repo::insert(txn, space_id, slug, fields, id, now).await?
         }
     };
-    if let Some(id) = version_id {
+    if changed {
         let (author_user_id, author_token_id, author_label) = actor(txn, scope).await?;
         let v = SkillVersionModel {
             id,
@@ -153,7 +140,7 @@ async fn write(
         };
         repo::insert_version(txn, v).await?;
     }
-    Ok(saved)
+    Ok(())
 }
 
 /// The skill's versions, newest first, without descriptions and bodies.

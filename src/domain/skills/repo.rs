@@ -3,8 +3,8 @@
 use chrono::{DateTime, Utc};
 use sea_orm::sea_query::LockType;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, PaginatorTrait,
-    QueryFilter, QueryOrder, QuerySelect, Set,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, FromQueryResult, JoinType,
+    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, RelationDef, Set,
 };
 use uuid::Uuid;
 
@@ -56,6 +56,46 @@ pub async fn find(
     slug: &str,
 ) -> Result<Option<SkillModel>, DbErr> {
     skill::Entity::find_by_id((space_id, slug.to_string()))
+        .one(db)
+        .await
+}
+
+/// A skill with its current version's author.
+#[derive(Debug, FromQueryResult)]
+pub struct SkillRow {
+    pub slug: String,
+    pub name: String,
+    pub description: String,
+    pub body: String,
+    pub version_id: Uuid,
+    pub author_user_id: Option<Uuid>,
+    pub author_token_id: Option<Uuid>,
+    pub author_label: String,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+/// `skills (space_id, version_id) → skill_versions (space_id, id)`.
+fn current_version() -> RelationDef {
+    skill::Entity::belongs_to(skill_version::Entity)
+        .from((Column::SpaceId, Column::VersionId))
+        .to((skill_version::Column::SpaceId, skill_version::Column::Id))
+        .into()
+}
+
+/// The skill with its current version's author, in one query.
+pub async fn find_with_author(
+    db: &impl ConnectionTrait,
+    space_id: Uuid,
+    slug: &str,
+) -> Result<Option<SkillRow>, DbErr> {
+    use skill_version::Column as V;
+    skill::Entity::find_by_id((space_id, slug.to_string()))
+        .join(JoinType::InnerJoin, current_version())
+        .column_as(V::AuthorUserId, "author_user_id")
+        .column_as(V::AuthorTokenId, "author_token_id")
+        .column_as(V::AuthorLabel, "author_label")
+        .into_model::<SkillRow>()
         .one(db)
         .await
 }

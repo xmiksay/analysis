@@ -1,7 +1,7 @@
 import { defineStore } from "pinia";
 import { ref } from "vue";
 import { get, send, sendStatus } from "@/api/client";
-import type { PageInput, PageView, ReviewInput, VersionView } from "@/api/types";
+import type { PageInput, PageView, ReviewInput, VersionView, Warning } from "@/api/types";
 import type { VersionSource } from "@/content/versions";
 import type { Patch } from "@/forms/patch";
 import { latestOnly } from "./paged";
@@ -40,11 +40,16 @@ export const usePagesStore = defineStore("pages", () => {
           : get("/api/topics/{slug}/review/versions/{id}", { params: { slug: r.topic, id } }),
       text: (v) => v.body,
       restore: async (id) => {
-        const saved = r.page
-          ? await send("post", "/api/topics/{slug}/overview/{page}/versions/{id}/restore", { params: { slug: r.topic, page: r.page, id } })
-          : await send("post", "/api/topics/{slug}/review/versions/{id}/restore", { params: { slug: r.topic, id } });
-        const { warnings: _, ...view } = saved;
-        current.value = view;
+        const sent = r.page
+          ? send("post", "/api/topics/{slug}/overview/{page}/versions/{id}/restore", { params: { slug: r.topic, page: r.page, id } })
+          : send("post", "/api/topics/{slug}/review/versions/{id}/restore", { params: { slug: r.topic, id } });
+        let warnings: readonly Warning[] = [];
+        // Through `latest`: a `load` still in flight must not overwrite the restored page.
+        await latest(
+          sent.then(({ warnings: w, ...view }) => ((warnings = w), view)),
+          (v) => (current.value = v),
+        );
+        return warnings;
       },
     };
   }

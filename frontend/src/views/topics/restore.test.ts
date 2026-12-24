@@ -64,8 +64,27 @@ describe("restore a page or review version", () => {
       ]);
       expect(wrapper.find("[data-test=version]").exists()).toBe(false);
       expect(wrapper.find("[data-test=body]").text()).toBe("old");
+
+      // The formerly current v2 (its body cached while current) can be restored now.
+      await wrapper.find("[data-test=version-v2] button").trigger("click");
+      await flushPromises();
+      expect(wrapper.find("[data-test=restore]").exists()).toBe(true);
     });
   }
+
+  it("shows the restore's warnings like a save's", async () => {
+    const r = replies("p");
+    const warnings = [{ field: "body", code: "link_unknown", value: "/analyses/gone" }];
+    mockApi({
+      ...r.mocks,
+      "POST /api/topics/t/overview/p/versions/v1/restore": { body: { ...pageView("t", "p", { body: "old", version_id: "v3" }), warnings } },
+    });
+    const { wrapper } = await mountApp("/topics/t/overview/p", spaceCtx("editor"));
+    await wrapper.find("[data-test=version-v1] button").trigger("click");
+    await flushPromises();
+    await confirmIn(wrapper, "[data-test=restore]");
+    expect(wrapper.find("[data-test=save-notice]").text()).toContain("the link /analyses/gone points to no record");
+  });
 
   it("offers no restore to a viewer", async () => {
     mockApi(replies("p").mocks);

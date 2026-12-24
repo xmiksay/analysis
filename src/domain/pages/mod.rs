@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::domain::authors::Author;
 use crate::domain::kinds::PageKind;
 use crate::domain::links::LinkInfo;
 use crate::domain::tags::TagRef;
@@ -76,14 +77,6 @@ pub struct ReviewInput {
     pub tags: Patch<Vec<String>>,
 }
 
-/// Who wrote a version: a user or an API token, with its label at the time.
-#[derive(Debug, Serialize, ToSchema)]
-pub struct Author {
-    pub user_id: Option<Uuid>,
-    pub token_id: Option<Uuid>,
-    pub label: String,
-}
-
 #[derive(Debug, Serialize, ToSchema)]
 pub struct PageView {
     pub topic: String,
@@ -126,11 +119,7 @@ pub struct VersionView {
 }
 
 fn author(v: &VersionModel) -> Author {
-    Author {
-        user_id: v.author_user_id,
-        token_id: v.author_token_id,
-        label: v.author_label.clone(),
-    }
+    Author::new(v.author_user_id, v.author_token_id, v.author_label.clone())
 }
 
 /// A page / review write, merged over the stored page by the service.

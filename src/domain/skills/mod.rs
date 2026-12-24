@@ -15,11 +15,11 @@ use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use crate::domain::pages::Author;
+use crate::domain::authors::Author;
 use crate::domain::validate;
 use crate::error::AppError;
 use crate::patch::Patch;
-use repo::{SkillModel, SkillVersionModel};
+use repo::{SkillModel, SkillRow, SkillVersionModel};
 
 pub const NAME_MAX: usize = validate::TITLE_MAX;
 /// Characters of the one-line description.
@@ -112,6 +112,21 @@ pub struct Skill {
     pub updated_at: DateTime<Utc>,
 }
 
+impl From<SkillRow> for Skill {
+    fn from(r: SkillRow) -> Self {
+        Self {
+            slug: r.slug,
+            name: r.name,
+            description: r.description,
+            body: r.body,
+            version_id: r.version_id,
+            author: Author::new(r.author_user_id, r.author_token_id, r.author_label),
+            created_at: r.created_at,
+            updated_at: r.updated_at,
+        }
+    }
+}
+
 /// A version in the list: no description or body.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct SkillVersionSummary {
@@ -136,11 +151,7 @@ pub struct SkillVersionView {
 }
 
 fn author(v: &SkillVersionModel) -> Author {
-    Author {
-        user_id: v.author_user_id,
-        token_id: v.author_token_id,
-        label: v.author_label.clone(),
-    }
+    Author::new(v.author_user_id, v.author_token_id, v.author_label.clone())
 }
 
 /// A list item: no body.

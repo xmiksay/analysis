@@ -11,7 +11,7 @@
 
 use sea_orm_migration::prelude::*;
 
-use super::ddl::{bytes_at_most, cascade, index, stamp, text, uuid};
+use super::ddl::{bytes_at_most, cascade, chars_between, index, matches, stamp, text, uuid};
 
 pub struct Migration;
 
@@ -49,6 +49,8 @@ enum SkillVersions {
 }
 
 const BODY_MAX: u32 = 204_800;
+/// One line: no line break (as `skills.description`).
+const ONE_LINE: &str = "^[^\\n\\r]*$";
 /// The label of a version whose author is not known (the seeded ones).
 const UNKNOWN_AUTHOR: &str = "unknown";
 
@@ -64,8 +66,12 @@ fn skill_versions() -> TableCreateStatement {
         .col(uuid(T::Id).primary_key())
         .col(uuid(T::SpaceId))
         .col(text(T::SkillSlug))
-        .col(text(T::Name))
-        .col(text(T::Description))
+        .col(text(T::Name).check(chars_between(T::Name, 1, 200)))
+        .col(
+            text(T::Description).check(
+                chars_between(T::Description, 1, 300).and(matches(T::Description, ONE_LINE)),
+            ),
+        )
         .col(text(T::Body).check(bytes_at_most(T::Body, BODY_MAX)))
         .col(ColumnDef::new(T::AuthorUserId).uuid())
         .col(ColumnDef::new(T::AuthorTokenId).uuid())

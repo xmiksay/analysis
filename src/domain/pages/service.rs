@@ -7,6 +7,7 @@ use uuid::Uuid;
 
 use super::repo::{self, Current, PageModel, PageUpdate, VersionModel};
 use super::{PageView, Target, VersionSummary, VersionView, Write, author, merge_texts};
+use crate::domain::authors::actor;
 use crate::domain::kinds::{LinkFrom, LinkTo, PageKind};
 use crate::domain::links::{self, Source, Target as LinkTarget};
 use crate::domain::paging::{Page, Paged};
@@ -15,8 +16,7 @@ use crate::domain::topics::repo::TopicModel;
 use crate::domain::{staleness, topics, validate};
 use crate::error::AppError;
 use crate::patch::Patch;
-use crate::space::repo::{tokens, users};
-use crate::space::scope::{ActorId, SpaceScope};
+use crate::space::scope::SpaceScope;
 
 pub async fn find(
     db: &impl ConnectionTrait,
@@ -165,25 +165,6 @@ pub async fn version(
         summary: v.summary,
         body: v.body,
         created_at: v.created_at,
-    })
-}
-
-/// `(user_id, token_id, label)` of the caller.
-pub(crate) async fn actor(
-    db: &impl ConnectionTrait,
-    scope: &SpaceScope,
-) -> Result<(Option<Uuid>, Option<Uuid>, String), AppError> {
-    Ok(match scope.actor {
-        ActorId::User(id) => {
-            let u = users::by_id(db, id).await?;
-            let label = u.and_then(|u| u.name.or(u.email));
-            (Some(id), None, label.unwrap_or_else(|| "user".into()))
-        }
-        ActorId::Token(id) => {
-            let t = tokens::by_id(db, id).await?;
-            let label = t.map_or_else(|| "API token".into(), |t| format!("API token {}", t.name));
-            (None, Some(id), label)
-        }
     })
 }
 

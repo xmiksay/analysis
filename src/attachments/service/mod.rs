@@ -17,10 +17,10 @@ use super::window::MarkdownWindow;
 use super::{
     AttachmentInput, AttachmentSummary, AttachmentView, AttachmentsQuery, STORAGE_NOT_CONFIGURED,
 };
+use crate::domain::authors::Author;
 use crate::domain::kinds::{ExtractStatus, LinkFrom, LinkTo};
 use crate::domain::links::{self, Source, Target};
 use crate::domain::news;
-use crate::domain::pages::Author;
 use crate::domain::paging::{Page, Paged};
 use crate::domain::tags::{self, Saved};
 use crate::domain::validate;
@@ -61,11 +61,11 @@ pub async fn view(
         next_offset: None,
         markdown: a.markdown,
         file_deleted_at: a.file_deleted_at,
-        created_by: Author {
-            user_id: a.created_by_user_id,
-            token_id: a.created_by_token_id,
-            label: a.created_by_label,
-        },
+        created_by: Author::new(
+            a.created_by_user_id,
+            a.created_by_token_id,
+            a.created_by_label,
+        ),
         created_at: a.created_at,
         updated_at: a.updated_at,
     })

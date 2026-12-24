@@ -40,7 +40,9 @@ export const useSkillsStore = defineStore("skills", () => {
       // The whole text: a version may change only the name or description.
       text: (v) => `${v.name}\n${v.description}\n\n${v.body}`,
       restore: async (id) => {
-        detail.value = await send("post", "/api/skills/{slug}/versions/{id}/restore", { params: { slug, id } });
+        // Through `latest`: a `loadDetail` still in flight must not overwrite the restored skill.
+        await latest(send("post", "/api/skills/{slug}/versions/{id}/restore", { params: { slug, id } }), (s) => (detail.value = s));
+        return [];
       },
     };
   }

@@ -1,12 +1,14 @@
 <script setup lang="ts" generic="D extends VersionItem">
 import { computed, ref, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { useRoute } from "vue-router";
 import ConfirmButton from "@/components/ConfirmButton.vue";
 import Badge from "@/components/content/Badge.vue";
 import { useAction } from "@/composables/useAction";
 import { VERSIONS_PAGE, type VersionItem, type VersionSource } from "@/content/versions";
 import { formatDate } from "@/format";
 import { useContextStore } from "@/stores/context";
+import { useNoticeStore } from "@/stores/notice";
 import { pagedList } from "@/stores/paged";
 import DiffView from "./DiffView.vue";
 
@@ -15,13 +17,15 @@ const props = defineProps<{ source: VersionSource<D> }>();
 defineSlots<{ rendered(props: { version: D }): unknown }>();
 const { t, locale } = useI18n();
 const context = useContextStore();
+const notice = useNoticeStore();
+const route = useRoute();
 const list = useAction();
 const more = useAction();
 const open = useAction();
 const restoring = useAction();
 
 const versions = pagedList<VersionItem, object>((q) => props.source.list(q.offset, q.limit), (v) => v.id, VERSIONS_PAGE);
-/** Version bodies by id; versions never change. */
+/** Version bodies by id; their texts never change, their `current` does: that is read from the list. */
 let bodies = new Map<string, D>();
 
 const selected = shallowRef<D | null>(null);
@@ -30,6 +34,8 @@ const previous = shallowRef<D | null>(null);
 const mode = ref<"rendered" | "diff">("diff");
 
 const selectedIndex = computed(() => versions.items.value.findIndex((v) => v.id === selected.value?.id));
+/** Whether the selected version is the current one, as the latest list says (a cached body's flag goes stale on a restore). */
+const selectedCurrent = computed(() => versions.items.value[selectedIndex.value]?.current ?? selected.value?.current ?? false);
 
 /** Bumped by every selection and source change: only the latest selection lands. */
 let selecting = 0;
@@ -70,7 +76,9 @@ function reload(): Promise<boolean> {
 }
 
 async function onRestore(id: string): Promise<void> {
-  if (await restoring.run(() => props.source.restore(id))) await reload();
+  const at = route.path;
+  const ok = await restoring.run(async () => notice.show(at, await props.source.restore(id)));
+  if (ok) await reload();
 }
 
 watch(
@@ -126,7 +134,7 @@ watch(
         <span class="text-slate-500">{{ selected.author.label }}</span>
         <div class="ml-auto flex flex-wrap gap-2">
           <ConfirmButton
-            v-if="context.can('editor') && !selected.current"
+            v-if="context.can('editor') && !selectedCurrent"
             :message="t('history.confirmRestore')"
             :confirm-label="t('history.restore')"
             :danger="false"

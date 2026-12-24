@@ -239,8 +239,10 @@ created_at}` ([Links](#links)); a write answers it + `warnings`.
 `POST …/versions/{id}/restore` (overview pages, reviews, [skills](#skills); editors, API tokens with their
 role, not over MCP) writes the chosen version's text — a page's / review's `summary` and `body`, a skill's
 `name`, `description` and `body` — as the current one **through the normal write**: under the record's row
-lock, a new version authored by the caller (the restorer), the links replaced, the staleness reset; title,
-position and tags are kept. When that text is the current one it stores no version (a no-op but
+lock, a new version authored by the caller (the restorer), the links replaced; title, position and tags are
+kept. A restore is a new editorial write: its version's time is now, so a page or review that was
+[stale](#staleness-and-the-work-queue) is not stale after it (the restorer vouches for the old text against
+the analyses since), exactly as after a `PUT` of that text. When that text is the current one it stores no version (a no-op but
 `updated_at`). It answers the record as its `PUT` does (`200`): `PageView` + `warnings` (a link of the old
 text whose target is gone warns `link_unknown`), a `Skill`. An unknown record, or a version id of another
 record, is `404`; the restore never creates a record.
