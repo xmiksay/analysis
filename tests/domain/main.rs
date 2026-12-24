@@ -18,6 +18,7 @@ mod render;
 mod row_locks;
 mod search;
 mod series;
+mod series_charts;
 mod series_links;
 mod series_ohlcv;
 mod series_reads;

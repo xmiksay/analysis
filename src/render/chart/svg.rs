@@ -1,25 +1,34 @@
-//! The line chart as SVG (pure, deterministic: coordinates with two
-//! decimals, a fixed palette): one or two value axes (left: the first unit,
-//! right: the second), time axis with calendar ticks, grid, lines (optionally
-//! filled), a legend with the units, a title; "No data" when empty.
+//! The chart as SVG (pure, deterministic: coordinates with two decimals, a
+//! fixed palette): one or two value axes (left: the first unit, right: the
+//! second), time axis with calendar ticks, grid, the series ([`super::marks`]:
+//! lines, steps, bars, candles), a legend with the units and the sources'
+//! credits ([`super::legend`]), a title; "No data" when empty.
 
 use std::fmt::Write as _;
 
 use chrono::{DateTime, Duration, Utc};
 
+use super::legend;
+use super::marks;
 use super::ticks::{Scale, time_ticks};
+use crate::connectors::Attribution;
 use crate::domain::series::Point;
 use crate::render::xml_escape as esc;
 
-const W: f64 = 800.0;
-const H: f64 = 400.0;
-const PALETTE: [&str; 8] = [
+pub(super) const W: f64 = 800.0;
+pub(super) const H: f64 = 400.0;
+pub(super) const PALETTE: [&str; 8] = [
     "#2563eb", "#dc2626", "#16a34a", "#d97706", "#7c3aed", "#0891b2", "#db2777", "#4b5563",
 ];
-const TEXT: &str = "#374151";
-const GRID: &str = "#e5e7eb";
-const AXIS: &str = "#9ca3af";
+/// Candles: rising hollow, falling filled — told apart without the color too.
+pub(super) const UP: &str = "#16a34a";
+pub(super) const DOWN: &str = "#dc2626";
+pub(super) const TEXT: &str = "#374151";
+pub(super) const GRID: &str = "#e5e7eb";
+pub(super) const AXIS: &str = "#9ca3af";
 const FONT: &str = "font-family=\"sans-serif\" font-size=\"12\"";
+/// The slot of a lone bar or candle.
+const DAY_MS: i64 = 86_400_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Axis {
@@ -27,11 +36,26 @@ pub enum Axis {
     Right,
 }
 
+/// How a series is drawn.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Mark {
+    #[default]
+    Line,
+    /// Each value held until the next point.
+    Step,
+    /// From 0, either way.
+    Bar,
+    /// The points' OHLC; points without it draw nothing.
+    Candle,
+}
+
+/// A drawn series.
 #[derive(Clone, Debug)]
 pub struct Line {
     pub name: String,
     pub unit: String,
     pub axis: Axis,
+    pub mark: Mark,
     /// Oldest first.
     pub points: Vec<Point>,
 }
@@ -40,51 +64,112 @@ pub struct Line {
 pub struct Chart {
     pub title: Option<String>,
     pub lines: Vec<Line>,
-    /// Fill under each line.
+    /// Fill under each line and step.
     pub area: bool,
+    /// The credits of the series' sources, distinct, in series order.
+    pub attribution: Vec<Attribution>,
 }
 
 /// The plot rectangle.
-struct Frame {
-    left: f64,
-    right: f64,
-    top: f64,
-    bottom: f64,
+pub(super) struct Frame {
+    pub left: f64,
+    pub right: f64,
+    pub top: f64,
+    pub bottom: f64,
 }
 
-fn n(v: f64) -> String {
+impl Frame {
+    pub fn y(&self, sc: &Scale, v: f64) -> f64 {
+        self.bottom - (v - sc.min) / (sc.max - sc.min) * (self.bottom - self.top)
+    }
+}
+
+/// The frame with its time axis.
+pub(super) struct Plot {
+    pub f: Frame,
+    t0: DateTime<Utc>,
+    span_ms: f64,
+    /// The width of one bar / candle slot (px).
+    pub slot: f64,
+}
+
+impl Plot {
+    pub fn x(&self, t: DateTime<Utc>) -> f64 {
+        self.f.left + (t - self.t0).num_milliseconds() as f64 / self.span_ms * self.width()
+    }
+
+    fn width(&self) -> f64 {
+        self.f.right - self.f.left
+    }
+}
+
+pub(super) fn n(v: f64) -> String {
     let v = (v * 100.0).round() / 100.0;
     let s = format!("{v:.2}");
     let s = s.trim_end_matches('0').trim_end_matches('.');
     if s == "-0" { "0".into() } else { s.into() }
 }
 
-fn label(line: &Line) -> String {
-    if line.unit.is_empty() {
-        line.name.clone()
-    } else {
-        format!("{} ({})", line.name, line.unit)
-    }
+/// A candle's `(open, high, low, close)`.
+pub(super) fn ohlc(p: &Point) -> Option<(f64, f64, f64, f64)> {
+    Some((p.open?, p.high?, p.low?, p.close?))
 }
 
-/// Legend entries placed in rows: `(x, row)` each, and the number of rows.
-fn legend_layout(lines: &[Line]) -> (Vec<(f64, usize)>, usize) {
-    let (mut x, mut row, mut out) = (16.0, 0, Vec::new());
-    for l in lines {
-        // A rough width of the label at 12 px (no font metrics here).
-        let w = 28.0 + 7.0 * label(l).chars().count().min(60) as f64;
-        if x + w > W - 16.0 && x > 16.0 {
-            x = 16.0;
-            row += 1;
-        }
-        out.push((x, row));
-        x += w + 12.0;
-    }
-    (out, if lines.is_empty() { 0 } else { row + 1 })
+/// The points a series draws: a candle's only those with OHLC.
+pub(super) fn drawn(l: &Line) -> impl Iterator<Item = &Point> {
+    l.points
+        .iter()
+        .filter(move |p| l.mark != Mark::Candle || ohlc(p).is_some())
 }
 
-fn domain(lines: &[Line]) -> Option<(DateTime<Utc>, DateTime<Utc>)> {
-    let ts = lines.iter().flat_map(|l| l.points.iter().map(|p| p.ts));
+fn slotted(l: &Line) -> bool {
+    matches!(l.mark, Mark::Bar | Mark::Candle)
+}
+
+/// The color of each series: the palette in order; with candles (green /
+/// red) the other series skip those two.
+pub(super) fn colors(lines: &[Line]) -> Vec<&'static str> {
+    let candles = lines.iter().any(|l| l.mark == Mark::Candle);
+    let palette: Vec<&'static str> = PALETTE
+        .into_iter()
+        .filter(|c| !candles || (*c != UP && *c != DOWN))
+        .collect();
+    let mut next = 0;
+    lines
+        .iter()
+        .map(|l| {
+            if l.mark == Mark::Candle {
+                return UP;
+            }
+            let c = palette.get(next % palette.len()).copied().unwrap_or(TEXT);
+            next += 1;
+            c
+        })
+        .collect()
+}
+
+/// The shortest time between neighbouring bars or candles of a series (ms).
+fn slot_ms(lines: &[Line]) -> Option<i64> {
+    lines
+        .iter()
+        .filter(|l| slotted(l))
+        .flat_map(|l| {
+            let ts: Vec<DateTime<Utc>> = drawn(l).map(|p| p.ts).collect();
+            ts.windows(2)
+                .filter_map(|w| match w {
+                    [a, b] => Some((*b - *a).num_milliseconds()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        })
+        .filter(|d| *d > 0)
+        .min()
+}
+
+/// The time axis: the drawn points, with half a slot of room around bars
+/// and candles (they are centered on their time).
+fn domain(lines: &[Line], slot: Option<i64>) -> Option<(DateTime<Utc>, DateTime<Utc>)> {
+    let ts = lines.iter().flat_map(|l| drawn(l).map(|p| p.ts));
     let (lo, hi) = ts.fold(
         None,
         |acc: Option<(DateTime<Utc>, DateTime<Utc>)>, t| match acc {
@@ -92,33 +177,50 @@ fn domain(lines: &[Line]) -> Option<(DateTime<Utc>, DateTime<Utc>)> {
             Some((a, b)) => Some((a.min(t), b.max(t))),
         },
     )?;
-    Some(if lo == hi {
+    Some(if lines.iter().any(slotted) {
+        let half = Duration::milliseconds(slot.unwrap_or(DAY_MS) / 2);
+        (lo - half, hi + half)
+    } else if lo == hi {
         (lo - Duration::hours(12), hi + Duration::hours(12))
     } else {
         (lo, hi)
     })
 }
 
+/// The scale of an axis over what it draws: candles' highs and lows, bars
+/// from 0.
 fn scale_of(lines: &[Line], axis: Axis) -> Option<Scale> {
-    let mut vals = lines
+    let mut vals = Vec::new();
+    for l in lines.iter().filter(|l| l.axis == axis) {
+        for p in drawn(l) {
+            match ohlc(p).filter(|_| l.mark == Mark::Candle) {
+                Some((_, high, low, _)) => vals.extend([low, high]),
+                None => vals.push(p.value),
+            }
+        }
+        if l.mark == Mark::Bar && !l.points.is_empty() {
+            vals.push(0.0);
+        }
+    }
+    let (&first, rest) = vals.split_first()?;
+    let (lo, hi) = rest
         .iter()
-        .filter(|l| l.axis == axis)
-        .flat_map(|l| l.points.iter().map(|p| p.value));
-    let first = vals.next()?;
-    let (lo, hi) = vals.fold((first, first), |(a, b), v| (a.min(v), b.max(v)));
+        .fold((first, first), |(a, b), v| (a.min(*v), b.max(*v)));
     Some(Scale::nice(lo, hi, 5))
 }
 
 /// The chart's SVG document.
 pub fn draw(c: &Chart) -> String {
-    let (legend, rows) = legend_layout(&c.lines);
+    let colors = colors(&c.lines);
+    let (legend, rows) = legend::layout(&c.lines);
+    let (credits, credit_rows) = legend::credit_layout(&c.attribution);
     let title_h = if c.title.is_some() { 28.0 } else { 0.0 };
     let has_right = c.lines.iter().any(|l| l.axis == Axis::Right);
     let f = Frame {
         left: 64.0,
         right: W - if has_right { 64.0 } else { 20.0 },
         top: 20.0 + title_h,
-        bottom: H - 32.0 - 20.0 * rows as f64,
+        bottom: H - 32.0 - 20.0 * rows as f64 - 16.0 * credit_rows as f64,
     };
     let mut s = String::new();
     let aria = c.title.as_deref().unwrap_or("Chart");
@@ -137,7 +239,9 @@ pub fn draw(c: &Chart) -> String {
             n(W / 2.0)
         );
     }
-    let (Some((t0, t1)), Some(ly)) = (domain(&c.lines), scale_of(&c.lines, Axis::Left)) else {
+    let slot = slot_ms(&c.lines);
+    let (Some((t0, t1)), Some(ly)) = (domain(&c.lines, slot), scale_of(&c.lines, Axis::Left))
+    else {
         let _ = write!(
             s,
             "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"none\" stroke=\"{GRID}\"/>\
@@ -149,18 +253,45 @@ pub fn draw(c: &Chart) -> String {
             n((f.left + f.right) / 2.0),
             n((f.top + f.bottom) / 2.0)
         );
-        legend_items(&mut s, c, &legend, f.bottom);
+        legend::items(&mut s, &c.lines, &colors, &legend, f.bottom);
+        legend::credits(&mut s, &c.attribution, &credits, f.bottom, rows);
         s.push_str("</svg>");
         return s;
     };
     let ry = scale_of(&c.lines, Axis::Right);
-    let span = (t1 - t0).num_milliseconds().max(1) as f64;
-    let x =
-        |t: DateTime<Utc>| f.left + (t - t0).num_milliseconds() as f64 / span * (f.right - f.left);
-    let y = |sc: &Scale, v: f64| f.bottom - (v - sc.min) / (sc.max - sc.min) * (f.bottom - f.top);
-    // Grid and the left axis.
+    let span_ms = (t1 - t0).num_milliseconds().max(1) as f64;
+    let slot_px = slot.unwrap_or(DAY_MS) as f64 / span_ms * (f.right - f.left);
+    let p = Plot {
+        f,
+        t0,
+        span_ms,
+        slot: slot_px,
+    };
+    axes(&mut s, c, &p, &ly, ry.as_ref(), t1);
+    let scale = |axis| match axis {
+        Axis::Left => &ly,
+        Axis::Right => ry.as_ref().unwrap_or(&ly),
+    };
+    // Bars under everything else.
+    marks::bars(&mut s, &p, &c.lines, &colors, scale);
+    for (l, color) in c.lines.iter().zip(&colors) {
+        match l.mark {
+            Mark::Line | Mark::Step => marks::line(&mut s, &p, l, scale(l.axis), color, c.area),
+            Mark::Candle => marks::candles(&mut s, &p, l, scale(l.axis)),
+            Mark::Bar => {}
+        }
+    }
+    legend::items(&mut s, &c.lines, &colors, &legend, p.f.bottom);
+    legend::credits(&mut s, &c.attribution, &credits, p.f.bottom, rows);
+    s.push_str("</svg>");
+    s
+}
+
+/// The grid, both value axes with their units and the time axis.
+fn axes(s: &mut String, c: &Chart, p: &Plot, ly: &Scale, ry: Option<&Scale>, t1: DateTime<Utc>) {
+    let f = &p.f;
     for v in ly.ticks() {
-        let yy = n(y(&ly, v));
+        let yy = n(f.y(ly, v));
         let _ = write!(
             s,
             "<line x1=\"{}\" y1=\"{yy}\" x2=\"{}\" y2=\"{yy}\" stroke=\"{GRID}\"/>\
@@ -171,13 +302,13 @@ pub fn draw(c: &Chart) -> String {
             esc(&ly.label(v))
         );
     }
-    if let Some(ry) = &ry {
+    if let Some(ry) = ry {
         for v in ry.ticks() {
             let _ = write!(
                 s,
                 "<text x=\"{}\" y=\"{}\" dy=\"4\" fill=\"{TEXT}\">{}</text>",
                 n(f.right + 6.0),
-                n(y(ry, v)),
+                n(f.y(ry, v)),
                 esc(&ry.label(v))
             );
         }
@@ -199,7 +330,7 @@ pub fn draw(c: &Chart) -> String {
             esc(&lu)
         );
     }
-    if has_right && !ru.is_empty() {
+    if c.lines.iter().any(|l| l.axis == Axis::Right) && !ru.is_empty() {
         let _ = write!(
             s,
             "<text x=\"{}\" y=\"{}\" text-anchor=\"end\" fill=\"{AXIS}\">{}</text>",
@@ -208,7 +339,6 @@ pub fn draw(c: &Chart) -> String {
             esc(&ru)
         );
     }
-    // The time axis.
     let _ = write!(
         s,
         "<line x1=\"{0}\" y1=\"{1}\" x2=\"{2}\" y2=\"{1}\" stroke=\"{AXIS}\"/>",
@@ -216,8 +346,8 @@ pub fn draw(c: &Chart) -> String {
         n(f.bottom),
         n(f.right)
     );
-    for (t, l) in time_ticks(t0, t1, 7) {
-        let xx = n(x(t));
+    for (t, l) in time_ticks(p.t0, t1, 7) {
+        let xx = n(p.x(t));
         let _ = write!(
             s,
             "<line x1=\"{xx}\" y1=\"{0}\" x2=\"{xx}\" y2=\"{1}\" stroke=\"{AXIS}\"/>\
@@ -228,64 +358,12 @@ pub fn draw(c: &Chart) -> String {
             esc(&l)
         );
     }
-    // The lines.
-    for (i, l) in c.lines.iter().enumerate() {
-        let sc = match l.axis {
-            Axis::Left => &ly,
-            Axis::Right => ry.as_ref().unwrap_or(&ly),
-        };
-        let color = PALETTE[i % PALETTE.len()];
-        let pts: Vec<(String, String)> = l
-            .points
-            .iter()
-            .map(|p| (n(x(p.ts)), n(y(sc, p.value))))
-            .collect();
-        let d: Vec<String> = pts.iter().map(|(a, b)| format!("{a} {b}")).collect();
-        match pts.as_slice() {
-            [] => {}
-            [(px, py)] => {
-                let _ = write!(
-                    s,
-                    "<circle cx=\"{px}\" cy=\"{py}\" r=\"3\" fill=\"{color}\"/>"
-                );
-            }
-            [(fx, _), .., (lx, _)] => {
-                if c.area {
-                    let base = n(y(sc, sc.min.max(0.0).min(sc.max)));
-                    let _ = write!(
-                        s,
-                        "<path d=\"M{fx} {base}L{}L{lx} {base}Z\" fill=\"{color}\" fill-opacity=\"0.15\" stroke=\"none\"/>",
-                        d.join("L")
-                    );
-                }
-                let _ = write!(
-                    s,
-                    "<path d=\"M{}\" fill=\"none\" stroke=\"{color}\" stroke-width=\"2\" \
-                     stroke-linejoin=\"round\" stroke-linecap=\"round\"/>",
-                    d.join("L")
-                );
-            }
-        }
-    }
-    legend_items(&mut s, c, &legend, f.bottom);
-    s.push_str("</svg>");
-    s
-}
-
-fn legend_items(s: &mut String, c: &Chart, at: &[(f64, usize)], bottom: f64) {
-    for (i, (l, (lx, row))) in c.lines.iter().zip(at).enumerate() {
-        let color = PALETTE[i % PALETTE.len()];
-        let (x0, x1, tx) = (n(*lx), n(lx + 20.0), n(lx + 26.0));
-        let ly = n(bottom + 40.0 + 20.0 * *row as f64);
-        let text = esc(&label(l));
-        let _ = write!(
-            s,
-            "<line x1=\"{x0}\" y1=\"{ly}\" x2=\"{x1}\" y2=\"{ly}\" stroke=\"{color}\" stroke-width=\"3\"/>\
-             <text x=\"{tx}\" y=\"{ly}\" dy=\"4\" fill=\"{TEXT}\">{text}</text>"
-        );
-    }
 }
 
 #[cfg(test)]
 #[path = "svg_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "svg_style_tests.rs"]
+mod style_tests;

@@ -101,6 +101,11 @@ Chart block keys (all optional; series may be field paths):
 - The attribution line of the drawn series' connectors under the legend.
 - Deterministic snapshot tests for each style; the ≤ 8 series / ≤ 2 units rules stay (`rebase` counts as
   one unit `%`).
+- Decided in the implementation (reference: [`../api/series.md`](../api/series.md#chart-blocks)): the
+  candle is the first series of `series` (a bare slug), the others lines; rising candles hollow green,
+  falling filled red; `bucket: auto` keeps ≤ 250 candles; `rebase` of a series starting at 0 is an error
+  box naming it (no silent skip); `bars` are further series (not repeated in `series`), counted in the
+  8 series, on the right axis unless they share the first unit.
 
 ## C — UI
 

@@ -98,17 +98,21 @@ pub struct Read {
 /// Points per series a chart draws at most (`bucket: auto`).
 pub const CHART_POINTS: u64 = 1000;
 
+/// Candles per chart that stay legible (`bucket: auto`).
+pub const CHART_CANDLES: u64 = 250;
+
 /// The finest bucket that keeps a series of `count` points spanning
-/// `first..=last` within [`CHART_POINTS`]: every point when they fit, else
-/// days, weeks or months (months also past that: the latest ones are drawn).
-pub fn auto_bucket(count: u64, first: DateTime<Utc>, last: DateTime<Utc>) -> Bucket {
-    if count <= CHART_POINTS {
+/// `first..=last` within `limit` ([`CHART_POINTS`], [`CHART_CANDLES`]): every
+/// point when they fit, else days, weeks or months (months also past that:
+/// the latest ones are drawn).
+pub fn auto_bucket(limit: u64, count: u64, first: DateTime<Utc>, last: DateTime<Utc>) -> Bucket {
+    if count <= limit {
         return Bucket::None;
     }
     let days = u64::try_from((last - first).num_days()).unwrap_or(0) + 1;
-    if days <= CHART_POINTS {
+    if days <= limit {
         Bucket::Day
-    } else if days / 7 < CHART_POINTS {
+    } else if days / 7 < limit {
         Bucket::Week
     } else {
         Bucket::Month
@@ -245,29 +249,35 @@ mod tests {
         };
         let start = t("2020-01-01T00:00:00Z");
         assert_eq!(
-            auto_bucket(1000, start, t("2026-01-01T00:00:00Z")),
+            auto_bucket(CHART_POINTS, 1000, start, t("2026-01-01T00:00:00Z")),
             Bucket::None
         );
         // Hourly data over a month: days.
         assert_eq!(
-            auto_bucket(720, start, t("2020-01-31T00:00:00Z")),
+            auto_bucket(CHART_POINTS, 720, start, t("2020-01-31T00:00:00Z")),
             Bucket::None
         );
         assert_eq!(
-            auto_bucket(5000, start, t("2020-07-01T00:00:00Z")),
+            auto_bucket(CHART_POINTS, 5000, start, t("2020-07-01T00:00:00Z")),
             Bucket::Day
         );
         assert_eq!(
-            auto_bucket(5000, start, t("2022-09-26T00:00:00Z")),
+            auto_bucket(CHART_POINTS, 5000, start, t("2022-09-26T00:00:00Z")),
             Bucket::Day
         );
         assert_eq!(
-            auto_bucket(5000, start, t("2030-01-01T00:00:00Z")),
+            auto_bucket(CHART_POINTS, 5000, start, t("2030-01-01T00:00:00Z")),
             Bucket::Week
         );
         assert_eq!(
-            auto_bucket(50_000, start, t("2120-01-01T00:00:00Z")),
+            auto_bucket(CHART_POINTS, 50_000, start, t("2120-01-01T00:00:00Z")),
             Bucket::Month
         );
+        // Candles: a year of trading days is weeks, 5 years months.
+        let candles = |count, last| auto_bucket(CHART_CANDLES, count, start, t(last));
+        assert_eq!(candles(250, "2020-12-31T00:00:00Z"), Bucket::None);
+        assert_eq!(candles(252, "2020-12-31T00:00:00Z"), Bucket::Week);
+        assert_eq!(candles(300, "2020-08-01T00:00:00Z"), Bucket::Day);
+        assert_eq!(candles(1260, "2024-12-31T00:00:00Z"), Bucket::Month);
     }
 }

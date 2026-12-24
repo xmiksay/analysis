@@ -8,7 +8,14 @@
 //! fn: avg                             # avg (default) | min | max | first | last | sum
 //! title: EUR rates                    # optional, ≤ 200 characters
 //! area: true                          # optional: fill under the lines
+//! style: line                         # line (default) | step | candle
+//! rebase: true                        # optional: lines as % change from their first point
+//! bars: nvda.volume                   # optional: these series as bars
 //! ```
+//!
+//! `style: candle` draws the first series (a bare slug: its OHLC) as candles,
+//! the others as lines; it excludes `rebase`. `bars` names further series,
+//! not also in `series`; both together ≤ 8.
 //!
 //! A `#` at a line's start or after a blank starts a comment. Keys are
 //! lowercase, each at most once; an unknown key, a bad value or a missing
@@ -17,7 +24,7 @@
 use chrono::Utc;
 
 use crate::domain::series::period::Period;
-use crate::domain::series::{Agg, Bucket, FieldPath};
+use crate::domain::series::{Agg, Bucket, FieldPath, PointField};
 use crate::space::slug;
 
 /// Series per chart.
@@ -32,6 +39,17 @@ pub enum ChartBucket {
     Fixed(Bucket),
 }
 
+/// How the series of `series` are drawn.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Style {
+    #[default]
+    Line,
+    /// Each value held until the next point.
+    Step,
+    /// The first series as candles (OHLC), the others as lines.
+    Candle,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ChartSpec {
     /// A slug draws the close; `slug.field` that field.
@@ -43,6 +61,11 @@ pub struct ChartSpec {
     pub agg: Agg,
     pub title: Option<String>,
     pub area: bool,
+    pub style: Style,
+    /// Lines as % change from their first point.
+    pub rebase: bool,
+    /// Series drawn as bars.
+    pub bars: Vec<FieldPath>,
 }
 
 /// `line` without its comment.
@@ -55,6 +78,25 @@ fn uncommented(line: &str) -> &str {
         prev_blank = c.is_whitespace();
     }
     line
+}
+
+/// The distinct field paths of a comma-separated list (line `line_no`).
+fn paths(value: &str, line_no: usize) -> Result<Vec<FieldPath>, String> {
+    let bad = |what: &str| format!("line {line_no}: invalid {what}");
+    let mut out: Vec<FieldPath> = Vec::new();
+    for s in value.split(',').map(str::trim) {
+        let path = FieldPath::parse(s).ok_or_else(|| bad("series field"))?;
+        if slug::shape(&path.slug, 1, crate::domain::validate::SLUG_MAX).is_err() {
+            return Err(bad("series slug"));
+        }
+        if !out.contains(&path) {
+            out.push(path);
+        }
+        if out.len() > MAX_SERIES {
+            return Err(format!("at most {MAX_SERIES} series per chart"));
+        }
+    }
+    Ok(out)
 }
 
 fn bool_value(v: &str) -> Option<bool> {
@@ -85,20 +127,8 @@ pub fn parse(body: &str) -> Result<ChartSpec, String> {
         seen.push(key.to_string());
         let bad = |what: &str| format!("line {line_no}: invalid {what}");
         match key {
-            "series" => {
-                for s in value.split(',').map(str::trim) {
-                    let path = FieldPath::parse(s).ok_or_else(|| bad("series field"))?;
-                    if slug::shape(&path.slug, 1, crate::domain::validate::SLUG_MAX).is_err() {
-                        return Err(bad("series slug"));
-                    }
-                    if !spec.series.contains(&path) {
-                        spec.series.push(path);
-                    }
-                }
-                if spec.series.len() > MAX_SERIES {
-                    return Err(format!("at most {MAX_SERIES} series per chart"));
-                }
-            }
+            "series" => spec.series = paths(value, line_no)?,
+            "bars" => spec.bars = paths(value, line_no)?,
             "from" | "to" => {
                 let (from, to) = if key == "from" {
                     (Some(value), None)
@@ -134,11 +164,38 @@ pub fn parse(body: &str) -> Result<ChartSpec, String> {
                 spec.title = (!value.is_empty()).then(|| value.to_string());
             }
             "area" => spec.area = bool_value(value).ok_or_else(|| bad("area"))?,
+            "rebase" => spec.rebase = bool_value(value).ok_or_else(|| bad("rebase"))?,
+            "style" => {
+                spec.style = match value {
+                    "line" => Style::Line,
+                    "step" => Style::Step,
+                    "candle" => Style::Candle,
+                    _ => return Err(bad("style")),
+                }
+            }
             _ => return Err(format!("line {line_no}: unknown key `{key}`")),
         }
     }
     if spec.series.is_empty() {
         return Err("`series` is required".into());
+    }
+    if let Some(both) = spec.series.iter().find(|p| spec.bars.contains(p)) {
+        return Err(format!("`{both}` is in both `series` and `bars`"));
+    }
+    if spec.series.len() + spec.bars.len() > MAX_SERIES {
+        return Err(format!("at most {MAX_SERIES} series per chart"));
+    }
+    if spec.style == Style::Candle {
+        if spec.rebase {
+            return Err("`rebase` does not go with `style: candle`".into());
+        }
+        if spec
+            .series
+            .first()
+            .is_some_and(|p| p.field != PointField::Close)
+        {
+            return Err("`style: candle` draws the first series' OHLC: name it by its slug".into());
+        }
     }
     if let (Some(f), Some(t)) = (&spec.from, &spec.to) {
         Period::parse(Some(f), Some(t), Utc::now()).map_err(|_| "`to` is before `from`")?;
@@ -171,6 +228,7 @@ mod tests {
                 agg: Agg::Last,
                 title: Some("EUR#1 rates".into()),
                 area: true,
+                ..ChartSpec::default()
             }
         );
         let min = parse("series: a").expect("minimal");
@@ -209,6 +267,42 @@ mod tests {
         assert_eq!(
             err(&format!("series: a\ntitle: {}", "t".repeat(201))),
             "line 2: invalid title (too long)"
+        );
+    }
+
+    #[test]
+    fn reads_styles_rebase_and_bars() {
+        let s =
+            parse("series: a, b\nstyle: step\nrebase: yes\nbars: a.volume, a.gap_pct, a.volume")
+                .expect("spec");
+        assert_eq!((s.style, s.rebase), (Style::Step, true));
+        let bars: Vec<String> = s.bars.iter().map(ToString::to_string).collect();
+        assert_eq!(bars, ["a.volume", "a.gap_pct"]);
+        assert_eq!(parse("series: a").expect("default").style, Style::Line);
+        assert!(parse("series: a.close, b\nstyle: candle\nbars: a.volume").is_ok());
+        let err = |body: &str| parse(body).expect_err(body);
+        assert_eq!(err("series: a\nstyle: area"), "line 2: invalid style");
+        assert_eq!(err("series: a\nrebase: 1"), "line 2: invalid rebase");
+        assert_eq!(
+            err("series: a\nbars: a.vol"),
+            "line 2: invalid series field"
+        );
+        assert_eq!(err("bars: a"), "`series` is required");
+        assert_eq!(
+            err("series: a, b.volume\nbars: b.volume"),
+            "`b.volume` is in both `series` and `bars`"
+        );
+        assert_eq!(
+            err("series: a,b,c,d,e\nbars: f,g,h,i"),
+            "at most 8 series per chart"
+        );
+        assert_eq!(
+            err("series: a\nstyle: candle\nrebase: true"),
+            "`rebase` does not go with `style: candle`"
+        );
+        assert_eq!(
+            err("series: a.high, b\nstyle: candle"),
+            "`style: candle` draws the first series' OHLC: name it by its slug"
         );
     }
 }
