@@ -160,6 +160,16 @@ Decided 2026-12-24 (an extension of C):
 - The local systemd timer `triage-beh` (06 / 12 / 18) stays unchanged: the server fetches, the routine only
   reads. Failed connectors show in `work_queue`.
 
+**Done 2026-12-24.** v0.5.0 released; 25 starter series created on prod. Left out / open:
+
+- `hypo-objem-nove` is left out until the ARAD key exists (its indicator code is unknown).
+- `hypo-sazba-nove` uses the unverified candidate indicator `SMIRNOOBUVMIRS405CZK011111`.
+- The ČNB PRIBOR daily file has been stuck on the 16 Dec 2026 fixing since then; `pribor-3m` stays, to be
+  checked.
+- The FRED, Tiingo and ARAD series wait on their keys (`key_missing`).
+- v0.5.1: the snapshot rounds values to 4 decimals, `yoy_pct` writes 2 decimals (the `cz-cpi-yoy` history
+  is rewritten by a manual backfill), `change_1d` only against a point ≤ 5 days old.
+
 ## Not in this phase
 
 Intraday data; a generic CSV / URL connector; indices from a paid source (EODHD — `spy` stands in for the

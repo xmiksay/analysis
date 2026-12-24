@@ -135,15 +135,17 @@ A point write holds the series row (`FOR NO KEY UPDATE`): the writes of one seri
 series (all filters apply together); **the first 200 by slug** → `{as_of, rows, total, truncated}` (`total`: the
 series that matched, counted in the same statement; `truncated: true` when more than the rows). The MCP output
 grows with the rows (a 200-row table is large but bounded); filter by `topic` / `series` to keep it short. A row, computed in **one statement** (per
-series a few primary-key probes and short range scans: 52 weeks, 3 months, the last month), derived
-numbers rounded to 2 decimals:
+series a few primary-key probes and short range scans: 52 weeks, 3 months, the last month). Rounded for
+reading: values (`last` and `min_52w` / `max_52w`, their value and OHLC; not the volume) to at most **4
+decimals** (an FX quote like 22.915 stays exact; the MCP table drops trailing zeros: `4`, `2.3928`), derived
+numbers to **2 decimals** — the changes are computed from the unrounded values:
 
 | Field | Meaning |
 |---|---|
 | `series`, `name`, `unit` | the series |
 | `last` | the latest point (with its OHLCV), `null` without points |
-| `change_1d` | against the **previous point** |
-| `change_1m`, `change_1y`, `change_5y` | against the last point **at or before now − 1 month / 1 year / 5 years** (`null` without one) |
+| `change_1d` | against the **previous point, only when it lies at most 5 days before the last one** (a weekend or a holiday of a daily series); otherwise `null` (`—` in the table): a monthly or a rarely changing series (the repo rate) has no 1d change |
+| `change_1m`, `change_1y`, `change_5y` | against the last point **at or before now − 1 month / 1 year / 5 years** (`null` without one; counted from now, not from the last point) |
 | `change_unit` | `pct` (% of \|base\|; `null` from 0) or, for a series of unit `%`, `pp` (percentage points: the difference) |
 | `min_52w`, `max_52w` | the lowest / highest point of the last 52 weeks (the earliest of equal ones) |
 | `last_change` | `%` series only: when its value last changed — the first point of the current run of equal values |

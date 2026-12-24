@@ -519,7 +519,7 @@ trusts each other should not pay the agent's work twice — a space can read ano
 | 9 | Share & export | A: shares (frozen snapshots, frozen images, expiry, refresh, revoke, 1000 per space), the public page `/s/{token}` on the base host, PDFs through mdcast (stored per share, direct export for members), cleanup + GC; B: their UI (Share & export above) |
 | 10 | Time series, charts, diagrams | A: series + points (merge upsert, caps, period delete), bucketed reads and queries citing their points, REST + MCP, ```` ```chart ```` blocks with our SVG line chart, ```` ```mermaid ```` through mermaid-svg, the SVG sanitizer, `POST /api/render` with its cache, the SPA CSP, blocks frozen in shares / PDFs; B: the UI (Time series above) |
 | 11 | Public and shared spaces | A: visibility, read grants (publisher) + follows (reader), `ReadScope` reads of topics / pages / analyses, `/@{space}/` reads + merged search + MCP `space`, cross-space links, public pages `/p/{space}/` + the landing directory + indexing; B: the UI (Public and shared spaces above) |
-| 12 | Series connectors | A: OHLCV points, connectors + per-space keys, the daily sync worker, gaps, `series_snapshot`; B: step / rebase / bar / candle charts + attribution; C: the UI; D: starter series + skills ([`plan/series-connectors.md`](plan/series-connectors.md)) |
+| 12 | Series connectors | A: OHLCV points, connectors + per-space keys, the daily sync worker, gaps, `series_snapshot`; B: step / rebase / bar / candle charts + attribution; C: the UI; D: starter series + skills ([`plan/series-connectors.md`](plan/series-connectors.md)); done: v0.5.0 with 25 series on prod, v0.5.1 snapshot rounding + 1d rule |
 
 Later (not planned in detail): semantic search, OAuth for MCP, scheduled jobs / in-system agent, notifications.
 
@@ -541,7 +541,8 @@ Later (not planned in detail): semantic search, OAuth for MCP, scheduled jobs / 
 
 Detailed in [`plan/series-connectors.md`](plan/series-connectors.md): OHLCV points, per-series connectors
 (ČNB, ČSÚ, ECB, FRED, ARAD, Tiingo, Twelve Data) synced daily by the server, gaps, `series_snapshot` for the
-agent, step / rebase / bar / candle charts, the 26 starter series.
+agent, step / rebase / bar / candle charts, the 26 starter series (25 created on prod, `hypo-objem-nove`
+waits on its ARAD indicator).
 
 ### Later: site settings
 
