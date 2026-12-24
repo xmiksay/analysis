@@ -116,6 +116,27 @@ Series page: connector form (kind, params by kind, transform), sync state (`sync
 written), buttons **Sync** and **Backfill** (editor); the attribution; candle / bar / step charts in the
 reader and editor preview; the topic page's series chart uses `step` for `%` series.
 
+Decided 2026-12-24 (an extension of C):
+
+- **Pinned series**: `pinned: bool` (default `false`), a merge field of the series write (REST, MCP, the series
+  form's "Pin to dashboard"); the list marks pinned series.
+- **Snapshot**: `pinned=true` (only pinned, with the other filters) and `spark=true` (per row the last value of
+  each week of the last 52, oldest first, ≤ 53 — one extra bounded statement, no per-series query); each row
+  carries its linked topics `{slug, title}`; the MCP table ignores the sparkline. The slug `overview` is reserved
+  like `snapshot`.
+- **Snapshot cache**: per process, 10 minutes, keyed by space and normalized query, ≤ 256 entries; dropped for the
+  space by every series / points / sync / topic-link write and every topic write; a failure is never kept.
+- **Markets overview** (`/series/overview`, nav "Markets" next to Series, linked from the series list): one
+  snapshot with sparklines, grouped along the topic tree from the SPA's topic store — a top-level topic whose
+  subtree has series is a group, a subtopic with series of its own a subgroup with a breadcrumb (`Trhy › ČNB`), in
+  tree order, the parent's own series first; a series under each of its most specific linked topics (a link that
+  is an ancestor of another of its links is skipped; unrelated links: listed under each); series without a known
+  topic in "Other", last. Columns: name, topic, last (date; `%` series: the date of the last change), 1d / 1m / 1y
+  / 5y with arrows (pp for `%`), 52w min–max, volume ×3m, max gap 1m, a client-side SVG sparkline; topic, 5y,
+  52w, volume and gap hide below `lg`.
+- **Dashboard widget** "Markets": the pinned series (name, last, 1d, 1m, sparkline) and "Full overview →";
+  without pinned series hidden from viewers, a one-line hint for editors.
+
 ## D — starter series and the routine
 
 - The 26 starter series, created over MCP with connectors and topic links (after A–C are deployed):

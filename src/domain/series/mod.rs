@@ -17,6 +17,7 @@ pub mod repo;
 pub mod routes;
 pub mod service;
 pub mod snapshot;
+pub mod snapshot_cache;
 pub mod sync;
 
 use chrono::{DateTime, Utc};
@@ -68,6 +69,10 @@ pub struct SeriesInput {
     #[serde(default)]
     #[schema(value_type = Option<ConnectorInput>)]
     pub connector: Patch<ConnectorInput>,
+    /// Shown on the dashboard's markets widget (`null`: `false`, the default).
+    #[serde(default)]
+    #[schema(value_type = Option<bool>)]
+    pub pinned: Patch<bool>,
 }
 
 /// `POST /api/series`: a new series only (its slug taken: 409 `exists`).
@@ -90,6 +95,9 @@ pub struct SeriesCreate {
     /// As in [`SeriesInput`].
     #[serde(default)]
     pub connector: Option<ConnectorInput>,
+    /// As in [`SeriesInput`] (default `false`).
+    #[serde(default)]
+    pub pinned: Option<bool>,
 }
 
 impl SeriesCreate {
@@ -101,6 +109,7 @@ impl SeriesCreate {
             description: self.description.map_or(Patch::Missing, Patch::Value),
             topics: self.topics.map_or(Patch::Missing, Patch::Value),
             connector: self.connector.map_or(Patch::Missing, Patch::Value),
+            pinned: self.pinned.map_or(Patch::Missing, Patch::Value),
         };
         (self.slug, input)
     }
@@ -112,6 +121,7 @@ pub struct SeriesFields {
     pub name: String,
     pub unit: String,
     pub description: String,
+    pub pinned: bool,
 }
 
 impl SeriesInput {
@@ -131,6 +141,7 @@ impl SeriesInput {
             name: crate::extract::text("name", &validate::stored_line(name), validate::TITLE_MAX)?,
             unit: validate::optional("unit", Some(&unit), UNIT_MAX)?,
             description: validate::optional("description", Some(&description), DESCRIPTION_MAX)?,
+            pinned: self.pinned.or_empty(c.map(|s| s.pinned)),
         })
     }
 }
@@ -189,6 +200,8 @@ pub struct Series {
     pub attribution: Option<Attribution>,
     /// The connector's sync (`null` without one).
     pub sync: Option<connector::SyncState>,
+    /// Shown on the dashboard's markets widget.
+    pub pinned: bool,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -206,6 +219,7 @@ pub struct SeriesSummary {
     /// As in [`Series`].
     pub connector: Option<Connector>,
     pub sync: Option<connector::SyncState>,
+    pub pinned: bool,
     pub updated_at: DateTime<Utc>,
 }
 

@@ -68,7 +68,7 @@ pub async fn create(
     let (slug, input) = body.split();
     let s = service::create(&state.db, scope.space_id, &slug, input).await?;
     // A chart of this slug may have drawn `unknown series`.
-    state.render.forget_charts(scope.space_id);
+    state.series_changed(scope.space_id);
     Ok((StatusCode::CREATED, Json(s)))
 }
 
@@ -89,6 +89,7 @@ pub async fn link_topic(
     Path((slug, topic)): Path<(String, String)>,
 ) -> Result<StatusCode, AppError> {
     service::link(&state.db, scope.space_id, &slug, &topic, true).await?;
+    state.snapshots.forget_space(scope.space_id);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -107,6 +108,7 @@ pub async fn unlink_topic(
     Path((slug, topic)): Path<(String, String)>,
 ) -> Result<StatusCode, AppError> {
     service::link(&state.db, scope.space_id, &slug, &topic, false).await?;
+    state.snapshots.forget_space(scope.space_id);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -133,7 +135,7 @@ pub async fn put(
 ) -> Result<(StatusCode, Json<Series>), AppError> {
     let (s, created) = service::upsert(&state.db, scope.space_id, &slug, body).await?;
     // A chart shows the series' name and unit.
-    state.render.forget_charts(scope.space_id);
+    state.series_changed(scope.space_id);
     let status = if created {
         StatusCode::CREATED
     } else {
@@ -156,7 +158,7 @@ pub async fn delete(
     Path(slug): Path<String>,
 ) -> Result<StatusCode, AppError> {
     service::delete(&state.db, scope.space_id, &slug).await?;
-    state.render.forget_charts(scope.space_id);
+    state.series_changed(scope.space_id);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -203,7 +205,7 @@ pub async fn write_points(
 ) -> Result<Json<PointsWritten>, AppError> {
     let r = points::write(&state.db, scope.space_id, &slug, &body).await?;
     // Their charts redraw at once, not after the cache's minute.
-    state.render.forget_charts(scope.space_id);
+    state.series_changed(scope.space_id);
     Ok(Json(r))
 }
 
@@ -226,7 +228,7 @@ pub async fn delete_points(
 ) -> Result<Json<PointsDeleted>, AppError> {
     let r = points::delete(&state.db, scope.space_id, &slug, &q).await?;
     // Their charts redraw at once, not after the cache's minute.
-    state.render.forget_charts(scope.space_id);
+    state.series_changed(scope.space_id);
     Ok(Json(r))
 }
 
@@ -260,7 +262,9 @@ pub async fn query(
         (status = 200, description = "≤ 50 series by slug summed up: last value, changes \
             1d / 1m / 1y / 5y (`%` series: percentage points and the date of the last \
             change), 52-week range, volume against its 3-month average, the last month's \
-            largest gap (viewer+)", body = SeriesSnapshot),
+            largest gap; `pinned=true`: only pinned series; `spark=true`: weekly closes \
+            of 52 weeks per row; served from a per-process cache for up to 10 minutes, \
+            dropped by any series or topic write of the space (viewer+)", body = SeriesSnapshot),
         (status = 422, description = "`validation` (`topic` = `unknown`, `series` = `unknown` \
             / `too_many`)", body = ErrorBody),
     )
@@ -270,9 +274,8 @@ pub async fn snapshot(
     scope: Viewer,
     Params(q): Params<SeriesSnapshotQuery>,
 ) -> Result<Json<SeriesSnapshot>, AppError> {
-    Ok(Json(
-        service::snapshot::snapshot(&state.db, scope.space_id, &q).await?,
-    ))
+    let snap = service::snapshot::snapshot(&state.db, &state.snapshots, scope.space_id, &q).await?;
+    Ok(Json(SeriesSnapshot::clone(&snap)))
 }
 
 #[utoipa::path(

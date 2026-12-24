@@ -29,6 +29,10 @@ use crate::error::AppError;
 use crate::patch::Patch;
 use crate::space;
 
+/// Slugs a new series cannot take: `GET /api/series/snapshot` and the SPA's
+/// `/series/overview` would shadow them.
+pub const RESERVED: [&str; 2] = ["snapshot", "overview"];
+
 /// The series of a path slug, or 404.
 pub async fn find(
     db: &impl ConnectionTrait,
@@ -129,6 +133,7 @@ pub async fn list(
                 last: last.remove(&s.id),
                 connector,
                 sync,
+                pinned: s.pinned,
                 updated_at: s.updated_at,
             }
         })
@@ -156,6 +161,7 @@ pub async fn view(db: &impl ConnectionTrait, s: SeriesModel) -> Result<Series, A
         connector,
         attribution,
         sync,
+        pinned: s.pinned,
         created_at: s.created_at,
         updated_at: s.updated_at,
     })
@@ -206,8 +212,7 @@ async fn save(
     if create_only && existing.is_some() {
         return Err(AppError::Conflict("exists"));
     }
-    // `GET /api/series/snapshot` would shadow it.
-    if existing.is_none() && slug == "snapshot" {
+    if existing.is_none() && RESERVED.contains(&slug.as_str()) {
         return Err(AppError::field("slug", "reserved"));
     }
     let fields = input.merge(existing.as_ref())?;

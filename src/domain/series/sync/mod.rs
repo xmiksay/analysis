@@ -56,7 +56,7 @@ async fn run(state: &AppState, claim: &SyncClaim, rate_limited: bool) -> Result<
     )
     .await?;
     if out.points > 0 {
-        state.render.forget_charts(claim.space_id);
+        state.series_changed(claim.space_id);
     }
     Ok(out.rate_limited)
 }

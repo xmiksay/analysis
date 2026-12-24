@@ -3,6 +3,7 @@ import { flushPromises } from "@vue/test-utils";
 import type { FollowView } from "@/api/types";
 import { analysisView, pageView } from "@/test/content";
 import { calls, mockApi, mountApp, spaceCtx } from "@/test/helpers";
+import { LAZY_ROUTE_MS } from "@/test/forms";
 
 const AT = "2026-12-03T12:00:00Z";
 const follow = (slug: string, name: string): FollowView => ({ publisher: { slug, name }, description: "", via: "grant", created_at: AT });
@@ -132,7 +133,7 @@ describe("cross-space links in the own space's records", () => {
     mockApi({ "GET /api/shared/pub/topics": { body: { space: { slug: "pub", name: "Pub" }, items: [] } } });
     await body.find("a").trigger("click", { button: 0 });
     // The reader views load lazily.
-    await vi.waitFor(() => expect(router.currentRoute.value.path).toBe("/@pub/analyses/b"));
+    await vi.waitFor(() => expect(router.currentRoute.value.path).toBe("/@pub/analyses/b"), { timeout: LAZY_ROUTE_MS });
   });
 
   it("are muted on overview pages too", async () => {

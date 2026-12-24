@@ -67,6 +67,8 @@ pub async fn put(
     Body(body): Body<TopicInput>,
 ) -> Result<(StatusCode, Json<Saved<Topic>>), AppError> {
     let (t, created, warnings) = service::upsert(&state.db, scope.space_id, &slug, body).await?;
+    // A series snapshot shows topic titles and filters by the tree.
+    state.snapshots.forget_space(scope.space_id);
     let item = service::view(&state.db, &t).await?;
     let status = if created {
         StatusCode::CREATED
@@ -91,5 +93,6 @@ pub async fn delete(
     Path(slug): Path<String>,
 ) -> Result<StatusCode, AppError> {
     service::delete(&state.db, scope.space_id, &slug).await?;
+    state.snapshots.forget_space(scope.space_id);
     Ok(StatusCode::NO_CONTENT)
 }

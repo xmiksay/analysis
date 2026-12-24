@@ -23,6 +23,17 @@ pub struct SeriesSnapshotQuery {
     pub topic: Option<String>,
     /// Only these series: slugs, comma-separated (≤ 50; unknown → 422).
     pub series: Option<String>,
+    /// `true`: only the pinned series (with `topic` / `series`: both apply).
+    pub pinned: Option<bool>,
+    /// `true`: each row gets `spark`, its weekly closes of the last 52 weeks.
+    pub spark: Option<bool>,
+}
+
+/// A topic a snapshot row is linked to.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, ToSchema)]
+pub struct SnapshotTopic {
+    pub slug: String,
+    pub title: String,
 }
 
 /// How a row's changes are expressed.
@@ -61,6 +72,13 @@ pub struct SeriesSnapshotRow {
     /// The largest |gap| of the last month (%), and its date.
     pub max_gap_pct: Option<f64>,
     pub max_gap_at: Option<DateTime<Utc>>,
+    pub pinned: bool,
+    /// The linked topics, by slug.
+    pub topics: Vec<SnapshotTopic>,
+    /// With `spark=true`: the last close of each week (ISO, UTC) of the last
+    /// 52 weeks that has points, oldest first (≤ 53).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spark: Option<Vec<f64>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, ToSchema)]
@@ -99,6 +117,7 @@ impl Horizons {
 /// What SQL read of one series.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Facts {
+    pub id: uuid::Uuid,
     pub slug: String,
     pub name: String,
     pub unit: String,
@@ -113,6 +132,7 @@ pub struct Facts {
     pub avg_volume_3m: Option<f64>,
     pub max_gap: Option<(DateTime<Utc>, Option<f64>)>,
     pub last_change: Option<DateTime<Utc>>,
+    pub pinned: bool,
 }
 
 fn round2(v: f64) -> Option<f64> {
@@ -156,6 +176,9 @@ impl Facts {
             last: self.last,
             min_52w: self.min_52w,
             max_52w: self.max_52w,
+            pinned: self.pinned,
+            topics: Vec::new(),
+            spark: None,
         }
     }
 }

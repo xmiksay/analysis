@@ -28,7 +28,7 @@ const notice = useNoticeStore();
 const load = useAction();
 const f = useEditForm<Model>();
 
-type Model = { slug: string; name: string; unit: string; description: string; topics: string[]; connector: ConnectorModel };
+type Model = { slug: string; name: string; unit: string; description: string; topics: string[]; pinned: boolean; connector: ConnectorModel };
 /** docs/api/series.md → Series. */
 const UNIT_MAX = 40;
 const DESCRIPTION_MAX = 2000;
@@ -40,6 +40,7 @@ const toModel = (s: Series): Model => ({
   unit: s.unit,
   description: s.description,
   topics: [...s.topics],
+  pinned: s.pinned,
   connector: connectorModel(s.connector),
 });
 // `connector` is sent whole when it changed (the server replaces the stored one).
@@ -48,6 +49,7 @@ const toInput = (m: Model): SeriesInput => ({
   unit: m.unit,
   description: m.description,
   topics: [...m.topics].sort(),
+  pinned: m.pinned,
   connector: connectorInput(m.connector),
 });
 
@@ -69,7 +71,7 @@ async function init(): Promise<void> {
     if (slug !== props.slug || detail?.slug !== slug) return;
     f.start(toModel(detail));
   } else {
-    f.start({ slug: "", name: "", unit: "", description: "", topics: [], connector: connectorModel(null) });
+    f.start({ slug: "", name: "", unit: "", description: "", topics: [], pinned: false, connector: connectorModel(null) });
   }
 }
 watch(() => props.slug, () => void load.run(init), { immediate: true });
@@ -110,6 +112,10 @@ function submit() {
         <Field :label="t('series.topics')" :error="f.fieldError('topics')" name="topics">
           <TopicCheckboxes v-model="f.model.value.topics" />
         </Field>
+        <label class="flex items-center gap-2 text-sm">
+          <input v-model="f.model.value.pinned" type="checkbox" data-test="pinned" />
+          {{ t("markets.pin") }}
+        </label>
         <Field
           :label="t('series.description')"
           :hint="t('series.descriptionHint', { n: f.model.value.description.length, max: DESCRIPTION_MAX })"

@@ -4,6 +4,8 @@
 //! weeks for min / max, 3 months of volume, the last month's gaps; a `%`
 //! series also scans back over its current run of equal values).
 
+use std::collections::HashMap;
+
 use chrono::{DateTime, Utc};
 use sea_orm::{ConnectionTrait, FromQueryResult};
 use uuid::Uuid;
@@ -15,6 +17,7 @@ use crate::repo_util::{Sql, subtree};
 
 #[derive(Debug, FromQueryResult)]
 struct Row {
+    id: Uuid,
     slug: String,
     name: String,
     unit: String,
@@ -36,6 +39,7 @@ struct Row {
     gap_ts: Option<DateTime<Utc>>,
     gap_pct: Option<f64>,
     last_change: Option<DateTime<Utc>>,
+    pinned: bool,
 }
 
 fn point(ts: Option<DateTime<Utc>>, value: Option<f64>) -> Option<Point> {
@@ -53,6 +57,7 @@ impl From<Row> for Facts {
             ..p
         });
         Facts {
+            id: r.id,
             slug: r.slug,
             name: r.name,
             unit: r.unit,
@@ -66,18 +71,20 @@ impl From<Row> for Facts {
             avg_volume_3m: r.avg_volume,
             max_gap: r.gap_ts.map(|at| (at, r.gap_pct)),
             last_change: r.last_change,
+            pinned: r.pinned,
         }
     }
 }
 
 /// The facts of the space's series by slug (`topic`: linked to it or a
-/// subtopic; `slugs`: only these), at most [`MAX_ROWS`] + 1 (the caller
+/// subtopic; `slugs`: only these; `pinned`: only pinned ones), at most [`MAX_ROWS`] + 1 (the caller
 /// tells a truncation).
 pub async fn facts(
     db: &impl ConnectionTrait,
     space_id: Uuid,
     topic: Option<Uuid>,
     slugs: Option<Vec<String>>,
+    pinned: bool,
     h: Horizons,
 ) -> anyhow::Result<Vec<Facts>> {
     let mut q = Sql::new("");
@@ -94,6 +101,9 @@ pub async fn facts(
     if let Some(slugs) = slugs {
         filter.push_str(&format!(" AND slug = ANY({}::text[])", q.bind(slugs)));
     }
+    if pinned {
+        filter.push_str(" AND pinned");
+    }
     let lim = q.bind(i64::try_from(MAX_ROWS + 1).unwrap_or(i64::MAX));
     let (m1, y1, y5, w52, m3) = (
         q.bind(h.month),
@@ -108,9 +118,9 @@ pub async fn facts(
     let (base_1m, base_1y, base_5y) = (before(&m1), before(&y1), before(&y5));
     let month_gaps = gaps::rows_of(&s, "s.id", Some(&m1), None);
     q.push(&format!(
-        "WITH s AS (SELECT id, slug, name, unit FROM series WHERE space_id = {s}{filter} \
+        "WITH s AS (SELECT id, slug, name, unit, pinned FROM series WHERE space_id = {s}{filter} \
            ORDER BY slug LIMIT {lim}) \
-         SELECT s.slug, s.name, s.unit, l.ts AS last_ts, l.value AS last_value, \
+         SELECT s.id, s.slug, s.name, s.unit, s.pinned, l.ts AS last_ts, l.value AS last_value, \
            l.open AS last_open, l.high AS last_high, l.low AS last_low, \
            l.volume AS last_volume, \
            (SELECT value {of} AND p.ts < l.ts ORDER BY p.ts DESC LIMIT 1) AS prev_value, \
@@ -139,4 +149,37 @@ pub async fn facts(
         .into_iter()
         .map(Facts::from)
         .collect())
+}
+
+#[derive(Debug, FromQueryResult)]
+struct WeekRow {
+    series_id: Uuid,
+    value: f64,
+}
+
+/// The last value of each ISO week (UTC) from `from` per series of `ids`,
+/// oldest first: one bounded scan of the period (52 weeks of points).
+pub async fn weekly_last(
+    db: &impl ConnectionTrait,
+    space_id: Uuid,
+    ids: Vec<Uuid>,
+    from: DateTime<Utc>,
+) -> anyhow::Result<HashMap<Uuid, Vec<f64>>> {
+    let mut out: HashMap<Uuid, Vec<f64>> = HashMap::new();
+    if ids.is_empty() {
+        return Ok(out);
+    }
+    let mut q = Sql::new("");
+    let (s, ids, from) = (q.bind(space_id), q.bind(ids), q.bind(from));
+    q.push(&format!(
+        "SELECT series_id, (array_agg(value ORDER BY ts DESC))[1] AS value \
+         FROM series_points WHERE space_id = {s} AND series_id = ANY({ids}::uuid[]) \
+           AND ts >= {from} \
+         GROUP BY series_id, date_trunc('week', ts, 'UTC') \
+         ORDER BY series_id, date_trunc('week', ts, 'UTC')"
+    ));
+    for r in q.all::<WeekRow>(db).await? {
+        out.entry(r.series_id).or_default().push(r.value);
+    }
+    Ok(out)
 }

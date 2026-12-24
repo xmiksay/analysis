@@ -1,0 +1,29 @@
+{
+  "title": "Markets",
+  "asOf": "as of {at}",
+  "allSeries": "All series",
+  "none": "No series yet.",
+  "other": "Other",
+  "truncated": "Only the first 50 series by slug are shown.",
+  "pp": "pp",
+  "changedOn": "changed {date}",
+  "sparkLabel": "{name}: the last close of each week, {n} weeks",
+  "columns": {
+    "name": "Series",
+    "topic": "Topic",
+    "last": "Last",
+    "d1": "1d",
+    "m1": "1m",
+    "y1": "1y",
+    "y5": "5y",
+    "range": "52w min – max",
+    "volume": "Vol ×3m",
+    "gap": "Max gap 1m",
+    "spark": "52 weeks"
+  },
+  "widget": "Markets",
+  "fullOverview": "Full overview →",
+  "pinHint": "Pin a series in its edit form to show it here.",
+  "pin": "Pin to dashboard",
+  "pinned": "pinned"
+}

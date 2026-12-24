@@ -30,8 +30,14 @@ export function fieldError(wrapper: VueWrapper, name: string): string {
   return e.exists() ? e.text() : "";
 }
 
+/**
+ * How long a lazy route chunk may take: its first import is transformed on demand, which under a loaded machine (a
+ * cargo build alongside) took past `vi.waitFor`'s default 1 s.
+ */
+export const LAZY_ROUTE_MS = 15_000;
+
 /** Waits until the router lands on `path` (lazy route chunks load in real time), then for its requests. */
 export async function arrive(router: Router, path: string): Promise<void> {
-  await vi.waitFor(() => expect(router.currentRoute.value.path).toBe(path));
+  await vi.waitFor(() => expect(router.currentRoute.value.path).toBe(path), { timeout: LAZY_ROUTE_MS });
   await flushPromises();
 }

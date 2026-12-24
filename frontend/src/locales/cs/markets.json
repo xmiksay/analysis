@@ -1,0 +1,29 @@
+{
+  "title": "Přehled trhů",
+  "asOf": "k {at}",
+  "allSeries": "Všechny řady",
+  "none": "Zatím žádné řady.",
+  "other": "Ostatní",
+  "truncated": "Zobrazeno jen prvních 50 řad podle slugu.",
+  "pp": "p. b.",
+  "changedOn": "změna {date}",
+  "sparkLabel": "{name}: poslední hodnota každého týdne, {n} týdnů",
+  "columns": {
+    "name": "Řada",
+    "topic": "Téma",
+    "last": "Poslední",
+    "d1": "1d",
+    "m1": "1m",
+    "y1": "1r",
+    "y5": "5r",
+    "range": "52t min – max",
+    "volume": "Obj. ×3m",
+    "gap": "Max. gap 1m",
+    "spark": "52 týdnů"
+  },
+  "widget": "Trhy",
+  "fullOverview": "Celý přehled →",
+  "pinHint": "Řadu připnete v jejím formuláři úprav, pak se zobrazí zde.",
+  "pin": "Připnout na dashboard",
+  "pinned": "připnuto"
+}
