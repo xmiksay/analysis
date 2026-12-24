@@ -232,6 +232,7 @@ export const seriesSummary = (slug: string, o: Partial<SeriesSummary> = {}): Ser
   topics: [],
   point_count: 0,
   pinned: false,
+  polarity: "neutral",
   updated_at: AT,
   ...o,
 });
@@ -252,6 +253,7 @@ export const snapshotRow = (series: string, o: Partial<SeriesSnapshotRow> = {}):
   change_unit: "pct",
   last: { ts: "2026-12-20T00:00:00Z", value: 25 },
   pinned: false,
+  polarity: "neutral",
   topics: [],
   ...o,
 });

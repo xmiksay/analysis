@@ -133,6 +133,7 @@ pub async fn list(
                 connector,
                 sync,
                 pinned: s.pinned,
+                polarity: s.polarity,
                 updated_at: s.updated_at,
             }
         })
@@ -161,6 +162,7 @@ pub async fn view(db: &impl ConnectionTrait, s: SeriesModel) -> Result<Series, A
         attribution,
         sync,
         pinned: s.pinned,
+        polarity: s.polarity,
         created_at: s.created_at,
         updated_at: s.updated_at,
     })

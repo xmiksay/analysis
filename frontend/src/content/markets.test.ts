@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { SnapshotTopic } from "@/api/types";
 import { snapshotRow, topic } from "@/test/content";
-import { columnClass, COLUMNS, formatChange, groupRows, sparkPath } from "./markets";
+import { changeTone, columnClass, COLUMNS, formatChange, groupRows, sparkPath } from "./markets";
 import { buildTree } from "./tree";
 
 const tp = (slug: string): SnapshotTopic => ({ slug, title: slug.toUpperCase() });
@@ -59,6 +59,12 @@ describe("markets formatting", () => {
     expect(formatChange(0, "pp", "cs", "p. b.")).toEqual({ dir: "flat", text: "0,00 p. b." });
     expect(formatChange(null, "pct", "en", "pp")).toBeNull();
     expect(formatChange(undefined, "pct", "en", "pp")).toBeNull();
+  });
+
+  it("colors a change by the series' polarity; no change and a neutral series stay neutral", () => {
+    expect([changeTone("up", "up_good"), changeTone("down", "up_good"), changeTone("flat", "up_good")]).toEqual(["good", "bad", "neutral"]);
+    expect([changeTone("up", "up_bad"), changeTone("down", "up_bad"), changeTone("flat", "up_bad")]).toEqual(["bad", "good", "neutral"]);
+    expect([changeTone("up", "neutral"), changeTone("down", "neutral"), changeTone("flat", "neutral")]).toEqual(["neutral", "neutral", "neutral"]);
   });
 
   it("draws a sparkline in its box, oldest left; flat in the middle; nothing under two values", () => {

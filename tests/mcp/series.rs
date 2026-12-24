@@ -249,3 +249,49 @@ async fn connector_and_sync_tools() {
     }
     panic!("the sync did not finish");
 }
+
+/// `upsert_series` sets `polarity` (a merge field); `series_snapshot` carries
+/// it per row and tells the agent in its `Rise` column.
+#[tokio::test]
+async fn polarity_reaches_the_snapshot_table() {
+    let c = Ctx::new("mcp-polarity").await;
+    let e = c.editor();
+    let s = e
+        .ok(
+            "upsert_series",
+            json!({"slug": "mortgage", "name": "Mortgage", "unit": "%", "polarity": "up_bad"}),
+        )
+        .await;
+    assert_eq!(s["polarity"], "up_bad");
+    e.ok(
+        "upsert_series",
+        json!({"slug": "gdp", "name": "GDP", "polarity": "up_good"}),
+    )
+    .await;
+    e.ok("upsert_series", json!({"slug": "fx", "name": "FX"}))
+        .await;
+    let v = c.viewer();
+    let snap = v.ok("series_snapshot", json!({})).await;
+    let polarities: Vec<&serde_json::Value> = snap["rows"]
+        .as_array()
+        .expect("rows")
+        .iter()
+        .map(|r| &r["polarity"])
+        .collect();
+    assert_eq!(
+        polarities,
+        [&json!("neutral"), &json!("up_good"), &json!("up_bad")]
+    );
+    let r = v.call("series_snapshot", json!({})).await;
+    let text = r["content"][0]["text"].as_str().expect("text");
+    let line = |slug: &str| {
+        text.lines()
+            .find(|l| l.starts_with(&format!("| {slug} |")))
+            .unwrap_or_else(|| panic!("{slug}: {text}"))
+            .to_string()
+    };
+    assert!(text.contains("| Max gap 1m | Rise |"), "{text}");
+    assert!(line("mortgage").ends_with(" | bad |"), "{text}");
+    assert!(line("gdp").ends_with(" | good |"), "{text}");
+    assert!(line("fx").ends_with(" | — |"), "{text}");
+}

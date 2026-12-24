@@ -138,6 +138,14 @@ Decided 2026-12-24 (an extension of C):
 - **Dashboard widget** "Markets": the pinned series (name, last, 1d, 1m, sparkline) and "Full overview →";
   without pinned series hidden from viewers, a one-line hint for editors; a failed read shows its error.
 
+Decided 2026-12-25: **polarity**. Whether a rise is good depends on the viewpoint (a higher mortgage rate is bad
+for a borrower, good for a bank), so the space sets it per series: `polarity` `up_good` / `up_bad` / `neutral`
+(default; `null` → `neutral`), a merge field of the series write (REST, MCP `upsert_series`, the series form's
+select), in the list, the detail and every snapshot row; the MCP table's last column `Rise` (`good` / `bad` /
+`—`). The SPA colors every change by it (markets overview, dashboard widget): `up_good` a rise green and a fall
+red, `up_bad` the reverse, `neutral` muted both ways, keeping the arrow; a zero change is always neutral. Released
+with phase 13 as 0.6.0.
+
 ## D — starter series and the routine
 
 - The 26 starter series, created over MCP with connectors and topic links (after A–C are deployed):

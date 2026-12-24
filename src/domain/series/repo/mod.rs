@@ -109,6 +109,7 @@ pub async fn insert(
         unit: Set(f.unit),
         description: Set(f.description),
         pinned: Set(f.pinned),
+        polarity: Set(f.polarity),
         point_count: Set(0),
         created_at: Set(now),
         updated_at: Set(now),
@@ -130,6 +131,7 @@ pub async fn update(
     am.unit = Set(f.unit);
     am.description = Set(f.description);
     am.pinned = Set(f.pinned);
+    am.polarity = Set(f.polarity);
     am.updated_at = Set(now);
     am.update(db).await
 }

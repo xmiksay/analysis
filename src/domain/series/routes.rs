@@ -262,7 +262,7 @@ pub async fn query(
         (status = 200, description = "≤ 200 series by slug summed up (`total`: all that matched): last value, changes \
             1d / 1m / 1y / 5y (`%` series: percentage points and the date of the last \
             change), 52-week range, volume against its 3-month average, the last month's \
-            largest gap; `pinned=true`: only pinned series; `spark=true`: weekly closes \
+            largest gap, `polarity` (whether a rise is good); `pinned=true`: only pinned series; `spark=true`: weekly closes \
             of 52 weeks per row; served from a per-process cache for up to 10 minutes, \
             dropped by any series or topic write of the space (viewer+)", body = SeriesSnapshot),
         (status = 422, description = "`validation` (`topic` = `unknown`, `series` = `unknown` \

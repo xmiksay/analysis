@@ -1,6 +1,9 @@
 use chrono::{DateTime, Utc};
 
 use super::*;
+use crate::domain::kinds::SeriesPolarity;
+use crate::error::AppError;
+use repo::SeriesModel;
 
 fn reason(e: AppError) -> String {
     match e {
@@ -36,6 +39,7 @@ fn stored() -> SeriesModel {
         sync_error: None,
         synced_points: None,
         pinned: false,
+        polarity: SeriesPolarity::Neutral,
     }
 }
 
@@ -211,4 +215,17 @@ fn pinned_is_a_merge_field() {
             .pinned
     );
     assert!(!parse(r#"{"name": "N"}"#).merge(None).expect("new").pinned);
+}
+
+#[test]
+fn polarity_is_a_merge_field_defaulting_to_neutral() {
+    use SeriesPolarity::{Neutral, UpBad, UpGood};
+    let merged = |json: &str, s: Option<&SeriesModel>| parse(json).merge(s).expect(json).polarity;
+    let mut s = stored();
+    assert_eq!(merged(r#"{"name": "N"}"#, None), Neutral);
+    assert_eq!(merged(r#"{"polarity": "up_bad"}"#, Some(&s)), UpBad);
+    s.polarity = UpGood;
+    assert_eq!(merged("{}", Some(&s)), UpGood);
+    assert_eq!(merged(r#"{"polarity": null}"#, Some(&s)), Neutral);
+    assert!(serde_json::from_str::<SeriesInput>(r#"{"polarity": "up"}"#).is_err());
 }

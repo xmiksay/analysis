@@ -2356,6 +2356,7 @@ export interface components {
                 pinned: boolean;
                 /** Format: int64 */
                 point_count: number;
+                polarity: components["schemas"]["SeriesPolarity"];
                 slug: string;
                 sync?: null | components["schemas"]["SyncState"];
                 topics: string[];
@@ -2986,6 +2987,8 @@ export interface components {
             pinned: boolean;
             /** Format: int64 */
             point_count: number;
+            /** @description Whether a rise is good (`up_good`), bad (`up_bad`) or neither. */
+            polarity: components["schemas"]["SeriesPolarity"];
             slug: string;
             sync?: null | components["schemas"]["SyncState"];
             /** @description Slugs of the linked topics, alphabetical. */
@@ -3003,6 +3006,7 @@ export interface components {
             name?: string | null;
             /** @description As in [`SeriesInput`] (default `false`). */
             pinned?: boolean | null;
+            polarity?: null | components["schemas"]["SeriesPolarity"];
             /** @description The new series' slug. */
             slug: string;
             /** @description Topic slugs (≤ 100; unknown: 422). */
@@ -3033,11 +3037,19 @@ export interface components {
             name?: string | null;
             /** @description Shown on the dashboard's markets widget (`null`: `false`, the default). */
             pinned?: boolean | null;
+            polarity?: null | components["schemas"]["SeriesPolarity"];
             /** @description Topic slugs (≤ 100; unknown: 422; `null` / `[]`: none). */
             topics?: string[] | null;
             /** @description Free text, one line, ≤ 40 characters (`CZK`, `%`, `USD bn`; `null`: none). */
             unit?: string | null;
         };
+        /**
+         * @description Whether a rise of a series is good news from the space's viewpoint (a
+         *     higher mortgage rate: bad for a borrower, good for a bank); colours its
+         *     changes. `neutral`: neither (the default).
+         * @enum {string}
+         */
+        SeriesPolarity: "up_good" | "up_bad" | "neutral";
         /** @description A series linked to a topic (the topic detail). */
         SeriesRef: {
             last?: null | components["schemas"]["Point"];
@@ -3097,6 +3109,8 @@ export interface components {
             min_52w?: null | components["schemas"]["Point"];
             name: string;
             pinned: boolean;
+            /** @description Whether a rise is good (`up_good`), bad (`up_bad`) or neither. */
+            polarity: components["schemas"]["SeriesPolarity"];
             series: string;
             /**
              * @description With `spark=true`: the last close of each week (ISO, UTC) of the last
@@ -3120,6 +3134,7 @@ export interface components {
             pinned: boolean;
             /** Format: int64 */
             point_count: number;
+            polarity: components["schemas"]["SeriesPolarity"];
             slug: string;
             sync?: null | components["schemas"]["SyncState"];
             topics: string[];
@@ -5464,7 +5479,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description ≤ 200 series by slug summed up (`total`: all that matched): last value, changes 1d / 1m / 1y / 5y (`%` series: percentage points and the date of the last change), 52-week range, volume against its 3-month average, the last month's largest gap; `pinned=true`: only pinned series; `spark=true`: weekly closes of 52 weeks per row; served from a per-process cache for up to 10 minutes, dropped by any series or topic write of the space (viewer+) */
+            /** @description ≤ 200 series by slug summed up (`total`: all that matched): last value, changes 1d / 1m / 1y / 5y (`%` series: percentage points and the date of the last change), 52-week range, volume against its 3-month average, the last month's largest gap, `polarity` (whether a rise is good); `pinned=true`: only pinned series; `spark=true`: weekly closes of 52 weeks per row; served from a per-process cache for up to 10 minutes, dropped by any series or topic write of the space (viewer+) */
             200: {
                 headers: {
                     [name: string]: unknown;

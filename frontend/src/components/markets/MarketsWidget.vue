@@ -32,9 +32,9 @@ onMounted(() => void load.run(store.loadPinned));
         <RouterLink :to="seriesPath(r.series)" class="min-w-32 flex-1 font-medium hover:underline">{{ r.name }}</RouterLink>
         <span class="tabular-nums" data-test="last">{{ r.last ? formatValue(r.last.value, locale, r.unit) : "–" }}</span>
         <span class="text-xs text-slate-500">{{ t("markets.columns.d1") }}</span>
-        <Change :value="r.change_1d" :unit="r.change_unit" />
+        <Change :value="r.change_1d" :unit="r.change_unit" :polarity="r.polarity" />
         <span class="text-xs text-slate-500">{{ t("markets.columns.m1") }}</span>
-        <Change :value="r.change_1m" :unit="r.change_unit" />
+        <Change :value="r.change_1m" :unit="r.change_unit" :polarity="r.polarity" />
         <Sparkline :values="r.spark ?? []" :label="t('markets.sparkLabel', { name: r.name, n: r.spark?.length ?? 0 })" :width="72" :height="20" />
       </li>
     </ul>

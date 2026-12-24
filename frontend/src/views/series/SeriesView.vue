@@ -55,6 +55,7 @@ watch(() => props.slug, (slug) => void load.run(() => store.loadDetail(slug)), {
         </template>
         <code>{{ s.slug }}</code>
         <span v-if="s.unit" data-test="unit">{{ t("series.unitIs", { unit: s.unit }) }}</span>
+        <span v-if="s.polarity !== 'neutral'" data-test="polarity">{{ t("series.polarityIs", { what: t(`series.polarities.${s.polarity}`) }) }}</span>
         <span data-test="count">{{ t("series.count", { n: s.point_count.toLocaleString(locale) }) }}</span>
         <span>{{ t("content.updated", { at: formatDate(s.updated_at, locale) }) }}</span>
       </DetailHeader>
