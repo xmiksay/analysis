@@ -1,5 +1,5 @@
 //! `yoy_pct`: each value as its change in % against the value one year
-//! earlier. The base is the latest observation within [`TOLERANCE_DAYS`]
+//! earlier, rounded to 2 decimals. The base is the latest observation within [`TOLERANCE_DAYS`]
 //! before the same date a year ago: a monthly series finds the same month
 //! (the previous one is a month away), a daily one the last trading day.
 
@@ -17,7 +17,7 @@ pub fn base_from(from: NaiveDate) -> NaiveDate {
         .unwrap_or(from)
 }
 
-/// `obs` (sorted by date) as year-on-year changes in %; one without a base
+/// `obs` (sorted by date) as year-on-year changes in % (2 decimals); one without a base
 /// (or a base of 0) is left out; OHLC and volume are dropped.
 pub fn yoy(obs: &[Obs]) -> Vec<Obs> {
     obs.iter()
@@ -26,9 +26,15 @@ pub fn yoy(obs: &[Obs]) -> Vec<Obs> {
             let earliest = target.checked_sub_days(Days::new(TOLERANCE_DAYS))?;
             let i = obs.partition_point(|b| b.date <= target).checked_sub(1)?;
             let base = obs.get(i).filter(|b| b.date >= earliest)?;
-            (base.value != 0.0).then(|| Obs::new(o.date, (o.value / base.value - 1.0) * 100.0))
+            (base.value != 0.0).then(|| Obs::new(o.date, pct(o.value / base.value - 1.0)))
         })
         .collect()
+}
+
+/// A ratio − 1 in %, rounded to 2 decimals (more is noise of the index).
+fn pct(r: f64) -> f64 {
+    let v = (r * 10_000.0).round() / 100.0;
+    if v == 0.0 { 0.0 } else { v }
 }
 
 #[cfg(test)]
@@ -43,10 +49,6 @@ mod tests {
         Obs::new(d(s), v)
     }
 
-    fn round(v: f64) -> f64 {
-        (v * 1e6).round() / 1e6
-    }
-
     #[test]
     fn monthly_values_take_the_same_month() {
         let got = yoy(&[
@@ -55,15 +57,23 @@ mod tests {
             o("2025-12-01", 100.0),
             o("2026-10-01", 103.0),
             o("2026-11-01", 102.7),
+            o("2026-12-01", 100.0),
         ]);
-        let got: Vec<(NaiveDate, f64)> = got.iter().map(|o| (o.date, round(o.value))).collect();
+        let got: Vec<(NaiveDate, f64)> = got.iter().map(|o| (o.date, o.value)).collect();
+        // Rounded to 2 decimals: 2.3856…, 2.3928215353938187 (102.7 / 100.3)
+        // and a change of 0 (never −0).
         assert_eq!(
             got,
             [
-                (d("2026-10-01"), round((103.0 / 100.6 - 1.0) * 100.0)),
-                (d("2026-11-01"), round((102.7 / 100.3 - 1.0) * 100.0)),
+                (d("2026-10-01"), 2.39),
+                (d("2026-11-01"), 2.39),
+                (d("2026-12-01"), 0.0),
             ]
         );
+        assert!(got[2].1.is_sign_positive());
+        assert_eq!(pct(1.4084507042253502 / 100.0), 1.41);
+        assert_eq!(pct(-0.000_04), 0.0);
+        assert!(pct(-0.000_04).is_sign_positive());
     }
 
     #[test]

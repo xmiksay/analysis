@@ -2967,11 +2967,12 @@ export interface components {
             /** @description More than 200 series matched. */
             truncated: boolean;
         };
-        /** @description One series summed up; changes rounded to 2 decimals. */
+        /** @description One series summed up; values rounded to 4 decimals, changes to 2. */
         SeriesSnapshotRow: {
             /**
              * Format: double
-             * @description Against the previous point.
+             * @description Against the previous point when it lies at most 5 days before the
+             *     last one (`null` otherwise: a sparse series).
              */
             change_1d?: number | null;
             /**

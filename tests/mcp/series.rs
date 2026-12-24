@@ -114,7 +114,8 @@ async fn ohlcv_and_snapshot_tools() {
         "write_points",
         json!({"slug": "repo", "points": [
             {"ts": "2026-01-01", "value": 4.0},
-            {"ts": "2026-02-01", "value": 3.75},
+            {"ts": "2026-01-30", "value": 3.8},
+            {"ts": "2026-02-02", "value": 3.7512345},
         ]}),
     )
     .await;
@@ -165,14 +166,15 @@ async fn ohlcv_and_snapshot_tools() {
             &rows[0]["change_unit"],
             &rows[0]["change_1d"]
         ),
-        (&json!("repo"), &json!("pp"), &json!(-0.25))
+        (&json!("repo"), &json!("pp"), &json!(-0.05))
     );
     let r = v
         .call("series_snapshot", json!({"series": "nvda,repo"}))
         .await;
     let text = r["content"][0]["text"].as_str().expect("text");
     assert!(
-        text.contains("| repo | % | 3.75 | 2026-02-01 | -0.25 pb |"),
+        // Rounded to 4 decimals; Friday → Monday is a 1d change.
+        text.contains("| repo | % | 3.7512 | 2026-02-02 | -0.05 pb |"),
         "{text}"
     );
     assert!(

@@ -319,10 +319,9 @@ async fn yoy_reaches_back_a_year_for_its_bases() {
     let c = connector(ConnectorKind::CsuCpi, json!({}), ConnectorTransform::YoyPct);
     let w = Window::new(d("2026-12-24"), true);
     let got = run(&fake, &c, None, w).await.expect("cpi");
-    let want = [(102.7 / 100.3 - 1.0) * 100.0, (103.0 / 100.6 - 1.0) * 100.0];
+    // Rounded to 2 decimals: 2.3928… (102.7 / 100.3), 2.3856… (103.0 / 100.6).
     assert_eq!(got.len(), 4, "{got:?}");
-    assert!((got[3].value - want[0]).abs() < 1e-9);
-    assert!((got[2].value - want[1]).abs() < 1e-9);
+    assert_eq!((got[3].value, got[2].value), (2.39, 2.39));
     let recent = run(&fake, &c, None, Window::new(d("2026-11-05"), false))
         .await
         .expect("recent");

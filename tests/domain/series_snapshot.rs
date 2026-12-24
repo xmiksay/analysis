@@ -1,5 +1,5 @@
-//! `GET /api/series/snapshot` (phase 12 A): the changes against the previous
-//! point and the horizons, the 52-week range, volume and gap of an OHLCV
+//! `GET /api/series/snapshot` (phase 12 A): the changes against a recent
+//! previous point and the horizons, values rounded for reading, the 52-week range, volume and gap of an OHLCV
 //! series, percentage points and the last change of a `%` series, filters.
 
 use axum::http::StatusCode;
@@ -92,7 +92,8 @@ async fn snapshot_sums_series_up() {
             &rate["change_1y"],
             &rate["change_5y"]
         ],
-        [&json!(0.0), &json!(0.0), &json!(-1.5), &Value::Null]
+        // The previous point is 45 days old: no 1d change.
+        [&Value::Null, &json!(0.0), &json!(-1.5), &Value::Null]
     );
     assert_eq!(rate["last_change"], stamp(100));
     assert_eq!(rate["min_52w"]["ts"], stamp(100));
@@ -113,7 +114,8 @@ async fn snapshot_sums_series_up() {
             &stock["change_1y"],
             &stock["change_5y"]
         ],
-        [&json!(1.01), &json!(11.11), &json!(25.0), &json!(100.0)]
+        // The previous bar is 8 days old: no 1d change.
+        [&Value::Null, &json!(11.11), &json!(25.0), &json!(100.0)]
     );
     assert_eq!(
         (&stock["min_52w"]["value"], &stock["min_52w"]["ts"]),
@@ -162,4 +164,79 @@ async fn snapshot_filters() {
         .await;
     assert_eq!(field(&res, "slug"), "reserved");
     assert_eq!(c.get("/api/series/snapshot").await.status, StatusCode::OK);
+}
+
+/// 1d counts only from a point at most 5 days before the last; values are
+/// rounded to 4 decimals (an FX quote of 3 stays exact).
+#[tokio::test]
+async fn snapshot_rounds_and_limits_1d() {
+    let c = Ctx::new("snapshot-1d").await;
+    let series: [(&str, &str, Value); 4] = [
+        // Friday → Monday.
+        (
+            "weekend",
+            "CZK",
+            json!([{"ts": "2026-12-17", "value": 1.0}, {"ts": "2026-12-18", "value": 25.0},
+                   {"ts": "2026-12-21", "value": 25.5}]),
+        ),
+        // Exactly 5 days (a holiday) still counts.
+        (
+            "holiday",
+            "CZK",
+            json!([{"ts": "2026-12-19", "value": 100.0}, {"ts": "2026-12-24", "value": 101.0}]),
+        ),
+        // 6 days: a sparse series has no 1d change.
+        (
+            "sparse",
+            "%",
+            json!([{"ts": "2026-10-31", "value": 3.5}, {"ts": "2026-11-06", "value": 3.75}]),
+        ),
+        (
+            "fx",
+            "CZK",
+            json!([{"ts": ago(30), "value": 24.0}, {"ts": ago(1), "value": 22.915}]),
+        ),
+    ];
+    for (slug, unit, points) in series {
+        c.ok(
+            &format!("/api/series/{slug}"),
+            json!({"name": slug, "unit": unit}),
+        )
+        .await;
+        write(&c, slug, points).await;
+    }
+    c.ok("/api/series/cpi", json!({"name": "CPI", "unit": "%"}))
+        .await;
+    write(
+        &c,
+        "cpi",
+        json!([
+            {"ts": ago(200), "value": 1.4084507042253502},
+            {"ts": ago(100), "value": 2.6919242273180544},
+            {"ts": ago(31), "value": 2.3928215353938187},
+        ]),
+    )
+    .await;
+    let snap = c.json("/api/series/snapshot").await;
+    let row = |slug: &str| {
+        snap["rows"]
+            .as_array()
+            .expect("rows")
+            .iter()
+            .find(|r| r["series"] == slug)
+            .cloned()
+            .expect(slug)
+    };
+    assert_eq!(row("weekend")["change_1d"], json!(2.0));
+    assert_eq!(row("holiday")["change_1d"], json!(1.0));
+    assert_eq!(row("sparse")["change_1d"], Value::Null);
+    let fx = row("fx");
+    assert_eq!(fx["last"]["value"], json!(22.915));
+    assert_eq!(fx["change_1d"], Value::Null);
+    let cpi = row("cpi");
+    assert_eq!(cpi["last"], json!({"ts": stamp(31), "value": 2.3928}));
+    assert_eq!(
+        (&cpi["min_52w"]["value"], &cpi["max_52w"]["value"]),
+        (&json!(1.4085), &json!(2.6919))
+    );
 }

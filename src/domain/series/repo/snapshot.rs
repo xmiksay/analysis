@@ -1,6 +1,6 @@
 //! The agent's summary of up to [`MAX_ROWS`] series in one statement: per
 //! series a bounded set of primary-key probes (the last point, the one
-//! before it, the last at or before each horizon) and short range scans (52
+//! before it within [`DAY_CHANGE_MAX_DAYS`], the last at or before each horizon) and short range scans (52
 //! weeks for min / max, 3 months of volume, the last month's gaps; a `%`
 //! series also scans back over its current run of equal values).
 
@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use super::gaps;
 use crate::domain::series::Point;
-use crate::domain::series::snapshot::{Facts, Horizons, MAX_ROWS};
+use crate::domain::series::snapshot::{DAY_CHANGE_MAX_DAYS, Facts, Horizons, MAX_ROWS};
 use crate::repo_util::{Sql, subtree};
 
 #[derive(Debug, FromQueryResult)]
@@ -124,7 +124,9 @@ pub async fn facts(
          SELECT s.id, s.slug, s.name, s.unit, s.pinned, s.total, l.ts AS last_ts, l.value AS last_value, \
            l.open AS last_open, l.high AS last_high, l.low AS last_low, \
            l.volume AS last_volume, \
-           (SELECT value {of} AND p.ts < l.ts ORDER BY p.ts DESC LIMIT 1) AS prev_value, \
+           (SELECT value {of} AND p.ts < l.ts \
+              AND p.ts >= l.ts - interval '{DAY_CHANGE_MAX_DAYS} days' \
+              ORDER BY p.ts DESC LIMIT 1) AS prev_value, \
            {base_1m} AS base_1m, {base_1y} AS base_1y, {base_5y} AS base_5y, \
            mn.ts AS min_ts, mn.value AS min_value, mx.ts AS max_ts, mx.value AS max_value, \
            (SELECT sum(volume) / count(volume) {of} AND p.ts >= {m3} \
