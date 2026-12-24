@@ -47,17 +47,37 @@ pub async fn write(
     let points = prepare(&input.points)?;
     let txn = db.begin().await?;
     let s = locked(&txn, space_id, slug).await?;
+    let w = upsert_locked(&txn, &s, &points).await?;
+    txn.commit().await?;
+    Ok(w)
+}
+
+/// Upserts `input` into the series `s`, which the caller's transaction
+/// holds (`FOR NO KEY UPDATE`): the series sync writes a run's points only
+/// while the run still owns the series.
+pub async fn write_locked(
+    txn: &impl ConnectionTrait,
+    s: &SeriesModel,
+    input: &PointsInput,
+) -> Result<PointsWritten, AppError> {
+    upsert_locked(txn, s, &prepare(&input.points)?).await
+}
+
+async fn upsert_locked(
+    txn: &impl ConnectionTrait,
+    s: &SeriesModel,
+    points: &[Point],
+) -> Result<PointsWritten, AppError> {
     let ts = points.iter().map(|p| p.ts).collect();
-    let existing = repo::existing(&txn, space_id, s.id, ts).await?;
+    let existing = repo::existing(txn, s.space_id, s.id, ts).await?;
     let written = points.len() as u64;
     let created = written - existing.min(written);
     let new_count = i64::try_from(created).unwrap_or(i64::MAX);
     if s.point_count.saturating_add(new_count) > MAX_POINTS {
         return Err(AppError::Unprocessable("too_many_points"));
     }
-    repo::upsert(&txn, space_id, s.id, &points).await?;
-    let point_count = repo::add_count(&txn, s.id, new_count, Utc::now()).await?;
-    txn.commit().await?;
+    repo::upsert(txn, s.space_id, s.id, points).await?;
+    let point_count = repo::add_count(txn, s.id, new_count, Utc::now()).await?;
     Ok(PointsWritten {
         written,
         created,

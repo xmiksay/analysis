@@ -1,12 +1,15 @@
 //! Tiingo end-of-day prices (`/tiingo/daily/{symbol}/prices`, JSON): the
-//! adjusted OHLCV (`adjOpen` … `adjVolume`) per day. A `splitFactor` ≠ 1 in
-//! a daily window adjusts every earlier price: the whole history is fetched
-//! again.
+//! adjusted OHLCV (`adjOpen` … `adjVolume`) per day. A `splitFactor` ≠ 1
+//! after the last stored point adjusts every earlier price: the whole
+//! history is fetched again (once: the refetched points are newer than the
+//! split, so the next runs see it as known).
 
 use serde::Deserialize;
 
 use super::delimited::date;
-use super::{Error, Http, Obs, Ohlc, Provider, Window, url};
+use chrono::NaiveDate;
+
+use super::{Error, Http, Last, Obs, Ohlc, Provider, Window, url};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -27,9 +30,11 @@ pub async fn fetch(
     symbol: &str,
     key: &str,
     w: Window,
+    last: Option<Last>,
 ) -> Result<(Vec<Obs>, bool), Error> {
-    let (obs, split) = get(http, base, symbol, key, w).await?;
-    if split && !w.backfill {
+    let (obs, splits) = get(http, base, symbol, key, w).await?;
+    let new_split = last.is_some_and(|l| splits.iter().any(|d| *d > l.date));
+    if new_split && !w.backfill {
         let all = Window::new(w.to, true);
         return Ok((get(http, base, symbol, key, all).await?.0, true));
     }
@@ -42,7 +47,7 @@ async fn get(
     symbol: &str,
     key: &str,
     w: Window,
-) -> Result<(Vec<Obs>, bool), Error> {
+) -> Result<(Vec<Obs>, Vec<NaiveDate>), Error> {
     let (from, to) = (w.from.to_string(), w.to.to_string());
     let path = format!("/tiingo/daily/{symbol}/prices");
     let query = [
@@ -57,13 +62,15 @@ async fn get(
     parse(&body)
 }
 
-/// The adjusted OHLCV per day, and whether a row reports a split.
-pub fn parse(body: &[u8]) -> Result<(Vec<Obs>, bool), Error> {
+/// The adjusted OHLCV per day, and the days that report a split.
+pub fn parse(body: &[u8]) -> Result<(Vec<Obs>, Vec<NaiveDate>), Error> {
     let rows: Vec<Row> =
         serde_json::from_slice(body).map_err(|_| Error::Invalid("not Tiingo prices".into()))?;
     let split = rows
         .iter()
-        .any(|r| r.split_factor.is_some_and(|f| (f - 1.0).abs() > 1e-9));
+        .filter(|r| r.split_factor.is_some_and(|f| (f - 1.0).abs() > 1e-9))
+        .filter_map(|r| date(r.date.get(..10)?))
+        .collect();
     let obs = rows
         .iter()
         .filter_map(|r| {

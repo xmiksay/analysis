@@ -42,12 +42,12 @@ values without such a base are not written.
 | `cnb_fx` | `currency` (ISO 4217, not CZK) | ČNB yearly FX file `rok.txt?rok=` per year of the window | CZK per 1 unit, per day | — |
 | `cnb_repo` | — | ČNB `vyvoj_repo_historie.txt` | a point per change; a backfill also the last change before the window | — |
 | `cnb_pribor` | `tenor`: `1d` `1w` `2w` `1m` `2m` `3m` `6m` `9m` `1y` | ČNB yearly PRIBOR file `rok.txt?year=` (the daily file answers the last fixing for any later date) | PRIBOR per day | — |
-| `csu_cpi` | `index`: COICOP code, default `0` (total) | ČSÚ open data `CEN0101E` CSV (~70 MB, streamed, only the wanted rows kept) | the base index of the latest base year, a point per month | — |
+| `csu_cpi` | `index`: COICOP code, default `0` (total) | ČSÚ open data `CEN0101E` CSV (~70 MB, streamed, only the wanted rows kept; a daily run reads it only once the last point is ≥ 60 days old — a month is published ~40 days after its first day) | the base index of the latest base year, a point per month | — |
 | `ecb` | `key`: `FLOW.DIMENSIONS` (`EST.B.EU000A2X2A25.WT`) | ECB Data Portal SDMX CSV, data only | as published (daily / monthly / quarterly / annual) | — |
 | `fred` | `id` (`DGS10`) | FRED `series/observations` JSON | as published (`.` skipped) | `fred` |
 | `arad` | `indicator` | ČNB ARAD REST `/data` (`;`-separated, windows-1250, per ARAD-REST-API 1.4) | as published | `arad` |
 | `tiingo` | `symbol` | Tiingo EOD prices (adjusted OHLCV) | OHLCV per day | `tiingo` |
-| `twelvedata` | `symbol` | Twelve Data `time_series` 1day `adjust=all` (+ `/splits` on a daily run) | OHLCV per day | `twelvedata` |
+| `twelvedata` | `symbol` | Twelve Data `time_series` 1day `adjust=all` | OHLCV per day | `twelvedata` |
 
 Params are normalized (codes upper-case) and validated per kind. **Keys** are per space, encrypted like the
 OIDC secret, set by the instance admin over the CLI only (`analysis space connector-key set <slug>
@@ -60,9 +60,14 @@ statistics`, `Source: FRED, Federal Reserve Bank of St. Louis` (`; Freddie Mac` 
 **Sync** (`sync` of a series with a connector): `{due_at, backfill, in_progress, synced_at, error, points}`
 — the next run, whether it fetches 10 years, a run holding the series (its lease), the last run's end,
 its error (`null`: success) and the points it wrote. A worker syncs due series **daily at 23:30
-Europe/Prague**, rewriting the **last 10 days**; a new or changed connector (kind, params or transform) is
-due at once with a **10-year backfill**; a split inside the window (Tiingo `splitFactor` ≠ 1, a Twelve Data
-split) fetches the whole 10 years again. Per provider one request at a time per process with a pause
+Europe/Prague**, rewriting the **last 10 days** — reaching back to the series' last stored point when that
+is older (a monthly or quarterly value is dated the first of its period and published weeks later); a new or
+changed connector (kind, params or transform) is due at once with a **10-year backfill**, which stays pending
+until a run of it succeeds; a split since the last stored point (Tiingo `splitFactor` ≠ 1 dated after it; Twelve
+Data: the stored close of a day in the window moved by more than 20 % by the new adjustment — no split
+endpoint is asked) fetches the whole 10 years again, once. Setting a provider's key makes the series that
+failed with `key_missing` / `key_unreadable` due at once. A run whose connector was changed or removed
+meanwhile writes nothing (`superseded`, not stored). Per provider one request at a time per process with a pause
 (Tiingo 75 s, Twelve Data 8 s, ARAD 5 s, others 1–2 s); a provider's `429` fails its remaining series of
 the round with `rate_limited` (due again the next day). Errors: `key_missing`, `key_unreadable`,
 `rate_limited`, `HTTP {status}`, `timed out`, `connection failed`, `invalid response: …`, a refused points

@@ -58,6 +58,39 @@ pub async fn query(
     let (field, threshold) = checked(q)?;
     let period = Period::parse(q.from.as_deref(), q.to.as_deref(), Utc::now())?;
     let s = find(db, space_id, slug).await?;
+    let mut r = QueryResult {
+        series: s.slug.clone(),
+        unit: field.unit(&s.unit),
+        func: q.func,
+        field,
+        from: period.from,
+        to: period.to,
+        value: None,
+        count: 0,
+        first: None,
+        last: None,
+        at: None,
+        threshold,
+        gaps: None,
+    };
+    if q.func.is_gap() {
+        // One statement: the lag window over the period is computed once.
+        let limit = if threshold.is_some() { GAPS_MAX } else { 1 };
+        let g = gaps::summary(db, space_id, s.id, period, threshold, limit).await?;
+        r.count = u64::try_from(g.count).unwrap_or(0);
+        r.first = g.first.as_ref().and_then(gap_point);
+        r.last = g.last.as_ref().and_then(gap_point);
+        match threshold {
+            Some(_) => r.value = Some(g.hits.first().map_or(0, |h| h.total) as f64),
+            // `value` and `at` are the largest gap's (`null` when it is beyond f64).
+            None => {
+                r.at = g.hits.first().and_then(gap_point);
+                r.value = r.at.map(|p| p.value);
+            }
+        }
+        r.gaps = Some(g.hits.into_iter().map(SeriesGap::from).collect());
+        return Ok(r);
+    }
     let span = repo::span(db, space_id, s.id, field, period).await?;
     let one = |pick| repo::one(db, space_id, s.id, field, period, pick);
     let (first, last) = (one(Pick::First).await?, one(Pick::Last).await?);
@@ -68,42 +101,17 @@ pub async fn query(
     };
     let count = u64::try_from(span.count).unwrap_or(0);
     let mean = span.sum.filter(|_| count > 0).map(|sum| sum / count as f64);
-    let mut value = compute(q.func, first, last, at, mean);
-    let mut at = at;
-    let gaps = match (q.func, threshold) {
-        (QueryFn::GapMax, _) => {
-            let row = gaps::largest(db, space_id, s.id, period).await?;
-            // `value` and `at` are that gap's (`null` when it is beyond f64).
-            at = row.as_ref().and_then(|g| {
-                g.gap_pct.map(|pct| Point {
-                    value: pct,
-                    ..g.point()
-                })
-            });
-            value = at.map(|p| p.value);
-            Some(row.into_iter().map(SeriesGap::from).collect())
-        }
-        (QueryFn::Gaps, Some(t)) => {
-            let rows = gaps::at_least(db, space_id, s.id, period, t, GAPS_MAX).await?;
-            value = Some(rows.first().map_or(0, |g| g.total) as f64);
-            Some(rows.into_iter().map(SeriesGap::from).collect())
-        }
-        _ => None,
-    };
-    Ok(QueryResult {
-        series: s.slug,
-        unit: field.unit(&s.unit),
-        func: q.func,
-        field,
-        from: period.from,
-        to: period.to,
-        value,
-        count,
-        first,
-        last,
-        at,
-        threshold,
-        gaps,
+    r.value = compute(q.func, first, last, at, mean);
+    (r.count, r.first, r.last, r.at) = (count, first, last, at);
+    Ok(r)
+}
+
+/// A gap row as the `gap_pct` field's point (`value` = the gap; `None`
+/// beyond f64).
+fn gap_point(g: &GapRow) -> Option<Point> {
+    g.gap_pct.map(|pct| Point {
+        value: pct,
+        ..g.point()
     })
 }
 

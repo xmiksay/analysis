@@ -2,7 +2,8 @@
 //!
 //! - `series` gets its connector — `connector_kind` (one of the named
 //!   kinds), `connector_params` (a JSON object), `connector_transform`
-//!   (`none` / `yoy_pct`), all three or none — and the sync state:
+//!   (`none` / `yoy_pct`), all three or none, `connector_version` (moved by
+//!   every change: a run of an older connector writes nothing) — and the sync state:
 //!   `sync_due_at` (`NULL` without a connector), `sync_backfill` (the due
 //!   run fetches 10 years), `sync_lease_until` (a run in progress), the last
 //!   run's `synced_at`, `sync_error` (`NULL`: success) and `synced_points`.
@@ -27,6 +28,7 @@ enum Series {
     ConnectorKind,
     ConnectorParams,
     ConnectorTransform,
+    ConnectorVersion,
     SyncDueAt,
     SyncBackfill,
     SyncLeaseUntil,
@@ -89,6 +91,12 @@ impl MigrationTrait for Migration {
                             .text()
                             .null()
                             .check(one_of(T::ConnectorTransform, &["none", "yoy_pct"])),
+                    )
+                    .add_column(
+                        ColumnDef::new(T::ConnectorVersion)
+                            .integer()
+                            .not_null()
+                            .default(0),
                     )
                     .add_column(timestamp(T::SyncDueAt))
                     .add_column(
@@ -154,6 +162,7 @@ impl MigrationTrait for Migration {
                     .drop_column(T::ConnectorKind)
                     .drop_column(T::ConnectorParams)
                     .drop_column(T::ConnectorTransform)
+                    .drop_column(T::ConnectorVersion)
                     .drop_column(T::SyncDueAt)
                     .drop_column(T::SyncBackfill)
                     .drop_column(T::SyncLeaseUntil)

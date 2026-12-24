@@ -95,15 +95,38 @@ impl GapRow {
     }
 }
 
-/// The period's gaps, `|gap| ≥ threshold` (`None`: the largest only).
-async fn read(
+/// A row of [`summary`]: which part it is (`f`irst / `l`ast point with a
+/// gap, a `h`it of the request), its place among the hits, the number of
+/// points with a gap.
+#[derive(Debug, FromQueryResult)]
+struct SummaryRow {
+    role: String,
+    #[sea_orm(nested)]
+    gap: GapRow,
+    n: i64,
+}
+
+/// A gap query's answer in one statement: the period's points with a gap
+/// (`gap_pct`) counted, the first and the last of them, and the hits —
+/// `threshold`: every `|gap| ≥ threshold`, the latest `limit`, newest first
+/// (each with the `total` of them); `None`: the largest |gap| (the earliest
+/// of equal ones).
+#[derive(Debug, Default)]
+pub struct Summary {
+    pub count: i64,
+    pub first: Option<GapRow>,
+    pub last: Option<GapRow>,
+    pub hits: Vec<GapRow>,
+}
+
+pub async fn summary(
     db: &impl ConnectionTrait,
     space_id: Uuid,
     series_id: Uuid,
     p: Period,
     threshold: Option<f64>,
     limit: u64,
-) -> anyhow::Result<Vec<GapRow>> {
+) -> anyhow::Result<Summary> {
     let mut q = Sql::new("");
     let g = rows(&mut q, space_id, series_id, p);
     let (filter, order, total) = match threshold {
@@ -115,33 +138,27 @@ async fn read(
         None => ("true".to_string(), "abs(gap) DESC, ts", "0::int8"),
     };
     let lim = q.bind(i64::try_from(limit).unwrap_or(i64::MAX));
+    let cols = "ts, value, open, high, low, volume, prev_ts, prev_value, gap_pct";
     q.push(&format!(
-        "SELECT ts, value, open, high, low, volume, prev_ts, prev_value, gap_pct, \
-           {total} AS total \
-         FROM ({g}) g WHERE gap IS NOT NULL AND {filter} ORDER BY {order} LIMIT {lim}"
+        "WITH g AS ({g}), v AS (SELECT * FROM g WHERE gap_pct IS NOT NULL), \
+           n AS (SELECT count(*) AS n FROM v), \
+           h AS (SELECT {cols}, gap, {total} AS total FROM g WHERE gap IS NOT NULL AND {filter} \
+             ORDER BY {order} LIMIT {lim}), \
+           o AS ( \
+             (SELECT 'f' AS role, 0::int8 AS ord, {cols}, 0::int8 AS total FROM v \
+              ORDER BY ts LIMIT 1) \
+             UNION ALL (SELECT 'l', 0, {cols}, 0 FROM v ORDER BY ts DESC LIMIT 1) \
+             UNION ALL SELECT 'h', row_number() OVER (ORDER BY {order}), {cols}, total FROM h) \
+         SELECT o.*, n.n FROM o CROSS JOIN n ORDER BY role, ord"
     ));
-    q.all(db).await
-}
-
-/// The largest |gap| of the period (the earliest of equal ones).
-pub async fn largest(
-    db: &impl ConnectionTrait,
-    space_id: Uuid,
-    series_id: Uuid,
-    p: Period,
-) -> anyhow::Result<Option<GapRow>> {
-    Ok(read(db, space_id, series_id, p, None, 1).await?.pop())
-}
-
-/// The latest `limit` gaps of the period with |gap| ≥ `threshold` (%),
-/// newest first; each row's `total` counts all of them.
-pub async fn at_least(
-    db: &impl ConnectionTrait,
-    space_id: Uuid,
-    series_id: Uuid,
-    p: Period,
-    threshold: f64,
-    limit: u64,
-) -> anyhow::Result<Vec<GapRow>> {
-    read(db, space_id, series_id, p, Some(threshold), limit).await
+    let mut out = Summary::default();
+    for r in q.all::<SummaryRow>(db).await? {
+        out.count = r.n;
+        match r.role.as_str() {
+            "f" => out.first = Some(r.gap),
+            "l" => out.last = Some(r.gap),
+            _ => out.hits.push(r.gap),
+        }
+    }
+    Ok(out)
 }

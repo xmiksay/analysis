@@ -5,25 +5,29 @@
 
 use anyhow::{Context, Result};
 use chrono::Utc;
-use sea_orm::ConnectionTrait;
+use sea_orm::{ConnectionTrait, DbErr};
 use uuid::Uuid;
 
 use crate::connectors::Provider;
 use crate::crypto::{Field, SecretKey};
 use crate::space::repo::connector_keys as repo;
 
-/// Stores (or replaces) the key of `provider`.
+/// Stores (or replaces) the key of `provider`; the series that failed for
+/// their key are due at once. How many.
 pub async fn set(
     db: &impl ConnectionTrait,
     key: &SecretKey,
     space_id: Uuid,
     provider: Provider,
     secret: &str,
-) -> Result<()> {
+) -> Result<u64> {
     let sealed = key.encrypt(space_id, Field::ConnectorKey(provider), secret)?;
     repo::upsert(db, space_id, provider.as_str(), sealed, Utc::now())
         .await
-        .context("store the connector key")
+        .context("store the connector key")?;
+    crate::domain::series::service::sync::key_set(db, space_id, provider)
+        .await
+        .context("make the series failed for their key due")
 }
 
 /// Deletes the key of `provider`; `false` when there was none.
@@ -44,19 +48,29 @@ pub async fn names(db: &impl ConnectionTrait, space_id: Uuid) -> Result<Vec<Stri
         .collect())
 }
 
-/// The decrypted key of `provider` (`None`: not set).
+/// A stored key as the sync reads it.
+#[derive(Debug)]
+pub enum StoredKey {
+    Missing,
+    Readable(String),
+    /// Stored, but it does not decrypt (the instance key changed).
+    Unreadable(anyhow::Error),
+}
+
+/// The decrypted key of `provider`; `Err` only for the database.
 pub async fn get(
     db: &impl ConnectionTrait,
     key: &SecretKey,
     space_id: Uuid,
     provider: Provider,
-) -> Result<Option<String>> {
-    let Some(row) = repo::find(db, space_id, provider.as_str())
-        .await
-        .context("read the connector key")?
-    else {
-        return Ok(None);
+) -> Result<StoredKey, DbErr> {
+    let Some(row) = repo::find(db, space_id, provider.as_str()).await? else {
+        return Ok(StoredKey::Missing);
     };
-    key.decrypt(space_id, Field::ConnectorKey(provider), &row.secret)
-        .map(Some)
+    Ok(
+        match key.decrypt(space_id, Field::ConnectorKey(provider), &row.secret) {
+            Ok(k) => StoredKey::Readable(k),
+            Err(e) => StoredKey::Unreadable(e),
+        },
+    )
 }

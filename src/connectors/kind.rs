@@ -127,11 +127,6 @@ impl Provider {
             .filter(|k| k.provider() == self)
             .collect()
     }
-
-    /// Its place in [`Provider::ALL`].
-    pub fn index(self) -> usize {
-        Self::ALL.iter().position(|p| *p == self).unwrap_or(0)
-    }
 }
 
 /// What becomes of the fetched values.

@@ -3,7 +3,7 @@
 
 use analysis::connectors::Provider;
 use analysis::space::cli;
-use analysis::space::service::connector_keys;
+use analysis::space::service::connector_keys::{self, StoredKey};
 use sea_orm::EntityTrait;
 
 use crate::common::{TestDb, key, seed};
@@ -33,12 +33,14 @@ async fn connector_keys_are_stored_encrypted_and_listed_by_name() {
         .expect("list");
     assert_eq!(listed, "fred\ntiingo\n");
     assert!(!listed.contains("s3cret"));
-    let got = connector_keys::get(&db.conn, &key(), s.id, Provider::Fred)
-        .await
-        .expect("get");
-    assert_eq!(got.as_deref(), Some("s3cret-fred"));
+    let got = connector_keys::get(&db.conn, &key(), s.id, Provider::Fred).await;
+    assert!(matches!(got.expect("get"), StoredKey::Readable(k) if k == "s3cret-fred"));
     let t = connector_keys::get(&db.conn, &key(), s.id, Provider::Tiingo).await;
-    assert_eq!(t.expect("get").as_deref(), Some("t2"));
+    assert!(matches!(t.expect("get"), StoredKey::Readable(k) if k == "t2"));
+    // Another instance key: unreadable, not a database error.
+    let other = analysis::crypto::SecretKey::new([9; 32]);
+    let t = connector_keys::get(&db.conn, &other, s.id, Provider::Tiingo).await;
+    assert!(matches!(t.expect("get"), StoredKey::Unreadable(_)));
     // At rest: not the plain key.
     let row = analysis::entity::connector_key::Entity::find()
         .one(&db.conn)
@@ -77,5 +79,5 @@ async fn connector_keys_are_stored_encrypted_and_listed_by_name() {
         "tiingo\n"
     );
     let gone = connector_keys::get(&db.conn, &key(), s.id, Provider::Fred).await;
-    assert_eq!(gone.expect("get"), None);
+    assert!(matches!(gone.expect("get"), StoredKey::Missing));
 }

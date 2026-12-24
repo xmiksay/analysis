@@ -85,17 +85,32 @@ async fn run(
     key: Option<&str>,
     window: Window,
 ) -> Result<Vec<Obs>, Error> {
+    run_after(http, c, key, window, None).await
+}
+
+/// [`run`] of a series whose latest stored point is `last`.
+async fn run_after(
+    http: &Fake,
+    c: &Connector,
+    key: Option<&str>,
+    window: Window,
+    last: Option<Last>,
+) -> Result<Vec<Obs>, Error> {
     let bases = Bases::all("http://stub.test");
-    fetch(
-        http,
-        Source {
-            connector: c,
-            key,
-            bases: &bases,
-        },
-        window,
-    )
-    .await
+    let src = Source {
+        connector: c,
+        key,
+        bases: &bases,
+        last,
+    };
+    fetch(http, src, window).await
+}
+
+fn last(date: &str, value: f64) -> Option<Last> {
+    Some(Last {
+        date: d(date),
+        value,
+    })
 }
 
 #[tokio::test]
@@ -185,48 +200,114 @@ async fn keyed_providers_need_their_key_and_map_429() {
         connector: &c,
         key: Some("k"),
         bases: &bases,
+        last: None,
     };
     assert_eq!(fetch(&fake, src, w).await, Err(Error::RateLimited));
     assert_eq!(Error::from(HttpError::Status(503)).to_string(), "HTTP 503");
 }
 
 #[tokio::test]
-async fn a_split_refetches_the_whole_history() {
+async fn a_new_split_refetches_the_whole_history_once() {
     let fake = Fake::new(&[("/tiingo/daily/NVDA/prices", fixture!("tiingo_split.json"))]);
-    let c = connector(
-        ConnectorKind::Tiingo,
-        json!({"symbol": "nvda"}),
-        ConnectorTransform::None,
-    );
+    let sym = json!({"symbol": "nvda"});
+    let c = connector(ConnectorKind::Tiingo, sym, ConnectorTransform::None);
     let w = Window::new(d("2026-12-24"), false);
-    run(&fake, &c, Some("t"), w).await.expect("tiingo");
+    // The split of 12-18 is after the last stored point: refetched.
+    run_after(&fake, &c, Some("t"), w, last("2026-12-17", 1.0))
+        .await
+        .expect("tiingo");
     let seen = fake.seen();
     assert_eq!(seen.len(), 2, "{seen:?}");
     assert!(seen[0].contains("startDate=2026-12-14"), "{seen:?}");
     assert!(seen[1].contains("startDate=2016-12-24"), "{seen:?}");
+    // Known already (stored after it), or nothing stored: no refetch.
+    run_after(&fake, &c, Some("t"), w, last("2026-12-18", 1.0))
+        .await
+        .expect("known");
+    run(&fake, &c, Some("t"), w).await.expect("none stored");
+    assert_eq!(fake.seen().len(), 4);
 
-    let fake = Fake::new(&[
-        ("/splits", fixture!("twelvedata_splits.json")),
-        ("/time_series", fixture!("twelvedata_nvda.json")),
-    ]);
-    let c = connector(
-        ConnectorKind::Twelvedata,
-        json!({"symbol": "NVDA"}),
-        ConnectorTransform::None,
-    );
-    let got = run(&fake, &c, Some("t"), w).await.expect("twelvedata");
-    assert_eq!(got.len(), 2);
+    let fake = Fake::new(&[("/time_series", fixture!("twelvedata_nvda.json"))]);
+    let sym = json!({"symbol": "NVDA"});
+    let c = connector(ConnectorKind::Twelvedata, sym, ConnectorTransform::None);
+    // The stored close of 12-17 was 10× the new adjusted one: a split.
+    let got = run_after(&fake, &c, Some("t"), w, last("2026-12-17", 1815.0)).await;
+    assert_eq!(got.expect("twelvedata").len(), 2);
     let seen = fake.seen();
     assert!(
-        seen[0].starts_with("twelvedata /splits?symbol=NVDA&start_date=2026-12-14"),
+        seen[0]
+            .starts_with("twelvedata /time_series?symbol=NVDA&interval=1day&start_date=2026-12-14"),
         "{seen:?}"
     );
     assert!(seen[1].contains("start_date=2016-12-24"), "{seen:?}");
-    // A backfill does not ask for splits.
-    run(&fake, &c, Some("t"), Window::new(d("2026-12-24"), true))
+    // The same close: one request, no split endpoint.
+    run_after(&fake, &c, Some("t"), w, last("2026-12-17", 181.5))
         .await
-        .expect("backfill");
+        .expect("same");
     assert_eq!(fake.seen().len(), 3);
+}
+
+#[tokio::test]
+async fn a_daily_run_reaches_back_to_the_last_monthly_point() {
+    let fake = Fake::new(&[("/fred/series/observations", fixture!("fred_dgs10.json"))]);
+    let c = connector(
+        ConnectorKind::Fred,
+        json!({"id": "UNRATE"}),
+        ConnectorTransform::None,
+    );
+    let w = Window::for_run(d("2026-12-24"), false, Some(d("2026-10-01")));
+    assert_eq!(w.from, d("2026-10-01"));
+    run(&fake, &c, Some("k"), w).await.expect("fred");
+    assert!(
+        fake.seen()[0].contains("observation_start=2026-10-01"),
+        "{:?}",
+        fake.seen()
+    );
+    // Recent points, a backfill, a point older than the backfill: as before.
+    let today = d("2026-12-24");
+    assert_eq!(
+        Window::for_run(today, false, Some(today)),
+        Window::new(today, false)
+    );
+    assert_eq!(
+        Window::for_run(today, true, Some(d("2026-10-01"))),
+        Window::new(today, true)
+    );
+    assert_eq!(
+        Window::for_run(today, false, Some(d("2001-01-01"))).from,
+        d("2016-12-24")
+    );
+
+    // ČSÚ: the file is read only once a new month can be out (≥ 60 days).
+    let fake = Fake::new(&[(
+        "/opendata/sady/CEN0101E/distribuce/csv",
+        fixture!("csu_cen0101e.csv"),
+    )]);
+    let c = connector(ConnectorKind::CsuCpi, json!({}), ConnectorTransform::YoyPct);
+    let w = Window::for_run(today, false, Some(d("2026-11-01")));
+    let got = run_after(&fake, &c, None, w, last("2026-11-01", 2.4)).await;
+    assert_eq!(got.expect("skipped"), Vec::new());
+    assert!(fake.seen().is_empty());
+    let later = d("2027-01-05");
+    let w = Window::for_run(later, false, Some(d("2026-11-01")));
+    let got = run_after(&fake, &c, None, w, last("2026-11-01", 2.4))
+        .await
+        .expect("cpi");
+    assert_eq!(
+        got.iter().map(|o| o.date).collect::<Vec<_>>(),
+        [d("2026-11-01")]
+    );
+    // A backfill always reads it.
+    run_after(
+        &fake,
+        &c,
+        None,
+        Window::new(today, true),
+        last("2026-11-01", 2.4),
+    )
+    .await
+    .expect("bf");
+    assert_eq!(fake.seen().len(), 2);
 }
 
 #[tokio::test]

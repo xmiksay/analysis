@@ -34,15 +34,19 @@ impl Keep<'_> {
 }
 
 impl Fetcher {
-    /// `GET url` (egress rule, timeout of `target`) streamed line by line:
-    /// the first line, then those containing every one of `needles`. At
-    /// most [`STREAM_MAX_BYTES`] read, the kept lines within `target`'s cap.
+    /// `GET url` ([`Target::Bulk`]: egress rule, its total time, at most
+    /// [`Timeouts::series`] between two chunks) streamed line by line: the
+    /// first line, then those containing every one of `needles`. At most
+    /// [`STREAM_MAX_BYTES`] read, the kept lines within the target's cap.
+    ///
+    /// [`Timeouts::series`]: super::Timeouts::series
     pub async fn get_lines(
         &self,
         url: &str,
-        target: Target,
         needles: &[String],
     ) -> Result<Vec<String>, FetchError> {
+        let target = Target::Bulk;
+        let idle = self.timeouts.series;
         let Some(mut res) = self
             .send(url, target, Conditional::default(), Headers::default())
             .await?
@@ -56,7 +60,13 @@ impl Fetcher {
             size: 0,
         };
         let (mut partial, mut read) = (Vec::new(), 0usize);
-        while let Some(chunk) = res.chunk().await.map_err(|e| FetchError::classify(&e))? {
+        loop {
+            let next = tokio::time::timeout(idle, res.chunk())
+                .await
+                .map_err(|_| FetchError::Timeout)?;
+            let Some(chunk) = next.map_err(|e| FetchError::classify(&e))? else {
+                break;
+            };
             read += chunk.len();
             if read > STREAM_MAX_BYTES {
                 return Err(FetchError::TooLarge(STREAM_MAX_BYTES));

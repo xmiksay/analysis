@@ -22,7 +22,7 @@ use self::http::{Gated, Pauses};
 use super::connector::SyncStarted;
 use super::service::sync as service;
 use crate::app::AppState;
-use crate::connectors::{Bases, Error as ConnectorError, Provider};
+use crate::connectors::{Bases, Provider};
 use crate::domain::series::repo::sync::SyncClaim;
 use crate::error::AppError;
 use crate::ingest::Fetcher;
@@ -58,7 +58,7 @@ async fn run(state: &AppState, claim: &SyncClaim, rate_limited: bool) -> Result<
     if out.points > 0 {
         state.render.forget_charts(claim.space_id);
     }
-    Ok(out.error.as_deref() == Some(&ConnectorError::RateLimited.to_string()))
+    Ok(out.rate_limited)
 }
 
 /// Syncs the due series of `provider` until none is left; the number run.

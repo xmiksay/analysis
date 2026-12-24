@@ -9,26 +9,33 @@
 //! column, not a lock, so a run never holds a row across its fetches.
 
 use chrono::Utc;
-use sea_orm::{ConnectionTrait, DatabaseConnection};
+use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
 use uuid::Uuid;
 
 use super::{find, points};
-use crate::connectors::{self, Connector, ConnectorInput, Obs, Source, Window, params, schedule};
+use crate::connectors::{
+    self, Connector, ConnectorInput, Last, Obs, Source, Window, params, schedule,
+};
 use crate::crypto::SecretKey;
 use crate::domain::series::connector::{self, FailedSeries};
+use crate::domain::series::period::Period;
+use crate::domain::series::repo::points::{self as points_repo, Pick};
 use crate::domain::series::repo::sync::{self as repo, Stored, SyncClaim};
 use crate::domain::series::repo::{self as series_repo, SeriesModel};
 use crate::domain::series::sync::SeriesSync;
-use crate::domain::series::{MAX_WRITE, PointInput, PointsInput};
+use crate::domain::series::{MAX_WRITE, PointField, PointInput, PointsInput};
 use crate::error::AppError;
 use crate::patch::Patch;
-use crate::space::service::connector_keys;
+use crate::space::service::connector_keys::{self, StoredKey};
 
 /// How long a claimed series is not claimed again (a Tiingo run may wait
 /// minutes for its provider's pause).
 pub const SYNC_LEASE: chrono::Duration = chrono::Duration::minutes(30);
 /// The stored error of a run whose space key cannot be decrypted.
 pub const KEY_UNREADABLE: &str = "key_unreadable";
+/// The outcome of a run that lost the series (its lease or connector
+/// changed): nothing written, and its record only ends the lease.
+pub const STALE: &str = "superseded";
 /// The DB limit of `sync_error`.
 const ERROR_MAX: usize = 500;
 
@@ -107,11 +114,36 @@ pub async fn failed(
         .collect())
 }
 
-/// What a run did: points written, the stored error.
+/// A key of `provider` was set: the space's series of its kinds that failed
+/// for their key are due now; how many.
+pub async fn key_set(
+    db: &impl ConnectionTrait,
+    space_id: Uuid,
+    provider: connectors::Provider,
+) -> Result<u64, AppError> {
+    let kinds: Vec<&str> = provider.kinds().iter().map(|k| k.as_str()).collect();
+    let missing = connectors::Error::KeyMissing.to_string();
+    let errors = [missing.as_str(), KEY_UNREADABLE];
+    Ok(repo::due_for_key(db, space_id, &kinds, &errors).await?)
+}
+
+/// What a run did: points written, the stored error, whether its provider
+/// answered `429` (the rest of the provider's round is not fetched).
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Outcome {
     pub points: u32,
     pub error: Option<String>,
+    pub rate_limited: bool,
+}
+
+impl Outcome {
+    fn failed(e: &connectors::Error) -> Self {
+        Self {
+            points: 0,
+            error: Some(e.to_string()),
+            rate_limited: *e == connectors::Error::RateLimited,
+        }
+    }
 }
 
 /// Runs a claimed series and records the outcome (`rate_limited`: its
@@ -125,12 +157,9 @@ pub async fn run(
     claim: &SyncClaim,
     rate_limited: bool,
 ) -> Result<Outcome, AppError> {
-    let outcome = match fetch(db, key, sync, claim, rate_limited).await {
+    let outcome = match fetch(db, key, sync, claim, rate_limited).await? {
         Ok(obs) => write(db, claim, &obs).await?,
-        Err(e) => Outcome {
-            points: 0,
-            error: Some(e),
-        },
+        Err(e) => e,
     };
     let error = outcome.error.as_deref().map(|e| truncate(e, ERROR_MAX));
     let points = i32::try_from(outcome.points).unwrap_or(i32::MAX);
@@ -144,41 +173,67 @@ pub async fn run(
     Ok(outcome)
 }
 
-/// The observations of the claimed run; `Err`: the stored error text.
+/// The observations of the claimed run; the inner `Err`: a failed outcome
+/// (stored), the outer one a database failure.
 async fn fetch(
     db: &DatabaseConnection,
     key: &SecretKey,
     sync: &SeriesSync,
     claim: &SyncClaim,
     rate_limited: bool,
-) -> Result<Vec<Obs>, String> {
-    let c = stored(claim).ok_or("invalid connector")?;
+) -> Result<Result<Vec<Obs>, Outcome>, AppError> {
+    let Some(c) = stored(claim) else {
+        return Ok(Err(Outcome {
+            error: Some("invalid connector".into()),
+            ..Outcome::default()
+        }));
+    };
     if rate_limited {
-        return Err(connectors::Error::RateLimited.to_string());
+        return Ok(Err(Outcome::failed(&connectors::Error::RateLimited)));
     }
     let provider = c.kind.provider();
     let secret = if provider.needs_key() {
-        connector_keys::get(db, key, claim.space_id, provider)
-            .await
-            .map_err(|e| {
+        match connector_keys::get(db, key, claim.space_id, provider).await? {
+            StoredKey::Missing => None,
+            StoredKey::Readable(k) => Some(k),
+            StoredKey::Unreadable(e) => {
                 tracing::error!(
                     space = %claim.space_id, provider = provider.as_str(), error = %format!("{e:#}"),
-                    "connector key cannot be read (ANALYSIS__SECRET_KEY changed?): set it again"
+                    "connector key cannot be decrypted (ANALYSIS__SECRET_KEY changed?): set it again"
                 );
-                KEY_UNREADABLE.to_string()
-            })?
+                return Ok(Err(Outcome {
+                    error: Some(KEY_UNREADABLE.into()),
+                    ..Outcome::default()
+                }));
+            }
+        }
     } else {
         None
     };
+    let last = points_repo::one(
+        db,
+        claim.space_id,
+        claim.id,
+        PointField::Close,
+        Period::default(),
+        Pick::Last,
+    )
+    .await?
+    .map(|p| Last {
+        date: p.ts.date_naive(),
+        value: p.value,
+    });
     let src = Source {
         connector: &c,
         key: secret.as_deref(),
         bases: &sync.bases,
+        last,
     };
-    let window = Window::new(Utc::now().date_naive(), claim.backfill);
-    connectors::fetch(&sync.http, src, window)
+    let today = Utc::now().date_naive();
+    let window = Window::for_run(today, claim.backfill, last.map(|l| l.date));
+    Ok(connectors::fetch(&sync.http, src, window)
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| Outcome::failed(&e)))
 }
 
 /// The connector of a claim.
@@ -190,8 +245,11 @@ fn stored(claim: &SyncClaim) -> Option<Connector> {
     })
 }
 
-/// Writes the observations in chunks of [`MAX_WRITE`]; a refused chunk ends
-/// the run with its error (the chunks before it stay).
+/// Writes the observations in chunks of [`MAX_WRITE`], each into the series
+/// locked by id while the run still owns it (lease and connector version):
+/// a series deleted, recreated or given another connector meanwhile gets
+/// nothing. A refused chunk ends the run with its error (the chunks before
+/// it stay).
 async fn write(
     db: &DatabaseConnection,
     claim: &SyncClaim,
@@ -202,11 +260,17 @@ async fn write(
         let input = PointsInput {
             points: chunk.iter().map(point).collect(),
         };
-        match points::write(db, claim.space_id, &claim.slug, &input).await {
-            Ok(w) => out.points += u32::try_from(w.written).unwrap_or(u32::MAX),
-            Err(
-                e @ (AppError::Validation(_) | AppError::Unprocessable(_) | AppError::NotFound),
-            ) => {
+        let txn = db.begin().await?;
+        let Some(s) = repo::lock_claimed(&txn, claim).await? else {
+            out.error = Some(STALE.into());
+            break;
+        };
+        match points::write_locked(&txn, &s, &input).await {
+            Ok(w) => {
+                txn.commit().await?;
+                out.points += u32::try_from(w.written).unwrap_or(u32::MAX);
+            }
+            Err(e @ (AppError::Validation(_) | AppError::Unprocessable(_))) => {
                 out.error = Some(refusal(&e));
                 break;
             }
@@ -236,7 +300,6 @@ fn refusal(e: &AppError) -> String {
             .collect::<Vec<_>>()
             .join(", "),
         AppError::Unprocessable(code) => (*code).to_string(),
-        AppError::NotFound => "series deleted".into(),
         other => other.to_string(),
     }
 }

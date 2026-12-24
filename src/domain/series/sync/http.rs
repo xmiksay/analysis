@@ -3,6 +3,7 @@
 //! and a pause after each, so a provider's rate limit holds whatever runs
 //! (the worker, manual syncs).
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -14,28 +15,51 @@ use crate::connectors::{Http, HttpError, Provider};
 use crate::ingest::Fetcher;
 use crate::ingest::fetch::{Conditional, FetchError, Fetched, Headers, Target};
 
-/// The pause after a request, per provider (in [`Provider::ALL`] order).
-#[derive(Clone, Copy, Debug)]
-pub struct Pauses(pub [Duration; 7]);
-
-impl Default for Pauses {
-    /// ČNB / ČSÚ / ECB: polite; FRED 120/min; ARAD asks not to overload it;
-    /// Tiingo's free 50/h; Twelve Data's free 8/min.
-    fn default() -> Self {
-        let s = Duration::from_secs;
-        Self([s(2), s(2), s(2), s(1), s(5), s(75), s(8)])
-    }
+/// The pause after a request, per provider.
+#[derive(Clone, Debug, Default)]
+pub struct Pauses {
+    /// `true`: no pause at all (tests), else [`Pauses::pause`]'s.
+    none: bool,
+    /// Overrides (tests).
+    set: HashMap<Provider, Duration>,
 }
 
 impl Pauses {
     /// No pause (tests).
     pub fn none() -> Self {
-        Self([Duration::ZERO; 7])
+        Self {
+            none: true,
+            set: HashMap::new(),
+        }
+    }
+
+    /// `self` with `provider`'s pause set to `d`.
+    pub fn with(mut self, provider: Provider, d: Duration) -> Self {
+        self.set.insert(provider, d);
+        self
+    }
+
+    /// ČNB / ČSÚ / ECB: polite; FRED 120/min; ARAD asks not to overload it;
+    /// Tiingo's free 50/h; Twelve Data's free 8/min.
+    pub fn of(&self, provider: Provider) -> Duration {
+        if let Some(d) = self.set.get(&provider) {
+            return *d;
+        }
+        if self.none {
+            return Duration::ZERO;
+        }
+        Duration::from_secs(match provider {
+            Provider::Cnb | Provider::Csu | Provider::Ecb => 2,
+            Provider::Fred => 1,
+            Provider::Arad => 5,
+            Provider::Tiingo => 75,
+            Provider::Twelvedata => 8,
+        })
     }
 }
 
 /// When each provider's last request ended.
-type Gates = Arc<[Mutex<Option<Instant>>; 7]>;
+type Gates = Arc<HashMap<Provider, Mutex<Option<Instant>>>>;
 
 #[derive(Clone, Debug)]
 pub struct Gated {
@@ -46,20 +70,23 @@ pub struct Gated {
 
 impl Gated {
     pub fn new(fetcher: Fetcher, pauses: Pauses) -> Self {
+        let gates = Provider::ALL.map(|p| (p, Mutex::new(None)));
         Self {
             fetcher,
-            gates: Arc::new(std::array::from_fn(|_| Mutex::new(None))),
+            gates: Arc::new(HashMap::from(gates)),
             pauses,
         }
     }
 
     /// Runs `req` under `provider`'s gate, after its pause.
     async fn gated<T>(&self, provider: Provider, req: impl Future<Output = T>) -> T {
-        let i = provider.index();
-        let (gate, pause) = (&self.gates[i], self.pauses.0[i]);
+        // Every provider has a gate (built from `Provider::ALL`).
+        let Some(gate) = self.gates.get(&provider) else {
+            return req.await;
+        };
         let mut last = gate.lock().await;
         if let Some(at) = *last {
-            tokio::time::sleep_until(at + pause).await;
+            tokio::time::sleep_until(at + self.pauses.of(provider)).await;
         }
         let out = req.await;
         *last = Some(Instant::now());
@@ -94,9 +121,7 @@ impl Http for Gated {
         url: Url,
         needles: &[String],
     ) -> Result<Vec<String>, HttpError> {
-        let get = self
-            .fetcher
-            .get_lines(url.as_str(), Target::Series, needles);
+        let get = self.fetcher.get_lines(url.as_str(), needles);
         self.gated(provider, get).await.map_err(http_error)
     }
 }
@@ -105,11 +130,19 @@ impl Http for Gated {
 mod tests {
     use super::*;
 
+    #[test]
+    fn every_provider_has_a_pause() {
+        let p = Pauses::default();
+        assert_eq!(p.of(Provider::Tiingo), Duration::from_secs(75));
+        assert_eq!(Pauses::none().of(Provider::Tiingo), Duration::ZERO);
+        let g = Gated::new(Fetcher::new(true).expect("fetcher"), p);
+        assert!(Provider::ALL.iter().all(|p| g.gates.contains_key(p)));
+    }
+
     #[tokio::test]
     async fn one_request_at_a_time_with_a_pause() {
         let pause = Duration::from_millis(200);
-        let mut pauses = Pauses::none();
-        pauses.0[Provider::Tiingo.index()] = pause;
+        let pauses = Pauses::none().with(Provider::Tiingo, pause);
         let g = Gated::new(Fetcher::new(true).expect("fetcher"), pauses);
         let start = Instant::now();
         let (a, b) = tokio::join!(

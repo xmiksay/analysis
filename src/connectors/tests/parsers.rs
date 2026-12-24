@@ -1,7 +1,7 @@
 //! Each parser against its recorded response.
 
 use super::super::*;
-use super::pairs;
+use super::{d, pairs};
 
 #[test]
 fn cnb_fx_per_unit() {
@@ -124,7 +124,7 @@ fn fred_and_arad() {
 #[test]
 fn stocks_adjusted_ohlcv() {
     let (t, split) = tiingo::parse(fixture!("tiingo_nvda.json").as_bytes()).expect("tiingo");
-    assert!(!split);
+    assert!(split.is_empty());
     assert_eq!(t.len(), 2);
     assert_eq!(t[1].value, 183.99);
     assert_eq!(
@@ -137,7 +137,7 @@ fn stocks_adjusted_ohlcv() {
     );
     assert_eq!(t[1].volume, Some(160_000_000.0));
     let (_, split) = tiingo::parse(fixture!("tiingo_split.json").as_bytes()).expect("split");
-    assert!(split);
+    assert_eq!(split, [d("2026-12-18")]);
 
     let td = twelvedata::parse(fixture!("twelvedata_nvda.json").as_bytes()).expect("td");
     assert_eq!(td.len(), 2);
@@ -161,9 +161,13 @@ fn stocks_adjusted_ohlcv() {
         twelvedata::parse(bad),
         Err(Error::Fetch("Twelve Data error 401".into()))
     );
-    assert_eq!(
-        twelvedata::splits(fixture!("twelvedata_splits.json").as_bytes()),
-        Ok(true)
-    );
-    assert_eq!(twelvedata::splits(br#"{"meta":{},"splits":[]}"#), Ok(false));
+    // A stored close moved by the new adjustment: a split (a dividend's ~1 % is not).
+    let last = |date: &str, value: f64| Last {
+        date: d(date),
+        value,
+    };
+    assert!(twelvedata::adjusted(&td, last("2026-12-17", 1815.0)));
+    assert!(twelvedata::adjusted(&td, last("2026-12-17", 121.0)));
+    assert!(!twelvedata::adjusted(&td, last("2026-12-17", 183.3)));
+    assert!(!twelvedata::adjusted(&td, last("2026-12-01", 1815.0)));
 }

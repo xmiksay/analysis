@@ -266,9 +266,10 @@ pub async fn set_connector_key(
     if secret.is_empty() || secret.len() > 500 || secret.chars().any(char::is_control) {
         bail!("the key must be 1–500 characters on one line");
     }
-    connector_keys::set(db, key, s.id, provider, secret).await?;
+    let due = connector_keys::set(db, key, s.id, provider, secret).await?;
     Ok(format!(
-        "stored the {} key of {slug}; its series sync with it from the next run\n",
+        "stored the {} key of {slug}; {due} series that failed for their key sync at the \
+         worker's next round (within a minute), the others at their next daily run\n",
         provider.as_str()
     ))
 }

@@ -16,6 +16,7 @@
 //! Third rule (`sharing.rs`): reads across spaces go through
 //! `sharing::scope` (a `ReadScope` or a public space) only.
 
+mod connectors;
 mod converter;
 mod sharing;
 

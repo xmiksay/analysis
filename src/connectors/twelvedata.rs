@@ -1,13 +1,14 @@
 //! Twelve Data `time_series` (interval `1day`, `adjust=all`, JSON with the
 //! numbers as strings). Errors come as a `200` with `{"status": "error",
-//! "code": …}` (`429`: out of credits). A daily window first asks `/splits`
-//! for the window: a split there makes the whole history fetched again.
+//! "code": …}` (`429`: out of credits). No split endpoint is asked (it
+//! would cost a request per series and day): a split shows as the stored
+//! close of a day in the window moved by the new adjustment.
 
 use serde::Deserialize;
 use serde_json::Value;
 
 use super::delimited::{date, number};
-use super::{Error, Http, Obs, Ohlc, Provider, Window, url};
+use super::{Error, Http, Last, Obs, Ohlc, Provider, Window, url};
 
 #[derive(Deserialize)]
 struct Series {
@@ -25,15 +26,44 @@ struct Bar {
     volume: Option<String>,
 }
 
+/// The prices of `w`; a stored close of the window's days (`last`) that the
+/// new adjusted close moved by more than [`SPLIT_RATIO`] means a split
+/// adjusted the history: it is fetched again whole.
 pub async fn fetch(
     http: &impl Http,
     base: &str,
     symbol: &str,
     key: &str,
     w: Window,
+    last: Option<Last>,
 ) -> Result<(Vec<Obs>, bool), Error> {
-    let split = !w.backfill && split_in(http, base, symbol, key, w).await?;
-    let w = if split { Window::new(w.to, true) } else { w };
+    let obs = get(http, base, symbol, key, w).await?;
+    if w.backfill || !last.is_some_and(|l| adjusted(&obs, l)) {
+        return Ok((obs, false));
+    }
+    let all = Window::new(w.to, true);
+    Ok((get(http, base, symbol, key, all).await?, true))
+}
+
+/// The smallest relative move of a stored close that counts as a split
+/// (the smallest common one, 3:2, moves it by a third; a dividend
+/// adjustment by about 1 %).
+pub const SPLIT_RATIO: f64 = 0.2;
+
+/// Whether the close of `last`'s day moved by more than [`SPLIT_RATIO`].
+pub fn adjusted(obs: &[Obs], last: Last) -> bool {
+    obs.iter().find(|o| o.date == last.date).is_some_and(|o| {
+        last.value != 0.0 && ((o.value - last.value) / last.value).abs() > SPLIT_RATIO
+    })
+}
+
+async fn get(
+    http: &impl Http,
+    base: &str,
+    symbol: &str,
+    key: &str,
+    w: Window,
+) -> Result<Vec<Obs>, Error> {
     let (from, to) = (w.from.to_string(), w.to.to_string());
     let query = [
         ("symbol", symbol),
@@ -48,27 +78,7 @@ pub async fn fetch(
     let body = http
         .get(Provider::Twelvedata, url(base, "/time_series", &query)?)
         .await?;
-    Ok((parse(&body)?, split))
-}
-
-async fn split_in(
-    http: &impl Http,
-    base: &str,
-    symbol: &str,
-    key: &str,
-    w: Window,
-) -> Result<bool, Error> {
-    let (from, to) = (w.from.to_string(), w.to.to_string());
-    let query = [
-        ("symbol", symbol),
-        ("start_date", from.as_str()),
-        ("end_date", to.as_str()),
-        ("apikey", key),
-    ];
-    let body = http
-        .get(Provider::Twelvedata, url(base, "/splits", &query)?)
-        .await?;
-    splits(&body)
+    parse(&body)
 }
 
 /// The `status: error` body as an error; a window without bars is no data.
@@ -109,11 +119,4 @@ pub fn parse(body: &[u8]) -> Result<Vec<Obs>, Error> {
             })
         })
         .collect())
-}
-
-/// Whether `/splits` lists one.
-pub fn splits(body: &[u8]) -> Result<bool, Error> {
-    Ok(checked(body)?
-        .and_then(|v| v["splits"].as_array().map(|a| !a.is_empty()))
-        .unwrap_or(false))
 }

@@ -22,6 +22,7 @@ mod series_links;
 mod series_ohlcv;
 mod series_reads;
 mod series_snapshot;
+mod series_stream;
 mod series_stub;
 mod series_sync;
 mod skills;

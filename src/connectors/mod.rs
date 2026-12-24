@@ -35,6 +35,10 @@ pub use kind::{
 pub const RECENT_DAYS: u64 = 10;
 /// Years a new (or changed) connector fetches.
 pub const BACKFILL_YEARS: u32 = 10;
+/// A daily `csu_cpi` run fetches its ~70 MB file only once its last point
+/// is this old: the next month is published about 40 days after its first
+/// day, so the file is read on the days around a publication, not daily.
+pub const CSU_FETCH_AFTER_DAYS: i64 = 60;
 
 /// One dated value; OHLC and volume where the source has them.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -73,6 +77,23 @@ pub struct Window {
 }
 
 impl Window {
+    /// A run's window: the backfill, or the last [`RECENT_DAYS`] reaching
+    /// back to the series' `last` stored point — a monthly or quarterly value
+    /// is dated the first of its period and published weeks later, so a
+    /// window of days alone would never reach it (at most the backfill's
+    /// start).
+    pub fn for_run(today: NaiveDate, backfill: bool, last: Option<NaiveDate>) -> Self {
+        let w = Self::new(today, backfill);
+        let full = Self::new(today, true);
+        match last {
+            Some(last) if !backfill && last < w.from => Self {
+                from: last.max(full.from),
+                ..w
+            },
+            _ => w,
+        }
+    }
+
     /// The last [`RECENT_DAYS`] up to `today`, or [`BACKFILL_YEARS`] with `backfill`.
     pub fn new(today: NaiveDate, backfill: bool) -> Self {
         let from = if backfill {
@@ -199,10 +220,26 @@ pub struct Source<'a> {
     /// The space's key of the provider (keyed providers only).
     pub key: Option<&'a str>,
     pub bases: &'a Bases,
+    /// The series' latest stored point before this run.
+    pub last: Option<Last>,
+}
+
+/// A stored point: its day and value.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Last {
+    pub date: NaiveDate,
+    pub value: f64,
+}
+
+/// Whether a daily run can skip the fetch: `csu_cpi`'s last point is
+/// younger than [`CSU_FETCH_AFTER_DAYS`] (no new month can be out yet).
+pub fn skips(c: &Connector, window: Window, last: Option<Last>) -> bool {
+    let young = last.is_some_and(|l| (window.to - l.date).num_days() < CSU_FETCH_AFTER_DAYS);
+    c.kind == ConnectorKind::CsuCpi && !window.backfill && young
 }
 
 /// The observations of `window` (transformed, one per day, oldest first);
-/// a reported split widens it to a full backfill.
+/// a split since the last stored point widens it to a full backfill.
 pub async fn fetch(http: &impl Http, src: Source<'_>, window: Window) -> Result<Vec<Obs>, Error> {
     let c = src.connector;
     let key = match (c.kind.provider().needs_key(), src.key) {
@@ -210,6 +247,9 @@ pub async fn fetch(http: &impl Http, src: Source<'_>, window: Window) -> Result<
         (true, Some(k)) => k,
         (true, None) => return Err(Error::KeyMissing),
     };
+    if skips(c, window, src.last) {
+        return Ok(Vec::new());
+    }
     let wide = match c.transform {
         ConnectorTransform::YoyPct => Window {
             from: transform::base_from(window.from),
@@ -218,6 +258,9 @@ pub async fn fetch(http: &impl Http, src: Source<'_>, window: Window) -> Result<
         ConnectorTransform::None => window,
     };
     let b = src.bases;
+    let last = src.last;
+    // A stored close compares with an adjusted one only untransformed.
+    let close = last.filter(|_| c.transform == ConnectorTransform::None);
     let (obs, refetched) = match c.kind {
         ConnectorKind::CnbFx => (
             cnb::fx(http, &b.cnb, c.param("currency"), wide).await?,
@@ -239,11 +282,11 @@ pub async fn fetch(http: &impl Http, src: Source<'_>, window: Window) -> Result<
             (arad::fetch(http, &b.arad, ind, key, wide).await?, false)
         }
         ConnectorKind::Tiingo => {
-            tiingo::fetch(http, &b.tiingo, c.param("symbol"), key, wide).await?
+            tiingo::fetch(http, &b.tiingo, c.param("symbol"), key, wide, last).await?
         }
         ConnectorKind::Twelvedata => {
             let sym = c.param("symbol");
-            twelvedata::fetch(http, &b.twelvedata, sym, key, wide).await?
+            twelvedata::fetch(http, &b.twelvedata, sym, key, wide, close).await?
         }
     };
     let window = if refetched {

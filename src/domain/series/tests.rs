@@ -28,6 +28,7 @@ fn stored() -> SeriesModel {
         connector_kind: None,
         connector_params: None,
         connector_transform: None,
+        connector_version: 0,
         sync_due_at: None,
         sync_backfill: false,
         sync_lease_until: None,

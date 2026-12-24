@@ -21,6 +21,8 @@ pub struct Model {
     pub connector_kind: Option<String>,
     pub connector_params: Option<Json>,
     pub connector_transform: Option<String>,
+    /// Moved by every connector change (a run records only its own version).
+    pub connector_version: i32,
     /// When the worker syncs it next (`None` without a connector).
     pub sync_due_at: Option<DateTimeUtc>,
     /// The due run fetches the full 10 years.

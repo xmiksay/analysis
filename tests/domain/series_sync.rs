@@ -251,20 +251,35 @@ async fn one_run_holds_a_series() {
     );
     // The worker skips it too.
     assert_eq!(run_due(&s.state, Provider::Cnb).await.expect("run"), 0);
-    // Removing the connector ends the lease: the run's record is dropped.
+    // Removed and added again mid-run: the lease stays, no second run starts.
     c.ok("/api/series/repo", json!({"connector": null})).await;
-    let out = service::run(
-        &s.state.db,
-        &s.state.key,
-        &s.state.series_sync,
-        &claim,
-        false,
-    )
-    .await
-    .expect("run");
-    assert!(out.error.is_none());
+    let back = json!({"connector": {"kind": "cnb_repo"}});
+    c.ok("/api/series/repo", back).await;
+    let (status, _) = s.sync("repo", json!({})).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    // The old run writes nothing and records nothing but the lease's end.
+    let st = &s.state;
+    let out = service::run(&st.db, &st.key, &st.series_sync, &claim, false)
+        .await
+        .expect("run");
+    assert_eq!(
+        (out.points, out.error.as_deref()),
+        (0, Some(service::STALE))
+    );
     let r = c.json("/api/series/repo").await;
-    assert!(r["sync"].is_null(), "{r}");
+    assert_eq!(r["point_count"], 0, "{r}");
+    let sync = &r["sync"];
+    assert!(
+        sync["synced_at"].is_null() && !sync["due_at"].is_null(),
+        "{sync}"
+    );
+    assert_eq!(
+        (&sync["backfill"], &sync["in_progress"]),
+        (&json!(true), &json!(false))
+    );
+    // The new connector's run does.
+    assert_eq!(run_due(&s.state, Provider::Cnb).await.expect("run"), 1);
+    assert!(c.json("/api/series/repo").await["point_count"].as_u64() > Some(0));
 }
 
 #[tokio::test]
@@ -291,25 +306,31 @@ async fn failures_show_in_the_work_queue_until_fixed() {
         q["failed_series"][0]["synced_at"],
         failed["sync"]["synced_at"]
     );
-    // Not due again before the next daily run.
+    // The failed backfill stays pending; not due again before the next daily run.
+    assert_eq!(failed["sync"]["backfill"], true);
     assert_eq!(run_due(&s.state, Provider::Fred).await.expect("run"), 0);
 
-    // A wrong key: the provider's refusal.
+    // A key set: due at once (a wrong one: the provider's refusal, still pending).
     let space = c.f.space.id;
-    connector_keys::set(&c.db.conn, &key(), space, Provider::Fred, "wrong")
-        .await
-        .expect("key");
-    let (status, _) = s.sync("us-10y", json!({})).await;
-    assert_eq!(status, StatusCode::ACCEPTED);
-    assert_eq!(s.synced("us-10y").await["sync"]["error"], "HTTP 400");
+    let due = connector_keys::set(&c.db.conn, &key(), space, Provider::Fred, "wrong").await;
+    assert_eq!(due.expect("key"), 1);
+    assert_eq!(run_due(&s.state, Provider::Fred).await.expect("run"), 1);
+    let refused = c.json("/api/series/us-10y").await;
+    assert_eq!(refused["sync"]["error"], "HTTP 400");
+    assert_eq!(refused["sync"]["backfill"], true);
+    // Another error than the key's: setting a key does not make it due.
+    let due = connector_keys::set(&c.db.conn, &key(), space, Provider::Fred, "x").await;
+    assert_eq!(due.expect("key"), 0);
 
     connector_keys::set(&c.db.conn, &key(), space, Provider::Fred, "fred-key")
         .await
         .expect("key");
-    s.sync("us-10y", json!({"backfill": true})).await;
+    s.sync("us-10y", json!({})).await;
     let ok = s.synced("us-10y").await;
     assert!(ok["sync"]["error"].is_null(), "{ok}");
     assert_eq!(ok["sync"]["points"], 4);
+    // The backfill succeeded: settled.
+    assert_eq!(ok["sync"]["backfill"], false);
     assert_eq!(
         ok["attribution"]["text"],
         "Source: FRED, Federal Reserve Bank of St. Louis"
@@ -341,7 +362,10 @@ async fn a_rate_limit_stops_the_providers_round() {
     for sym in ["nvda", "msft"] {
         let v = c.json(&format!("/api/series/{sym}")).await;
         assert_eq!(v["sync"]["error"], "rate_limited", "{sym}");
-        assert_eq!(v["sync"]["backfill"], false);
+        assert_eq!(
+            v["sync"]["backfill"], true,
+            "a failed backfill stays pending"
+        );
     }
     let q = c.json("/api/work-queue").await;
     assert_eq!(q["failed_series"].as_array().map(Vec::len), Some(2));

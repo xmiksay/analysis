@@ -48,6 +48,10 @@ pub enum Target {
     Attachment,
     /// A series connector's response (fixed provider URLs, `connectors`).
     Series,
+    /// A large file of a series connector read as lines (`get_lines`): the
+    /// cap is the kept lines', the time [`Timeouts::bulk`] in all and
+    /// [`Timeouts::series`] between two chunks.
+    Bulk,
 }
 
 /// A PDF's signature: an article answering with one may be up to
@@ -61,7 +65,7 @@ impl Target {
         match self {
             Self::Attachment => PDF_MAX_BYTES,
             Self::Feed | Self::Article | Self::Media => 5 * MIB,
-            Self::Series => 10 * MIB,
+            Self::Series | Self::Bulk => 10 * MIB,
         }
     }
 
@@ -85,7 +89,7 @@ impl Target {
             Self::Article => "text/markdown, text/html;q=0.9, application/xhtml+xml;q=0.9",
             Self::Media => "image/avif, image/webp, image/png, image/jpeg, image/gif",
             Self::Attachment => "*/*",
-            Self::Series => "application/json, text/csv, text/plain;q=0.9, */*;q=0.5",
+            Self::Series | Self::Bulk => "application/json, text/csv, text/plain;q=0.9, */*;q=0.5",
         }
     }
 }
@@ -100,8 +104,11 @@ pub struct Timeouts {
     pub media: Duration,
     /// A download as an attachment (up to 50 MiB).
     pub attachment: Duration,
-    /// A series connector's request (the ECB answers slowly at times).
+    /// A series connector's request (the ECB answers slowly at times); a
+    /// [`Target::Bulk`] read's longest wait for its next chunk.
     pub series: Duration,
+    /// A [`Target::Bulk`] read in all (ČSÚ's ~70 MB file).
+    pub bulk: Duration,
     pub processing: Duration,
 }
 
@@ -113,6 +120,7 @@ impl Default for Timeouts {
             media: Duration::from_secs(10),
             attachment: Duration::from_secs(60),
             series: Duration::from_secs(60),
+            bulk: Duration::from_secs(600),
             processing: Duration::from_secs(10),
         }
     }
@@ -294,6 +302,7 @@ impl Fetcher {
             Target::Media => self.timeouts.media,
             Target::Attachment => self.timeouts.attachment,
             Target::Series => self.timeouts.series,
+            Target::Bulk => self.timeouts.bulk,
         };
         let mut req = self
             .client
