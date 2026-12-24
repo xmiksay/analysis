@@ -5,5 +5,7 @@
   "diff": "Changes",
   "rendered": "Text",
   "againstPrevious": "Changes against the previous version.",
-  "first": "The first version: everything is new."
+  "first": "The first version: everything is new.",
+  "restore": "Restore this version",
+  "confirmRestore": "Make this version's text the current one? It is saved as a new version."
 }

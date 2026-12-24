@@ -180,6 +180,13 @@ pub static TOOLS: &[ToolDef] = &[
     ),
     // Write
     tool(
+        "upsert_skill",
+        Write,
+        "Create or update a skill (merge). A new one needs name, description, body; a changed text stores a new version.",
+        &[SLUG],
+        Some("upsert_skill"),
+    ),
+    tool(
         "upsert_tag",
         Write,
         "Create or update a tag (merge). `name` is required for a new tag.",

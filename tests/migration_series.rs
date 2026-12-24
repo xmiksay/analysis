@@ -40,7 +40,7 @@ async fn series_roll_back() {
             .await;
         assert!(res.is_err(), "{bad} stored");
     }
-    Migrator::down(&db.conn, Some(6)).await.expect("down");
+    Migrator::down(&db.conn, Some(7)).await.expect("down");
     let row = db
         .conn
         .query_one(Statement::from_string(
@@ -90,7 +90,7 @@ async fn ohlcv_roll_back() {
         let res = db.conn.execute_unprepared(&insert(3, cols, vals)).await;
         assert!(res.is_err(), "{cols} {vals} stored");
     }
-    Migrator::down(&db.conn, Some(3)).await.expect("down");
+    Migrator::down(&db.conn, Some(4)).await.expect("down");
     let row = db
         .conn
         .query_one(Statement::from_string(
@@ -153,7 +153,7 @@ async fn connectors_roll_back() {
         ))
         .await;
     assert!(res.is_err(), "unknown provider stored");
-    Migrator::down(&db.conn, Some(2)).await.expect("down");
+    Migrator::down(&db.conn, Some(3)).await.expect("down");
     let row = db
         .conn
         .query_one(Statement::from_string(
@@ -193,7 +193,8 @@ async fn pinned_rolls_back() {
         .expect("query")
         .expect("row");
     assert!(!row.try_get::<bool>("", "any").expect("any"));
-    Migrator::down(&db.conn, Some(1)).await.expect("down");
+    // The skill-version migration comes after it.
+    Migrator::down(&db.conn, Some(2)).await.expect("down");
     let row = db
         .conn
         .query_one(query(

@@ -6,6 +6,8 @@ use serde_json::json;
 
 use analysis::domain::skills::{self, MAX_SKILLS, SkillInput};
 use analysis::patch::Patch;
+use analysis::space::role::Role;
+use analysis::space::scope::{ActorId, SpaceScope};
 
 use crate::{Ctx, code, field, keys};
 
@@ -133,13 +135,18 @@ async fn skill_crud_and_merge() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_space_has_at_most_200_skills() {
     let c = Ctx::new("skill-cap").await;
+    let scope = SpaceScope {
+        space_id: c.f.space.id,
+        role: Role::Editor,
+        actor: ActorId::User(c.f.editor.user.id),
+    };
     for i in 0..MAX_SKILLS {
         let input = SkillInput {
             name: Patch::Value(format!("S{i}")),
             description: Patch::Value("D".into()),
             body: Patch::Value("B".into()),
         };
-        skills::service::upsert(&c.db.conn, c.f.space.id, &format!("s{i}"), input)
+        skills::service::upsert(&c.db.conn, &scope, &format!("s{i}"), input)
             .await
             .expect("skill");
     }

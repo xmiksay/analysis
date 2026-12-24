@@ -20,9 +20,9 @@ use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
+use crate::domain::authors::Author;
 use crate::domain::kinds::{LinkTo, ShareKind};
 use crate::domain::links::Target;
-use crate::domain::pages::Author;
 use crate::patch::Patch;
 use repo::ShareModel;
 
@@ -183,11 +183,11 @@ impl ShareSummary {
             snapshot_at: s.snapshot_at,
             expires_at: s.expires_at,
             last_used_at: s.last_used_at,
-            created_by: Author {
-                user_id: s.created_by_user_id,
-                token_id: s.created_by_token_id,
-                label: s.created_by_label.clone(),
-            },
+            created_by: Author::new(
+                s.created_by_user_id,
+                s.created_by_token_id,
+                s.created_by_label.clone(),
+            ),
             created_at: s.created_at,
         }
     }

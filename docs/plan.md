@@ -171,9 +171,10 @@ calls an LLM. Automatic jobs beyond feed polling (and possibly an in-system agen
 - **Review** — per topic, one short markdown digest of current trends, versioned, staleness as for pages.
 - **Skills** — per space, procedures the agent loads (e.g. "how to triage", "how to write an analysis"):
   `slug` (the topic slug rules), `name`, `description` (one line, ≤ 300 chars: when to load it), `body`
-  (markdown, the analysis / page body limits), timestamps; ≤ 200 per space. No versions, no audit (not
-  needed now). Editors write them (UI / REST); over MCP the agent only lists and reads them, and the MCP
-  server's instructions point it to them.
+  (markdown, the analysis / page body limits), timestamps; ≤ 200 per space. Versioned like overview pages
+  since phase 13 (a version per changed name / description / body with its author; editors restore one).
+  Editors write them (UI / REST); over MCP the agent lists, reads and, with an editor token, writes them
+  (`upsert_skill`, phase 13; no MCP delete or restore), and the MCP server's instructions point it to them.
 - All texts are **markdown**, stored raw, rendered and sanitized in the UI.
 - **Links between records** (phase 6) — markdown links with relative UI paths (`/analyses/{slug}`,
   `/news/{id}`, `/topics/{slug}`, `/topics/{slug}/overview/{page}`, `/topics/{slug}/review`) are the
@@ -520,6 +521,7 @@ trusts each other should not pay the agent's work twice — a space can read ano
 | 10 | Time series, charts, diagrams | A: series + points (merge upsert, caps, period delete), bucketed reads and queries citing their points, REST + MCP, ```` ```chart ```` blocks with our SVG line chart, ```` ```mermaid ```` through mermaid-svg, the SVG sanitizer, `POST /api/render` with its cache, the SPA CSP, blocks frozen in shares / PDFs; B: the UI (Time series above) |
 | 11 | Public and shared spaces | A: visibility, read grants (publisher) + follows (reader), `ReadScope` reads of topics / pages / analyses, `/@{space}/` reads + merged search + MCP `space`, cross-space links, public pages `/p/{space}/` + the landing directory + indexing; B: the UI (Public and shared spaces above) |
 | 12 | Series connectors | A: OHLCV points, connectors + per-space keys, the daily sync worker, gaps, `series_snapshot`; B: step / rebase / bar / candle charts + attribution; C: the UI; D: starter series + skills ([`plan/series-connectors.md`](plan/series-connectors.md)); done: v0.5.0 with 25 series on prod, v0.5.1 snapshot rounding + 1d rule |
+| 13 | Skill writes over MCP and versions | MCP `upsert_skill` (editor, the REST merge write; no MCP delete); skill versions as the overview pages' (a version per changed name / description / body with its author, list / detail, kept until the skill is deleted; existing skills seeded with one version by an unknown author); "restore this version" (editors, REST + UI, not MCP) for skills, overview pages and reviews through the normal write ([below](#skill-writes-over-mcp-and-versions-phase-13)) |
 
 Later (not planned in detail): semantic search, OAuth for MCP, scheduled jobs / in-system agent, notifications.
 
@@ -543,6 +545,20 @@ Detailed in [`plan/series-connectors.md`](plan/series-connectors.md): OHLCV poin
 (ČNB, ČSÚ, ECB, FRED, ARAD, Tiingo, Twelve Data) synced daily by the server, gaps, `series_snapshot` for the
 agent, step / rebase / bar / candle charts, the 26 starter series (25 created on prod, `hypo-objem-nove`
 waits on its ARAD indicator).
+
+### Skill writes over MCP and versions (phase 13)
+
+Decided 2026-12-24 ([`api/domain.md`](api/domain.md#skills), [`api/mcp.md`](api/mcp.md#skills)):
+
+- The agent may correct a procedure itself: MCP `upsert_skill` calls `PUT /api/skills/{slug}` (editor).
+  Deleting a skill stays UI-only; restoring is not over MCP.
+- Skills keep every version like overview pages (`skill_versions`, `skills.version_id`); a write that does
+  not change name, description or body stores none. The migration seeds one version per existing skill
+  (author unknown).
+- `POST …/versions/{id}/restore` on skills, overview pages and reviews writes the version's text through the
+  normal write path: a new version by the restorer, none when it equals the current text; the record as the
+  answer. The UI's history (shared `VersionHistory`, a line diff) gets an editor-only, confirmed "Restore
+  this version".
 
 ### Later: site settings
 

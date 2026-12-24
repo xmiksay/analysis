@@ -24,9 +24,9 @@ use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
+use crate::domain::authors::Author;
 use crate::domain::kinds::{AttachmentSource, ExtractStatus};
 use crate::domain::links::LinkInfo;
-use crate::domain::pages::Author;
 use crate::domain::tags::TagRef;
 use crate::patch::Patch;
 

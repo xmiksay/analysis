@@ -230,3 +230,53 @@ pub async fn review_version(
 ) -> Result<Json<VersionView>, AppError> {
     show_version(&state, &scope, &topic, Target::Review, &id).await
 }
+
+async fn restore(
+    state: &AppState,
+    scope: &Editor,
+    topic: &str,
+    target: Target,
+    id: &str,
+) -> Result<Json<Saved<PageView>>, AppError> {
+    let id = extract::id(id)?;
+    let (item, warnings) = service::restore(&state.db, scope, topic, target, id).await?;
+    Ok(Json(Saved { item, warnings }))
+}
+
+#[utoipa::path(
+    operation_id = "restore_overview_page_version",
+    post, path = "/api/topics/{slug}/overview/{page}/versions/{id}/restore", tag = "overview",
+    params(("slug" = String, Path), ("page" = String, Path), ("id" = Uuid, Path)),
+    responses(
+        (status = 200, description = "The version's summary and body written as the current \
+            text: a new version by the caller, none when it is the current text; title, \
+            position and tags kept; `warnings` as for the upsert (editor+)",
+            body = Saved<PageView>),
+        (status = 404, description = "No such page or version", body = ErrorBody),
+    )
+)]
+pub async fn restore_page_version(
+    State(state): State<AppState>,
+    scope: Editor,
+    Path((topic, slug, id)): Path<(String, String, String)>,
+) -> Result<Json<Saved<PageView>>, AppError> {
+    restore(&state, &scope, &topic, Target::Page(slug), &id).await
+}
+
+#[utoipa::path(
+    operation_id = "restore_review_version",
+    post, path = "/api/topics/{slug}/review/versions/{id}/restore", tag = "review",
+    params(("slug" = String, Path), ("id" = Uuid, Path)),
+    responses(
+        (status = 200, description = "As for an overview page: the version's text as the \
+            current one (editor+)", body = Saved<PageView>),
+        (status = 404, description = "No review or no such version", body = ErrorBody),
+    )
+)]
+pub async fn restore_review_version(
+    State(state): State<AppState>,
+    scope: Editor,
+    Path((topic, id)): Path<(String, String)>,
+) -> Result<Json<Saved<PageView>>, AppError> {
+    restore(&state, &scope, &topic, Target::Review, &id).await
+}

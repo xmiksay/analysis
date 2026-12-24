@@ -9,6 +9,7 @@ import DetailHeader from "@/components/content/DetailHeader.vue";
 import LoadState from "@/components/content/LoadState.vue";
 import Markdown from "@/components/content/Markdown.vue";
 import TagChips from "@/components/content/TagChips.vue";
+import VersionHistory from "@/components/content/VersionHistory.vue";
 import ShareActions from "@/components/shares/ShareActions.vue";
 import { useAction } from "@/composables/useAction";
 import { topicPath } from "@/content/links";
@@ -16,7 +17,6 @@ import { formatDate } from "@/format";
 import { useContextStore } from "@/stores/context";
 import { usePagesStore, type PageRef } from "@/stores/pages";
 import { useTopicsStore } from "@/stores/topics";
-import VersionHistory from "./VersionHistory.vue";
 
 /** An overview page (`/topics/:slug/overview/:page`) or, without `page`, the topic's review. */
 const props = defineProps<{ slug: string; page?: string }>();
@@ -36,6 +36,7 @@ async function onDelete() {
 }
 
 const target = computed<PageRef>(() => ({ topic: props.slug, page: props.page ?? null }));
+const history = computed(() => store.versions(target.value));
 const p = computed(() => {
   const c = store.current;
   return c && c.topic === props.slug && (c.slug ?? null) === target.value.page ? c : null;
@@ -82,7 +83,12 @@ topics.load().catch(() => undefined);
       </section>
       <Markdown :source="p.body" :linked-news="p.linked_news" :cross-links="p.cross_links" data-test="body" />
       <Backlinks :backlinks="p.backlinks" :total="p.backlinks_total" />
-      <VersionHistory :target="target" />
+      <VersionHistory :source="history">
+        <template #rendered="{ version }">
+          <Markdown v-if="version.summary" :source="version.summary" class="prose-sm" />
+          <Markdown :source="version.body" />
+        </template>
+      </VersionHistory>
     </article>
   </LoadState>
 </template>

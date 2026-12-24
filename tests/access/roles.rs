@@ -46,6 +46,10 @@ mod space;
 #[path = "roles_domain.rs"]
 mod domain;
 
+/// The version restores and skill versions of phase 13.
+#[path = "roles_versions.rs"]
+mod versions;
+
 /// The attachment routes of phase 8.
 #[path = "roles_attachments.rs"]
 mod attachments;
@@ -104,6 +108,7 @@ const NOT_SPACE_ROUTES: &[(&str, &str)] = &[
 fn routes() -> Vec<Route> {
     let mut table = space::routes();
     table.extend(domain::routes());
+    table.extend(versions::routes());
     table.extend(series::routes());
     table.extend(attachments::routes());
     table.extend(shares::routes());

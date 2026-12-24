@@ -43,6 +43,7 @@ const WRITE: &[&str] = &[
     "upsert_overview_page",
     "upsert_review",
     "upsert_series",
+    "upsert_skill",
     "upsert_tag",
     "upsert_topic",
     "write_points",

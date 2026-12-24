@@ -1,4 +1,4 @@
-# Analysis — domain API (phases 3–5, 8)
+# Analysis — domain API (phases 3–5, 8, 13)
 
 The content of a space: tags, topics, sources (relevance), news, analyses, overview pages, reviews, skills,
 attachments (phase 8: [`attachments.md`](attachments.md)), time series (phase 10: [`series.md`](series.md)), staleness and search. Feeds, polling, article fetching and the triage workflow: [`ingest.md`](ingest.md). Hosts,
@@ -228,9 +228,24 @@ created_at}` ([Links](#links)); a write answers it + `warnings`.
 | `DELETE /api/topics/{slug}/overview/{page}` | editor | `204`, with its versions |
 | `GET /api/topics/{slug}/overview/{page}/versions` | viewer | newest first, without bodies: `{id, summary, created_at, author, current}` |
 | `GET /api/topics/{slug}/overview/{page}/versions/{id}` | viewer | one version with its body |
+| `POST /api/topics/{slug}/overview/{page}/versions/{id}/restore` | editor | [restore](#restoring-a-version) → `PageView` + `warnings` (`200`) |
 | `PUT /api/topics/{slug}/review` | editor | `{summary?, body?, tags?}`, a merge (`body` required for the first write) |
 | `GET /api/topics/{slug}/review` | viewer | `404` until the first write (the topic's `review.exists` says so too) |
 | `GET /api/topics/{slug}/review/versions`, `…/versions/{id}` | viewer | as for pages |
+| `POST /api/topics/{slug}/review/versions/{id}/restore` | editor | as for pages |
+
+### Restoring a version
+
+`POST …/versions/{id}/restore` (overview pages, reviews, [skills](#skills); editors, API tokens with their
+role, not over MCP) writes the chosen version's text — a page's / review's `summary` and `body`, a skill's
+`name`, `description` and `body` — as the current one **through the normal write**: under the record's row
+lock, a new version authored by the caller (the restorer), the links replaced; title, position and tags are
+kept. A restore is a new editorial write: its version's time is now, so a page or review that was
+[stale](#staleness-and-the-work-queue) is not stale after it (the restorer vouches for the old text against
+the analyses since), exactly as after a `PUT` of that text. When that text is the current one it stores no version (a no-op but
+`updated_at`). It answers the record as its `PUT` does (`200`): `PageView` + `warnings` (a link of the old
+text whose target is gone warns `link_unknown`), a `Skill`. An unknown record, or a version id of another
+record, is `404`; the restore never creates a record.
 
 ## Links
 
@@ -292,16 +307,27 @@ routes are exactly these):
 
 Procedures the agent loads (how to triage, how to write an analysis, …), per space: `slug` (the topic slug
 rules), `name` (1–200), `description` (one line — line breaks become spaces —, 1–300 chars: when to load
-it), `body` (markdown, ≤ 200 KiB, not blank), `created_at`, `updated_at`. No versions. At most **200 per
-space**. The MCP server lists and reads them (`list_skills`, `get_skill`); writing is the editors' (UI /
-REST).
+it), `body` (markdown, ≤ 200 KiB, not blank), `version_id` and `author` (of the current version),
+`created_at`, `updated_at`. At most **200 per space**. The MCP server lists, reads and writes them
+(`list_skills`, `get_skill`, `upsert_skill`); deleting and restoring are the UI's / REST's.
+
+**Versions** as for [overview pages](#overview-pages-and-reviews): each write whose merged `name`,
+`description` or `body` differs from the current version stores a new version with its author (`{user_id,
+token_id, label}`, kept when the user / token is gone); an unchanged write stores none and only moves
+`updated_at`. Every version is kept; deleting the skill deletes them. Skills older than phase 13 start with
+one version of their text at their `updated_at`, by an unknown author (`user_id` and `token_id` `null`, label
+`unknown`). Writes of one skill take turns on its row (a create on the space row first, for the cap), so its
+versions stay sequential.
 
 | Route | Min | Notes |
 |---|---|---|
 | `GET /api/skills` | viewer | `{items: [{slug, name, description, updated_at}], total}` by slug, paginated, without bodies |
 | `GET /api/skills/{slug}` | viewer | the skill with its body |
-| `PUT /api/skills/{slug}` | editor | `{name?, description?, body?}`, a merge (all three required for a new skill) → `Skill`; `201` / `200`. `422` on `slug`, `name` / `description` / `body` (`required`, `too_long`); `422 too_many_skills`: a new skill beyond 200 |
-| `DELETE /api/skills/{slug}` | editor | `204` / `404` |
+| `PUT /api/skills/{slug}` | editor | `{name?, description?, body?}`, a merge (all three required for a new skill) → `Skill`; `201` / `200`; a changed text stores a version. `422` on `slug`, `name` / `description` / `body` (`required`, `too_long`); `422 too_many_skills`: a new skill beyond 200 |
+| `DELETE /api/skills/{slug}` | editor | `204` / `404`, with its versions |
+| `GET /api/skills/{slug}/versions` | viewer | newest first (`limit` / `offset`), without descriptions and bodies: `{id, name, created_at, author, current}` |
+| `GET /api/skills/{slug}/versions/{id}` | viewer | one version: `{id, name, description, body, created_at, author, current}` |
+| `POST /api/skills/{slug}/versions/{id}/restore` | editor | [restore](#restoring-a-version) → `Skill` (`200`) |
 
 ## Staleness and the work queue
 

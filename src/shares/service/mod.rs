@@ -23,8 +23,8 @@ use self::freeze::{Frozen, Public, Sources};
 use super::repo::{self, Hold, ShareModel};
 use super::{MAX_SHARES, NewShare, ShareInput, ShareWarning, SharesQuery};
 use crate::blobs;
+use crate::domain::authors;
 use crate::domain::kinds::ShareKind;
-use crate::domain::pages;
 use crate::domain::paging::{Page, Paged};
 use crate::error::AppError;
 use crate::space;
@@ -83,7 +83,7 @@ pub async fn create(
         other => other?,
     };
     let public = take(src, space_id, &origin.markdown).await?;
-    let (user, token, label) = pages::service::actor(src.db, scope).await?;
+    let (user, token, label) = authors::actor(src.db, scope).await?;
     let now = Utc::now();
     let share = ShareModel {
         id: Uuid::new_v4(),

@@ -9,11 +9,13 @@ const skill = (slug: string, body = "1. Read.\n2. **Write**.") => ({
   name: `Skill ${slug}`,
   description: `When to use ${slug}`,
   body,
+  version_id: "v1",
+  author: { label: "Ada" },
   created_at: AT,
   updated_at: AT,
 });
 const summary = (slug: string) => {
-  const { body: _, created_at: __, ...rest } = skill(slug);
+  const { body: _, created_at: __, version_id: ___, author: ____, ...rest } = skill(slug);
   return rest;
 };
 

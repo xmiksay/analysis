@@ -27,6 +27,7 @@ pub mod share;
 pub mod share_document;
 pub mod share_image;
 pub mod skill;
+pub mod skill_version;
 pub mod source;
 pub mod space;
 pub mod space_follow;

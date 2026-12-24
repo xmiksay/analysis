@@ -160,7 +160,7 @@ pub async fn from_url(
     let url = upload::url(&body.url)?;
     let _permit = upload::permit(&state).await?;
     let d = upload::download(&state.fetcher, &url).await?;
-    let creator = crate::domain::pages::service::actor(&state.db, &scope.0).await?;
+    let creator = crate::domain::authors::actor(&state.db, &scope.0).await?;
     let new = save::NewFile {
         bytes: d.bytes,
         filename: d.filename,

@@ -5,7 +5,7 @@ import { createMemoryHistory, createRouter } from "vue-router";
 import { i18n, setLocale } from "@/i18n";
 import { mockApi } from "@/test/helpers";
 import { tag } from "@/test/content";
-import DiffView from "@/views/topics/DiffView.vue";
+import DiffView from "./DiffView.vue";
 import Backlinks from "./Backlinks.vue";
 import Markdown from "./Markdown.vue";
 import TagChips from "./TagChips.vue";
