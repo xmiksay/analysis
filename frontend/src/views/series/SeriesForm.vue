@@ -11,13 +11,15 @@ import FormActions from "@/components/form/FormActions.vue";
 import TopicCheckboxes from "@/components/form/TopicCheckboxes.vue";
 import { useAction } from "@/composables/useAction";
 import { useEditForm } from "@/composables/useEditForm";
+import { connectorInput, connectorModel, type ConnectorModel } from "@/content/connectors";
 import { seriesPath } from "@/content/series";
 import { buildPatch, isEmptyPatch } from "@/forms/patch";
 import { assertNewSlug, found, slugify } from "@/forms/slug";
 import { useNoticeStore } from "@/stores/notice";
 import { useSeriesStore } from "@/stores/series";
+import ConnectorFields from "./ConnectorFields.vue";
 
-/** Creates a series (no `slug`) or edits its metadata: a merge write of the changed fields only. */
+/** Creates a series (no `slug`) or edits its metadata and connector: a merge write of the changed fields only. */
 const props = defineProps<{ slug?: string }>();
 const { t } = useI18n();
 const router = useRouter();
@@ -26,14 +28,28 @@ const notice = useNoticeStore();
 const load = useAction();
 const f = useEditForm<Model>();
 
-type Model = { slug: string; name: string; unit: string; description: string; topics: string[] };
+type Model = { slug: string; name: string; unit: string; description: string; topics: string[]; connector: ConnectorModel };
 /** docs/api/series.md → Series. */
 const UNIT_MAX = 40;
 const DESCRIPTION_MAX = 2000;
 
 const creating = computed(() => !props.slug);
-const toModel = (s: Series): Model => ({ slug: s.slug, name: s.name, unit: s.unit, description: s.description, topics: [...s.topics] });
-const toInput = (m: Model): SeriesInput => ({ name: m.name, unit: m.unit, description: m.description, topics: [...m.topics].sort() });
+const toModel = (s: Series): Model => ({
+  slug: s.slug,
+  name: s.name,
+  unit: s.unit,
+  description: s.description,
+  topics: [...s.topics],
+  connector: connectorModel(s.connector),
+});
+// `connector` is sent whole when it changed (the server replaces the stored one).
+const toInput = (m: Model): SeriesInput => ({
+  name: m.name,
+  unit: m.unit,
+  description: m.description,
+  topics: [...m.topics].sort(),
+  connector: connectorInput(m.connector),
+});
 
 let slugTouched = false;
 const touchSlug = () => (slugTouched = true);
@@ -53,7 +69,7 @@ async function init(): Promise<void> {
     if (slug !== props.slug || detail?.slug !== slug) return;
     f.start(toModel(detail));
   } else {
-    f.start({ slug: "", name: "", unit: "", description: "", topics: [] });
+    f.start({ slug: "", name: "", unit: "", description: "", topics: [], connector: connectorModel(null) });
   }
 }
 watch(() => props.slug, () => void load.run(init), { immediate: true });
@@ -108,6 +124,7 @@ function submit() {
             :disabled="f.busy.value"
           />
         </Field>
+        <ConnectorFields v-model="f.model.value.connector" :allow-none="!f.original.value?.connector.kind" :field-error="f.fieldError" />
         <FormActions :busy="f.busy.value" :message="f.formMessage.value" :cancel-to="cancelTo" :dirty="f.dirty.value" />
       </fieldset>
     </form>

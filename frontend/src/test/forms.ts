@@ -26,7 +26,7 @@ export async function confirmIn(wrapper: VueWrapper, selector: string): Promise<
 
 /** The error shown next to the field `name` ("" without one). */
 export function fieldError(wrapper: VueWrapper, name: string): string {
-  const e = wrapper.find(`[data-test=field-${name}] [data-test=field-error]`);
+  const e = wrapper.find(`[data-test="field-${name}"] [data-test=field-error]`);
   return e.exists() ? e.text() : "";
 }
 

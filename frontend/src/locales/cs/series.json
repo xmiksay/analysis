@@ -16,6 +16,11 @@
   "first": "První",
   "last": "Poslední",
   "chart": "Graf",
+  "style": "Styl",
+  "styles": {
+    "line": "čára",
+    "candle": "svíčky"
+  },
   "period": "Období",
   "periods": {
     "last1m": "poslední měsíc",

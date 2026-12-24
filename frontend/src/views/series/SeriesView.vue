@@ -8,15 +8,16 @@ import LoadState from "@/components/content/LoadState.vue";
 import Markdown from "@/components/content/Markdown.vue";
 import TopicLinks from "@/components/content/TopicLinks.vue";
 import { useAction } from "@/composables/useAction";
-import { formatPoint } from "@/content/series";
+import { formatPoint, hasOhlc } from "@/content/series";
 import { formatDate } from "@/format";
 import { useContextStore } from "@/stores/context";
 import { useSeriesStore } from "@/stores/series";
 import DeletePoints from "./DeletePoints.vue";
 import PointsTable from "./PointsTable.vue";
 import SeriesChart from "./SeriesChart.vue";
+import SeriesConnector from "./SeriesConnector.vue";
 
-/** A series: its metadata, chart, points; editors edit, import, delete a period or the whole series. */
+/** A series: its metadata, connector, chart, points; editors edit, sync, import, delete a period or the whole series. */
 const props = defineProps<{ slug: string }>();
 const { t, locale } = useI18n();
 const store = useSeriesStore();
@@ -72,7 +73,8 @@ watch(() => props.slug, (slug) => void load.run(() => store.loadDetail(slug)), {
         <TopicLinks :slugs="s.topics" />
       </div>
       <Markdown v-if="s.description" :source="s.description" data-test="description" />
-      <SeriesChart :slug="slug" :revision="revision" />
+      <SeriesConnector :series="s" />
+      <SeriesChart :slug="slug" :unit="s.unit" :ohlc="hasOhlc(s.last)" :volume="s.last?.volume != null" :revision="revision" />
       <PointsTable :slug="slug" :unit="s.unit" />
       <DeletePoints v-if="context.can('editor')" :slug="slug" />
     </article>

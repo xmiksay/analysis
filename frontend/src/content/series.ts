@@ -9,13 +9,26 @@ export type ChartBucket = (typeof BUCKETS)[number];
 
 export const seriesPath = (slug: string) => `/series/${slug}`;
 
-/** The ```` ```chart ```` source drawing `slugs` over `period`. */
-export function chartSource(slugs: readonly string[], { period = "-1y", bucket = "auto" }: { period?: Period; bucket?: ChartBucket } = {}): string {
+/** A chart block's `style` (docs/api/series.md → Chart blocks). */
+export type ChartStyle = "line" | "step" | "candle";
+
+type ChartOptions = { period?: Period; bucket?: ChartBucket; style?: ChartStyle; bars?: readonly string[] };
+
+/** The ```` ```chart ```` source drawing `slugs` over `period`; `bars`: field paths drawn as bars. */
+export function chartSource(slugs: readonly string[], { period = "-1y", bucket = "auto", style = "line", bars = [] }: ChartOptions = {}): string {
   const lines = [`series: ${slugs.join(", ")}`];
   if (period !== "all") lines.push(`from: ${period}`);
   if (bucket !== "auto") lines.push(`bucket: ${bucket}`);
+  if (style !== "line") lines.push(`style: ${style}`);
+  if (bars.length) lines.push(`bars: ${bars.join(", ")}`);
   return `${lines.join("\n")}\n`;
 }
+
+/** A rate (unit `%`) changes by decision: it holds its value until the next point. */
+export const lineStyle = (unit: string): ChartStyle => (unit.trim() === "%" ? "step" : "line");
+
+/** A point with its OHLC: the series can be drawn as candles. */
+export const hasOhlc = (p: Point | null | undefined): boolean => p?.open != null && p.high != null && p.low != null;
 
 const MIDNIGHT = /T00:00:00(?:\.0+)?(?:Z|[+-]00:00)$/;
 

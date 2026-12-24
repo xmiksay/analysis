@@ -1,7 +1,7 @@
 import { defineStore } from "pinia";
 import { ref } from "vue";
 import { get, send, sendStatus } from "@/api/client";
-import type { Point, PointInput, PointsDeleted, PointsWritten, Series, SeriesCreate, SeriesInput, SeriesQuery } from "@/api/types";
+import type { Point, PointInput, PointsDeleted, PointsWritten, Series, SeriesCreate, SeriesInput, SeriesQuery, SyncStarted } from "@/api/types";
 import { forgetCharts } from "@/markdown/blocks";
 import type { Patch } from "@/forms/patch";
 import { latestOnly, pagedList } from "./paged";
@@ -93,5 +93,14 @@ export const useSeriesStore = defineStore("series", () => {
     return deleted;
   }
 
-  return { ...list, detail, revisions, points, loadDetail, loadPoints, create, save, remove, setTopic, writePoints, deletePoints };
+  /**
+   * Starts a sync of the series' connector in the background (`202`; `backfill`: 10 years); a run in progress →
+   * `409 sync_in_progress`, no connector → `422 connector_required`. Its outcome shows in the series' `sync`.
+   */
+  async function sync(slug: string, backfill: boolean): Promise<SyncStarted> {
+    // The generated types know only 200 / 201 bodies; the 202 carries `SyncStarted`.
+    return (await sendStatus("post", "/api/series/{slug}/sync", { params: { slug }, body: { backfill } })).body as unknown as SyncStarted;
+  }
+
+  return { ...list, detail, revisions, points, loadDetail, loadPoints, create, save, remove, setTopic, writePoints, deletePoints, changed, sync };
 });

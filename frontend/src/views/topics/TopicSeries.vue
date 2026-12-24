@@ -5,14 +5,15 @@ import { get } from "@/api/client";
 import type { SeriesRef, SeriesSummary } from "@/api/types";
 import RenderedBlock from "@/components/content/RenderedBlock.vue";
 import { useAction } from "@/composables/useAction";
-import { chartSource, formatPointTime, formatValue, seriesPath } from "@/content/series";
+import { chartSource, formatPointTime, formatValue, lineStyle, seriesPath } from "@/content/series";
 import { useContextStore } from "@/stores/context";
 import { useSeriesStore } from "@/stores/series";
 import { useTopicsStore } from "@/stores/topics";
 
 /**
- * The series linked to a topic: each with its last point and a chart of the last year. Editors link a series (by
- * slug, suggestions from the space's series) or unlink one (`PUT` / `DELETE /api/series/{slug}/topics/{topic}`).
+ * The series linked to a topic: each with its last point and a chart of the last year (steps for a `%` series).
+ * Editors link a series (by slug, suggestions from the space's series) or unlink one (`PUT` / `DELETE
+ * /api/series/{slug}/topics/{topic}`).
  */
 const props = defineProps<{ topic: string; series: readonly SeriesRef[] }>();
 const { t, locale } = useI18n();
@@ -65,7 +66,7 @@ async function onLink() {
             {{ t("series.unlink") }}
           </button>
         </div>
-        <RenderedBlock kind="chart" :source="chartSource([s.slug], { period: '-1y' })" />
+        <RenderedBlock kind="chart" :source="chartSource([s.slug], { period: '-1y', style: lineStyle(s.unit) })" />
       </li>
     </ul>
     <p v-else class="text-sm text-slate-500">{{ t("series.noneLinked") }}</p>

@@ -2,6 +2,7 @@
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import type { SeriesQuery } from "@/api/types";
+import Badge from "@/components/content/Badge.vue";
 import FilterBar, { type FilterField } from "@/components/content/FilterBar.vue";
 import TopicLinks from "@/components/content/TopicLinks.vue";
 import { useAction } from "@/composables/useAction";
@@ -11,7 +12,7 @@ import { formatPointTime, formatValue, seriesPath } from "@/content/series";
 import { useContextStore } from "@/stores/context";
 import { useSeriesStore } from "@/stores/series";
 
-/** The space's time series by slug (filter: a topic with its subtopics), each with its last point. */
+/** The space's time series by slug (filter: a topic with its subtopics), each with its connector's kind, a failed sync and its last point. */
 const { t, locale } = useI18n();
 const store = useSeriesStore();
 const context = useContextStore();
@@ -56,6 +57,10 @@ const loadMore = () => void more.run(store.more);
             <td class="py-2 pr-3">
               <RouterLink :to="seriesPath(s.slug)" class="font-medium hover:underline" data-test="name">{{ s.name }}</RouterLink>
               <code class="block text-xs text-slate-500">{{ s.slug }}</code>
+              <span v-if="s.connector" class="mt-1 flex flex-wrap gap-1">
+                <Badge data-test="connector-kind" :title="t(`connector.kinds.${s.connector.kind}`)">{{ s.connector.kind }}</Badge>
+                <Badge v-if="s.sync?.error" tone="red" data-test="sync-failed" :title="s.sync.error">{{ t("connector.failed") }}</Badge>
+              </span>
             </td>
             <td class="py-2 pr-3" data-test="unit">{{ s.unit }}</td>
             <td class="py-2 pr-3"><TopicLinks :slugs="s.topics" /></td>

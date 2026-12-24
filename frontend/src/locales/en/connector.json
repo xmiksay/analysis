@@ -1,0 +1,64 @@
+{
+  "title": "Connector",
+  "formHint": "A named source the server fetches the series from daily (23:30 Prague time). A new or changed connector fetches the last 10 years at once.",
+  "absent": "No connector: points come from imports and the API.",
+  "none": "None (points from imports and the API)",
+  "kind": "Source",
+  "kinds": {
+    "cnb_fx": "ČNB exchange rate",
+    "cnb_repo": "ČNB 2W repo rate",
+    "cnb_pribor": "ČNB PRIBOR",
+    "csu_cpi": "ČSÚ consumer price index",
+    "ecb": "ECB Data Portal",
+    "fred": "FRED (St. Louis Fed)",
+    "arad": "ČNB ARAD",
+    "tiingo": "Tiingo (stock prices)",
+    "twelvedata": "Twelve Data (stock prices)"
+  },
+  "noParams": "This source takes no parameters.",
+  "params": {
+    "currency": "Currency",
+    "tenor": "Tenor",
+    "index": "Index",
+    "key": "Series key",
+    "id": "Series ID",
+    "indicator": "Indicator",
+    "symbol": "Symbol"
+  },
+  "paramHints": {
+    "currency": "ISO 4217 code (EUR, USD), not CZK; CZK per 1 unit.",
+    "tenor": "1d, 1w, 2w, 1m, 2m, 3m, 6m, 9m or 1y.",
+    "index": "COICOP code; empty or 0: the total.",
+    "key": "FLOW.DIMENSIONS, e.g. EST.B.EU000A2X2A25.WT.",
+    "id": "The FRED series ID, e.g. DGS10.",
+    "indicator": "The ARAD indicator code.",
+    "symbol": "The ticker, e.g. NVDA."
+  },
+  "transform": "Transform",
+  "transformHint": "Year-over-year change: each value as its change in % against a year earlier.",
+  "transforms": {
+    "none": "None",
+    "yoy_pct": "Year-over-year change (%)"
+  },
+  "source": "Credit",
+  "set": "Set a connector",
+  "change": "Change connector",
+  "remove": "Remove connector",
+  "confirmRemove": "Remove the connector? The series stops syncing; its points stay.",
+  "syncTitle": "Sync",
+  "inProgress": "running",
+  "backfillPending": "10-year backfill pending",
+  "failed": "sync failed",
+  "ok": "ok",
+  "syncedAt": "Last run",
+  "pointsWritten": "Points written",
+  "error": "Error",
+  "dueAt": "Next run",
+  "sync": "Sync now",
+  "backfill": "Backfill",
+  "confirmBackfill": "Fetch the last 10 years again? Stored points of those dates are overwritten.",
+  "queued": {
+    "sync": "Sync started in the background. The state refreshes in a moment.",
+    "backfill": "Backfill started in the background. The state refreshes in a moment; a long run may need a refresh later."
+  }
+}
