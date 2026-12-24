@@ -1,0 +1,136 @@
+# Series connectors, OHLCV and chart styles (phase 12)
+
+Part of the plan ([`../plan.md`](../plan.md)); grilled 2026-12-24. Builds on phase 10
+([`../api/series.md`](../api/series.md)). Goal: about 20–30 **sparse daily** series (stocks, rates, FX,
+mortgages, macro) kept current by the server itself, for long-term trends — no intraday data. The agent
+reads them as a compact table, not as raw points.
+
+Phase 12 = **A** backend (OHLCV points, connectors, the sync worker, gaps, snapshot), **B** chart styles,
+**C** the UI, **D** the starter series and the agent's skills. One PR per part, in that order.
+
+## A — backend
+
+### OHLCV points
+
+- `series_points` gets nullable `open`, `high`, `low`, `volume` (`f64`, the same finite / ≤ 1e300 rule).
+  `value` stays and means **close** for such a point, so every phase 10 read, query and chart works
+  unchanged on any series. No series kind: a scalar series simply has the four columns empty.
+- `write_points` / `POST …/points` accept them optionally per point. Validation (`422`, per point): open,
+  high, low all three or none; with them `low ≤ min(open, value)` and `high ≥ max(open, value)`;
+  `volume ≥ 0`; `volume` alone is allowed. The upsert by time overwrites all five columns (an omitted field
+  becomes `NULL`: a point is written whole).
+- Field paths: `{slug}.{field}` with `field` = `close` (= `value`), `open`, `high`, `low`, `volume`,
+  `gap_pct`; a bare slug is `close`. Used by `get_points` (`field`), chart blocks and `query_series`.
+- Bucketed reads keep their `fn` for a single field; the OHLC of a bucket (candles) is always open =
+  first, high = max, low = min, close = last, volume = sum.
+- **Gap**: `gap_pct(t) = (open(t) − close(prev)) / |close(prev)| × 100`, `prev` the series' previous point;
+  derived in SQL (window `lag`), never stored; `null` without an open or a previous point, or when the
+  previous close is 0. `query_series` gets `fn = gap_max` (the largest |gap| of the period with its date
+  and both points) and `fn = gaps` with `threshold` (%, default 2): every gap with |gap| ≥ threshold,
+  newest first, ≤ 100.
+
+### Connectors
+
+- A series has at most **one connector**: `connector: {kind, params, transform}` inside `upsert_series` /
+  `PUT /api/series/{slug}` (a merge field; `null` removes it, the points stay). **Editor** sets it, REST,
+  MCP and UI alike.
+- **Named kinds**, fixed URLs (no user-given URL, every request through the egress guard), each `params`
+  field validated:
+
+  | Kind | Params | Source | Writes | Key |
+  |---|---|---|---|---|
+  | `cnb_fx` | `currency` (ISO 4217) | ČNB daily rates (`denni_kurz.txt`, yearly `rok.txt`) | close per day, per 1 unit | — |
+  | `cnb_repo` | — | ČNB 2T repo history (`vyvoj_repo_historie.txt`) | a point per change | — |
+  | `cnb_pribor` | `tenor` (`1d` … `1y`) | ČNB PRIBOR files | close per day | — |
+  | `csu_cpi` | `index` (default: total) | ČSÚ open data `CEN0101E` CSV | a point per month | — |
+  | `ecb` | `key` (Data Portal series key) | ECB Data Portal API (CSV) | as published | — |
+  | `fred` | `id` | FRED API (JSON) | as published | `fred` |
+  | `arad` | `indicator` | ČNB ARAD API (JSON) | as published | `arad` |
+  | `tiingo` | `symbol` | Tiingo EOD (adjusted OHLCV, split factor) | OHLCV per day | `tiingo` |
+  | `twelvedata` | `symbol` | Twelve Data `time_series` 1day (adjusted) | OHLCV per day | `twelvedata` |
+
+  The CSV / pipe-separated sources share one parser (separator, decimal comma, date format).
+- `transform`: `none` (default) or `yoy_pct` — the value becomes the change against the point 12 months
+  (monthly) / one year (other) earlier, in %; points without such a base are not written. A raw index is a
+  second series.
+- **API keys per space**, encrypted like the OIDC secret (`crypto.rs`), set by the **owner over the CLI
+  only**: `space connector-key set <slug> <provider> --stdin`, `… unset`, `… list` (names only). A
+  connector whose key is missing fails with `error: key_missing`.
+- **Attribution** per kind, a fixed text drawn under every chart that shows the series (B) and on the series
+  page: `Zdroj: ČNB` (`cnb_*`), `Zdroj: ČNB ARAD` (linked), `Source: ECB statistics`, `Source: FRED,
+  Federal Reserve Bank of St. Louis` (+ `Freddie Mac` for `MORTGAGE30US`), `Zdroj: ČSÚ`, `Source: Tiingo`,
+  `Source: Twelve Data`. Publishing data whose licence forbids display (free stock tiers) is the
+  operator's responsibility; the app does not restrict it.
+
+### Sync
+
+- A **worker** like the feed poller: the series row carries `sync_due_at`, a lease and the last run's
+  `synced_at`, `sync_error` (text, `null` on success), `synced_points`. Due series are claimed with a
+  lease, so one server process syncs a series at a time.
+- Schedule: **daily at 23:30 Europe/Prague** (after the US close; ČNB and ECB publish earlier). Each run
+  rewrites the **last 10 days** (late corrections). A new connector (or a changed `kind` / `params` /
+  `transform`) is due at once and **backfills 10 years**. A split reported by the provider (Tiingo split
+  factor ≠ 1, Twelve Data split event) inside the window → the whole history is fetched again (prices are
+  adjusted).
+- Per provider at most one request at a time per process and a pause between requests (stays under Twelve
+  Data's 8/min, Tiingo's 50/h); a provider's `429` stops its remaining series for this run (`error:
+  rate_limited`, due again next day).
+- **Manual**: `POST /api/series/{slug}/sync` `{backfill?: bool}` (editor) and MCP `sync_series` →
+  `202`; `409 sync_in_progress` while leased; no connector → `422 connector required`.
+- Failures: the series shows `sync_error`; the **`work_queue`** lists series whose last sync failed
+  (`failed_series: [{slug, error, synced_at}]`).
+
+### Snapshot for the agent
+
+- `GET /api/series/snapshot?topic=&series=` (viewer) and MCP **`series_snapshot`**: one row per series
+  (a topic includes its subtopics; ≤ 50 rows), computed in SQL, rounded for reading:
+  last value (date), change **1d / 1m / 1y / 5y**, **52w min–max**, and for OHLCV series volume vs. its
+  3-month average (×) and the largest gap of the last month (with date). A series with unit `%` shows
+  changes in **percentage points** (`pb`) and the date of its last change instead of %.
+- MCP returns a **markdown table** and below it the same values as JSON; REST returns the JSON.
+
+## B — chart styles
+
+Chart block keys (all optional; series may be field paths):
+
+- `style: line | step | candle` (default `line`); `step` draws a constant value until the next point (rates
+  that change by decision); `candle` needs one OHLCV series, ≤ 1 per chart.
+- `rebase: true` — each series as % change from its first point in the period (one `%` axis), for
+  comparing stocks.
+- `bars: a.volume, a.gap_pct` — these series as bars (with a candle or line chart, on the right axis).
+- The attribution line of the drawn series' connectors under the legend.
+- Deterministic snapshot tests for each style; the ≤ 8 series / ≤ 2 units rules stay (`rebase` counts as
+  one unit `%`).
+
+## C — UI
+
+Series page: connector form (kind, params by kind, transform), sync state (`synced_at`, error, points
+written), buttons **Sync** and **Backfill** (editor); the attribution; candle / bar / step charts in the
+reader and editor preview; the topic page's series chart uses `step` for `%` series.
+
+## D — starter series and the routine
+
+- The 26 starter series, created over MCP with connectors and topic links (after A–C are deployed):
+
+  | Group | Series (connector) | Topics |
+  |---|---|---|
+  | Stocks, OHLCV daily | `nvda`, `msft`, `aapl`, `googl`, `meta`, `amzn`, `tsm`, `amd`, `spy` (`tiingo`, Twelve Data as fallback) | their company topics, `spy` → `sp500` |
+  | ČNB | `cnb-repo-2t` (`cnb_repo`), `eur-czk`, `usd-czk` (`cnb_fx`), `pribor-3m` (`cnb_pribor`) | `cnb` |
+  | Mortgages CZ, monthly | `hypo-sazba-nove`, `hypo-objem-nove` (`arad`) | `hypoteky` |
+  | CZ inflation | `cz-cpi-yoy` (`csu_cpi`, `yoy_pct`) | `cnb` |
+  | ECB | `estr`, `ecb-deposit` (`ecb`) | `trhy` |
+  | US (FRED) | `us-fed-funds` (DFF), `us-10y` (DGS10), `us-2y` (DGS2), `us-30y-mortgage` (MORTGAGE30US), `us-cpi-yoy` (CPIAUCSL, `yoy_pct`), `us-unrate` (UNRATE), `brent` (DCOILBRENTEU), `vix` (VIXCLS) | `sp500`, `trhy` |
+
+  Before D: confirm the PRIBOR publication (the research found the daily file stuck on one fixing) — if
+  ČNB no longer publishes it daily, `pribor-3m` is dropped; and look up the ARAD indicator codes.
+- Skills (stored in the space, not in the repo): **`psani-analyzy`** — read `series_snapshot` of the topic,
+  cite numbers through `query_series` (with dates), add a ```` ```chart ```` where a trend matters;
+  **creating series** — when a new company or rate topic appears, the agent creates its series with a
+  connector and links the topic.
+- The local systemd timer `triage-beh` (06 / 12 / 18) stays unchanged: the server fetches, the routine only
+  reads. Failed connectors show in `work_queue`.
+
+## Not in this phase
+
+Intraday data; a generic CSV / URL connector; indices from a paid source (EODHD — `spy` stands in for the
+S&P 500); a live table block in markdown; a shared fetch cache across spaces (Later: shared public data).
