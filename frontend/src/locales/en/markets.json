@@ -4,7 +4,7 @@
   "allSeries": "All series",
   "none": "No series yet.",
   "other": "Other",
-  "truncated": "Only the first 50 series by slug are shown.",
+  "truncated": "{n} of the {total} series are not shown (only the first 200 by slug fit).",
   "pp": "pp",
   "changedOn": "changed {date}",
   "sparkLabel": "{name}: the last close of each week, {n} weeks",

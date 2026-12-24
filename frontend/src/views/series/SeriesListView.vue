@@ -32,7 +32,7 @@ const loadMore = () => void more.run(store.more);
     <header class="flex flex-wrap items-baseline gap-3">
       <h1 class="text-2xl font-bold">{{ t("nav.series") }}</h1>
       <span class="text-sm text-slate-500" data-test="total">{{ t("common.total", { n: store.total }) }}</span>
-      <RouterLink to="/series/overview" class="link text-sm" data-test="overview">{{ t("markets.title") }}</RouterLink>
+      <RouterLink to="/markets" class="link text-sm" data-test="overview">{{ t("markets.title") }}</RouterLink>
       <div v-if="context.can('editor')" class="ml-auto flex flex-wrap gap-2">
         <RouterLink to="/import/series" class="btn" data-test="import">{{ t("series.import") }}</RouterLink>
         <RouterLink to="/new/series" class="btn-primary" data-test="new">{{ t("series.new") }}</RouterLink>

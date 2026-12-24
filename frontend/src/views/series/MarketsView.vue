@@ -4,6 +4,7 @@ import { useI18n } from "vue-i18n";
 import LoadState from "@/components/content/LoadState.vue";
 import MarketsTable from "@/components/markets/MarketsTable.vue";
 import { useAction } from "@/composables/useAction";
+import { topicPath } from "@/content/links";
 import { groupRows } from "@/content/markets";
 import { formatDate } from "@/format";
 import { useMarketsStore } from "@/stores/markets";
@@ -40,14 +41,16 @@ onMounted(() => void load.run(() => Promise.all([store.loadOverview(), topics.lo
           <template v-if="g.topic">
             <template v-for="(tp, i) in g.path" :key="tp.slug">
               <span v-if="i" class="px-1 text-slate-400" aria-hidden="true">›</span>
-              <RouterLink :to="`/topics/${tp.slug}`" class="hover:underline">{{ tp.title }}</RouterLink>
+              <RouterLink :to="topicPath(tp.slug)" class="hover:underline">{{ tp.title }}</RouterLink>
             </template>
           </template>
           <template v-else>{{ t("markets.other") }}</template>
         </component>
         <MarketsTable v-if="g.rows.length" :rows="g.rows" />
       </section>
-      <p v-if="store.overview.truncated" class="text-sm text-slate-500" data-test="truncated">{{ t("markets.truncated") }}</p>
+      <p v-if="store.overview.truncated" class="text-sm text-slate-500" data-test="truncated">
+        {{ t("markets.truncated", { n: store.overview.total - store.overview.rows.length, total: store.overview.total }) }}
+      </p>
     </section>
   </LoadState>
 </template>

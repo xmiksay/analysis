@@ -3,6 +3,7 @@ import { flushPromises, type VueWrapper } from "@vue/test-utils";
 import type { Series } from "@/api/types";
 import { SYNC_REFRESH_MS } from "@/content/connectors";
 import { clearRenderCache } from "@/markdown/blocks";
+import { useSeriesStore } from "@/stores/series";
 import { mockApi, mountApp, pageCalls, spaceCtx, type Reply } from "@/test/helpers";
 import { page, series, seriesSummary, topic } from "@/test/content";
 import { arrive, confirmIn, fieldError, submit } from "@/test/forms";
@@ -112,6 +113,41 @@ describe("series connector section", () => {
     expect(text(wrapper, "[data-test=points-written]")).toBe("7");
     expect(wrapper.find("[data-test=failed]").exists()).toBe(false);
     // A finished run: the chart is drawn again and the points reloaded.
+    expect(charts(fn)).toHaveLength(2);
+    expect(pageCalls(fn).filter((c) => c === "GET /api/series/s/points?limit=100")).toHaveLength(2);
+  });
+
+  it("compares the sync state with the one at the click, though the series was read again meanwhile", async () => {
+    let s = FX;
+    const fn = seriesPage(FX, {
+      "GET /api/series/s": () => ({ body: s }),
+      "POST /api/series/s/sync": { status: 202, body: { series: "s", backfill: false } },
+    });
+    const { wrapper } = await mountApp("/series/s", spaceCtx("editor"));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    await wrapper.find("[data-test=sync]").trigger("click");
+    await flushPromises();
+    // The run ends and something else reads the series before the timer fires.
+    s = { ...FX, sync: { ...FX.sync!, synced_at: "2026-12-24T10:00:00Z", in_progress: false } };
+    await useSeriesStore().loadDetail("s");
+    await vi.advanceTimersByTimeAsync(SYNC_REFRESH_MS);
+    await flushPromises();
+    expect(charts(fn)).toHaveLength(2);
+    expect(pageCalls(fn).filter((c) => c === "GET /api/series/s/points?limit=100")).toHaveLength(2);
+  });
+
+  it("refreshes the sync state; a run that ended meanwhile redraws the chart and reloads the points", async () => {
+    let s = FX;
+    const fn = seriesPage(FX, { "GET /api/series/s": () => ({ body: s }) });
+    const { wrapper } = await mountApp("/series/s", spaceCtx("viewer"));
+    await wrapper.find("[data-test=refresh]").trigger("click");
+    await flushPromises();
+    // Nothing ran: only the series is read again.
+    expect(charts(fn)).toHaveLength(1);
+    s = { ...FX, sync: { ...FX.sync!, synced_at: "2026-12-24T10:00:00Z", points: 3 } };
+    await wrapper.find("[data-test=refresh]").trigger("click");
+    await flushPromises();
+    expect(text(wrapper, "[data-test=points-written]")).toBe("3");
     expect(charts(fn)).toHaveLength(2);
     expect(pageCalls(fn).filter((c) => c === "GET /api/series/s/points?limit=100")).toHaveLength(2);
   });

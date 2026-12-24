@@ -1,5 +1,5 @@
 //! Phase 12 C: `pinned` series, the snapshot's `pinned` / `spark` filters and
-//! row topics, its per-process cache, the reserved slug `overview`.
+//! row topics, its per-process cache, 200 rows with the total matched.
 
 use axum::http::{Method, StatusCode};
 use chrono::{Datelike, Duration, Utc};
@@ -134,8 +134,10 @@ async fn snapshots_are_cached_until_a_write() {
 }
 
 #[tokio::test]
-async fn overview_is_a_reserved_slug() {
+async fn overview_is_an_ordinary_slug_and_200_rows_show_with_the_total() {
+    use sea_orm::ConnectionTrait;
     let c = Ctx::new("markets").await;
+    // The SPA's page is `/markets`: only the API path `snapshot` is reserved.
     let res = c
         .call(
             Method::POST,
@@ -143,9 +145,26 @@ async fn overview_is_a_reserved_slug() {
             Some(json!({"slug": "overview", "name": "Overview"})),
         )
         .await;
-    assert_eq!(field(&res, "slug"), "reserved");
-    let res = c
-        .put("/api/series/overview", json!({"name": "Overview"}))
-        .await;
-    assert_eq!(field(&res, "slug"), "reserved");
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.text());
+    c.db.conn
+        .execute_unprepared(&format!(
+            "INSERT INTO series (id, space_id, slug, name, point_count) \
+             SELECT gen_random_uuid(), '{}', 's' || lpad(i::text, 3, '0'), 'S', 0 \
+             FROM generate_series(1, 210) AS i",
+            c.f.space.id
+        ))
+        .await
+        .expect("210 series");
+    let all = c.json("/api/series/snapshot").await;
+    assert_eq!(all["rows"].as_array().map(Vec::len), Some(200));
+    assert_eq!(
+        (&all["total"], &all["truncated"]),
+        (&json!(211), &json!(true))
+    );
+    assert_eq!(all["rows"][0]["series"], "overview");
+    let few = c.json("/api/series/snapshot?series=s001,s002").await;
+    assert_eq!(
+        (&few["total"], &few["truncated"]),
+        (&json!(2), &json!(false))
+    );
 }

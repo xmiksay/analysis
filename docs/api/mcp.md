@@ -65,7 +65,7 @@ the OpenAPI document; its output schema is the REST operation's `200` (`sync_ser
 | `get_series` | viewer | `slug` | a series with topics, point count, first / last point, its connector, attribution and sync state |
 | `get_points` | viewer | `slug` | `GET /api/series/{slug}/points`: `from`, `to` (dates, RFC 3339, `now`, `-30d` / `-6m` / `-1y`), `bucket`, `fn`, `limit`, `field` (`close` / `open` / `high` / `low` / `volume` / `gap_pct`); points with their OHLCV, buckets with their candle |
 | `query_series` | viewer | `slug` | `GET /api/series/{slug}/query`: one number (`fn`) of a `field` over a period with the first / last (min / max) point it rests on; `gap_max`, `gaps` (`threshold` %, default 2: ≤ 100 newest first) |
-| `series_snapshot` | viewer | | `GET /api/series/snapshot`: `topic` (incl. subtopics) and / or `series` (`a,b`), `pinned`, `spark`, ≤ 50 rows; the text is a markdown table, then the JSON ([`series.md`](series.md#snapshot)) |
+| `series_snapshot` | viewer | | `GET /api/series/snapshot`: `topic` (incl. subtopics) and / or `series` (`a,b`), `pinned`, `spark`, ≤ 200 rows with `total`; the text is a markdown table, then the JSON ([`series.md`](series.md#snapshot)) |
 | `upsert_tag` | editor | `slug` | `PUT /api/tags/{slug}` |
 | `upsert_topic` | editor | `slug` | `PUT /api/topics/{slug}` |
 | `triage_news` | editor | `id` | topics, tags and / or status (`ignored`, `new` = restore): `PUT /api/news/{id}/topics` |

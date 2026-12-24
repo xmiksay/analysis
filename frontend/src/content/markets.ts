@@ -1,7 +1,7 @@
 import type { ChangeUnit, SeriesSnapshotRow, Topic } from "@/api/types";
 import type { TopicNode } from "./tree";
 
-// The markets overview (`/series/overview`) and the dashboard's widget, over `GET /api/series/snapshot`.
+// The markets overview (`/markets`) and the dashboard's widget, over `GET /api/series/snapshot`.
 
 /**
  * A group of the overview: a topic with the series placed under it, and its path from the root (the heading's

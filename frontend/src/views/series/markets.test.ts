@@ -4,7 +4,9 @@ import { page, series, seriesSummary, snapshotRow, topic } from "@/test/content"
 import { arrive, submit } from "@/test/forms";
 
 const AS_OF = "2026-12-24T09:30:00Z";
-const snapshot = (rows: ReturnType<typeof snapshotRow>[]) => ({ body: { as_of: AS_OF, rows, truncated: false } });
+const snapshot = (rows: ReturnType<typeof snapshotRow>[], total = rows.length) => ({
+  body: { as_of: AS_OF, rows, total, truncated: total > rows.length },
+});
 
 const TOPICS = { body: page([topic("trhy"), topic("cnb", { parent_id: "id-trhy" })]) };
 
@@ -28,7 +30,7 @@ describe("markets overview", () => {
         snapshotRow("nvda", { name: "Nvidia", change_1d: 1.5, change_1y: -10, volume_ratio: 2.29, max_gap_pct: 5.56, max_gap_at: "2026-12-04T00:00:00Z", spark: [] }),
       ]),
     });
-    const { wrapper } = await mountApp("/series/overview", spaceCtx("viewer"));
+    const { wrapper } = await mountApp("/markets", spaceCtx("viewer"));
     expect(pageCalls(fn).filter((c) => c.startsWith("GET /api/series"))).toEqual(["GET /api/series/snapshot?spark=true"]);
     expect(wrapper.find("h1").text()).toBe("Markets");
     expect(wrapper.find("[data-test=as-of]").text()).toContain("as of");
@@ -55,14 +57,21 @@ describe("markets overview", () => {
     expect(nvda.find("[data-test=y5]").classes()).toContain("hidden");
     expect(nvda.find("[data-test=volume]").text()).toBe("2.29×");
     expect(nvda.find("[data-test=gap]").text()).toBe("+5.56 % 2026-12-04");
+    expect(wrapper.find("[data-test=truncated]").exists()).toBe(false);
     expect(nvda.find("[data-test=no-spark]").exists()).toBe(true);
     // The overview is its own nav section, not also Series.
     expect(wrapper.find("[data-test=nav] [aria-current=page]").text()).toBe("Markets");
   });
 
+  it("says how many series a truncated snapshot leaves out", async () => {
+    mockApi({ "GET /api/series/snapshot?spark=true": snapshot([snapshotRow("a")], 230) });
+    const { wrapper } = await mountApp("/markets", spaceCtx("viewer"));
+    expect(wrapper.find("[data-test=truncated]").text()).toBe("229 of the 230 series are not shown (only the first 200 by slug fit).");
+  });
+
   it("says when there are no series", async () => {
     mockApi({ "GET /api/series/snapshot?spark=true": snapshot([]) });
-    const { wrapper } = await mountApp("/series/overview", spaceCtx("viewer"));
+    const { wrapper } = await mountApp("/markets", spaceCtx("viewer"));
     expect(wrapper.find("[data-test=none]").exists()).toBe(true);
   });
 });
@@ -87,7 +96,19 @@ describe("dashboard markets widget", () => {
     expect(row.find("[data-test=last]").text()).toBe("25 CZK");
     expect(row.findAll("[data-test=change]").map((c) => c.text())).toEqual(["↓ −0.50 %", "↑ +1.00 %"]);
     expect(row.find("[data-test=spark]").exists()).toBe(true);
-    expect(wrapper.find("[data-test=overview-link]").attributes("href")).toBe("/series/overview");
+    expect(wrapper.find("[data-test=overview-link]").attributes("href")).toBe("/markets");
+  });
+
+  it("shows a failed read", async () => {
+    mockApi({
+      "GET /api/work-queue": { body: { new_news: 0, stale: [], failed_series: [] } },
+      "GET /api/news": { body: page([]) },
+      "GET /api/analyses": { body: page([]) },
+      "GET /api/feeds": { body: page([]) },
+      "GET /api/series/snapshot?pinned=true&spark=true": { status: 503, body: { code: "busy" } },
+    });
+    const { wrapper } = await mountApp("/", spaceCtx("viewer"));
+    expect(wrapper.find("[data-test=markets-error]").text()).toBe("The server is busy. Please try again.");
   });
 
   it("is hidden from a viewer without pinned series; an editor gets a hint", async () => {
@@ -127,6 +148,6 @@ describe("pinning a series", () => {
     await arrive(router, "/series");
     expect(wrapper.find("[data-test=series-a] [data-test=pinned]").text()).toBe("pinned");
     expect(wrapper.find("[data-test=series-b] [data-test=pinned]").exists()).toBe(false);
-    expect(wrapper.find("[data-test=overview]").attributes("href")).toBe("/series/overview");
+    expect(wrapper.find("[data-test=overview]").attributes("href")).toBe("/markets");
   });
 });

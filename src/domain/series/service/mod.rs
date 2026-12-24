@@ -29,9 +29,8 @@ use crate::error::AppError;
 use crate::patch::Patch;
 use crate::space;
 
-/// Slugs a new series cannot take: `GET /api/series/snapshot` and the SPA's
-/// `/series/overview` would shadow them.
-pub const RESERVED: [&str; 2] = ["snapshot", "overview"];
+/// Slugs a new series cannot take: `GET /api/series/snapshot` would shadow it.
+pub const RESERVED: [&str; 1] = ["snapshot"];
 
 /// The series of a path slug, or 404.
 pub async fn find(

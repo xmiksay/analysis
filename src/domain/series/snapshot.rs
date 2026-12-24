@@ -13,7 +13,7 @@ use super::Point;
 use super::period::{Edge, parse_bound};
 
 /// Rows of one snapshot.
-pub const MAX_ROWS: u64 = 50;
+pub const MAX_ROWS: u64 = 200;
 
 /// `GET /api/series/snapshot`.
 #[derive(Debug, Default, Deserialize, IntoParams)]
@@ -21,7 +21,7 @@ pub const MAX_ROWS: u64 = 50;
 pub struct SeriesSnapshotQuery {
     /// Only series linked to this topic or one of its subtopics (unknown → 422).
     pub topic: Option<String>,
-    /// Only these series: slugs, comma-separated (≤ 50; unknown → 422).
+    /// Only these series: slugs, comma-separated (≤ 200; unknown → 422).
     pub series: Option<String>,
     /// `true`: only the pinned series (with `topic` / `series`: both apply).
     pub pinned: Option<bool>,
@@ -87,7 +87,9 @@ pub struct SeriesSnapshot {
     pub as_of: DateTime<Utc>,
     /// By slug.
     pub rows: Vec<SeriesSnapshotRow>,
-    /// More than 50 series matched (the first 50 by slug are shown).
+    /// The series that matched (`rows` holds the first 200 of them by slug).
+    pub total: u64,
+    /// More than 200 series matched.
     pub truncated: bool,
 }
 
@@ -237,7 +239,12 @@ pub fn markdown(s: &SeriesSnapshot) -> String {
         );
     }
     if s.truncated {
-        out.push_str("\nMore series matched: the first 50 by slug are shown.\n");
+        let _ = writeln!(
+            out,
+            "\n{} series matched: the first {} by slug are shown.",
+            s.total,
+            s.rows.len()
+        );
     }
     out
 }
@@ -308,6 +315,7 @@ mod tests {
         let table = markdown(&SeriesSnapshot {
             as_of: at("2026-12-24T10:00:00Z"),
             rows: vec![r, stock],
+            total: 2,
             truncated: false,
         });
         let lines: Vec<&str> = table.lines().collect();

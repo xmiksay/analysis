@@ -2959,7 +2959,12 @@ export interface components {
             as_of: string;
             /** @description By slug. */
             rows: components["schemas"]["SeriesSnapshotRow"][];
-            /** @description More than 50 series matched (the first 50 by slug are shown). */
+            /**
+             * Format: int64
+             * @description The series that matched (`rows` holds the first 200 of them by slug).
+             */
+            total: number;
+            /** @description More than 200 series matched. */
             truncated: boolean;
         };
         /** @description One series summed up; changes rounded to 2 decimals. */
@@ -5321,7 +5326,7 @@ export interface operations {
             query?: {
                 /** @description Only series linked to this topic or one of its subtopics (unknown → 422). */
                 topic?: string;
-                /** @description Only these series: slugs, comma-separated (≤ 50; unknown → 422). */
+                /** @description Only these series: slugs, comma-separated (≤ 200; unknown → 422). */
                 series?: string;
                 /** @description `true`: only the pinned series (with `topic` / `series`: both apply). */
                 pinned?: boolean;
@@ -5334,7 +5339,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description ≤ 50 series by slug summed up: last value, changes 1d / 1m / 1y / 5y (`%` series: percentage points and the date of the last change), 52-week range, volume against its 3-month average, the last month's largest gap; `pinned=true`: only pinned series; `spark=true`: weekly closes of 52 weeks per row; served from a per-process cache for up to 10 minutes, dropped by any series or topic write of the space (viewer+) */
+            /** @description ≤ 200 series by slug summed up (`total`: all that matched): last value, changes 1d / 1m / 1y / 5y (`%` series: percentage points and the date of the last change), 52-week range, volume against its 3-month average, the last month's largest gap; `pinned=true`: only pinned series; `spark=true`: weekly closes of 52 weeks per row; served from a per-process cache for up to 10 minutes, dropped by any series or topic write of the space (viewer+) */
             200: {
                 headers: {
                     [name: string]: unknown;

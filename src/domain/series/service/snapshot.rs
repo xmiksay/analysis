@@ -1,5 +1,5 @@
 //! `GET /api/series/snapshot`: the series of a topic (incl. subtopics) or of a
-//! slug list, ≤ 50 by slug, summed up for the agent.
+//! slug list, ≤ 200 by slug (with the number matched), summed up; cached per process.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -58,8 +58,9 @@ pub async fn snapshot(
     if let Some(hit) = cache.get(&key, Instant::now()) {
         return Ok(hit);
     }
+    let generation = cache.generation(space_id);
     let snap = Arc::new(read(db, space_id, q).await?);
-    cache.put(key, snap.clone(), Instant::now());
+    cache.put(key, snap.clone(), generation, Instant::now());
     Ok(snap)
 }
 
@@ -94,9 +95,8 @@ async fn read(
     let now = Utc::now();
     let h = Horizons::at(now);
     let pinned = q.pinned == Some(true);
-    let mut facts = repo::facts(db, space_id, topic, slugs, pinned, h).await?;
-    let truncated = facts.len() as u64 > MAX_ROWS;
-    facts.truncate(usize::try_from(MAX_ROWS).unwrap_or(usize::MAX));
+    let (facts, total) = repo::facts(db, space_id, topic, slugs, pinned, h).await?;
+    let truncated = total > facts.len() as u64;
     let ids: Vec<Uuid> = facts.iter().map(|f| f.id).collect();
     let mut sparks = match q.spark {
         Some(true) => Some(repo::weekly_last(db, space_id, ids.clone(), h.weeks_52).await?),
@@ -116,6 +116,7 @@ async fn read(
     Ok(SeriesSnapshot {
         as_of: now,
         rows,
+        total,
         truncated,
     })
 }
@@ -127,20 +128,11 @@ async fn row_topics(
     ids: Vec<Uuid>,
 ) -> Result<HashMap<Uuid, Vec<SnapshotTopic>>, AppError> {
     let links = series_repo::topic_links(db, space_id, Some(ids)).await?;
-    if links.is_empty() {
-        return Ok(HashMap::new());
-    }
-    let titles: HashMap<Uuid, String> = topics::service::all(db, space_id)
-        .await?
-        .into_iter()
-        .map(|t| (t.id, t.title))
-        .collect();
     let mut out: HashMap<Uuid, Vec<SnapshotTopic>> = HashMap::new();
     for l in links {
-        let title = titles.get(&l.topic_id).cloned().unwrap_or_default();
         out.entry(l.series_id).or_default().push(SnapshotTopic {
             slug: l.slug,
-            title,
+            title: l.title,
         });
     }
     Ok(out)
@@ -156,6 +148,6 @@ mod tests {
         assert!(slugs("").expect("empty").is_empty());
         let many: Vec<String> = (0..=MAX_ROWS).map(|i| format!("s{i}")).collect();
         assert!(slugs(&many.join(",")).is_err());
-        assert!(slugs(&many[..50].join(",")).is_ok());
+        assert!(slugs(&many[..200].join(",")).is_ok());
     }
 }

@@ -4,7 +4,7 @@
   "allSeries": "Všechny řady",
   "none": "Zatím žádné řady.",
   "other": "Ostatní",
-  "truncated": "Zobrazeno jen prvních 50 řad podle slugu.",
+  "truncated": "{n} z {total} řad se nezobrazuje (vejde se jen prvních 200 podle slugu).",
   "pp": "p. b.",
   "changedOn": "změna {date}",
   "sparkLabel": "{name}: poslední hodnota každého týdne, {n} týdnů",

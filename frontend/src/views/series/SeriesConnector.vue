@@ -32,7 +32,7 @@ async function onRemove() {
   // The charts lose the source's credit: drawn again.
   if (await remove.run(() => store.save(slug, { connector: null }))) store.changed(slug);
 }
-const onRefresh = () => void refresh.run(() => store.loadDetail(props.series.slug));
+const onRefresh = () => void refresh.run(() => store.reloadSynced(props.series.slug, store.syncedAt(props.series.slug)));
 </script>
 
 <template>

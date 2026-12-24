@@ -259,7 +259,7 @@ pub async fn query(
     operation_id = "series_snapshot",
     get, path = "/api/series/snapshot", tag = "series", params(SeriesSnapshotQuery),
     responses(
-        (status = 200, description = "≤ 50 series by slug summed up: last value, changes \
+        (status = 200, description = "≤ 200 series by slug summed up (`total`: all that matched): last value, changes \
             1d / 1m / 1y / 5y (`%` series: percentage points and the date of the last \
             change), 52-week range, volume against its 3-month average, the last month's \
             largest gap; `pinned=true`: only pinned series; `spark=true`: weekly closes \
@@ -273,9 +273,11 @@ pub async fn snapshot(
     State(state): State<AppState>,
     scope: Viewer,
     Params(q): Params<SeriesSnapshotQuery>,
-) -> Result<Json<SeriesSnapshot>, AppError> {
-    let snap = service::snapshot::snapshot(&state.db, &state.snapshots, scope.space_id, &q).await?;
-    Ok(Json(SeriesSnapshot::clone(&snap)))
+) -> Result<Json<std::sync::Arc<SeriesSnapshot>>, AppError> {
+    // A cached snapshot is shared, never copied (serde's `rc`).
+    Ok(Json(
+        service::snapshot::snapshot(&state.db, &state.snapshots, scope.space_id, &q).await?,
+    ))
 }
 
 #[utoipa::path(

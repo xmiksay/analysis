@@ -102,5 +102,38 @@ export const useSeriesStore = defineStore("series", () => {
     return (await sendStatus("post", "/api/series/{slug}/sync", { params: { slug }, body: { backfill } })).body as unknown as SyncStarted;
   }
 
-  return { ...list, detail, revisions, points, loadDetail, loadPoints, create, save, remove, setTopic, writePoints, deletePoints, changed, sync };
+  /** The open series' last sync run (`synced_at`), read before a sync is started or refreshed. */
+  const syncedAt = (slug: string) => (detail.value?.slug === slug ? (detail.value.sync?.synced_at ?? null) : null);
+
+  /**
+   * Reads the series again; when a sync run ended since `before` (its `synced_at` then), the run wrote points: its
+   * charts draw again and its points table reloads.
+   */
+  async function reloadSynced(slug: string, before: string | null): Promise<void> {
+    await loadDetail(slug);
+    const after = syncedAt(slug);
+    if (after && after !== before) {
+      changed(slug);
+      await loadPoints(slug);
+    }
+  }
+
+  return {
+    ...list,
+    detail,
+    revisions,
+    points,
+    loadDetail,
+    loadPoints,
+    create,
+    save,
+    remove,
+    setTopic,
+    writePoints,
+    deletePoints,
+    changed,
+    sync,
+    syncedAt,
+    reloadSynced,
+  };
 });

@@ -40,6 +40,7 @@ struct Row {
     gap_pct: Option<f64>,
     last_change: Option<DateTime<Utc>>,
     pinned: bool,
+    total: i64,
 }
 
 fn point(ts: Option<DateTime<Utc>>, value: Option<f64>) -> Option<Point> {
@@ -76,9 +77,9 @@ impl From<Row> for Facts {
     }
 }
 
-/// The facts of the space's series by slug (`topic`: linked to it or a
-/// subtopic; `slugs`: only these; `pinned`: only pinned ones), at most [`MAX_ROWS`] + 1 (the caller
-/// tells a truncation).
+/// The facts of the first [`MAX_ROWS`] of the space's series by slug
+/// (`topic`: linked to it or a subtopic; `slugs`: only these; `pinned`: only
+/// pinned ones) and how many matched in all.
 pub async fn facts(
     db: &impl ConnectionTrait,
     space_id: Uuid,
@@ -86,7 +87,7 @@ pub async fn facts(
     slugs: Option<Vec<String>>,
     pinned: bool,
     h: Horizons,
-) -> anyhow::Result<Vec<Facts>> {
+) -> anyhow::Result<(Vec<Facts>, u64)> {
     let mut q = Sql::new("");
     let s = q.bind(space_id);
     let mut filter = String::new();
@@ -104,7 +105,7 @@ pub async fn facts(
     if pinned {
         filter.push_str(" AND pinned");
     }
-    let lim = q.bind(i64::try_from(MAX_ROWS + 1).unwrap_or(i64::MAX));
+    let lim = q.bind(i64::try_from(MAX_ROWS).unwrap_or(i64::MAX));
     let (m1, y1, y5, w52, m3) = (
         q.bind(h.month),
         q.bind(h.year),
@@ -118,9 +119,9 @@ pub async fn facts(
     let (base_1m, base_1y, base_5y) = (before(&m1), before(&y1), before(&y5));
     let month_gaps = gaps::rows_of(&s, "s.id", Some(&m1), None);
     q.push(&format!(
-        "WITH s AS (SELECT id, slug, name, unit, pinned FROM series WHERE space_id = {s}{filter} \
+        "WITH s AS (SELECT id, slug, name, unit, pinned, count(*) OVER () AS total FROM series WHERE space_id = {s}{filter} \
            ORDER BY slug LIMIT {lim}) \
-         SELECT s.id, s.slug, s.name, s.unit, s.pinned, l.ts AS last_ts, l.value AS last_value, \
+         SELECT s.id, s.slug, s.name, s.unit, s.pinned, s.total, l.ts AS last_ts, l.value AS last_value, \
            l.open AS last_open, l.high AS last_high, l.low AS last_low, \
            l.volume AS last_volume, \
            (SELECT value {of} AND p.ts < l.ts ORDER BY p.ts DESC LIMIT 1) AS prev_value, \
@@ -144,11 +145,12 @@ pub async fn facts(
            ORDER BY p.ts DESC LIMIT 1) d ON s.unit = '%' \
          ORDER BY s.slug"
     ));
-    Ok(q.all::<Row>(db)
-        .await?
-        .into_iter()
-        .map(Facts::from)
-        .collect())
+    let rows = q.all::<Row>(db).await?;
+    // The window counts every match before the limit.
+    let total = rows
+        .first()
+        .map_or(0, |r| u64::try_from(r.total).unwrap_or(0));
+    Ok((rows.into_iter().map(Facts::from).collect(), total))
 }
 
 #[derive(Debug, FromQueryResult)]

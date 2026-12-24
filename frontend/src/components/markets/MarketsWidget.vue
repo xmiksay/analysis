@@ -10,7 +10,7 @@ import Sparkline from "./Sparkline.vue";
 
 /**
  * The dashboard's markets: the pinned series with their last value, 1d / 1m change and a sparkline. Without pinned
- * series it is hidden from viewers; editors get a hint how to pin one.
+ * series it is hidden from viewers; editors get a hint how to pin one. A failed read shows its error.
  */
 const { t, locale } = useI18n();
 const store = useMarketsStore();
@@ -21,7 +21,11 @@ onMounted(() => void load.run(store.loadPinned));
 </script>
 
 <template>
-  <section v-if="store.pinned?.rows.length" class="space-y-3" data-test="markets-widget">
+  <section v-if="load.message.value" class="space-y-3" data-test="markets-widget">
+    <h2 class="text-lg font-semibold">{{ t("markets.widget") }}</h2>
+    <p class="error" data-test="markets-error">{{ load.message.value }}</p>
+  </section>
+  <section v-else-if="store.pinned?.rows.length" class="space-y-3" data-test="markets-widget">
     <h2 class="text-lg font-semibold">{{ t("markets.widget") }}</h2>
     <ul class="divide-y divide-slate-200 text-sm dark:divide-slate-800">
       <li v-for="r in store.pinned.rows" :key="r.series" class="flex flex-wrap items-center gap-x-3 gap-y-1 py-2" :data-test="`pinned-${r.series}`">
@@ -34,7 +38,7 @@ onMounted(() => void load.run(store.loadPinned));
         <Sparkline :values="r.spark ?? []" :label="t('markets.sparkLabel', { name: r.name, n: r.spark?.length ?? 0 })" :width="72" :height="20" />
       </li>
     </ul>
-    <RouterLink to="/series/overview" class="link text-sm" data-test="overview-link">{{ t("markets.fullOverview") }}</RouterLink>
+    <RouterLink to="/markets" class="link text-sm" data-test="overview-link">{{ t("markets.fullOverview") }}</RouterLink>
   </section>
   <p v-else-if="store.pinned && context.can('editor')" class="text-sm text-slate-500" data-test="pin-hint">{{ t("markets.pinHint") }}</p>
 </template>

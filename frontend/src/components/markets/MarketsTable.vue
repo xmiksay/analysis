@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { useI18n } from "vue-i18n";
 import type { SeriesSnapshotRow } from "@/api/types";
-import { columnClass, COLUMNS } from "@/content/markets";
+import { topicPath } from "@/content/links";
+import { columnClass, COLUMNS, formatChange } from "@/content/markets";
 import { formatPointTime, formatValue, seriesPath } from "@/content/series";
 import Change from "./Change.vue";
 import Sparkline from "./Sparkline.vue";
@@ -12,7 +13,7 @@ const { t, locale } = useI18n();
 
 const value = (v: number, unit = "") => formatValue(v, locale.value, unit);
 const num = (v: number) => v.toLocaleString(locale.value, { maximumFractionDigits: 2 });
-const signed = (v: number) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${num(Math.abs(v))} %`;
+const gap = (v: number) => formatChange(v, "pct", locale.value, t("markets.pp"))?.text;
 </script>
 
 <template>
@@ -32,7 +33,7 @@ const signed = (v: number) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${num(Math.abs
         <td class="py-2 pr-3" :class="columnClass('topic')">
           <template v-for="(tp, i) in r.topics" :key="tp.slug">
             <template v-if="i">, </template>
-            <RouterLink :to="`/topics/${tp.slug}`" class="hover:underline">{{ tp.title }}</RouterLink>
+            <RouterLink :to="topicPath(tp.slug)" class="hover:underline">{{ tp.title }}</RouterLink>
           </template>
         </td>
         <td class="py-2 pr-3 tabular-nums" data-test="last">
@@ -59,7 +60,7 @@ const signed = (v: number) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${num(Math.abs
         </td>
         <td class="py-2 pr-3 tabular-nums" :class="columnClass('gap')" data-test="gap">
           <template v-if="r.max_gap_pct != null && r.max_gap_at">
-            {{ signed(r.max_gap_pct) }}
+            {{ gap(r.max_gap_pct) }}
             <span class="block text-xs text-slate-500">{{ formatPointTime(r.max_gap_at) }}</span>
           </template>
           <span v-else class="text-slate-400">–</span>
