@@ -63,8 +63,9 @@ the OpenAPI document; its output schema is the REST operation's `200` body, list
 | `get_source` | viewer | `domain` | the record or its defaults |
 | `list_series` | viewer | | time series (`topic` filter incl. subtopics; [`series.md`](series.md)) |
 | `get_series` | viewer | `slug` | a series with topics, point count, first / last point |
-| `get_points` | viewer | `slug` | `GET /api/series/{slug}/points`: `from`, `to` (dates, RFC 3339, `now`, `-30d` / `-6m` / `-1y`), `bucket`, `fn`, `limit` |
-| `query_series` | viewer | `slug` | `GET /api/series/{slug}/query`: one number (`fn`) over a period with the first / last (min / max) point it rests on |
+| `get_points` | viewer | `slug` | `GET /api/series/{slug}/points`: `from`, `to` (dates, RFC 3339, `now`, `-30d` / `-6m` / `-1y`), `bucket`, `fn`, `limit`, `field` (`close` / `open` / `high` / `low` / `volume` / `gap_pct`); points with their OHLCV, buckets with their candle |
+| `query_series` | viewer | `slug` | `GET /api/series/{slug}/query`: one number (`fn`) of a `field` over a period with the first / last (min / max) point it rests on; `gap_max`, `gaps` (`threshold` %, default 2: ≤ 100 newest first) |
+| `series_snapshot` | viewer | | `GET /api/series/snapshot`: `topic` (incl. subtopics) and / or `series` (`a,b`), ≤ 50 rows; the text is a markdown table, then the JSON ([`series.md`](series.md#snapshot)) |
 | `upsert_tag` | editor | `slug` | `PUT /api/tags/{slug}` |
 | `upsert_topic` | editor | `slug` | `PUT /api/topics/{slug}` |
 | `triage_news` | editor | `id` | topics, tags and / or status (`ignored`, `new` = restore): `PUT /api/news/{id}/topics` |
@@ -77,7 +78,7 @@ the OpenAPI document; its output schema is the REST operation's `200` body, list
 | `set_source` | editor | `domain` | `PUT /api/sources/{domain}` |
 | `refetch_source_articles` | editor | `domain` | `POST /api/sources/{domain}/refetch` |
 | `upsert_series` | editor | `slug` | `PUT /api/series/{slug}` |
-| `write_points` | editor | `slug` | `POST /api/series/{slug}/points` (≤ 10 000 points, upserted by time) |
+| `write_points` | editor | `slug` | `POST /api/series/{slug}/points` (≤ 10 000 points `{ts, value, open?, high?, low?, volume?}`, upserted by time, whole) |
 | `remove_tag` | editor + switch | `slug` | `DELETE /api/tags/{slug}` |
 | `remove_topic` | editor + switch | `slug` | `DELETE /api/topics/{slug}` |
 | `remove_analysis` | editor + switch | `slug` | `DELETE /api/analyses/{slug}` |
@@ -112,8 +113,8 @@ written by editors over REST / UI. The server's `instructions` (in `initialize`)
 that it never runs an LLM, that writes merge, to start with `list_skills` and load the relevant one
 with `get_skill`, to link records in markdown by their relative paths, `/attachments/{id}` included
 ([`domain.md`](domain.md#links)), and records of followed spaces by `/@{space}/…` (read with `space` /
-`spaces`, writes never reach another space), and that numbers over time live in series (`query_series` to cite a value
-with its dates), drawn in markdown with ```` ```chart ```` blocks, diagrams with ```` ```mermaid ````
+`spaces`, writes never reach another space), and that numbers over time live in series (`series_snapshot` for a
+topic's numbers at a glance, `query_series` to cite a value with its dates), drawn in markdown with ```` ```chart ```` blocks, diagrams with ```` ```mermaid ````
 ([`series.md`](series.md)).
 
 ### Followed spaces

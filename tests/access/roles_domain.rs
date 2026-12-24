@@ -61,6 +61,7 @@ pub async fn targets(db: &DatabaseConnection, f: &Fixture) -> Targets {
         points: vec![series::PointInput {
             ts: "2026-01-01".into(),
             value: 1.0,
+            ..Default::default()
         }],
     };
     series::service::points::write(db, space, "v", &point)

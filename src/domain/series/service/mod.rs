@@ -1,6 +1,6 @@
 //! Series reads and writes: the list, one series, upsert by slug (merged
 //! over the stored series, its topic links replaced when sent), delete; the
-//! points: [`points`].
+//! points: [`points`], queried: [`query`], summed up: [`snapshot`].
 //!
 //! Locks: a series write holds its row (`FOR NO KEY UPDATE`); a new series
 //! is created under the space row's lock (the [`MAX_SERIES`] cap), and its
@@ -8,6 +8,8 @@
 //! delete waits for the write or makes it a 422), then its link rows.
 
 pub mod points;
+pub mod query;
+pub mod snapshot;
 
 use std::collections::HashMap;
 
@@ -189,6 +191,10 @@ async fn save(
     }
     if create_only && existing.is_some() {
         return Err(AppError::Conflict("exists"));
+    }
+    // `GET /api/series/snapshot` would shadow it.
+    if existing.is_none() && slug == "snapshot" {
+        return Err(AppError::field("slug", "reserved"));
     }
     let fields = input.merge(existing.as_ref())?;
     let topics = match &input.topics {

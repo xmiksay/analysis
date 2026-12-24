@@ -84,5 +84,6 @@ pub fn routes() -> Vec<Route> {
         read("/api/series/{slug}/query", |_| {
             "/api/series/v/query?fn=last".into()
         }),
+        read("/api/series/snapshot", |_| "/api/series/snapshot".into()),
     ]
 }

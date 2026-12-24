@@ -14,10 +14,7 @@ fn at(s: &str) -> DateTime<Utc> {
 
 fn series(start: &str, days: i64, f: impl Fn(i64) -> f64) -> Vec<Point> {
     (0..days)
-        .map(|i| Point {
-            ts: at(start) + Duration::days(i),
-            value: f(i),
-        })
+        .map(|i| Point::new(at(start) + Duration::days(i), f(i)))
         .collect()
 }
 

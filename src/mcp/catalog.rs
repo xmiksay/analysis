@@ -229,16 +229,23 @@ pub static TOOLS: &[ToolDef] = &[
     tool(
         "get_points",
         Read,
-        "A series' points in a period (from/to: date, RFC 3339, now, -30d/-6m/-1y), raw or bucketed (day/week/month, fn); latest `limit`.",
+        "A series' points (with OHLCV) in a period (from/to: date, RFC 3339, now, -30d/-1y), raw or bucketed (day/week/month, fn); `field` close/open/high/low/volume/gap_pct.",
         &[SERIES],
         Some("get_points"),
     ),
     tool(
         "query_series",
         Read,
-        "One number over a period (fn: avg/min/max/first/last/change/change_pct) with the first/last (and min/max) point it rests on, to cite.",
+        "One number over a period (fn avg/min/max/first/last/change/change_pct of a `field`; gap_max; gaps ≥ `threshold` %) with the points it rests on, to cite.",
         &[SERIES],
         Some("query_series"),
+    ),
+    tool(
+        "series_snapshot",
+        Read,
+        "≤ 50 series as a table: last value, change 1d/1m/1y/5y (`%` series in pb), 52w range, volume ×3m avg, max gap 1m. `topic` (incl. subtopics) or `series` (a,b).",
+        &[],
+        Some("series_snapshot"),
     ),
     // Write
     tool(
@@ -328,7 +335,7 @@ pub static TOOLS: &[ToolDef] = &[
     tool(
         "write_points",
         Write,
-        "Upsert up to 10000 points `{ts, value}` of a series by time (ts: RFC 3339 or YYYY-MM-DD = 00:00 UTC).",
+        "Upsert up to 10000 points `{ts, value, open?, high?, low?, volume?}` of a series by time, whole (ts: RFC 3339 or YYYY-MM-DD = 00:00 UTC; value = close).",
         &[SERIES],
         Some("write_points"),
     ),

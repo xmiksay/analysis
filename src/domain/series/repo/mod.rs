@@ -1,6 +1,9 @@
-//! Data access of `series` and `series_topics`; the points: [`points`].
+//! Data access of `series` and `series_topics`; the points: [`points`], their
+//! gaps: [`gaps`], the agent's summary: [`snapshot`].
 
+pub mod gaps;
 pub mod points;
+pub mod snapshot;
 
 use chrono::{DateTime, Utc};
 use sea_orm::sea_query::LockType;

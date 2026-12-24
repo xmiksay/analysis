@@ -1,7 +1,8 @@
 //! A series' points: the batch upsert (≤ 10 000 per write, ≤ 1 000 000 per
-//! series), the period delete, the raw / bucketed read and the one-number
-//! query. Writes hold the series row (`FOR NO KEY UPDATE`): the series'
-//! writers take turns and its `point_count` stays exact.
+//! series), the period delete, the raw / bucketed read of one field; the
+//! one-number query: [`super::query`]. Writes hold the series row (`FOR NO
+//! KEY UPDATE`): the series' writers take turns and its `point_count` stays
+//! exact.
 
 use chrono::Utc;
 use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
@@ -9,12 +10,12 @@ use uuid::Uuid;
 
 use super::find;
 use crate::domain::series::period::Period;
-use crate::domain::series::points::prepare;
+use crate::domain::series::points::{Read, prepare};
 use crate::domain::series::repo::points::{self as repo, Pick};
 use crate::domain::series::repo::{self as series_repo, SeriesModel};
 use crate::domain::series::{
-    Agg, Bucket, MAX_POINTS, Point, Points, PointsDeleted, PointsInput, PointsQuery, PointsRange,
-    PointsWritten, QueryFn, QueryResult, SeriesQuery, compute,
+    Bucket, MAX_POINTS, Point, PointField, Points, PointsDeleted, PointsInput, PointsQuery,
+    PointsRange, PointsWritten,
 };
 use crate::domain::validate;
 use crate::error::AppError;
@@ -88,26 +89,17 @@ pub async fn delete(
     })
 }
 
-/// The latest `limit` points (or buckets) of the period, oldest first, and
-/// whether earlier ones were left out.
+/// The latest `limit` points (or buckets) of the period that have the
+/// field, oldest first, and whether earlier ones were left out.
 pub async fn latest(
     db: &impl ConnectionTrait,
     s: &SeriesModel,
     period: Period,
-    bucket: Bucket,
-    agg: Agg,
+    read: Read,
     limit: u64,
 ) -> Result<(Vec<Point>, bool), AppError> {
-    let mut points = repo::latest(
-        db,
-        s.space_id,
-        s.id,
-        period,
-        bucket,
-        agg,
-        limit.saturating_add(1),
-    )
-    .await?;
+    let mut points =
+        repo::latest(db, s.space_id, s.id, read, period, limit.saturating_add(1)).await?;
     let truncated = points.len() as u64 > limit;
     points.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
     points.reverse();
@@ -129,11 +121,17 @@ pub async fn read(
     let s = find(db, space_id, slug).await?;
     let bucket = q.bucket.unwrap_or_default();
     let agg = (bucket != Bucket::None).then(|| q.agg.unwrap_or_default());
-    let (points, truncated) =
-        latest(db, &s, period, bucket, agg.unwrap_or_default(), limit).await?;
+    let field = q.field.unwrap_or_default();
+    let read = Read {
+        field,
+        bucket,
+        agg: agg.unwrap_or_default(),
+    };
+    let (points, truncated) = latest(db, &s, period, read, limit).await?;
     Ok(Points {
         series: s.slug,
-        unit: s.unit,
+        unit: field.unit(&s.unit),
+        field,
         bucket,
         agg,
         from: period.from,
@@ -143,14 +141,15 @@ pub async fn read(
     })
 }
 
-/// The number of points of the period and its first and last time (a chart's
-/// `auto` bucket).
+/// The number of points of the period that have `field` and their first and
+/// last time (a chart's `auto` bucket).
 pub async fn span(
     db: &impl ConnectionTrait,
     s: &SeriesModel,
+    field: PointField,
     period: Period,
 ) -> Result<repo::Span, AppError> {
-    Ok(repo::span(db, s.space_id, s.id, period).await?)
+    Ok(repo::span(db, s.space_id, s.id, field, period).await?)
 }
 
 /// The series' first and last point.
@@ -158,42 +157,9 @@ pub async fn ends(
     db: &impl ConnectionTrait,
     s: &SeriesModel,
 ) -> Result<(Option<Point>, Option<Point>), AppError> {
-    let all = Period::default();
+    let (all, close) = (Period::default(), PointField::Close);
     Ok((
-        repo::one(db, s.space_id, s.id, all, Pick::First).await?,
-        repo::one(db, s.space_id, s.id, all, Pick::Last).await?,
+        repo::one(db, s.space_id, s.id, close, all, Pick::First).await?,
+        repo::one(db, s.space_id, s.id, close, all, Pick::Last).await?,
     ))
-}
-
-/// `GET …/query`: one number over the period and the points it rests on.
-pub async fn query(
-    db: &impl ConnectionTrait,
-    space_id: Uuid,
-    slug: &str,
-    q: &SeriesQuery,
-) -> Result<QueryResult, AppError> {
-    let period = Period::parse(q.from.as_deref(), q.to.as_deref(), Utc::now())?;
-    let s = find(db, space_id, slug).await?;
-    let span = repo::span(db, space_id, s.id, period).await?;
-    let one = |pick| repo::one(db, space_id, s.id, period, pick);
-    let (first, last) = (one(Pick::First).await?, one(Pick::Last).await?);
-    let at = match q.func {
-        QueryFn::Min => one(Pick::Min).await?,
-        QueryFn::Max => one(Pick::Max).await?,
-        _ => None,
-    };
-    let count = u64::try_from(span.count).unwrap_or(0);
-    let mean = span.sum.filter(|_| count > 0).map(|sum| sum / count as f64);
-    Ok(QueryResult {
-        series: s.slug,
-        unit: s.unit,
-        func: q.func,
-        from: period.from,
-        to: period.to,
-        value: compute(q.func, first, last, at, mean),
-        count,
-        first,
-        last,
-        at,
-    })
 }

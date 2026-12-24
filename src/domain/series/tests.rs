@@ -75,12 +75,12 @@ fn merge_validates_the_merged_series() {
 }
 
 fn point(ts: &str, value: f64) -> Point {
-    Point {
-        ts: DateTime::parse_from_rfc3339(ts)
+    Point::new(
+        DateTime::parse_from_rfc3339(ts)
             .expect(ts)
             .with_timezone(&Utc),
         value,
-    }
+    )
 }
 
 #[test]

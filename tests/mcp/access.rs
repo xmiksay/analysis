@@ -28,6 +28,7 @@ const READ: &[&str] = &[
     "list_topics",
     "query_series",
     "search",
+    "series_snapshot",
     "work_queue",
 ];
 const WRITE: &[&str] = &[

@@ -105,6 +105,7 @@ pub fn router() -> Router<AppState> {
             "/series",
             get(series::routes::list).post(series::routes::create),
         )
+        .route("/series/snapshot", get(series::routes::snapshot))
         .route(
             "/series/{slug}",
             get(series::routes::get)

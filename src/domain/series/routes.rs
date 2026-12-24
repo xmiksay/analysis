@@ -5,6 +5,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 
 use super::service::{self, points};
+use super::snapshot::{SeriesSnapshot, SeriesSnapshotQuery};
 use super::{
     Points, PointsDeleted, PointsInput, PointsQuery, PointsRange, PointsWritten, QueryResult,
     Series, SeriesCreate, SeriesInput, SeriesListQuery, SeriesQuery, SeriesSummary,
@@ -116,7 +117,8 @@ pub async fn unlink_topic(
         (status = 200, description = "Updated the fields sent (omitted: kept) (editor+)",
             body = Series),
         (status = 201, description = "Created", body = Series),
-        (status = 422, description = "`validation` (`slug`, `name` = `required` / `too_long`, \
+        (status = 422, description = "`validation` (`slug` (`reserved`: `snapshot` for a new \
+            series), `name` = `required` / `too_long`, \
             `unit` / `description` = `too_long`, `topics` = `unknown` / `too_many`); \
             `too_many_series` (a new series beyond 1000 per space)", body = ErrorBody),
     )
@@ -161,8 +163,8 @@ pub async fn delete(
     get, path = "/api/series/{slug}/points", tag = "series",
     params(("slug" = String, Path), PointsQuery),
     responses(
-        (status = 200, description = "The latest `limit` points (or buckets) of the period, \
-            oldest first (viewer+)", body = Points),
+        (status = 200, description = "The latest `limit` points (or buckets) of the period \
+            that have the `field`, oldest first, with their OHLCV (viewer+)", body = Points),
         (status = 422, description = "`validation` (`from` / `to` = `invalid`, `to` = \
             `before_from`, `limit` = `out_of_range`)", body = ErrorBody),
     )
@@ -185,7 +187,9 @@ pub async fn get_points(
     responses(
         (status = 200, description = "Upserted by time (editor+)", body = PointsWritten),
         (status = 422, description = "`validation` (`points` = `required` / `too_many`, \
-            `points[i].ts` = `invalid`, `points[i].value` = `out_of_range`); \
+            `points[i].ts` = `invalid`, `points[i].{value,open,high,low,volume}` = \
+            `out_of_range`, `points[i].{open,high,low}` = `required` (one of the three sent), \
+            `points[i].low` / `.high` = `invalid` (not below / above open and value)); \
             `too_many_points` (the series would hold over 1 000 000)", body = ErrorBody),
     )
 )]
@@ -229,9 +233,11 @@ pub async fn delete_points(
     get, path = "/api/series/{slug}/query", tag = "series",
     params(("slug" = String, Path), SeriesQuery),
     responses(
-        (status = 200, description = "One number over the period with the first / last \
-            (and for min / max the extreme) point it rests on (viewer+)", body = QueryResult),
-        (status = 422, description = "`validation` (`from` / `to`)", body = ErrorBody),
+        (status = 200, description = "One number over the period of a field with the first / \
+            last (and for min / max / gap_max the extreme) point it rests on; the gaps of \
+            `gap_max` / `gaps` (viewer+)", body = QueryResult),
+        (status = 422, description = "`validation` (`from` / `to`, `field` = `invalid` (not \
+            `gap_pct` with a gap function), `threshold` = `out_of_range`)", body = ErrorBody),
     )
 )]
 pub async fn query(
@@ -241,6 +247,28 @@ pub async fn query(
     Params(q): Params<SeriesQuery>,
 ) -> Result<Json<QueryResult>, AppError> {
     Ok(Json(
-        points::query(&state.db, scope.space_id, &slug, &q).await?,
+        service::query::query(&state.db, scope.space_id, &slug, &q).await?,
+    ))
+}
+
+#[utoipa::path(
+    operation_id = "series_snapshot",
+    get, path = "/api/series/snapshot", tag = "series", params(SeriesSnapshotQuery),
+    responses(
+        (status = 200, description = "≤ 50 series by slug summed up: last value, changes \
+            1d / 1m / 1y / 5y (`%` series: percentage points and the date of the last \
+            change), 52-week range, volume against its 3-month average, the last month's \
+            largest gap (viewer+)", body = SeriesSnapshot),
+        (status = 422, description = "`validation` (`topic` = `unknown`, `series` = `unknown` \
+            / `too_many`)", body = ErrorBody),
+    )
+)]
+pub async fn snapshot(
+    State(state): State<AppState>,
+    scope: Viewer,
+    Params(q): Params<SeriesSnapshotQuery>,
+) -> Result<Json<SeriesSnapshot>, AppError> {
+    Ok(Json(
+        service::snapshot::snapshot(&state.db, scope.space_id, &q).await?,
     ))
 }

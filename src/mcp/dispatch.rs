@@ -46,7 +46,14 @@ impl From<Rejected> for Failure {
     }
 }
 
-type Outcome = Result<Value, Failure>;
+/// A successful call: its JSON, and the text content when it is not that
+/// JSON alone.
+pub struct Output {
+    pub value: Value,
+    pub text: Option<String>,
+}
+
+type Outcome = Result<Output, Failure>;
 
 /// The arguments of one call (C0 controls dropped, like a REST body).
 pub struct Args(JsonObject);
@@ -119,7 +126,10 @@ impl Reply for StatusCode {
 }
 
 fn out(r: Result<impl Reply, AppError>) -> Outcome {
-    Ok(r?.value()?)
+    Ok(Output {
+        value: r?.value()?,
+        text: None,
+    })
 }
 
 /// Runs tool `name` (known and allowed: the caller checked) for `scope`.
@@ -186,6 +196,15 @@ pub async fn call(state: &AppState, scope: &SpaceScope, name: &str, mut a: Args)
         "query_series" => {
             let slug = Path(a.key("slug")?);
             out(series::routes::query(st(), need(s)?, slug, Params(a.rest()?)).await)
+        }
+        "series_snapshot" => {
+            let Json(snap) = series::routes::snapshot(st(), need(s)?, Params(a.rest()?)).await?;
+            let table = series::snapshot::markdown(&snap);
+            let value = Json(snap).value()?;
+            Ok(Output {
+                text: Some(format!("{table}\n{value}")),
+                value,
+            })
         }
 
         "upsert_tag" => {

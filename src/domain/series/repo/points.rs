@@ -1,5 +1,6 @@
 //! Data access of `series_points`; the callers hold the series row's lock
 //! for every write (`super::find_for_update`), so `point_count` stays exact.
+//! Reads take one field ([`source`]); the derived `gap_pct`: [`super::gaps`].
 
 use std::collections::HashMap;
 
@@ -7,14 +8,22 @@ use chrono::{DateTime, Utc};
 use sea_orm::{ConnectionTrait, FromQueryResult};
 use uuid::Uuid;
 
+use super::gaps;
 use crate::domain::series::period::Period;
-use crate::domain::series::{Agg, Bucket, Point};
+use crate::domain::series::points::Read;
+use crate::domain::series::{Agg, Bucket, Point, PointField};
 use crate::repo_util::Sql;
 
+/// A point read: its time, the field's value and the stored OHLCV.
 #[derive(Debug, FromQueryResult)]
 struct Row {
     ts: DateTime<Utc>,
     value: f64,
+    open: Option<f64>,
+    high: Option<f64>,
+    low: Option<f64>,
+    close: Option<f64>,
+    volume: Option<f64>,
 }
 
 impl From<Row> for Point {
@@ -22,8 +31,49 @@ impl From<Row> for Point {
         Point {
             ts: r.ts,
             value: r.value,
+            open: r.open,
+            high: r.high,
+            low: r.low,
+            close: r.close,
+            volume: r.volume,
         }
     }
+}
+
+/// The OHLCV columns of a [`Row`] read from one row of [`source`] (`close`
+/// only with an open).
+const OHLCV: &str = "open, high, low, CASE WHEN open IS NOT NULL THEN value END AS close, volume";
+
+/// The stored column of a field (`gap_pct` is derived by [`gaps::rows`]).
+fn column(field: PointField) -> &'static str {
+    match field {
+        PointField::Close => "value",
+        PointField::Open => "open",
+        PointField::High => "high",
+        PointField::Low => "low",
+        PointField::Volume => "volume",
+        PointField::GapPct => "gap_pct",
+    }
+}
+
+/// The period's points that have `field`, as a derived table `src` of
+/// `ts, v` (the field), `value`, `open`, `high`, `low`, `volume`.
+fn source(q: &mut Sql, space_id: Uuid, series_id: Uuid, field: PointField, p: Period) -> String {
+    let col = column(field);
+    let rows = match field {
+        PointField::GapPct => {
+            let g = gaps::rows(q, space_id, series_id, p);
+            format!("SELECT ts, value, open, high, low, volume, gap_pct FROM ({g}) g")
+        }
+        _ => {
+            let w = scoped(q, space_id, series_id, p);
+            format!("SELECT ts, value, open, high, low, volume FROM series_points WHERE {w}")
+        }
+    };
+    format!(
+        "(SELECT ts, {col} AS v, value, open, high, low, volume FROM ({rows}) r \
+         WHERE {col} IS NOT NULL) src"
+    )
 }
 
 /// `space_id = … AND series_id = …` and the period's bounds on `ts`.
@@ -53,7 +103,7 @@ pub async fn existing(
     q.count(db).await
 }
 
-/// Inserts the points, or replaces the value of a time already stored
+/// Inserts the points, or replaces the whole point of a time already stored
 /// (`points` has distinct times: one statement may not touch a row twice).
 pub async fn upsert(
     db: &impl ConnectionTrait,
@@ -64,11 +114,33 @@ pub async fn upsert(
     let mut q = Sql::new("");
     let (s, id) = (q.bind(space_id), q.bind(series_id));
     let ts = q.bind(points.iter().map(|p| p.ts).collect::<Vec<_>>());
-    let v = q.bind(points.iter().map(|p| p.value).collect::<Vec<_>>());
+    // sea-orm cannot bind a NULL inside an array: NaN stands for it (a
+    // written number is never NaN) and `NULLIF` turns it back.
+    let mut floats = |f: fn(&Point) -> Option<f64>| {
+        q.bind(
+            points
+                .iter()
+                .map(|p| f(p).unwrap_or(f64::NAN))
+                .collect::<Vec<_>>(),
+        )
+    };
+    let v = floats(|p| Some(p.value));
+    let (o, h, l, vol) = (
+        floats(|p| p.open),
+        floats(|p| p.high),
+        floats(|p| p.low),
+        floats(|p| p.volume),
+    );
+    let nan = "'NaN'::float8";
     q.push(&format!(
-        "INSERT INTO series_points (space_id, series_id, ts, value) \
-         SELECT {s}, {id}, u.ts, u.v FROM unnest({ts}::timestamptz[], {v}::float8[]) AS u(ts, v) \
-         ON CONFLICT (space_id, series_id, ts) DO UPDATE SET value = EXCLUDED.value"
+        "INSERT INTO series_points (space_id, series_id, ts, value, open, high, low, volume) \
+         SELECT {s}, {id}, u.ts, u.v, nullif(u.o, {nan}), nullif(u.h, {nan}), \
+           nullif(u.l, {nan}), nullif(u.vol, {nan}) \
+         FROM unnest({ts}::timestamptz[], {v}::float8[], {o}::float8[], {h}::float8[], \
+           {l}::float8[], {vol}::float8[]) AS u(ts, v, o, h, l, vol) \
+         ON CONFLICT (space_id, series_id, ts) DO UPDATE SET value = EXCLUDED.value, \
+           open = EXCLUDED.open, high = EXCLUDED.high, low = EXCLUDED.low, \
+           volume = EXCLUDED.volume"
     ));
     db.execute(q.stmt()).await?;
     Ok(())
@@ -104,19 +176,19 @@ pub async fn delete(
     Ok(db.execute(q.stmt()).await?.rows_affected())
 }
 
-/// The latest `limit` points (or buckets) of the period, newest first.
+/// The latest `limit` points (or buckets) of the period that have `field`,
+/// newest first.
 pub async fn latest(
     db: &impl ConnectionTrait,
     space_id: Uuid,
     series_id: Uuid,
+    read: Read,
     p: Period,
-    bucket: Bucket,
-    agg: Agg,
     limit: u64,
 ) -> anyhow::Result<Vec<Point>> {
     let mut q = Sql::new("");
-    let w = scoped(&mut q, space_id, series_id, p);
-    let unit = match bucket {
+    let src = source(&mut q, space_id, series_id, read.field, p);
+    let unit = match read.bucket {
         Bucket::None => None,
         Bucket::Day => Some("day"),
         Bucket::Week => Some("week"),
@@ -125,23 +197,28 @@ pub async fn latest(
     let lim = q.bind(i64::try_from(limit).unwrap_or(i64::MAX));
     match unit {
         None => q.push(&format!(
-            "SELECT ts, value FROM series_points WHERE {w} ORDER BY ts DESC LIMIT {lim}"
+            "SELECT ts, v AS value, {OHLCV} FROM {src} ORDER BY ts DESC LIMIT {lim}"
         )),
         Some(unit) => {
             // A mean as sum / count: float8 `avg` also sums squares, which
             // overflows far below the values' limit.
-            let value = match agg {
-                Agg::Avg => "sum(value) / count(*)",
-                Agg::Min => "min(value)",
-                Agg::Max => "max(value)",
-                Agg::Sum => "sum(value)",
-                Agg::First => "(array_agg(value ORDER BY ts))[1]",
-                Agg::Last => "(array_agg(value ORDER BY ts DESC))[1]",
+            let value = match read.agg {
+                Agg::Avg => "sum(v) / count(*)",
+                Agg::Min => "min(v)",
+                Agg::Max => "max(v)",
+                Agg::Sum => "sum(v)",
+                Agg::First => "(array_agg(v ORDER BY ts))[1]",
+                Agg::Last => "(array_agg(v ORDER BY ts DESC))[1]",
             };
+            // The candle of the points that have OHLC, whatever `fn`.
             q.push(&format!(
-                "SELECT b AS ts, {value} AS value FROM \
-                   (SELECT date_trunc('{unit}', ts, 'UTC') AS b, ts, value \
-                    FROM series_points WHERE {w}) p \
+                "SELECT b AS ts, {value} AS value, \
+                   (array_agg(open ORDER BY ts) FILTER (WHERE open IS NOT NULL))[1] AS open, \
+                   max(high) AS high, min(low) AS low, \
+                   (array_agg(value ORDER BY ts DESC) FILTER (WHERE open IS NOT NULL))[1] \
+                     AS close, \
+                   sum(volume) AS volume \
+                 FROM (SELECT date_trunc('{unit}', ts, 'UTC') AS b, * FROM {src}) p \
                  GROUP BY b ORDER BY b DESC LIMIT {lim}"
             ))
         }
@@ -153,7 +230,8 @@ pub async fn latest(
         .collect())
 }
 
-/// Points in the period, their sum, and the first and last time.
+/// Points in the period (that have the field), the field's sum, and the
+/// first and last time.
 #[derive(Debug, Default, FromQueryResult)]
 pub struct Span {
     pub count: i64,
@@ -166,13 +244,13 @@ pub async fn span(
     db: &impl ConnectionTrait,
     space_id: Uuid,
     series_id: Uuid,
+    field: PointField,
     p: Period,
 ) -> anyhow::Result<Span> {
     let mut q = Sql::new("");
-    let w = scoped(&mut q, space_id, series_id, p);
+    let src = source(&mut q, space_id, series_id, field, p);
     q.push(&format!(
-        "SELECT count(*) AS count, sum(value) AS sum, min(ts) AS first, max(ts) AS last \
-         FROM series_points WHERE {w}"
+        "SELECT count(*) AS count, sum(v) AS sum, min(ts) AS first, max(ts) AS last FROM {src}"
     ));
     Ok(q.all::<Span>(db).await?.pop().unwrap_or_default())
 }
@@ -192,19 +270,20 @@ pub async fn one(
     db: &impl ConnectionTrait,
     space_id: Uuid,
     series_id: Uuid,
+    field: PointField,
     p: Period,
     pick: Pick,
 ) -> anyhow::Result<Option<Point>> {
     let mut q = Sql::new("");
-    let w = scoped(&mut q, space_id, series_id, p);
+    let src = source(&mut q, space_id, series_id, field, p);
     let order = match pick {
         Pick::First => "ts",
         Pick::Last => "ts DESC",
-        Pick::Min => "value, ts",
-        Pick::Max => "value DESC, ts",
+        Pick::Min => "v, ts",
+        Pick::Max => "v DESC, ts",
     };
     q.push(&format!(
-        "SELECT ts, value FROM series_points WHERE {w} ORDER BY {order} LIMIT 1"
+        "SELECT ts, v AS value, {OHLCV} FROM {src} ORDER BY {order} LIMIT 1"
     ));
     Ok(q.all::<Row>(db).await?.pop().map(Point::from))
 }
@@ -212,8 +291,8 @@ pub async fn one(
 #[derive(Debug, FromQueryResult)]
 struct LastRow {
     series_id: Uuid,
-    ts: DateTime<Utc>,
-    value: f64,
+    #[sea_orm(nested)]
+    point: Row,
 }
 
 /// The last point of each series of `ids` (series without points left out):
@@ -229,19 +308,13 @@ pub async fn last_of(
     let mut q = Sql::new("");
     let (s, ids) = (q.bind(space_id), q.bind(ids));
     q.push(&format!(
-        "SELECT i.id AS series_id, p.ts, p.value FROM unnest({ids}::uuid[]) AS i(id) \
-         CROSS JOIN LATERAL (SELECT ts, value FROM series_points \
+        "SELECT i.id AS series_id, p.* FROM unnest({ids}::uuid[]) AS i(id) \
+         CROSS JOIN LATERAL (SELECT ts, value, {OHLCV} FROM series_points \
            WHERE space_id = {s} AND series_id = i.id ORDER BY ts DESC LIMIT 1) p"
     ));
     Ok(q.all::<LastRow>(db)
         .await?
         .into_iter()
-        .map(|r| {
-            let p = Point {
-                ts: r.ts,
-                value: r.value,
-            };
-            (r.series_id, p)
-        })
+        .map(|r| (r.series_id, Point::from(r.point)))
         .collect())
 }

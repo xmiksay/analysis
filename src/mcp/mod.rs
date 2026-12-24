@@ -42,8 +42,9 @@ are stored as skills: start with `list_skills` and load the relevant one with \
 Link records in markdown with these relative paths: `/analyses/{slug}`, `/news/{id}`, \
 `/topics/{slug}`, `/topics/{slug}/overview/{page}`, `/topics/{slug}/review`, \
 `/attachments/{id}` (checked on write, shown as backlinks). Numbers over time live in \
-series (`list_series`, `query_series` to cite a value with its dates); draw them in markdown \
-with a ```chart block (`series: a, b`, `from: -1y`, `to`, `bucket`, `fn`, `title`), \
+series (`list_series`, `series_snapshot` for a topic's numbers at a glance, `query_series` \
+to cite a value with its dates); draw them in markdown with a ```chart block (`series: a, \
+b.volume`, `from: -1y`, `to`, `bucket`, `fn`, `title`), \
 diagrams with ```mermaid. Spaces this one follows (`list_followed_spaces`) share their \
 topics, overview pages and analyses read-only: pass `space` to the topic, page and \
 analysis read tools, `spaces` to `search`; link them as `/@{space}/analyses/{slug}`, \
@@ -161,7 +162,13 @@ impl ServerHandler for Server {
             return Ok(error_result(e).into());
         }
         let result = match dispatch::call(&self.state, &self.caller.scope, def.name, args).await {
-            Ok(value) => CallToolResult::structured(value),
+            Ok(out) => {
+                let mut r = CallToolResult::structured(out.value);
+                if let Some(text) = out.text {
+                    r.content = vec![rmcp::model::ContentBlock::text(text)];
+                }
+                r
+            }
             Err(Failure::Tool(e)) => error_result(e),
             Err(Failure::Protocol(e)) => return Err(e),
         };

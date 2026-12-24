@@ -1,5 +1,6 @@
 //! The series tools: upsert, points written / read / queried (equal to
-//! REST), the removal tools behind the switch, the topic view's series.
+//! REST), OHLCV and the snapshot, the removal tools behind the switch, the
+//! topic view's series.
 
 use serde_json::json;
 
@@ -91,4 +92,96 @@ async fn series_tools() {
         json!({"removed": true})
     );
     assert_eq!(e.ok("list_series", json!({})).await["total"], 0);
+}
+
+#[tokio::test]
+async fn ohlcv_and_snapshot_tools() {
+    let c = Ctx::new("mcp-snapshot").await;
+    let e = c.editor();
+    e.ok("upsert_topic", json!({"slug": "cnb", "title": "CNB"}))
+        .await;
+    e.ok(
+        "upsert_series",
+        json!({"slug": "repo", "name": "Repo", "unit": "%", "topics": ["cnb"]}),
+    )
+    .await;
+    e.ok(
+        "upsert_series",
+        json!({"slug": "nvda", "name": "NVDA", "unit": "USD"}),
+    )
+    .await;
+    e.ok(
+        "write_points",
+        json!({"slug": "repo", "points": [
+            {"ts": "2026-01-01", "value": 4.0},
+            {"ts": "2026-02-01", "value": 3.75},
+        ]}),
+    )
+    .await;
+    e.ok(
+        "write_points",
+        json!({"slug": "nvda", "points": [
+            {"ts": "2026-01-05", "value": 104.0, "open": 100.0, "high": 105.0, "low": 99.0, "volume": 10.0},
+            {"ts": "2026-01-06", "value": 111.0, "open": 110.0, "high": 112.0, "low": 108.0, "volume": 20.0},
+        ]}),
+    )
+    .await;
+    let err = e
+        .err(
+            "write_points",
+            json!({"slug": "nvda", "points": [{"ts": "2026-01-07", "value": 1.0, "open": 1.0}]}),
+        )
+        .await;
+    assert_eq!(
+        err,
+        json!({"code": "validation", "fields": {"points[0].high": "required"}})
+    );
+    let v = c.viewer();
+    let parity = [
+        (
+            "get_points",
+            json!({"slug": "nvda", "field": "gap_pct"}),
+            "/api/series/nvda/points?field=gap_pct",
+        ),
+        (
+            "query_series",
+            json!({"slug": "nvda", "fn": "gaps", "threshold": 5}),
+            "/api/series/nvda/query?fn=gaps&threshold=5",
+        ),
+    ];
+    for (tool, args, path) in parity {
+        assert_eq!(
+            v.ok(tool, args).await,
+            c.get(path).await,
+            "{tool} = GET {path}"
+        );
+    }
+    let snap = v.ok("series_snapshot", json!({"topic": "cnb"})).await;
+    let rows = snap["rows"].as_array().expect("rows");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        (
+            &rows[0]["series"],
+            &rows[0]["change_unit"],
+            &rows[0]["change_1d"]
+        ),
+        (&json!("repo"), &json!("pp"), &json!(-0.25))
+    );
+    let r = v
+        .call("series_snapshot", json!({"series": "nvda,repo"}))
+        .await;
+    let text = r["content"][0]["text"].as_str().expect("text");
+    assert!(
+        text.contains("| repo | % | 3.75 | 2026-02-01 | -0.25 pb |"),
+        "{text}"
+    );
+    assert!(
+        text.contains("| nvda | USD | 111 | 2026-01-06 | +6.73 % |"),
+        "{text}"
+    );
+    let err = v.err("series_snapshot", json!({"topic": "nope"})).await;
+    assert_eq!(
+        err,
+        json!({"code": "validation", "fields": {"topic": "unknown"}})
+    );
 }
