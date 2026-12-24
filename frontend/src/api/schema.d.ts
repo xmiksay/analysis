@@ -948,6 +948,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/skills/{slug}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_skill_versions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/skills/{slug}/versions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_skill_version"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/skills/{slug}/versions/{id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["restore_skill_version"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sources": {
         parameters: {
             query?: never;
@@ -1236,6 +1284,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/topics/{slug}/overview/{page}/versions/{id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["restore_overview_page_version"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/topics/{slug}/review": {
         parameters: {
             query?: never;
@@ -1278,6 +1342,22 @@ export interface paths {
         get: operations["get_review_version"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/topics/{slug}/review/versions/{id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["restore_review_version"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2355,6 +2435,20 @@ export interface components {
             total: number;
         };
         /** @description One page of a list and the number of all matching items. */
+        Paged_SkillVersionSummary: {
+            items: {
+                author: components["schemas"]["Author"];
+                /** Format: date-time */
+                created_at: string;
+                current: boolean;
+                /** Format: uuid */
+                id: string;
+                name: string;
+            }[];
+            /** Format: int64 */
+            total: number;
+        };
+        /** @description One page of a list and the number of all matching items. */
         Paged_SourceView: {
             items: {
                 accept_language?: string | null;
@@ -3244,6 +3338,8 @@ export interface components {
         /** @enum {string} */
         SiteKind: "base" | "space";
         Skill: {
+            /** @description Its author. */
+            author: components["schemas"]["Author"];
             /** @description Markdown. */
             body: string;
             /** Format: date-time */
@@ -3253,6 +3349,11 @@ export interface components {
             slug: string;
             /** Format: date-time */
             updated_at: string;
+            /**
+             * Format: uuid
+             * @description The current version.
+             */
+            version_id: string;
         };
         /** @description A partial write: an omitted field is kept (see [`Patch`]). */
         SkillInput: {
@@ -3276,6 +3377,29 @@ export interface components {
             slug: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        /** @description A version in the list: no description or body. */
+        SkillVersionSummary: {
+            author: components["schemas"]["Author"];
+            /** Format: date-time */
+            created_at: string;
+            current: boolean;
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
+        /** @description One version with its text. */
+        SkillVersionView: {
+            author: components["schemas"]["Author"];
+            /** @description Markdown. */
+            body: string;
+            /** Format: date-time */
+            created_at: string;
+            current: boolean;
+            description: string;
+            /** Format: uuid */
+            id: string;
+            name: string;
         };
         SmtpSettings: {
             from?: string | null;
@@ -6557,7 +6681,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Updated the fields sent (omitted: kept) (editor+) */
+            /** @description Updated the fields sent (omitted: kept): a new version when name, description or body changed (editor+) */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6566,7 +6690,7 @@ export interface operations {
                     "application/json": components["schemas"]["Skill"];
                 };
             };
-            /** @description Created */
+            /** @description Created with its first version */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -6597,7 +6721,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Deleted (editor+) */
+            /** @description Deleted with its versions (editor+) */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -6605,6 +6729,87 @@ export interface operations {
                 content?: never;
             };
             /** @description No such skill */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_skill_versions: {
+        parameters: {
+            query?: {
+                /** @description 1–200, default 50. */
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Versions, newest first, without descriptions and bodies (viewer+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Paged_SkillVersionSummary"];
+                };
+            };
+        };
+    };
+    get_skill_version: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One version with its text (viewer+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillVersionView"];
+                };
+            };
+        };
+    };
+    restore_skill_version: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The version's text written as the current one: a new version by the caller, none when it is the current text (editor+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Skill"];
+                };
+            };
+            /** @description No such skill or version */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -7524,6 +7729,39 @@ export interface operations {
             };
         };
     };
+    restore_overview_page_version: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                page: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The version's summary and body written as the current text: a new version by the caller, none when it is the current text; title, position and tags kept; `warnings` as for the upsert (editor+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Saved_PageView"];
+                };
+            };
+            /** @description No such page or version */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     get_review: {
         parameters: {
             query?: never;
@@ -7635,6 +7873,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["VersionView"];
+                };
+            };
+        };
+    };
+    restore_review_version: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description As for an overview page: the version's text as the current one (editor+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Saved_PageView"];
+                };
+            };
+            /** @description No review or no such version */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
         };

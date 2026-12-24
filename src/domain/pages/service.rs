@@ -2,7 +2,7 @@
 //! summary / body; tags live on the page, not the version) and page deletes.
 
 use chrono::Utc;
-use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, TransactionTrait};
 use uuid::Uuid;
 
 use super::repo::{self, Current, PageModel, PageUpdate, VersionModel};
@@ -207,23 +207,69 @@ pub async fn write(
     if let Target::Page(slug) = &target {
         validate::slug("slug", slug)?;
     }
-    let (kind, slug) = match &target {
-        Target::Page(s) => (PageKind::Page, Some(s.clone())),
-        Target::Review => (PageKind::Review, None),
-    };
     let txn = db.begin().await?;
     let t = topics::service::find(&txn, space_id, topic_slug).await?;
     let existing = lock_page(&txn, space_id, &t, &target).await?;
+    let saved = save(&txn, scope, &t, target, existing, w).await?;
+    txn.commit().await?;
+    Ok(saved)
+}
+
+/// Writes version `id`'s summary and body as the page's current text, through
+/// the write of [`write`] (a new version by the caller; none when it is the
+/// current text; title, position and tags kept). An unknown page or version is
+/// a 404.
+pub async fn restore(
+    db: &DatabaseConnection,
+    scope: &SpaceScope,
+    topic_slug: &str,
+    target: Target,
+    id: Uuid,
+) -> Result<(PageView, Vec<Warning>), AppError> {
+    let space_id = scope.space_id;
+    let txn = db.begin().await?;
+    let t = topics::service::find(&txn, space_id, topic_slug).await?;
+    let p = find_for_update(&txn, space_id, t.id, &target)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let v = repo::version(&txn, space_id, Some(p.id), id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let w = Write {
+        summary: Patch::Value(v.summary),
+        body: Patch::Value(v.body),
+        ..Write::default()
+    };
+    let (item, _, warnings) = save(&txn, scope, &t, target, Some(p), w).await?;
+    txn.commit().await?;
+    Ok((item, warnings))
+}
+
+/// The write of a page whose row the caller locked (or, `None`, the topic row
+/// for a create): see [`write`].
+async fn save(
+    txn: &DatabaseTransaction,
+    scope: &SpaceScope,
+    t: &TopicModel,
+    target: Target,
+    existing: Option<PageModel>,
+    w: Write,
+) -> Result<(PageView, bool, Vec<Warning>), AppError> {
+    let space_id = scope.space_id;
+    let (kind, slug) = match target {
+        Target::Page(s) => (PageKind::Page, Some(s)),
+        Target::Review => (PageKind::Review, None),
+    };
     let cur = existing.as_ref();
     let (title, summary, body) = merge_texts(&w, kind, cur)?;
     let current_tags = cur.map(|p| p.tags.as_slice());
-    let (tags, warnings) = tags::service::merge(&txn, space_id, &w.tags, current_tags).await?;
+    let (tags, warnings) = tags::service::merge(txn, space_id, &w.tags, current_tags).await?;
     let position = match (w.position, cur) {
         (Patch::Value(p), _) => p,
         (Patch::Missing, Some(p)) => p.position,
         // Last: after the topic's other pages.
         (Patch::Missing, None) | (Patch::Null, _) => {
-            repo::max_position(&txn, space_id, t.id, cur.map(|p| p.id))
+            repo::max_position(txn, space_id, t.id, cur.map(|p| p.id))
                 .await?
                 .map_or(0, |m| m.saturating_add(1))
         }
@@ -251,7 +297,7 @@ pub async fn write(
                 }),
                 now,
             };
-            repo::update(&txn, p, update).await?
+            repo::update(txn, p, update).await?
         }
         None => {
             let p = PageModel {
@@ -270,11 +316,11 @@ pub async fn write(
                 created_at: now,
                 updated_at: now,
             };
-            repo::insert(&txn, p).await?
+            repo::insert(txn, p).await?
         }
     };
     if let Some(v) = version_id {
-        let (user_id, token_id, label) = actor(&txn, scope).await?;
+        let (user_id, token_id, label) = actor(txn, scope).await?;
         let version = VersionModel {
             id: v,
             space_id,
@@ -286,7 +332,7 @@ pub async fn write(
             author_label: label,
             created_at: now,
         };
-        repo::insert_version(&txn, version).await?;
+        repo::insert_version(txn, version).await?;
     }
     let from = Source {
         kind: link_kind(kind),
@@ -295,9 +341,8 @@ pub async fn write(
     let texts = [("summary", saved.summary.as_str()), ("body", &saved.body)];
     let mut warnings = warnings;
     let changed = !unchanged;
-    warnings.extend(links::service::replace(&txn, space_id, from, &texts, changed).await?);
-    let item = view(&txn, &t, saved).await?;
-    txn.commit().await?;
+    warnings.extend(links::service::replace(txn, space_id, from, &texts, changed).await?);
+    let item = view(txn, t, saved).await?;
     Ok((item, created, warnings))
 }
 

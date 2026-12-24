@@ -1,4 +1,4 @@
-//! Data access of `skills`.
+//! Data access of `skills` and `skill_versions`.
 
 use chrono::{DateTime, Utc};
 use sea_orm::sea_query::LockType;
@@ -10,9 +10,12 @@ use uuid::Uuid;
 
 use super::{SkillFields, SkillSummary};
 use crate::entity::skill::{self, Column};
+use crate::entity::skill_version;
 
 /// A `skills` row.
 pub type SkillModel = skill::Model;
+/// A `skill_versions` row.
+pub type SkillVersionModel = skill_version::Model;
 
 fn of_space(space_id: Uuid) -> sea_orm::Select<skill::Entity> {
     skill::Entity::find().filter(Column::SpaceId.eq(space_id))
@@ -74,6 +77,7 @@ pub async fn insert(
     space_id: Uuid,
     slug: &str,
     f: SkillFields,
+    version_id: Uuid,
     now: DateTime<Utc>,
 ) -> Result<SkillModel, DbErr> {
     skill::ActiveModel {
@@ -82,6 +86,7 @@ pub async fn insert(
         name: Set(f.name),
         description: Set(f.description),
         body: Set(f.body),
+        version_id: Set(version_id),
         created_at: Set(now),
         updated_at: Set(now),
     }
@@ -89,25 +94,86 @@ pub async fn insert(
     .await
 }
 
-/// Stores the merged fields of `s`.
+/// Stores the merged fields of `s` and, when they changed, its new current
+/// version (`None`: the text is unchanged, only `updated_at` moves).
 pub async fn update(
     db: &impl ConnectionTrait,
     s: SkillModel,
     f: SkillFields,
+    version_id: Option<Uuid>,
     now: DateTime<Utc>,
 ) -> Result<SkillModel, DbErr> {
     let mut am: skill::ActiveModel = s.into();
     am.name = Set(f.name);
     am.description = Set(f.description);
     am.body = Set(f.body);
+    if let Some(v) = version_id {
+        am.version_id = Set(v);
+    }
     am.updated_at = Set(now);
     am.update(db).await
 }
 
-/// Deletes the skill; the number of rows deleted.
+/// Deletes the skill (its versions cascade); the number of rows deleted.
 pub async fn delete(db: &impl ConnectionTrait, space_id: Uuid, slug: &str) -> Result<u64, DbErr> {
     Ok(skill::Entity::delete_by_id((space_id, slug.to_string()))
         .exec(db)
         .await?
         .rows_affected)
+}
+
+pub async fn insert_version(db: &impl ConnectionTrait, v: SkillVersionModel) -> Result<(), DbErr> {
+    skill_version::ActiveModel {
+        id: Set(v.id),
+        space_id: Set(v.space_id),
+        skill_slug: Set(v.skill_slug),
+        name: Set(v.name),
+        description: Set(v.description),
+        body: Set(v.body),
+        author_user_id: Set(v.author_user_id),
+        author_token_id: Set(v.author_token_id),
+        author_label: Set(v.author_label),
+        created_at: Set(v.created_at),
+    }
+    .insert(db)
+    .await
+    .map(drop)
+}
+
+fn versions_of(space_id: Uuid, slug: &str) -> sea_orm::Select<skill_version::Entity> {
+    skill_version::Entity::find()
+        .filter(skill_version::Column::SpaceId.eq(space_id))
+        .filter(skill_version::Column::SkillSlug.eq(slug))
+}
+
+/// Version `id` of the skill `slug`.
+pub async fn version(
+    db: &impl ConnectionTrait,
+    space_id: Uuid,
+    slug: &str,
+    id: Uuid,
+) -> Result<Option<SkillVersionModel>, DbErr> {
+    versions_of(space_id, slug)
+        .filter(skill_version::Column::Id.eq(id))
+        .one(db)
+        .await
+}
+
+/// One page of the skill's versions, newest first, and their number.
+pub async fn versions(
+    db: &impl ConnectionTrait,
+    space_id: Uuid,
+    slug: &str,
+    limit: u64,
+    offset: u64,
+) -> Result<(Vec<SkillVersionModel>, u64), DbErr> {
+    let total = versions_of(space_id, slug).count(db).await?;
+    let items = versions_of(space_id, slug)
+        .order_by_desc(skill_version::Column::CreatedAt)
+        .order_by_desc(skill_version::Column::Id)
+        .limit(limit)
+        .offset(offset)
+        .all(db)
+        .await?;
+    Ok((items, total))
 }

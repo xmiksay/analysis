@@ -1,7 +1,9 @@
 //! Skills: procedures the agent loads (per space, keyed by slug): a name, a
 //! one-line description telling the agent when to load it, and a markdown
 //! body. Editors write them; the MCP server lists them and points the agent
-//! to them in its instructions. No versions. At most [`MAX_SKILLS`] per space.
+//! to them in its instructions. Each write that changes the name, description
+//! or body stores a version (as the overview pages do); an older version can be
+//! restored. At most [`MAX_SKILLS`] per space.
 
 pub mod repo;
 pub mod routes;
@@ -11,11 +13,13 @@ use chrono::{DateTime, Utc};
 use sea_orm::FromQueryResult;
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
+use uuid::Uuid;
 
+use crate::domain::pages::Author;
 use crate::domain::validate;
 use crate::error::AppError;
 use crate::patch::Patch;
-use repo::SkillModel;
+use repo::{SkillModel, SkillVersionModel};
 
 pub const NAME_MAX: usize = validate::TITLE_MAX;
 /// Characters of the one-line description.
@@ -51,7 +55,24 @@ pub struct SkillFields {
     pub body: String,
 }
 
+impl SkillFields {
+    /// Whether these fields are the stored skill's text (a write of them stores
+    /// no version).
+    pub fn same_as(&self, s: &SkillModel) -> bool {
+        self.name == s.name && self.description == s.description && self.body == s.body
+    }
+}
+
 impl SkillInput {
+    /// A write of a version's whole text (a restore).
+    pub fn of_version(v: &SkillVersionModel) -> Self {
+        Self {
+            name: Patch::Value(v.name.clone()),
+            description: Patch::Value(v.description.clone()),
+            body: Patch::Value(v.body.clone()),
+        }
+    }
+
     /// The input merged over `current` (`None`: a new skill), validated.
     pub fn merge(&self, current: Option<&SkillModel>) -> Result<SkillFields, AppError> {
         let c = current;
@@ -83,20 +104,42 @@ pub struct Skill {
     pub description: String,
     /// Markdown.
     pub body: String,
+    /// The current version.
+    pub version_id: Uuid,
+    /// Its author.
+    pub author: Author,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
 
-impl From<SkillModel> for Skill {
-    fn from(s: SkillModel) -> Self {
-        Self {
-            slug: s.slug,
-            name: s.name,
-            description: s.description,
-            body: s.body,
-            created_at: s.created_at,
-            updated_at: s.updated_at,
-        }
+/// A version in the list: no description or body.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SkillVersionSummary {
+    pub id: Uuid,
+    pub name: String,
+    pub created_at: DateTime<Utc>,
+    pub author: Author,
+    pub current: bool,
+}
+
+/// One version with its text.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SkillVersionView {
+    pub id: Uuid,
+    pub name: String,
+    pub description: String,
+    /// Markdown.
+    pub body: String,
+    pub created_at: DateTime<Utc>,
+    pub author: Author,
+    pub current: bool,
+}
+
+fn author(v: &SkillVersionModel) -> Author {
+    Author {
+        user_id: v.author_user_id,
+        token_id: v.author_token_id,
+        label: v.author_label.clone(),
     }
 }
 
@@ -141,6 +184,7 @@ mod tests {
             name: "Triage".into(),
             description: "When triaging".into(),
             body: "1. Read".into(),
+            version_id: uuid::Uuid::nil(),
             created_at: now,
             updated_at: now,
         };
@@ -169,5 +213,51 @@ mod tests {
         assert_eq!(reason(long.expect_err("long")), "description too_long");
         let blank = parse(r#"{"body": " "}"#).merge(Some(&stored));
         assert_eq!(reason(blank.expect_err("blank")), "body required");
+    }
+
+    #[test]
+    fn a_version_is_stored_only_for_a_changed_text() {
+        let now = Utc::now();
+        let stored = SkillModel {
+            space_id: Uuid::nil(),
+            slug: "triage".into(),
+            name: "Triage".into(),
+            description: "When triaging".into(),
+            body: "1. Read".into(),
+            version_id: Uuid::nil(),
+            created_at: now,
+            updated_at: now,
+        };
+        let same = |json: &str| {
+            parse(json)
+                .merge(Some(&stored))
+                .expect(json)
+                .same_as(&stored)
+        };
+        assert!(same("{}"));
+        assert!(
+            same(r#"{"name": "Triage", "description": " When\ntriaging "}"#),
+            "as stored"
+        );
+        assert!(!same(r#"{"name": "Triage 2"}"#));
+        assert!(!same(r#"{"description": "Other"}"#));
+        assert!(!same(r#"{"body": "2. Write"}"#));
+        let v = SkillVersionModel {
+            id: Uuid::nil(),
+            space_id: Uuid::nil(),
+            skill_slug: "triage".into(),
+            name: "Old".into(),
+            description: "D".into(),
+            body: "B".into(),
+            author_user_id: None,
+            author_token_id: None,
+            author_label: "unknown".into(),
+            created_at: now,
+        };
+        let restored = SkillInput::of_version(&v).merge(Some(&stored)).expect("v");
+        assert_eq!(
+            (restored.name, restored.description, restored.body),
+            ("Old".into(), "D".into(), "B".into())
+        );
     }
 }

@@ -1,7 +1,8 @@
 import { defineStore } from "pinia";
 import { ref } from "vue";
 import { get, send, sendStatus } from "@/api/client";
-import type { Skill, SkillInput, SkillSummary } from "@/api/types";
+import type { Skill, SkillInput, SkillSummary, SkillVersionView } from "@/api/types";
+import type { VersionSource } from "@/content/versions";
 import type { Patch } from "@/forms/patch";
 import { latestOnly } from "./paged";
 
@@ -30,11 +31,25 @@ export const useSkillsStore = defineStore("skills", () => {
     return { saved: skill, created: status === 201 };
   }
 
+  /** The skill's versions: listed, read, restored (the restore's answer becomes `detail`). */
+  function versions(slug: string): VersionSource<SkillVersionView> {
+    return {
+      key: slug,
+      list: (offset, limit) => get("/api/skills/{slug}/versions", { params: { slug }, query: { offset, limit } }),
+      get: (id) => get("/api/skills/{slug}/versions/{id}", { params: { slug, id } }),
+      // The whole text: a version may change only the name or description.
+      text: (v) => `${v.name}\n${v.description}\n\n${v.body}`,
+      restore: async (id) => {
+        detail.value = await send("post", "/api/skills/{slug}/versions/{id}/restore", { params: { slug, id } });
+      },
+    };
+  }
+
   async function remove(slug: string): Promise<void> {
     await send("delete", "/api/skills/{slug}", { params: { slug } });
     items.value = items.value.filter((s) => s.slug !== slug);
     if (detail.value?.slug === slug) detail.value = null;
   }
 
-  return { items, detail, load, loadDetail, save, remove };
+  return { items, detail, load, loadDetail, save, versions, remove };
 });

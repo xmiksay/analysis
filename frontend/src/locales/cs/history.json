@@ -5,5 +5,7 @@
   "diff": "Změny",
   "rendered": "Text",
   "againstPrevious": "Změny oproti předchozí verzi.",
-  "first": "První verze: vše je nové."
+  "first": "První verze: vše je nové.",
+  "restore": "Obnovit tuto verzi",
+  "confirmRestore": "Nastavit text této verze jako aktuální? Uloží se jako nová verze."
 }

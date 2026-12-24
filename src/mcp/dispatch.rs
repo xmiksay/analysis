@@ -207,6 +207,10 @@ pub async fn call(state: &AppState, scope: &SpaceScope, name: &str, mut a: Args)
             })
         }
 
+        "upsert_skill" => {
+            let slug = Path(a.key("slug")?);
+            out(skills::routes::put(st(), need(s)?, slug, Body(a.rest()?)).await)
+        }
         "upsert_tag" => {
             let slug = Path(a.key("slug")?);
             out(tags::routes::put(st(), need(s)?, slug, Body(a.rest()?)).await)

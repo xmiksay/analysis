@@ -24,6 +24,7 @@ pub struct Targets {
     pub feed: String,
     pub version: String,
     pub review_version: String,
+    pub skill_version: String,
 }
 
 /// Nothing listens on port 1: the proxy answers 502 at once.
@@ -42,12 +43,17 @@ pub async fn targets(db: &DatabaseConnection, f: &Fixture) -> Targets {
     tags::service::upsert(db, space, "x", tag)
         .await
         .expect("tag");
+    let scope = SpaceScope {
+        space_id: space,
+        role: Role::Editor,
+        actor: ActorId::User(f.editor.user.id),
+    };
     let skill = skills::SkillInput {
         name: Patch::Value("S".into()),
         description: Patch::Value("When".into()),
         body: Patch::Value("Do".into()),
     };
-    skills::service::upsert(db, space, "s", skill)
+    let (skill, _) = skills::service::upsert(db, &scope, "s", skill)
         .await
         .expect("skill");
     let v = series::SeriesInput {
@@ -78,11 +84,6 @@ pub async fn targets(db: &DatabaseConnection, f: &Fixture) -> Targets {
     sources::service::put(db, space, "hn.cz", source)
         .await
         .expect("source");
-    let scope = SpaceScope {
-        space_id: space,
-        role: Role::Editor,
-        actor: ActorId::User(f.editor.user.id),
-    };
     let write = || Write {
         title: Patch::Value("P".into()),
         body: Patch::Value("Body".into()),
@@ -136,6 +137,7 @@ pub async fn targets(db: &DatabaseConnection, f: &Fixture) -> Targets {
         feed: feed.id.to_string(),
         version: page.version_id.to_string(),
         review_version: review.version_id.to_string(),
+        skill_version: skill.version_id.to_string(),
     }
 }
 

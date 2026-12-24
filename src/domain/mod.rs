@@ -57,6 +57,10 @@ pub fn router() -> Router<AppState> {
             get(p::page_version),
         )
         .route(
+            "/topics/{slug}/overview/{page}/versions/{id}/restore",
+            post(p::restore_page_version),
+        )
+        .route(
             "/topics/{slug}/review",
             get(p::get_review).put(p::put_review),
         )
@@ -64,6 +68,10 @@ pub fn router() -> Router<AppState> {
         .route(
             "/topics/{slug}/review/versions/{id}",
             get(p::review_version),
+        )
+        .route(
+            "/topics/{slug}/review/versions/{id}/restore",
+            post(p::restore_review_version),
         )
         .route("/sources", get(s::list))
         .route(
@@ -100,6 +108,12 @@ pub fn router() -> Router<AppState> {
             get(skills::routes::get)
                 .put(skills::routes::put)
                 .delete(skills::routes::delete),
+        )
+        .route("/skills/{slug}/versions", get(skills::routes::versions))
+        .route("/skills/{slug}/versions/{id}", get(skills::routes::version))
+        .route(
+            "/skills/{slug}/versions/{id}/restore",
+            post(skills::routes::restore),
         )
         .route(
             "/series",

@@ -66,6 +66,7 @@ the OpenAPI document; its output schema is the REST operation's `200` (`sync_ser
 | `get_points` | viewer | `slug` | `GET /api/series/{slug}/points`: `from`, `to` (dates, RFC 3339, `now`, `-30d` / `-6m` / `-1y`), `bucket`, `fn`, `limit`, `field` (`close` / `open` / `high` / `low` / `volume` / `gap_pct`); points with their OHLCV, buckets with their candle |
 | `query_series` | viewer | `slug` | `GET /api/series/{slug}/query`: one number (`fn`) of a `field` over a period with the first / last (min / max) point it rests on; `gap_max`, `gaps` (`threshold` %, default 2: ≤ 100 newest first) |
 | `series_snapshot` | viewer | | `GET /api/series/snapshot`: `topic` (incl. subtopics) and / or `series` (`a,b`), `pinned`, `spark`, ≤ 200 rows with `total`; the text is a markdown table, then the JSON ([`series.md`](series.md#snapshot)) |
+| `upsert_skill` | editor | `slug` | `PUT /api/skills/{slug}` (phase 13; a changed text stores a version; no MCP delete or restore) |
 | `upsert_tag` | editor | `slug` | `PUT /api/tags/{slug}` |
 | `upsert_topic` | editor | `slug` | `PUT /api/topics/{slug}` |
 | `triage_news` | editor | `id` | topics, tags and / or status (`ignored`, `new` = restore): `PUT /api/news/{id}/topics` |
@@ -111,7 +112,9 @@ not validate results saves half. Results are the same either way (`structuredCon
 ### Skills
 
 The space's procedures for the agent (how to triage, how to write an analysis, …) are stored as skills,
-written by editors over REST / UI. The server's `instructions` (in `initialize`) say what the system is,
+written by editors over REST / UI and, with an editor token, by the agent itself (`upsert_skill`, a merge:
+e.g. a corrected procedure; each changed text is a [version](domain.md#skills) authored by the token, which
+a person can restore in the UI). Deleting a skill and restoring a version stay UI / REST only. The server's `instructions` (in `initialize`) say what the system is,
 that it never runs an LLM, that writes merge, to start with `list_skills` and load the relevant one
 with `get_skill`, to link records in markdown by their relative paths, `/attachments/{id}` included
 ([`domain.md`](domain.md#links)), and records of followed spaces by `/@{space}/…` (read with `space` /
