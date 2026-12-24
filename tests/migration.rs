@@ -173,17 +173,16 @@ async fn a_failed_run_leaves_no_trace() {
         .expect("the real migrations still apply");
 }
 
-/// The domain, ingest, sources, MCP, media, links, blobs, attachments,
-/// shares, series, sharing, markdown-only, OHLCV, connector, pinned, skill-version and polarity migrations'
-/// `down()` undo them completely: they apply again.
+/// The domain migration and every one after it: their `down()` undo them
+/// completely, they apply again.
 #[tokio::test]
 async fn domain_migrations_roll_back() {
     let db = TestDb::new().await;
-    Migrator::down(&db.conn, Some(17)).await.expect("down");
+    let rolled_back = db.roll_back_through("m20261219_000001_domain").await;
     let pending = Migrator::get_pending_migrations(&db.conn)
         .await
         .expect("pending");
-    assert_eq!(pending.len(), 17);
+    assert_eq!(pending.len(), rolled_back);
     Migrator::up(&db.conn, None).await.expect("up again");
 }
 
@@ -194,9 +193,8 @@ async fn domain_migrations_roll_back() {
 async fn source_relevance_rows_become_sources() {
     let db = TestDb::new().await;
     let space = common::seed::Fixture::new(&db.conn, "mig").await.space.id;
-    // Back to before the sources migration (the MCP, media, links, blobs, attachments,
-    // shares, series, sharing, markdown-only, OHLCV, connector, pinned, skill-version and polarity ones come after it).
-    Migrator::down(&db.conn, Some(15)).await.expect("down");
+    // Back to before the sources migration.
+    db.roll_back_through("m20261221_000001_sources").await;
     let topic = uuid::Uuid::new_v4();
     db.conn
         .execute_unprepared(&format!(
@@ -261,9 +259,7 @@ async fn source_relevance_rows_become_sources() {
         .expect("row");
     assert!(overrides.try_get::<bool>("", "gone").expect("gone"));
 
-    Migrator::down(&db.conn, Some(15))
-        .await
-        .expect("down again");
+    db.roll_back_through("m20261221_000001_sources").await;
     let back = db
         .conn
         .query_one(Statement::from_string(
@@ -292,8 +288,7 @@ async fn store_sources_become_proxy_on_rollback() {
         ))
         .await
         .expect("a store source");
-    // The attachments, shares, series, sharing, markdown-only, OHLCV, connector, pinned, skill-version and polarity migrations come after it.
-    Migrator::down(&db.conn, Some(11)).await.expect("down");
+    db.roll_back_through("m20261225_000001_blobs").await;
     let row = db
         .conn
         .query_one(Statement::from_string(
@@ -331,8 +326,7 @@ async fn pdf_articles_lose_their_source_on_rollback() {
         ))
         .await
         .expect("a PDF article");
-    // The shares, series, sharing, markdown-only, OHLCV, connector, pinned, skill-version and polarity migrations come after it.
-    Migrator::down(&db.conn, Some(10)).await.expect("down");
+    db.roll_back_through("m20261226_000001_attachments").await;
     let row = db
         .conn
         .query_one(Statement::from_string(
@@ -376,8 +370,7 @@ async fn shares_roll_back() {
         ))
         .await
         .expect("a share");
-    // The series, sharing, markdown-only, OHLCV, connector, pinned, skill-version and polarity migrations come after it.
-    Migrator::down(&db.conn, Some(9)).await.expect("down");
+    db.roll_back_through("m20261227_000001_shares").await;
     let row = db
         .conn
         .query_one(Statement::from_string(

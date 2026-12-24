@@ -7,6 +7,10 @@
   "truncated": "{n} z {total} řad se nezobrazuje (vejde se jen prvních 200 podle slugu).",
   "pp": "p. b.",
   "changedOn": "změna {date}",
+  "tones": {
+    "good": "příznivé",
+    "bad": "nepříznivé"
+  },
   "sparkLabel": "{name}: poslední hodnota každého týdne, {n} týdnů",
   "columns": {
     "name": "Řada",

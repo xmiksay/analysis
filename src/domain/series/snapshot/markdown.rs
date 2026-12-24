@@ -26,12 +26,12 @@ pub(super) fn value(v: f64) -> String {
     round_value(v).to_string()
 }
 
-/// Whether a rise is good news: `good`, `bad`, `—` (neutral).
+/// Whether a rise is good news: `good`, `bad` or `neutral` (`—` means no data).
 fn rise(p: SeriesPolarity) -> &'static str {
     match p {
         SeriesPolarity::UpGood => "good",
         SeriesPolarity::UpBad => "bad",
-        SeriesPolarity::Neutral => "—",
+        SeriesPolarity::Neutral => "neutral",
     }
 }
 

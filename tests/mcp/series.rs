@@ -293,5 +293,5 @@ async fn polarity_reaches_the_snapshot_table() {
     assert!(text.contains("| Max gap 1m | Rise |"), "{text}");
     assert!(line("mortgage").ends_with(" | bad |"), "{text}");
     assert!(line("gdp").ends_with(" | good |"), "{text}");
-    assert!(line("fx").ends_with(" | — |"), "{text}");
+    assert!(line("fx").ends_with(" | neutral |"), "{text}");
 }

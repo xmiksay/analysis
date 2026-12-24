@@ -121,7 +121,7 @@ function submit() {
         <Field v-slot="{ control }" :label="t('series.unit')" :hint="t('series.unitHint')" :error="f.fieldError('unit')" name="unit">
           <input v-bind="control" v-model="f.model.value.unit" class="input max-w-xs" :maxlength="UNIT_MAX" data-test="unit" />
         </Field>
-        <Field v-slot="{ control }" :label="t('series.polarity')" :hint="t('series.polarityHint')" :error="f.fieldError('polarity')" name="polarity">
+        <Field v-slot="{ control }" :label="t('series.polarity')" :hint="t('series.polarityHint')" name="polarity">
           <select v-bind="control" v-model="f.model.value.polarity" class="input max-w-xs" data-test="polarity">
             <option v-for="p in POLARITIES" :key="p" :value="p">{{ t(`series.polarities.${p}`) }}</option>
           </select>

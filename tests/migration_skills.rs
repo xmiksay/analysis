@@ -12,8 +12,8 @@ use sea_orm::{ConnectionTrait, Statement};
 async fn existing_skills_get_one_unknown_version() {
     let db = TestDb::new().await;
     let space = common::seed::space(&db.conn, "mig-skills").await.id;
-    // The polarity migration comes after it.
-    Migrator::down(&db.conn, Some(2)).await.expect("down");
+    db.roll_back_through("m20270103_000001_skill_versions")
+        .await;
     db.conn
         .execute_unprepared(&format!(
             "INSERT INTO skills (space_id, slug, name, description, body, updated_at) VALUES \
@@ -79,7 +79,8 @@ async fn existing_skills_get_one_unknown_version() {
     );
     assert!(db.conn.execute_unprepared(&dangling).await.is_err());
 
-    Migrator::down(&db.conn, Some(2)).await.expect("down again");
+    db.roll_back_through("m20270103_000001_skill_versions")
+        .await;
     let row = db
         .conn
         .query_one(Statement::from_string(

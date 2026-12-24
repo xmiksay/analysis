@@ -93,6 +93,23 @@ describe("markets overview", () => {
       ["neutral", "↑", "text-slate-600"],
       ["neutral", "↓", "text-slate-600"],
     ]);
+    // Good or bad also in words: a tooltip and screen-reader text; none when neutral.
+    const words = (slug: string) =>
+      ["d1", "m1", "y1"].map((c) => {
+        const el = wrapper.find(`[data-test=row-${slug}] [data-test=${c}] [data-test=change]`);
+        const sr = el.find("[data-test=tone]");
+        return [el.attributes("title") ?? null, sr.exists() ? [sr.text(), sr.classes()] : null];
+      });
+    expect(words("mortgage")).toEqual([
+      ["unfavourable", [", unfavourable", ["sr-only"]]],
+      ["favourable", [", favourable", ["sr-only"]]],
+      [null, null],
+    ]);
+    expect(words("fx").slice(0, 2)).toEqual([
+      [null, null],
+      [null, null],
+    ]);
+    expect(wrapper.find("[data-test=row-gdp] [data-test=d1]").text()).toBe("↑ +1.00 %, favourable");
   });
 
   it("says how many series a truncated snapshot leaves out", async () => {

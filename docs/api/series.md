@@ -152,7 +152,7 @@ numbers to **2 decimals** — the changes are computed from the unrounded values
 | `volume_ratio` | the last point's volume ÷ the average volume of the last 3 months (×) |
 | `max_gap_pct`, `max_gap_at` | the largest \|gap\| of the last month and its date |
 | `pinned` | the series is pinned (phase 12 C) |
-| `polarity` | whether a rise is good: `up_good`, `up_bad`, `neutral` (phase 13); the SPA colors the changes by it — `up_good` a rise green and a fall red, `up_bad` the reverse, `neutral` and a zero change muted, the arrow always shown — and the MCP table's last column `Rise` says `good` / `bad` / `—` |
+| `polarity` | whether a rise is good: `up_good`, `up_bad`, `neutral` (phase 13); the SPA colors the changes by it — `up_good` a rise green and a fall red, `up_bad` the reverse, `neutral` and a zero change muted, the arrow always shown, a favourable / unfavourable move also said in words (tooltip, screen-reader text) — and the MCP table's last column `Rise` says `good` / `bad` / `neutral` (`—` stays "no data") |
 | `topics` | the linked topics `{slug, title}`, by slug (the SPA groups the overview along its topic tree) |
 | `spark` | only with `spark=true`: the **last value of each ISO week** (UTC) of the last 52 weeks that has points, oldest first (≤ 53; `[]` without any) — one extra statement for all rows, a bounded scan of the period |
 

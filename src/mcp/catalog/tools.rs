@@ -266,7 +266,7 @@ pub static TOOLS: &[ToolDef] = &[
     tool(
         "upsert_series",
         Write,
-        "Create or update a time series (merge). `name` is required for a new series; `topics` replaces the links; `connector` {kind, params, transform} syncs it daily; `pinned`: on the dashboard.",
+        "Create or update a series (merge): `name` required if new; `topics` replaces links; `connector` {kind, params, transform} syncs daily; `pinned`: on dashboard; `polarity`: up_good/up_bad/neutral.",
         &[SERIES],
         Some("upsert_series"),
     ),

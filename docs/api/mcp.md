@@ -78,7 +78,7 @@ the OpenAPI document; its output schema is the REST operation's `200` (`sync_ser
 | `upsert_feed` | editor | (`url` in the body) | `PUT /api/feeds` |
 | `set_source` | editor | `domain` | `PUT /api/sources/{domain}` |
 | `refetch_source_articles` | editor | `domain` | `POST /api/sources/{domain}/refetch` |
-| `upsert_series` | editor | `slug` | `PUT /api/series/{slug}` (`connector` `{kind, params, transform}`: [`series.md`](series.md#connectors); `pinned`: on the dashboard; `polarity`: `up_good` / `up_bad` / `neutral`) |
+| `upsert_series` | editor | `slug` | `PUT /api/series/{slug}` (`name` required for a new series; `topics` replaces the links; `connector` `{kind, params, transform}`: [`series.md`](series.md#connectors); `pinned`: on the dashboard; `polarity`: `up_good` / `up_bad` / `neutral`) |
 | `write_points` | editor | `slug` | `POST /api/series/{slug}/points` (≤ 10 000 points `{ts, value, open?, high?, low?, volume?}`, upserted by time, whole) |
 | `sync_series` | editor | `slug` | `POST /api/series/{slug}/sync` (`backfill`): starts a sync in the background → `{series, backfill}`; `get_series` shows the outcome |
 | `remove_tag` | editor + switch | `slug` | `DELETE /api/tags/{slug}` |

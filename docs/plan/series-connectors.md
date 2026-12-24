@@ -142,9 +142,11 @@ Decided 2026-12-25: **polarity**. Whether a rise is good depends on the viewpoin
 for a borrower, good for a bank), so the space sets it per series: `polarity` `up_good` / `up_bad` / `neutral`
 (default; `null` → `neutral`), a merge field of the series write (REST, MCP `upsert_series`, the series form's
 select), in the list, the detail and every snapshot row; the MCP table's last column `Rise` (`good` / `bad` /
-`—`). The SPA colors every change by it (markets overview, dashboard widget): `up_good` a rise green and a fall
-red, `up_bad` the reverse, `neutral` muted both ways, keeping the arrow; a zero change is always neutral. Released
-with phase 13 as 0.6.0.
+`neutral` — not `—`, which means "no data"). The SPA colors every change by it (markets overview, dashboard
+widget): `up_good` a rise green and a fall red, `up_bad` the reverse, `neutral` muted both ways, keeping the arrow;
+a zero change is always neutral; favourable / unfavourable is also said in words (tooltip, screen-reader text), never
+by color alone. Existing series start `neutral` after the upgrade (the migration's default); their polarity is set
+by hand on prod right after the deploy. Released with phase 13 as 0.6.0.
 
 ## D — starter series and the routine
 

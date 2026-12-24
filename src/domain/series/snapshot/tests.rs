@@ -132,7 +132,7 @@ fn values_are_rounded_for_reading() {
         "{table}"
     );
     // Neutral by default: neither good nor bad.
-    assert!(table.ends_with(" | — |\n"), "{table}");
+    assert!(table.ends_with(" | neutral |\n"), "{table}");
 }
 
 #[test]

@@ -40,7 +40,7 @@ async fn series_roll_back() {
             .await;
         assert!(res.is_err(), "{bad} stored");
     }
-    Migrator::down(&db.conn, Some(8)).await.expect("down");
+    db.roll_back_through("m20261228_000001_series").await;
     let row = db
         .conn
         .query_one(Statement::from_string(
@@ -90,7 +90,7 @@ async fn ohlcv_roll_back() {
         let res = db.conn.execute_unprepared(&insert(3, cols, vals)).await;
         assert!(res.is_err(), "{cols} {vals} stored");
     }
-    Migrator::down(&db.conn, Some(5)).await.expect("down");
+    db.roll_back_through("m20261231_000001_series_ohlcv").await;
     let row = db
         .conn
         .query_one(Statement::from_string(
@@ -153,7 +153,8 @@ async fn connectors_roll_back() {
         ))
         .await;
     assert!(res.is_err(), "unknown provider stored");
-    Migrator::down(&db.conn, Some(4)).await.expect("down");
+    db.roll_back_through("m20270101_000001_series_connectors")
+        .await;
     let row = db
         .conn
         .query_one(Statement::from_string(
@@ -193,8 +194,7 @@ async fn pinned_rolls_back() {
         .expect("query")
         .expect("row");
     assert!(!row.try_get::<bool>("", "any").expect("any"));
-    // The skill-version and polarity migrations come after it.
-    Migrator::down(&db.conn, Some(3)).await.expect("down");
+    db.roll_back_through("m20270102_000001_series_pinned").await;
     let row = db
         .conn
         .query_one(query(
@@ -216,7 +216,8 @@ async fn pinned_rolls_back() {
 async fn polarity_rolls_back() {
     let db = TestDb::new().await;
     let space = common::seed::space(&db.conn, "mig-polarity").await.id;
-    Migrator::down(&db.conn, Some(1)).await.expect("down");
+    db.roll_back_through("m20270104_000001_series_polarity")
+        .await;
     db.conn
         .execute_unprepared(&format!(
             "INSERT INTO series (id, space_id, slug, name, point_count) \
@@ -247,7 +248,8 @@ async fn polarity_rolls_back() {
             .await;
         assert!(res.is_err(), "{bad} stored");
     }
-    Migrator::down(&db.conn, Some(1)).await.expect("down again");
+    db.roll_back_through("m20270104_000001_series_polarity")
+        .await;
     let row = db
         .conn
         .query_one(query(
