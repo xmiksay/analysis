@@ -35,6 +35,7 @@ fn stored() -> SeriesModel {
         synced_at: None,
         sync_error: None,
         synced_points: None,
+        pinned: false,
     }
 }
 
@@ -189,4 +190,25 @@ mod erased {
             serde_json::to_string(self).expect("json")
         }
     }
+}
+
+#[test]
+fn pinned_is_a_merge_field() {
+    let mut s = stored();
+    assert!(!parse("{}").merge(Some(&s)).expect("kept").pinned);
+    assert!(
+        parse(r#"{"pinned": true}"#)
+            .merge(Some(&s))
+            .expect("set")
+            .pinned
+    );
+    s.pinned = true;
+    assert!(parse("{}").merge(Some(&s)).expect("kept").pinned);
+    assert!(
+        !parse(r#"{"pinned": null}"#)
+            .merge(Some(&s))
+            .expect("reset")
+            .pinned
+    );
+    assert!(!parse(r#"{"name": "N"}"#).merge(None).expect("new").pinned);
 }

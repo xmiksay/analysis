@@ -167,7 +167,7 @@ describe("series form", () => {
     await wrapper.find("[data-test=topic-check-t]").setValue(true);
     await submit(wrapper, "series-form");
     expect(pageCalls(fn)).toContain("GET /api/series/eur-rate");
-    expect(puts).toEqual([{ name: "EUR rate", unit: "CZK", topics: ["t"] }]);
+    expect(puts).toEqual([{ name: "EUR rate", unit: "CZK", topics: ["t"], pinned: false }]);
     await arrive(router, "/series/eur-rate");
   });
 

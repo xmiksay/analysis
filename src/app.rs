@@ -53,6 +53,8 @@ pub struct AppState {
     pub pdf: Option<crate::mdcast::Renderer>,
     /// Chart / mermaid blocks to sanitized SVG, with their cache.
     pub render: Arc<crate::render::Renderer>,
+    /// The series snapshots read lately (`GET /api/series/snapshot`).
+    pub snapshots: Arc<crate::domain::series::snapshot_cache::SnapshotCache>,
     /// The share snapshots whose PDF failed to render lately (not retried for a while).
     pub share_pdf_failures: Arc<shares::service::public::Failures>,
     /// The series connectors' paced HTTP and base URLs (the sync worker, manual syncs).
@@ -89,9 +91,17 @@ impl AppState {
             render: Arc::new(crate::render::Renderer::for_this_binary(
                 crate::render::mermaid::DEFAULT_MEMORY_MB,
             )?),
+            snapshots: Arc::default(),
             share_pdf_failures: Arc::default(),
             mail_override: None,
         })
+    }
+
+    /// A series of the space changed (fields, topics, points): its cached
+    /// charts and snapshots go.
+    pub fn series_changed(&self, space_id: uuid::Uuid) {
+        self.render.forget_charts(space_id);
+        self.snapshots.forget_space(space_id);
     }
 }
 

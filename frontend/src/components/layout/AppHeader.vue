@@ -24,6 +24,7 @@ const SECTIONS = [
   { name: "feeds", path: "/feeds" },
   { name: "sources", path: "/sources" },
   { name: "series", path: "/series" },
+  { name: "markets", path: "/markets" },
   { name: "search", path: "/search" },
   { name: "tags", path: "/tags" },
   { name: "skills", path: "/skills" },
@@ -39,8 +40,11 @@ const sections = computed(() => (context.space ? SECTIONS : []));
 const spaceMenu = computed(() => (context.space ? SPACE_MENU.filter((n) => context.can(n.minRole)) : []));
 const title = computed(() => context.space?.name ?? t("app.name"));
 
-const active = (path: string) =>
+const matches = (path: string) =>
   route.path === path || (path !== "/" && route.path.toLowerCase().startsWith(`${path}/`));
+/** The most specific matching section (a section nested in another is not also the outer one). */
+const activePath = computed(() => sections.value.map((s) => s.path).filter(matches).sort((a, b) => b.length - a.length)[0]);
+const active = (path: string) => path === activePath.value;
 const spaceActive = computed(() => spaceMenu.value.some((n) => route.name === n.name));
 
 const menu = ref<HTMLDetailsElement | null>(null);

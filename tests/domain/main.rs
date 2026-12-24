@@ -20,6 +20,7 @@ mod search;
 mod series;
 mod series_charts;
 mod series_links;
+mod series_markets;
 mod series_ohlcv;
 mod series_reads;
 mod series_snapshot;

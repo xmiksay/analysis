@@ -149,16 +149,18 @@ impl Outcome {
 /// Runs a claimed series and records the outcome (`rate_limited`: its
 /// provider refused this round already: not fetched). A fetch or write
 /// refusal is the outcome's error; `Err` is a database failure (the lease
-/// then runs out and the series is claimed again).
+/// then runs out and the series is claimed again). `on_write`: after each
+/// committed chunk of points.
 pub async fn run(
     db: &DatabaseConnection,
     key: &SecretKey,
     sync: &SeriesSync,
     claim: &SyncClaim,
     rate_limited: bool,
+    on_write: &(dyn Fn() + Send + Sync),
 ) -> Result<Outcome, AppError> {
     let outcome = match fetch(db, key, sync, claim, rate_limited).await? {
-        Ok(obs) => write(db, claim, &obs).await?,
+        Ok(obs) => write(db, claim, &obs, on_write).await?,
         Err(e) => e,
     };
     let error = outcome.error.as_deref().map(|e| truncate(e, ERROR_MAX));
@@ -249,11 +251,13 @@ fn stored(claim: &SyncClaim) -> Option<Connector> {
 /// locked by id while the run still owns it (lease and connector version):
 /// a series deleted, recreated or given another connector meanwhile gets
 /// nothing. A refused chunk ends the run with its error (the chunks before
-/// it stay).
+/// it stay). `on_write` runs after each committed chunk, so the caches learn
+/// of it even when a later step fails.
 async fn write(
     db: &DatabaseConnection,
     claim: &SyncClaim,
     obs: &[Obs],
+    on_write: &(dyn Fn() + Send + Sync),
 ) -> Result<Outcome, AppError> {
     let mut out = Outcome::default();
     for chunk in obs.chunks(MAX_WRITE) {
@@ -268,6 +272,7 @@ async fn write(
         match points::write_locked(&txn, &s, &input).await {
             Ok(w) => {
                 txn.commit().await?;
+                on_write();
                 out.points += u32::try_from(w.written).unwrap_or(u32::MAX);
             }
             Err(e @ (AppError::Validation(_) | AppError::Unprocessable(_))) => {

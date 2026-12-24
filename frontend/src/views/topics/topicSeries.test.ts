@@ -30,6 +30,17 @@ describe("topic series", () => {
     expect(wrapper.find("[data-test=link-series]").exists()).toBe(false);
   });
 
+  it("draws a % series (a rate) as steps", async () => {
+    const fn = mockApi({
+      "GET /api/topics": { body: page([topic("t")]) },
+      "GET /api/topics/t": { body: topicDetail("t", { series: [{ slug: "repo", name: "Repo", unit: "%", last: null }] }) },
+      "POST /api/render": { text: SVG },
+    });
+    await mountApp("/topics/t", spaceCtx("viewer"));
+    const render = fn.mock.calls.find(([url]) => url === "/api/render");
+    expect(JSON.parse(String(render?.[1]?.body))).toEqual({ kind: "chart", source: "series: repo\nfrom: -1y\nstyle: step\n" });
+  });
+
   it("links and unlinks one topic of a series for an editor, then reloads the topic", async () => {
     const fn = mockApi({
       "GET /api/topics": { body: page([topic("t")]) },

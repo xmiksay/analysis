@@ -13,7 +13,7 @@ use super::Point;
 use super::period::{Edge, parse_bound};
 
 /// Rows of one snapshot.
-pub const MAX_ROWS: u64 = 50;
+pub const MAX_ROWS: u64 = 200;
 
 /// `GET /api/series/snapshot`.
 #[derive(Debug, Default, Deserialize, IntoParams)]
@@ -21,8 +21,19 @@ pub const MAX_ROWS: u64 = 50;
 pub struct SeriesSnapshotQuery {
     /// Only series linked to this topic or one of its subtopics (unknown → 422).
     pub topic: Option<String>,
-    /// Only these series: slugs, comma-separated (≤ 50; unknown → 422).
+    /// Only these series: slugs, comma-separated (≤ 200; unknown → 422).
     pub series: Option<String>,
+    /// `true`: only the pinned series (with `topic` / `series`: both apply).
+    pub pinned: Option<bool>,
+    /// `true`: each row gets `spark`, its weekly closes of the last 52 weeks.
+    pub spark: Option<bool>,
+}
+
+/// A topic a snapshot row is linked to.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, ToSchema)]
+pub struct SnapshotTopic {
+    pub slug: String,
+    pub title: String,
 }
 
 /// How a row's changes are expressed.
@@ -61,6 +72,13 @@ pub struct SeriesSnapshotRow {
     /// The largest |gap| of the last month (%), and its date.
     pub max_gap_pct: Option<f64>,
     pub max_gap_at: Option<DateTime<Utc>>,
+    pub pinned: bool,
+    /// The linked topics, by slug.
+    pub topics: Vec<SnapshotTopic>,
+    /// With `spark=true`: the last close of each week (ISO, UTC) of the last
+    /// 52 weeks that has points, oldest first (≤ 53).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spark: Option<Vec<f64>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, ToSchema)]
@@ -69,7 +87,9 @@ pub struct SeriesSnapshot {
     pub as_of: DateTime<Utc>,
     /// By slug.
     pub rows: Vec<SeriesSnapshotRow>,
-    /// More than 50 series matched (the first 50 by slug are shown).
+    /// The series that matched (`rows` holds the first 200 of them by slug).
+    pub total: u64,
+    /// More than 200 series matched.
     pub truncated: bool,
 }
 
@@ -99,6 +119,7 @@ impl Horizons {
 /// What SQL read of one series.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Facts {
+    pub id: uuid::Uuid,
     pub slug: String,
     pub name: String,
     pub unit: String,
@@ -113,6 +134,7 @@ pub struct Facts {
     pub avg_volume_3m: Option<f64>,
     pub max_gap: Option<(DateTime<Utc>, Option<f64>)>,
     pub last_change: Option<DateTime<Utc>>,
+    pub pinned: bool,
 }
 
 fn round2(v: f64) -> Option<f64> {
@@ -156,6 +178,9 @@ impl Facts {
             last: self.last,
             min_52w: self.min_52w,
             max_52w: self.max_52w,
+            pinned: self.pinned,
+            topics: Vec::new(),
+            spark: None,
         }
     }
 }
@@ -214,7 +239,12 @@ pub fn markdown(s: &SeriesSnapshot) -> String {
         );
     }
     if s.truncated {
-        out.push_str("\nMore series matched: the first 50 by slug are shown.\n");
+        let _ = writeln!(
+            out,
+            "\n{} series matched: the first {} by slug are shown.",
+            s.total,
+            s.rows.len()
+        );
     }
     out
 }
@@ -285,6 +315,7 @@ mod tests {
         let table = markdown(&SeriesSnapshot {
             as_of: at("2026-12-24T10:00:00Z"),
             rows: vec![r, stock],
+            total: 2,
             truncated: false,
         });
         let lines: Vec<&str> = table.lines().collect();

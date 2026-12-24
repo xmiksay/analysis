@@ -108,6 +108,7 @@ pub async fn insert(
         name: Set(f.name),
         unit: Set(f.unit),
         description: Set(f.description),
+        pinned: Set(f.pinned),
         point_count: Set(0),
         created_at: Set(now),
         updated_at: Set(now),
@@ -128,6 +129,7 @@ pub async fn update(
     am.name = Set(f.name);
     am.unit = Set(f.unit);
     am.description = Set(f.description);
+    am.pinned = Set(f.pinned);
     am.updated_at = Set(now);
     am.update(db).await
 }
@@ -215,13 +217,14 @@ pub async fn remove_topic(
     Ok(())
 }
 
-/// A topic link: the series' id and slug, the topic's id and slug.
+/// A topic link: the series' id and slug, the topic's id, slug and title.
 #[derive(Debug, FromQueryResult)]
 pub struct TopicLink {
     pub series_id: Uuid,
     pub series_slug: String,
     pub topic_id: Uuid,
     pub slug: String,
+    pub title: String,
 }
 
 /// The topic links of `series` (every series of the space when `None`), by topic slug.
@@ -233,7 +236,8 @@ pub async fn topic_links(
     let mut q = Sql::new("");
     let s = q.bind(space_id);
     q.push(&format!(
-        "SELECT st.series_id, s.slug AS series_slug, st.topic_id, t.slug FROM series_topics st \
+        "SELECT st.series_id, s.slug AS series_slug, st.topic_id, t.slug, t.title \
+         FROM series_topics st \
          JOIN topics t ON t.space_id = st.space_id AND t.id = st.topic_id \
          JOIN series s ON s.space_id = st.space_id AND s.id = st.series_id \
          WHERE st.space_id = {s}"

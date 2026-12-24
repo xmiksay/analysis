@@ -1,4 +1,4 @@
-//! The series migrations (phase 10, phase 12 OHLCV and connectors) rolled back and forth (a
+//! The series migrations (phase 10, phase 12 OHLCV, connectors and pinned) rolled back and forth (a
 //! binary of its own: `migration.rs` is at the size cap).
 
 #[path = "common/mod.rs"]
@@ -40,7 +40,7 @@ async fn series_roll_back() {
             .await;
         assert!(res.is_err(), "{bad} stored");
     }
-    Migrator::down(&db.conn, Some(5)).await.expect("down");
+    Migrator::down(&db.conn, Some(6)).await.expect("down");
     let row = db
         .conn
         .query_one(Statement::from_string(
@@ -90,7 +90,7 @@ async fn ohlcv_roll_back() {
         let res = db.conn.execute_unprepared(&insert(3, cols, vals)).await;
         assert!(res.is_err(), "{cols} {vals} stored");
     }
-    Migrator::down(&db.conn, Some(2)).await.expect("down");
+    Migrator::down(&db.conn, Some(3)).await.expect("down");
     let row = db
         .conn
         .query_one(Statement::from_string(
@@ -153,12 +153,53 @@ async fn connectors_roll_back() {
         ))
         .await;
     assert!(res.is_err(), "unknown provider stored");
-    Migrator::down(&db.conn, Some(1)).await.expect("down");
+    Migrator::down(&db.conn, Some(2)).await.expect("down");
     let row = db
         .conn
         .query_one(Statement::from_string(
             db.conn.get_database_backend(),
             "SELECT count(*) AS n, to_regclass('connector_keys') IS NULL AS gone FROM series",
+        ))
+        .await
+        .expect("query")
+        .expect("row");
+    assert_eq!(row.try_get::<i64>("", "n").expect("n"), 1);
+    assert!(row.try_get::<bool>("", "gone").expect("gone"));
+    Migrator::up(&db.conn, None).await.expect("up again");
+}
+
+/// `m20270102_000001_series_pinned`: a series is unpinned by default; rolled
+/// back, the column goes and the series stays.
+#[tokio::test]
+async fn pinned_rolls_back() {
+    let db = TestDb::new().await;
+    let space = common::seed::Fixture::new(&db.conn, "mig-pin")
+        .await
+        .space
+        .id;
+    db.conn
+        .execute_unprepared(&format!(
+            "INSERT INTO series (id, space_id, slug, name, point_count) \
+             VALUES ('{}', '{space}', 's', 'S', 0)",
+            uuid::Uuid::new_v4()
+        ))
+        .await
+        .expect("a series");
+    let query = |sql: &str| Statement::from_string(db.conn.get_database_backend(), sql.to_string());
+    let row = db
+        .conn
+        .query_one(query("SELECT bool_or(pinned) AS any FROM series"))
+        .await
+        .expect("query")
+        .expect("row");
+    assert!(!row.try_get::<bool>("", "any").expect("any"));
+    Migrator::down(&db.conn, Some(1)).await.expect("down");
+    let row = db
+        .conn
+        .query_one(query(
+            "SELECT count(*) AS n, bool_and(NOT EXISTS (SELECT 1 FROM information_schema.columns \
+               WHERE table_schema = current_schema() AND table_name = 'series' \
+                 AND column_name = 'pinned')) AS gone FROM series",
         ))
         .await
         .expect("query")

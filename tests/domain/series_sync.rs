@@ -259,13 +259,19 @@ async fn one_run_holds_a_series() {
     assert_eq!(status, StatusCode::CONFLICT);
     // The old run writes nothing and records nothing but the lease's end.
     let st = &s.state;
-    let out = service::run(&st.db, &st.key, &st.series_sync, &claim, false)
+    let writes = std::sync::atomic::AtomicU32::new(0);
+    let counted = || {
+        writes.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    };
+    let out = service::run(&st.db, &st.key, &st.series_sync, &claim, false, &counted)
         .await
         .expect("run");
     assert_eq!(
         (out.points, out.error.as_deref()),
         (0, Some(service::STALE))
     );
+    // Nothing committed: the caches are left alone.
+    assert_eq!(writes.load(std::sync::atomic::Ordering::Relaxed), 0);
     let r = c.json("/api/series/repo").await;
     assert_eq!(r["point_count"], 0, "{r}");
     let sync = &r["sync"];
@@ -277,9 +283,13 @@ async fn one_run_holds_a_series() {
         (&sync["backfill"], &sync["in_progress"]),
         (&json!(true), &json!(false))
     );
-    // The new connector's run does.
+    // The new connector's run does, and drops the space's cached snapshots.
+    let before = c.json("/api/series/snapshot?series=repo").await;
+    assert!(before["rows"][0]["last"].is_null(), "{before}");
     assert_eq!(run_due(&s.state, Provider::Cnb).await.expect("run"), 1);
     assert!(c.json("/api/series/repo").await["point_count"].as_u64() > Some(0));
+    let after = c.json("/api/series/snapshot?series=repo").await;
+    assert!(!after["rows"][0]["last"].is_null(), "{after}");
 }
 
 #[tokio::test]

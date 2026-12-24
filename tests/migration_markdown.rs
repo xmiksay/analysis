@@ -41,8 +41,8 @@ async fn documents_keep_only_markdown() {
         .await
         .space
         .id;
-    // The OHLCV and connector migrations come after it.
-    Migrator::down(&db.conn, Some(3)).await.expect("down");
+    // The OHLCV, connector and pinned migrations come after it.
+    Migrator::down(&db.conn, Some(4)).await.expect("down");
     let mut sql = String::new();
     for (title, sha, ct, status) in [
         ("ok", sha('a'), "application/pdf", "ok"),
@@ -102,7 +102,7 @@ async fn documents_keep_only_markdown() {
     assert!(db.conn.execute_unprepared(pending).await.is_err());
 
     // Rolled back: the queue's schema again (the files stay dropped).
-    Migrator::down(&db.conn, Some(3)).await.expect("down again");
+    Migrator::down(&db.conn, Some(4)).await.expect("down again");
     db.conn
         .execute_unprepared(
             "UPDATE attachments SET extract_status = 'pending', extract_attempts = 0 \

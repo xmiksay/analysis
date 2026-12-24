@@ -1,0 +1,77 @@
+import { describe, expect, it } from "vitest";
+import type { SnapshotTopic } from "@/api/types";
+import { snapshotRow, topic } from "@/test/content";
+import { columnClass, COLUMNS, formatChange, groupRows, sparkPath } from "./markets";
+import { buildTree } from "./tree";
+
+const tp = (slug: string): SnapshotTopic => ({ slug, title: slug.toUpperCase() });
+
+describe("markets grouping", () => {
+  // trhy (position 1) › cnb › sazby; akcie (position 0); unrelated.
+  const tree = buildTree([
+    topic("trhy", { position: 1 }),
+    topic("cnb", { parent_id: "id-trhy" }),
+    topic("sazby", { parent_id: "id-cnb" }),
+    topic("akcie", { position: 0 }),
+    topic("empty", { position: 2 }),
+  ]);
+  const shape = (rows: Parameters<typeof groupRows>[0]) =>
+    groupRows(rows, tree).map((g) => [g.path.map((t) => t.slug).join(" › ") || "other", g.rows.map((r) => r.series)]);
+
+  it("follows the tree: top-level headings, subgroups with series of their own, other last", () => {
+    expect(
+      shape([
+        snapshotRow("a", { topics: [tp("sazby")] }),
+        snapshotRow("b", { topics: [tp("trhy")] }),
+        snapshotRow("c", { topics: [] }),
+        snapshotRow("d", { topics: [tp("akcie")] }),
+        snapshotRow("e", { topics: [tp("gone")] }),
+      ]),
+    ).toEqual([
+      ["akcie", ["d"]],
+      ["trhy", ["b"]],
+      ["trhy › cnb › sazby", ["a"]],
+      ["other", ["c", "e"]],
+    ]);
+  });
+
+  it("keeps a top-level heading without series of its own and skips empty branches", () => {
+    expect(shape([snapshotRow("a", { topics: [tp("sazby")] })])).toEqual([
+      ["trhy", []],
+      ["trhy › cnb › sazby", ["a"]],
+    ]);
+    expect(shape([])).toEqual([]);
+  });
+
+  it("places a series under its most specific links: each unrelated one, not an ancestor of another", () => {
+    expect(shape([snapshotRow("a", { topics: [tp("cnb"), tp("trhy"), tp("akcie")] })])).toEqual([
+      ["akcie", ["a"]],
+      ["trhy", []],
+      ["trhy › cnb", ["a"]],
+    ]);
+  });
+});
+
+describe("markets formatting", () => {
+  it("formats changes with a direction, sign and unit", () => {
+    expect(formatChange(1.5, "pct", "en", "pp")).toEqual({ dir: "up", text: "+1.50 %" });
+    expect(formatChange(-0.25, "pp", "en", "pp")).toEqual({ dir: "down", text: "−0.25 pp" });
+    expect(formatChange(0, "pp", "cs", "p. b.")).toEqual({ dir: "flat", text: "0,00 p. b." });
+    expect(formatChange(null, "pct", "en", "pp")).toBeNull();
+    expect(formatChange(undefined, "pct", "en", "pp")).toBeNull();
+  });
+
+  it("draws a sparkline in its box, oldest left; flat in the middle; nothing under two values", () => {
+    expect(sparkPath([1, 3, 2], 10, 6)).toBe("M1,5 L5,1 L9,3");
+    expect(sparkPath([2, 2], 10, 6)).toBe("M1,3 L9,3");
+    expect(sparkPath([1], 10, 6)).toBeNull();
+    expect(sparkPath([], 10, 6)).toBeNull();
+  });
+
+  it("hides the less important columns on narrow screens", () => {
+    const hidden = COLUMNS.filter((c) => columnClass(c.key) === "hidden lg:table-cell").map((c) => c.key);
+    expect(hidden).toEqual(["topic", "y5", "range", "volume", "gap"]);
+    expect(columnClass("d1")).toBe("");
+    expect(columnClass("spark")).toBe("");
+  });
+});

@@ -14,11 +14,11 @@ points write moves `updated_at`). At most **1000 series per space** (`422 too_ma
 
 | Route | Min | Notes |
 |---|---|---|
-| `GET /api/series?topic=&limit=&offset=` | viewer | `Paged<SeriesSummary>` by slug (`slug, name, unit, topics, point_count, last, connector, sync, updated_at`; `last`: the latest point `{ts, value}` or `null`, read for the whole page in one statement); `topic` includes its subtopics (unknown → `422 topic unknown`) |
-| `POST /api/series` | editor | **create only**: `{slug, name, unit?, description?, topics?, connector?}` → `201` + `Series`; a series of that slug exists → `409 exists`, nothing changed (the CSV import uses it, so it never renames a series); otherwise the `422`s of a new series' `PUT` (`slug` = `invalid_chars` … / `reserved`, `name` = `required`, `too_many_series`) |
-| `GET /api/series/snapshot?topic=&series=` | viewer | the agent's summary of ≤ 50 series ([Snapshot](#snapshot)) |
-| `GET /api/series/{slug}` | viewer | `Series`: + `description`, `first` / `last` point, `connector`, `attribution`, `sync` ([Connectors](#connectors)) |
-| `PUT /api/series/{slug}` | editor | `{name?, unit?, description?, topics?, connector?}` — a merge ([`domain.md`](domain.md#merge-writes)): `name` required for a new series (the slug `snapshot` is the route above: a new series of it → `422 slug reserved`, through `POST` or MCP `upsert_series`); `unit` / `description` `null` → empty; `topics` sent replaces the links (`null` / `[]`: none; an unknown slug → `422 topics unknown`); `connector` replaces the stored one whole (`null`: none, the points stay; a bad param → `422 connector.params.{name}` = `required` / `invalid` / `unknown`); `201` / `200` + `Series` |
+| `GET /api/series?topic=&limit=&offset=` | viewer | `Paged<SeriesSummary>` by slug (`slug, name, unit, topics, point_count, last, connector, sync, pinned, updated_at`; `last`: the latest point `{ts, value}` or `null`, read for the whole page in one statement); `topic` includes its subtopics (unknown → `422 topic unknown`) |
+| `POST /api/series` | editor | **create only**: `{slug, name, unit?, description?, topics?, connector?, pinned?}` → `201` + `Series`; a series of that slug exists → `409 exists`, nothing changed (the CSV import uses it, so it never renames a series); otherwise the `422`s of a new series' `PUT` (`slug` = `invalid_chars` … / `reserved`, `name` = `required`, `too_many_series`) |
+| `GET /api/series/snapshot?topic=&series=&pinned=&spark=` | viewer | the summary of ≤ 200 series for the agent, the markets overview and the dashboard ([Snapshot](#snapshot)) |
+| `GET /api/series/{slug}` | viewer | `Series`: + `description`, `first` / `last` point, `connector`, `attribution`, `sync` ([Connectors](#connectors)), `pinned` |
+| `PUT /api/series/{slug}` | editor | `{name?, unit?, description?, topics?, connector?, pinned?}` — a merge ([`domain.md`](domain.md#merge-writes)): `name` required for a new series (the slug `snapshot` is the route above: a new series of it → `422 slug reserved`, through `POST` or MCP `upsert_series`); `unit` / `description` `null` → empty; `topics` sent replaces the links (`null` / `[]`: none; an unknown slug → `422 topics unknown`); `connector` replaces the stored one whole (`null`: none, the points stay; a bad param → `422 connector.params.{name}` = `required` / `invalid` / `unknown`); `pinned` (phase 12 C: shown on the dashboard's markets widget; `null` → `false`); `201` / `200` + `Series` |
 | `DELETE /api/series/{slug}` | editor | `204`, with its points and topic links |
 | `PUT /api/series/{slug}/topics/{topic}` | editor | links one topic, idempotent → `204`; under the series row lock and the topic `FOR KEY SHARE`, one `ON CONFLICT DO NOTHING` insert (no read-modify-write of `topics`); an unknown series or topic → `404`, the series' 101st topic → `422 topics too_many` |
 | `DELETE /api/series/{slug}/topics/{topic}` | editor | unlinks one topic (not linked: unchanged) → `204`; an unknown series or topic → `404` |
@@ -129,10 +129,12 @@ A point write holds the series row (`FOR NO KEY UPDATE`): the writes of one seri
 
 ### Snapshot
 
-`GET /api/series/snapshot?topic=&series=` (viewer; MCP `series_snapshot`): the series linked to `topic` or
-one of its subtopics (unknown → `422 topic unknown`) and / or the slugs of `series` (comma-separated, ≤ 50;
-`422 series unknown` / `too_many`), every series of the space without either; **≤ 50 by slug**
-(`truncated: true` past that) → `{as_of, rows, truncated}`. A row, computed in **one statement** (per
+`GET /api/series/snapshot?topic=&series=&pinned=&spark=` (viewer; MCP `series_snapshot`): the series linked to
+`topic` or one of its subtopics (unknown → `422 topic unknown`) and / or the slugs of `series` (comma-separated,
+≤ 200; `422 series unknown` / `too_many`), every series of the space without either; `pinned=true`: only pinned
+series (all filters apply together); **the first 200 by slug** → `{as_of, rows, total, truncated}` (`total`: the
+series that matched, counted in the same statement; `truncated: true` when more than the rows). The MCP output
+grows with the rows (a 200-row table is large but bounded); filter by `topic` / `series` to keep it short. A row, computed in **one statement** (per
 series a few primary-key probes and short range scans: 52 weeks, 3 months, the last month), derived
 numbers rounded to 2 decimals:
 
@@ -147,10 +149,22 @@ numbers rounded to 2 decimals:
 | `last_change` | `%` series only: when its value last changed — the first point of the current run of equal values |
 | `volume_ratio` | the last point's volume ÷ the average volume of the last 3 months (×) |
 | `max_gap_pct`, `max_gap_at` | the largest \|gap\| of the last month and its date |
+| `pinned` | the series is pinned (phase 12 C) |
+| `topics` | the linked topics `{slug, title}`, by slug (the SPA groups the overview along its topic tree) |
+| `spark` | only with `spark=true`: the **last value of each ISO week** (UTC) of the last 52 weeks that has points, oldest first (≤ 53; `[]` without any) — one extra statement for all rows, a bounded scan of the period |
+
+**Cache**: a snapshot is kept per process for **10 minutes** (its changes count back from now), keyed by the
+space and the normalized query (`topic`, the `series` slugs as a set, `pinned`, `spark`), ≤ 256 entries (the oldest
+insert goes first); every series write of the space (create, upsert, delete, points write / delete, a sync run that
+wrote points, topic link / unlink) and every topic write (upsert, delete) drops the space's snapshots, as the chart
+cache. Each write also moves the space's generation: a read that started before it (and so may have read the old
+data) is not stored. A failed read (`422`, a database error) is not kept. `as_of` tells when it was computed; a
+cached snapshot is served shared, without a copy.
 
 MCP `series_snapshot` returns the same JSON as structured content; its text is a **markdown table**
 (`Series | Unit | Last | Date | 1d | 1m | 1y | 5y | 52w min–max | Changed | Vol ×3m | Max gap 1m`,
-changes as `+1.25 %` / `-0.25 pb`) followed by that JSON on the last line.
+changes as `+1.25 %` / `-0.25 pb`; no sparkline; when truncated a last line "{total} series matched: the first
+{n} by slug are shown.") followed by that JSON on the last line.
 
 ### Time grammar
 

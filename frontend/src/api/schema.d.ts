@@ -2273,6 +2273,7 @@ export interface components {
                 connector?: null | components["schemas"]["Connector"];
                 last?: null | components["schemas"]["Point"];
                 name: string;
+                pinned: boolean;
                 /** Format: int64 */
                 point_count: number;
                 slug: string;
@@ -2887,6 +2888,8 @@ export interface components {
             first?: null | components["schemas"]["Point"];
             last?: null | components["schemas"]["Point"];
             name: string;
+            /** @description Shown on the dashboard's markets widget. */
+            pinned: boolean;
             /** Format: int64 */
             point_count: number;
             slug: string;
@@ -2904,6 +2907,8 @@ export interface components {
             description?: string | null;
             /** @description ≤ 200 characters (missing / `null`: 422 `required`). */
             name?: string | null;
+            /** @description As in [`SeriesInput`] (default `false`). */
+            pinned?: boolean | null;
             /** @description The new series' slug. */
             slug: string;
             /** @description Topic slugs (≤ 100; unknown: 422). */
@@ -2932,6 +2937,8 @@ export interface components {
             description?: string | null;
             /** @description ≤ 200 characters; required for a new series (`null`: 422 `required`). */
             name?: string | null;
+            /** @description Shown on the dashboard's markets widget (`null`: `false`, the default). */
+            pinned?: boolean | null;
             /** @description Topic slugs (≤ 100; unknown: 422; `null` / `[]`: none). */
             topics?: string[] | null;
             /** @description Free text, one line, ≤ 40 characters (`CZK`, `%`, `USD bn`; `null`: none). */
@@ -2952,7 +2959,12 @@ export interface components {
             as_of: string;
             /** @description By slug. */
             rows: components["schemas"]["SeriesSnapshotRow"][];
-            /** @description More than 50 series matched (the first 50 by slug are shown). */
+            /**
+             * Format: int64
+             * @description The series that matched (`rows` holds the first 200 of them by slug).
+             */
+            total: number;
+            /** @description More than 200 series matched. */
             truncated: boolean;
         };
         /** @description One series summed up; changes rounded to 2 decimals. */
@@ -2989,7 +3001,15 @@ export interface components {
             max_gap_pct?: number | null;
             min_52w?: null | components["schemas"]["Point"];
             name: string;
+            pinned: boolean;
             series: string;
+            /**
+             * @description With `spark=true`: the last close of each week (ISO, UTC) of the last
+             *     52 weeks that has points, oldest first (≤ 53).
+             */
+            spark?: number[] | null;
+            /** @description The linked topics, by slug. */
+            topics: components["schemas"]["SnapshotTopic"][];
             unit: string;
             /**
              * Format: double
@@ -3002,6 +3022,7 @@ export interface components {
             connector?: null | components["schemas"]["Connector"];
             last?: null | components["schemas"]["Point"];
             name: string;
+            pinned: boolean;
             /** Format: int64 */
             point_count: number;
             slug: string;
@@ -3259,6 +3280,11 @@ export interface components {
             from?: string | null;
             /** @description An SMTP URL is stored (it carries credentials and is never returned). */
             smtp_set: boolean;
+        };
+        /** @description A topic a snapshot row is linked to. */
+        SnapshotTopic: {
+            slug: string;
+            title: string;
         };
         /**
          * @description What becomes of the images of a source's articles: `link` — plain links
@@ -5300,8 +5326,12 @@ export interface operations {
             query?: {
                 /** @description Only series linked to this topic or one of its subtopics (unknown → 422). */
                 topic?: string;
-                /** @description Only these series: slugs, comma-separated (≤ 50; unknown → 422). */
+                /** @description Only these series: slugs, comma-separated (≤ 200; unknown → 422). */
                 series?: string;
+                /** @description `true`: only the pinned series (with `topic` / `series`: both apply). */
+                pinned?: boolean;
+                /** @description `true`: each row gets `spark`, its weekly closes of the last 52 weeks. */
+                spark?: boolean;
             };
             header?: never;
             path?: never;
@@ -5309,7 +5339,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description ≤ 50 series by slug summed up: last value, changes 1d / 1m / 1y / 5y (`%` series: percentage points and the date of the last change), 52-week range, volume against its 3-month average, the last month's largest gap (viewer+) */
+            /** @description ≤ 200 series by slug summed up (`total`: all that matched): last value, changes 1d / 1m / 1y / 5y (`%` series: percentage points and the date of the last change), 52-week range, volume against its 3-month average, the last month's largest gap; `pinned=true`: only pinned series; `spark=true`: weekly closes of 52 weeks per row; served from a per-process cache for up to 10 minutes, dropped by any series or topic write of the space (viewer+) */
             200: {
                 headers: {
                     [name: string]: unknown;

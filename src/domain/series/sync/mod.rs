@@ -45,19 +45,20 @@ impl SeriesSync {
     }
 }
 
-/// Runs a claimed series; written points redraw its charts at once.
+/// Runs a claimed series; each committed chunk of points drops its charts
+/// and snapshots at once (also when a later step of the run fails).
 async fn run(state: &AppState, claim: &SyncClaim, rate_limited: bool) -> Result<bool, AppError> {
+    let space = claim.space_id;
+    let changed = || state.series_changed(space);
     let out = service::run(
         &state.db,
         &state.key,
         &state.series_sync,
         claim,
         rate_limited,
+        &changed,
     )
     .await?;
-    if out.points > 0 {
-        state.render.forget_charts(claim.space_id);
-    }
     Ok(out.rate_limited)
 }
 

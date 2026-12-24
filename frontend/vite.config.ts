@@ -44,5 +44,7 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     include: ["src/**/*.test.ts"],
+    // Above `LAZY_ROUTE_MS` (src/test/forms.ts): a lazy route chunk may load slowly on a busy machine.
+    testTimeout: 30_000,
   },
 });

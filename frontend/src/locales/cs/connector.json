@@ -1,0 +1,64 @@
+{
+  "title": "Konektor",
+  "formHint": "Pojmenovaný zdroj, ze kterého server řadu denně stahuje (ve 23:30 pražského času). Nový nebo změněný konektor hned stáhne posledních 10 let.",
+  "absent": "Bez konektoru: body přicházejí z importů a API.",
+  "none": "Žádný (body z importů a API)",
+  "kind": "Zdroj",
+  "kinds": {
+    "cnb_fx": "Kurz ČNB",
+    "cnb_repo": "2T repo sazba ČNB",
+    "cnb_pribor": "PRIBOR ČNB",
+    "csu_cpi": "Index spotřebitelských cen ČSÚ",
+    "ecb": "ECB Data Portal",
+    "fred": "FRED (Fed St. Louis)",
+    "arad": "ČNB ARAD",
+    "tiingo": "Tiingo (ceny akcií)",
+    "twelvedata": "Twelve Data (ceny akcií)"
+  },
+  "noParams": "Tento zdroj nemá žádné parametry.",
+  "params": {
+    "currency": "Měna",
+    "tenor": "Splatnost",
+    "index": "Index",
+    "key": "Klíč řady",
+    "id": "ID řady",
+    "indicator": "Ukazatel",
+    "symbol": "Symbol"
+  },
+  "paramHints": {
+    "currency": "Kód ISO 4217 (EUR, USD), ne CZK; CZK za 1 jednotku.",
+    "tenor": "1d, 1w, 2w, 1m, 2m, 3m, 6m, 9m nebo 1y.",
+    "index": "Kód COICOP; prázdné nebo 0: úhrn.",
+    "key": "FLOW.DIMENSIONS, např. EST.B.EU000A2X2A25.WT.",
+    "id": "ID řady ve FRED, např. DGS10.",
+    "indicator": "Kód ukazatele ARAD.",
+    "symbol": "Ticker, např. NVDA."
+  },
+  "transform": "Přepočet",
+  "transformHint": "Meziroční změna: každá hodnota jako změna v % proti hodnotě o rok dříve.",
+  "transforms": {
+    "none": "Žádný",
+    "yoy_pct": "Meziroční změna (%)"
+  },
+  "source": "Zdroj dat",
+  "set": "Nastavit konektor",
+  "change": "Změnit konektor",
+  "remove": "Odebrat konektor",
+  "confirmRemove": "Odebrat konektor? Řada se přestane synchronizovat; její body zůstanou.",
+  "syncTitle": "Synchronizace",
+  "inProgress": "běží",
+  "backfillPending": "čeká stažení 10 let",
+  "failed": "synchronizace selhala",
+  "ok": "v pořádku",
+  "syncedAt": "Poslední běh",
+  "pointsWritten": "Zapsané body",
+  "error": "Chyba",
+  "dueAt": "Příští běh",
+  "sync": "Synchronizovat",
+  "backfill": "Stáhnout historii",
+  "confirmBackfill": "Znovu stáhnout posledních 10 let? Uložené body těchto dat se přepíšou.",
+  "queued": {
+    "sync": "Synchronizace běží na pozadí. Stav se za chvíli obnoví.",
+    "backfill": "Stažení historie běží na pozadí. Stav se za chvíli obnoví; dlouhý běh může vyžadovat pozdější obnovení."
+  }
+}

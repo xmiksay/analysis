@@ -8,6 +8,7 @@ import type {
   NewsView,
   PageView,
   Series,
+  SeriesSnapshotRow,
   SeriesSummary,
   ShareSummary,
   ShareView,
@@ -230,6 +231,7 @@ export const seriesSummary = (slug: string, o: Partial<SeriesSummary> = {}): Ser
   unit: "CZK",
   topics: [],
   point_count: 0,
+  pinned: false,
   updated_at: AT,
   ...o,
 });
@@ -240,5 +242,16 @@ export const series = (slug: string, o: Partial<Series> = {}): Series => ({
   first: null,
   last: null,
   created_at: AT,
+  ...o,
+});
+
+export const snapshotRow = (series: string, o: Partial<SeriesSnapshotRow> = {}): SeriesSnapshotRow => ({
+  series,
+  name: `Series ${series}`,
+  unit: "CZK",
+  change_unit: "pct",
+  last: { ts: "2026-12-20T00:00:00Z", value: 25 },
+  pinned: false,
+  topics: [],
   ...o,
 });

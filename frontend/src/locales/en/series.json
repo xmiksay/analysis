@@ -16,6 +16,11 @@
   "first": "First",
   "last": "Last",
   "chart": "Chart",
+  "style": "Style",
+  "styles": {
+    "line": "line",
+    "candle": "candles"
+  },
   "period": "Period",
   "periods": {
     "last1m": "last month",

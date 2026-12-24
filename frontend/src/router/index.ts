@@ -52,6 +52,7 @@ const spaceRoutes: RouteRecordRaw[] = [
     props: true,
   },
   { path: "/series", name: "series", component: () => import("@/views/series/SeriesListView.vue") },
+  { path: "/markets", name: "markets", component: () => import("@/views/series/MarketsView.vue") },
   { path: "/series/:slug", name: "series-item", component: () => import("@/views/series/SeriesView.vue"), props: true },
   { path: "/search", name: "search", component: () => import("@/views/SearchView.vue") },
   { path: "/tags", name: "tags", component: () => import("@/views/tags/TagsView.vue") },

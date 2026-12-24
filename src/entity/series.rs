@@ -33,6 +33,8 @@ pub struct Model {
     pub synced_at: Option<DateTimeUtc>,
     pub sync_error: Option<String>,
     pub synced_points: Option<i32>,
+    /// Shown on the dashboard's markets widget (phase 12 C).
+    pub pinned: bool,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

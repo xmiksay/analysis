@@ -149,6 +149,31 @@
     },
     "spaces": {
       "unknown": "Vybraný prostor už nesledujete."
+    },
+    "connector": {
+      "params": {
+        "currency": {
+          "invalid": "Zadejte třípísmenný kód měny jiné než CZK."
+        },
+        "tenor": {
+          "invalid": "Vyberte splatnost ze seznamu."
+        },
+        "index": {
+          "invalid": "Zadejte 0 nebo kód COICOP o 2 až 4 číslicích."
+        },
+        "key": {
+          "invalid": "Zadejte klíč ve tvaru FLOW.DIMENSIONS."
+        },
+        "id": {
+          "invalid": "Zadejte písmena, číslice nebo _ (nejvýše 50)."
+        },
+        "indicator": {
+          "invalid": "Zadejte písmena, číslice nebo _ (nejvýše 60)."
+        },
+        "symbol": {
+          "invalid": "Zadejte ticker: písmena, číslice, . nebo - (nejvýše 20)."
+        }
+      }
     }
   },
   "reasons": {
@@ -196,5 +221,7 @@
   "too_many_series": "Prostor už má nejvyšší povolený počet 1000 řad: nejdřív některé smažte.",
   "too_many_points": "Řada by měla víc než 1 000 000 bodů: nic se nezapsalo.",
   "too_many_grants": "Prostor už udělil čtení maximu 100 prostorů: nejdřív některá odeberte.",
-  "too_many_follows": "Prostor už sleduje maximum 100 prostorů: nejdřív některé přestaňte sledovat."
+  "too_many_follows": "Prostor už sleduje maximum 100 prostorů: nejdřív některé přestaňte sledovat.",
+  "sync_in_progress": "Synchronizace této řady právě běží. Zkuste to za chvíli.",
+  "connector_required": "Řada nemá konektor, který by šel synchronizovat."
 }
