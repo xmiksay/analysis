@@ -6,28 +6,29 @@ use chrono::{DateTime, Duration, Utc};
 use super::*;
 use crate::render::sanitize::sanitize;
 
-fn at(s: &str) -> DateTime<Utc> {
+pub(super) fn at(s: &str) -> DateTime<Utc> {
     DateTime::parse_from_rfc3339(s)
         .expect(s)
         .with_timezone(&Utc)
 }
 
-fn series(start: &str, days: i64, f: impl Fn(i64) -> f64) -> Vec<Point> {
+pub(super) fn series(start: &str, days: i64, f: impl Fn(i64) -> f64) -> Vec<Point> {
     (0..days)
         .map(|i| Point::new(at(start) + Duration::days(i), f(i)))
         .collect()
 }
 
-fn line(name: &str, unit: &str, axis: Axis, points: Vec<Point>) -> Line {
+pub(super) fn line(name: &str, unit: &str, axis: Axis, points: Vec<Point>) -> Line {
     Line {
         name: name.into(),
         unit: unit.into(),
         axis,
+        mark: Mark::Line,
         points,
     }
 }
 
-fn snapshot(name: &str, svg: &str) {
+pub(super) fn snapshot(name: &str, svg: &str) {
     let path = format!(
         "{}/src/render/chart/snapshots/{name}.svg",
         env!("CARGO_MANIFEST_DIR")
@@ -71,6 +72,7 @@ fn two_axes() -> Chart {
             ),
         ],
         area: false,
+        ..Chart::default()
     }
 }
 
@@ -88,12 +90,14 @@ fn snapshots() {
             }),
         )],
         area: true,
+        ..Chart::default()
     };
     snapshot("area", &draw(&area));
     let empty = Chart {
         title: Some("Nothing yet".into()),
         lines: vec![line("A", "", Axis::Left, Vec::new())],
         area: false,
+        ..Chart::default()
     };
     snapshot("empty", &draw(&empty));
     let single = Chart {
@@ -105,6 +109,7 @@ fn snapshots() {
             series("2026-05-05T12:00:00Z", 1, |_| -3.5),
         )],
         area: true,
+        ..Chart::default()
     };
     snapshot("single", &draw(&single));
 }
@@ -123,6 +128,7 @@ fn output_is_deterministic_and_safe() {
             title: None,
             lines: vec![line("A", "", Axis::Left, Vec::new())],
             area: false,
+            ..Chart::default()
         },
     ] {
         let svg = draw(&c);
@@ -157,8 +163,9 @@ fn units_and_legend() {
             })
             .collect(),
         area: false,
+        ..Chart::default()
     };
-    let (_, rows) = legend_layout(&many.lines);
+    let (_, rows) = super::super::legend::layout(&many.lines);
     assert!(rows > 1, "{rows}");
     assert!(draw(&many).contains(PALETTE[7]));
 }

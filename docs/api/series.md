@@ -52,7 +52,7 @@ values without such a base are not written.
 Params are normalized (codes upper-case) and validated per kind. **Keys** are per space, encrypted like the
 OIDC secret, set by the instance admin over the CLI only (`analysis space connector-key set <slug>
 <provider> --stdin`, `unset`, `list` — names only); a keyed connector without its key fails with
-`key_missing`. **`attribution`** `{text, url}` per kind (drawn under charts in part B and on the series page):
+`key_missing`. **`attribution`** `{text, url}` per kind (drawn under charts — [Chart blocks](#chart-blocks) — and on the series page):
 `Zdroj: ČNB` (`cnb_*`), `Zdroj: ČNB ARAD` (url `https://www.cnb.cz/arad/`), `Zdroj: ČSÚ`, `Source: ECB
 statistics`, `Source: FRED, Federal Reserve Bank of St. Louis` (`; Freddie Mac` for `MORTGAGE30US`),
 `Source: Tiingo`, `Source: Twelve Data`.
@@ -166,7 +166,7 @@ changes as `+1.25 %` / `-0.25 pb`) followed by that JSON on the last line.
 ## Chart blocks
 
 Anywhere markdown is rendered (analyses, overview pages, reviews, …) a fenced code block with the info
-string `chart` draws a line chart of the space's series:
+string `chart` draws a chart of the space's series:
 
 ````markdown
 ```chart
@@ -176,21 +176,51 @@ to: 2026-12-01   # optional
 bucket: auto     # auto | none | day | week | month
 fn: avg          # avg | min | max | first | last | sum
 title: EUR rates
-area: false      # optional: fill under the lines
+area: false      # optional: fill under the lines and steps
+style: line      # line | step | candle
+rebase: false    # optional: lines as % change from their first point
+bars: nvda.volume  # optional: these series as bars
 ```
 ````
 
 - `key: value` lines; `#` at a line's start or after a blank starts a comment (so `title: Top #1` is
   `Top`; write `Top#1` or no `#`). Keys lowercase, each at most once; `series` required.
-- ≤ 8 series (field paths: `nvda.volume` draws that field as a line, named "NVDA volume"; a field's unit
-  is as in [Fields](#fields)), ≤ 2 distinct units: the first unit is the left axis, the second the right one.
+- ≤ 8 series together with `bars` (field paths: `nvda.volume` draws that field as a line, named "NVDA volume"; a field's unit
+  is as in [Fields](#fields)), ≤ 2 axes: the first is the left axis, the second the right one. An axis is
+  a unit, or **volumes** (never on a price axis, even of a unit-less series), or the rebased lines.
 - `bucket: auto` (default) keeps ≤ ~1000 points per series: every point when they fit, else days, weeks or
   months (the coarsest any of the series needs); each series draws at most its latest 1000 points or
   buckets.
-- Our own SVG renderer (no JS chart library): lines (optionally filled), "nice" value ticks (1, 2, 5 ×
+- `style` (phase 12 B): `line` (default); `step` holds each value until the next point (across, then up /
+  down; rates that change by decision), also with `area`; `candle` draws the **first** series as candles
+  from its OHLC (it must be a bare slug; a field path → error box), the other `series` as lines. Points
+  without OHLC draw no candle; a series that has points in the period but none with OHLC → error box
+  (`` `x` has no OHLC data in the period ``; no points at all: "No data"). Rising (close ≥ open) candles are **hollow** green, falling ones **filled**
+  red — told apart by the fill, not only the color; the other series then skip green and red in the
+  palette. Bucketed candles are the buckets' OHLC ([Points](#points)); `bucket: auto` keeps a candle
+  series to **≤ 250 candles** (every point, else days, weeks or months — the coarsest any series needs),
+  and a candle series draws at most its **latest 250** points or buckets (also with a fixed bucket).
+- `rebase: true`: every series of `series` as % change from **one shared base date** — the latest of the
+  lines' first drawn points (buckets) —, `(v − base) / |base| × 100`, the base being each series' value at
+  that date (its last point at or before it); points before it are not drawn, so all lines start there.
+  The rebased lines share one axis, `% change`, which counts as one unit and never merges with a level in
+  `%` (a rate, `gap_pct`). A series that is **0** at the base date (or whose change is beyond a finite
+  number) cannot be rebased → error box naming it. Not with `style: candle` (error box). Bars are not
+  rebased.
+- `bars: a.volume, a.gap_pct`: further series (field paths, not also in `series` — error box) drawn as
+  bars from 0, either way for a signed field (`gap_pct`; a baseline at 0), side by side in their slot
+  (the median time between neighbouring points, so one close pair does not thin them all), under the other
+  series. Bucketed, a `volume` bar is the bucket's **sum** whatever `fn`; other bars take `fn` (a
+  bucket's mean gap with the default `avg`; `bucket: none` draws each gap). They count against the 8
+  series and the 2 axes: a bar axis other than the first of `series` is the right one, the same one is
+  shared.
+- Under the legend the **credits** of the drawn series' connectors ([Connectors](#connectors)`→ attribution`),
+  distinct, in series order (`series`, then `bars`); with a url as a link (`<a href>`, absolute http(s)).
+  Series without a connector add none.
+- Our own SVG renderer (no JS chart library): lines, steps (optionally filled), bars, candles, "nice" value ticks (1, 2, 5 ×
   10ⁿ; k / M / G / T suffixes from 10 000), calendar time ticks (hours … decades), a legend with the units,
   the title, "No data" when empty. Deterministic output.
-- An unknown series, bad syntax, more than 8 series or 2 units: an **error box** (an SVG with the
+- An unknown series, bad syntax, more than 8 series or 2 units, the style / rebase / bars errors above: an **error box** (an SVG with the
   message), never an error status.
 
 ```` ```mermaid ```` blocks are drawn on the server by **mermaid-svg 0.8** (pure Rust, the renderer mdcast
