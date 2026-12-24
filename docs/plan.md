@@ -457,7 +457,7 @@ the UI (charts inline in the reader and editor preview, series pages). Reference
   unlink); chart and mermaid fences in every rendered text and the editor preview are drawn inline (the SVG
   inserted as a DOM node, markdown-it's HTML stays off; identical blocks share one request; loading / error
   states; `role="img"` + a label); the WYSIWYG toolbar inserts a chart or diagram template block.
-- Later: **connectors** (below).
+- Later: **connectors** (phase 12, [`plan/series-connectors.md`](plan/series-connectors.md)).
 
 ### Public and shared spaces (phase 11)
 
@@ -519,6 +519,7 @@ trusts each other should not pay the agent's work twice — a space can read ano
 | 9 | Share & export | A: shares (frozen snapshots, frozen images, expiry, refresh, revoke, 1000 per space), the public page `/s/{token}` on the base host, PDFs through mdcast (stored per share, direct export for members), cleanup + GC; B: their UI (Share & export above) |
 | 10 | Time series, charts, diagrams | A: series + points (merge upsert, caps, period delete), bucketed reads and queries citing their points, REST + MCP, ```` ```chart ```` blocks with our SVG line chart, ```` ```mermaid ```` through mermaid-svg, the SVG sanitizer, `POST /api/render` with its cache, the SPA CSP, blocks frozen in shares / PDFs; B: the UI (Time series above) |
 | 11 | Public and shared spaces | A: visibility, read grants (publisher) + follows (reader), `ReadScope` reads of topics / pages / analyses, `/@{space}/` reads + merged search + MCP `space`, cross-space links, public pages `/p/{space}/` + the landing directory + indexing; B: the UI (Public and shared spaces above) |
+| 12 | Series connectors | A: OHLCV points, connectors + per-space keys, the daily sync worker, gaps, `series_snapshot`; B: step / rebase / bar / candle charts + attribution; C: the UI; D: starter series + skills ([`plan/series-connectors.md`](plan/series-connectors.md)) |
 
 Later (not planned in detail): semantic search, OAuth for MCP, scheduled jobs / in-system agent, notifications.
 
@@ -536,12 +537,11 @@ Later (not planned in detail): semantic search, OAuth for MCP, scheduled jobs / 
 - Export: per-space PDF design (phase 9 ships PDF with the default mdcast design)
   ([#19](https://github.com/xmiksay/analysis/issues/19)).
 
-### Later: time series connectors
+### Time series connectors (phase 12)
 
-Series, points, queries and charts are phase 10 (Time series above). Still later, to be grilled first:
-every series may get a **connector** — the adapter that fetches its points from an external source
-(market data API, financial statements, …) on its own schedule. Until then the agent writes the points
-over MCP.
+Detailed in [`plan/series-connectors.md`](plan/series-connectors.md): OHLCV points, per-series connectors
+(ČNB, ČSÚ, ECB, FRED, ARAD, Tiingo, Twelve Data) synced daily by the server, gaps, `series_snapshot` for the
+agent, step / rebase / bar / candle charts, the 26 starter series.
 
 ### Later: site settings
 
