@@ -4,6 +4,7 @@
 mod common;
 
 mod cli;
+mod cli_keys;
 mod grants;
 mod hardening;
 mod hosts;

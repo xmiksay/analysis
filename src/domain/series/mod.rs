@@ -8,6 +8,7 @@
 //! agent. Limits: [`MAX_SERIES`] per space, [`MAX_POINTS`] per series,
 //! [`MAX_WRITE`] points per write.
 
+pub mod connector;
 pub mod field;
 pub mod period;
 pub mod points;
@@ -16,11 +17,13 @@ pub mod repo;
 pub mod routes;
 pub mod service;
 pub mod snapshot;
+pub mod sync;
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
+use crate::connectors::{Attribution, Connector, ConnectorInput};
 use crate::domain::validate;
 use crate::error::AppError;
 use crate::patch::Patch;
@@ -60,6 +63,11 @@ pub struct SeriesInput {
     #[serde(default)]
     #[schema(value_type = Option<Vec<String>>)]
     pub topics: Patch<Vec<String>>,
+    /// The source that keeps it current, replaced whole (`null`: none; the
+    /// points stay). A new or changed one syncs at once, 10 years back.
+    #[serde(default)]
+    #[schema(value_type = Option<ConnectorInput>)]
+    pub connector: Patch<ConnectorInput>,
 }
 
 /// `POST /api/series`: a new series only (its slug taken: 409 `exists`).
@@ -79,6 +87,9 @@ pub struct SeriesCreate {
     /// Topic slugs (≤ 100; unknown: 422).
     #[serde(default)]
     pub topics: Option<Vec<String>>,
+    /// As in [`SeriesInput`].
+    #[serde(default)]
+    pub connector: Option<ConnectorInput>,
 }
 
 impl SeriesCreate {
@@ -89,6 +100,7 @@ impl SeriesCreate {
             unit: self.unit.map_or(Patch::Missing, Patch::Value),
             description: self.description.map_or(Patch::Missing, Patch::Value),
             topics: self.topics.map_or(Patch::Missing, Patch::Value),
+            connector: self.connector.map_or(Patch::Missing, Patch::Value),
         };
         (self.slug, input)
     }
@@ -171,6 +183,12 @@ pub struct Series {
     pub first: Option<Point>,
     /// The latest point.
     pub last: Option<Point>,
+    /// Its source (`null`: points written by hand only).
+    pub connector: Option<Connector>,
+    /// The credit line of the connector's source.
+    pub attribution: Option<Attribution>,
+    /// The connector's sync (`null` without one).
+    pub sync: Option<connector::SyncState>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -185,6 +203,9 @@ pub struct SeriesSummary {
     pub point_count: u64,
     /// The latest point (`null`: none yet).
     pub last: Option<Point>,
+    /// As in [`Series`].
+    pub connector: Option<Connector>,
+    pub sync: Option<connector::SyncState>,
     pub updated_at: DateTime<Utc>,
 }
 

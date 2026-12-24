@@ -11,7 +11,8 @@ use crate::space::scope::Viewer;
 #[utoipa::path(
     operation_id = "work_queue",
     get, path = "/api/work-queue", tag = "work queue",
-    responses((status = 200, description = "Stale pages / reviews and untriaged news (viewer+)",
+    responses((status = 200, description = "Stale pages / reviews, untriaged news and series whose last sync \
+        failed (viewer+)",
         body = WorkQueue))
 )]
 pub async fn get_work_queue(

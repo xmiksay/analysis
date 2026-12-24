@@ -87,11 +87,12 @@ pub struct ErrorBody {
     /// busy or failing), `render_busy` (503: a share / export block failed for a moment, retry),
     /// `internal` (500); the rule of a 409 (`last_owner`,
     /// `managed_by_idp`, `topic_cycle`, `topic_has_children`, `supersede_cycle`,
-    /// `news_analyzed`, `news_not_ignored`, `news_ignored`, `poll_in_progress`, `exists`,
+    /// `news_analyzed`, `news_not_ignored`, `news_ignored`, `poll_in_progress`,
+    /// `sync_in_progress`, `exists`,
     /// `storage_not_configured`, `not_a_pdf`, `file_deleted`, `extraction_not_ok`, or
     /// `conflict`: a concurrent change won), of a 410 (`file_deleted`), the reason of a 422
     /// (`oidc_discovery_failed`, `smtp_failed`, `smtp_not_configured`, `too_many_feeds`,
-    /// `too_many_attachments`), or of a 502 (`media_unavailable`: the image proxy's upstream
+    /// `too_many_attachments`, `connector_required`), or of a 502 (`media_unavailable`: the image proxy's upstream
     /// failed; `download_failed`: an attachment's URL).
     pub code: &'static str,
     /// `validation` only: field name → reason code.

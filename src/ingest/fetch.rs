@@ -46,6 +46,8 @@ pub enum Target {
     Media,
     /// A file downloaded as an attachment (`POST /api/attachments/from-url`).
     Attachment,
+    /// A series connector's response (fixed provider URLs, `connectors`).
+    Series,
 }
 
 /// A PDF's signature: an article answering with one may be up to
@@ -59,6 +61,7 @@ impl Target {
         match self {
             Self::Attachment => PDF_MAX_BYTES,
             Self::Feed | Self::Article | Self::Media => 5 * MIB,
+            Self::Series => 10 * MIB,
         }
     }
 
@@ -82,6 +85,7 @@ impl Target {
             Self::Article => "text/markdown, text/html;q=0.9, application/xhtml+xml;q=0.9",
             Self::Media => "image/avif, image/webp, image/png, image/jpeg, image/gif",
             Self::Attachment => "*/*",
+            Self::Series => "application/json, text/csv, text/plain;q=0.9, */*;q=0.5",
         }
     }
 }
@@ -96,6 +100,8 @@ pub struct Timeouts {
     pub media: Duration,
     /// A download as an attachment (up to 50 MiB).
     pub attachment: Duration,
+    /// A series connector's request (the ECB answers slowly at times).
+    pub series: Duration,
     pub processing: Duration,
 }
 
@@ -106,6 +112,7 @@ impl Default for Timeouts {
             article: Duration::from_secs(15),
             media: Duration::from_secs(10),
             attachment: Duration::from_secs(60),
+            series: Duration::from_secs(60),
             processing: Duration::from_secs(10),
         }
     }
@@ -269,16 +276,14 @@ impl Fetcher {
         acquire(&self.article_slots).await
     }
 
-    /// `GET url` within `target`'s limits, with `headers`; `304` (only with
-    /// validators) → [`Fetched::NotModified`], any other non-2xx →
-    /// [`FetchError::Status`].
-    pub async fn get(
+    /// The request of [`Fetcher::get`] up to a `2xx` response (`None`: `304`).
+    async fn send(
         &self,
         url: &str,
         target: Target,
         cond: Conditional<'_>,
         headers: Headers<'_>,
-    ) -> Result<Fetched, FetchError> {
+    ) -> Result<Option<reqwest::Response>, FetchError> {
         let url = Url::parse(url).map_err(|_| FetchError::Refused)?;
         if !egress::fetch_url_allowed(&url, self.allow_private) {
             return Err(FetchError::Refused);
@@ -288,6 +293,7 @@ impl Fetcher {
             Target::Article => self.timeouts.article,
             Target::Media => self.timeouts.media,
             Target::Attachment => self.timeouts.attachment,
+            Target::Series => self.timeouts.series,
         };
         let mut req = self
             .client
@@ -308,16 +314,32 @@ impl Fetcher {
         if let Some(lang) = headers.accept_language {
             req = req.header(header::ACCEPT_LANGUAGE, value(lang)?);
         }
-        let mut res = req.send().await.map_err(|e| FetchError::classify(&e))?;
+        let res = req.send().await.map_err(|e| FetchError::classify(&e))?;
         let status = res.status();
         if status == StatusCode::NOT_MODIFIED
             && (cond.etag.is_some() || cond.last_modified.is_some())
         {
-            return Ok(Fetched::NotModified);
+            return Ok(None);
         }
         if !status.is_success() {
             return Err(FetchError::Status(status.as_u16()));
         }
+        Ok(Some(res))
+    }
+
+    /// `GET url` within `target`'s limits, with `headers`; `304` (only with
+    /// validators) → [`Fetched::NotModified`], any other non-2xx →
+    /// [`FetchError::Status`].
+    pub async fn get(
+        &self,
+        url: &str,
+        target: Target,
+        cond: Conditional<'_>,
+        headers: Headers<'_>,
+    ) -> Result<Fetched, FetchError> {
+        let Some(mut res) = self.send(url, target, cond, headers).await? else {
+            return Ok(Fetched::NotModified);
+        };
         // The largest a body of this target may be; the signature decides once read.
         let most = target.cap(PDF_MAGIC);
         if res.content_length().is_some_and(|n| n > most as u64) {
@@ -350,6 +372,7 @@ fn header_text(headers: &HeaderMap, name: header::HeaderName) -> Option<String> 
 }
 
 mod content;
+mod lines;
 #[cfg(test)]
 mod tests;
 

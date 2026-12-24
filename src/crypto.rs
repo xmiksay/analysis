@@ -15,6 +15,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use uuid::Uuid;
 
+use crate::connectors::Provider;
 use crate::error::AppError;
 use crate::space::repo::SpaceModel;
 
@@ -25,6 +26,8 @@ pub const KEY_LEN: usize = 32;
 pub enum Field {
     OidcClientSecret,
     SmtpUrl,
+    /// A space's API key of a connector provider (`connector_keys.secret`).
+    ConnectorKey(Provider),
 }
 
 impl Field {
@@ -32,6 +35,16 @@ impl Field {
         match self {
             Self::OidcClientSecret => "oidc_client_secret",
             Self::SmtpUrl => "smtp_url",
+            Self::ConnectorKey(_) => "connector_key",
+        }
+    }
+
+    /// The name in the associated data: a key carries its provider, so one
+    /// provider's ciphertext is not another's key.
+    fn label(self) -> String {
+        match self {
+            Self::ConnectorKey(p) => format!("connector_key:{}", p.as_str()),
+            f => f.name().to_string(),
         }
     }
 }
@@ -122,7 +135,7 @@ pub fn open_space_secret(
 
 fn aad(space_id: Uuid, field: Field) -> Vec<u8> {
     let mut aad = space_id.as_bytes().to_vec();
-    aad.extend_from_slice(field.name().as_bytes());
+    aad.extend_from_slice(field.label().as_bytes());
     aad
 }
 
@@ -162,6 +175,18 @@ mod tests {
                 .is_err()
         );
         assert!(k.decrypt(id, Field::SmtpUrl, &sealed).is_err());
+        let fred = k
+            .encrypt(id, Field::ConnectorKey(Provider::Fred), "k")
+            .expect("seal");
+        assert!(
+            k.decrypt(id, Field::ConnectorKey(Provider::Tiingo), &fred)
+                .is_err()
+        );
+        assert_eq!(
+            k.decrypt(id, Field::ConnectorKey(Provider::Fred), &fred)
+                .expect("open"),
+            "k"
+        );
         assert!(
             key(8)
                 .decrypt(id, Field::OidcClientSecret, &sealed)

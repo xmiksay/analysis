@@ -55,6 +55,8 @@ pub struct AppState {
     pub render: Arc<crate::render::Renderer>,
     /// The share snapshots whose PDF failed to render lately (not retried for a while).
     pub share_pdf_failures: Arc<shares::service::public::Failures>,
+    /// The series connectors' paced HTTP and base URLs (the sync worker, manual syncs).
+    pub series_sync: crate::domain::series::sync::SeriesSync,
     /// Tests: delivers the mail of every space that has SMTP configured instead of SMTP.
     pub mail_override: Option<Arc<dyn Mailer>>,
 }
@@ -66,13 +68,19 @@ impl AppState {
         key: SecretKey,
         allow_private_endpoints: bool,
     ) -> anyhow::Result<Self> {
+        let fetcher = Fetcher::new(allow_private_endpoints)?;
         Ok(Self {
             db,
             hosts: Arc::new(Hosts::new(public_url)),
             key: Arc::new(key),
             oidc: Arc::new(Clients::default()),
             allow_private_endpoints,
-            fetcher: Fetcher::new(allow_private_endpoints)?,
+            series_sync: crate::domain::series::sync::SeriesSync::new(
+                fetcher.clone(),
+                crate::connectors::Bases::default(),
+                crate::domain::series::sync::http::Pauses::default(),
+            ),
+            fetcher,
             media_slots: Arc::default(),
             storage: None,
             uploads: Arc::new(Semaphore::new(attachments::routes::upload::UPLOADS)),

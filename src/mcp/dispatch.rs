@@ -249,6 +249,10 @@ pub async fn call(state: &AppState, scope: &SpaceScope, name: &str, mut a: Args)
             let slug = Path(a.key("slug")?);
             out(series::routes::write_points(st(), need(s)?, slug, Body(a.rest()?)).await)
         }
+        "sync_series" => {
+            let slug = Path(a.key("slug")?);
+            out(series::routes::sync(st(), need(s)?, slug, Body(a.rest()?)).await)
+        }
 
         "remove_tag" => out(tags::routes::delete(st(), need(s)?, Path(a.key("slug")?)).await),
         "remove_topic" => out(topics::routes::delete(st(), need(s)?, Path(a.key("slug")?)).await),

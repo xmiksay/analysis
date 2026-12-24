@@ -49,5 +49,10 @@ pub async fn work_queue(db: &impl ConnectionTrait, space_id: Uuid) -> Result<Wor
         })
         .collect();
     let new_news = repo::new_news(db, space_id).await?;
-    Ok(WorkQueue { stale, new_news })
+    let failed_series = crate::domain::series::service::sync::failed(db, space_id).await?;
+    Ok(WorkQueue {
+        stale,
+        new_news,
+        failed_series,
+    })
 }

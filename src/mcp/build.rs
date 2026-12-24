@@ -27,12 +27,12 @@ fn full(def: &ToolDef) -> Tool {
 /// Hints for the client's confirmations. Every write merges, so `null` /
 /// `[]` clear stored data (destructive), and the same arguments twice leave
 /// the same state (idempotent) — except a refetch, which queues a new fetch
-/// that replaces the stored article each time.
+/// that replaces the stored article each time, and a sync, which fetches again.
 pub(super) fn annotations(def: &ToolDef) -> ToolAnnotations {
     let write = ToolAnnotations::new().read_only(false).destructive(true);
     let hints = match def.access {
         Access::Read => ToolAnnotations::new().read_only(true),
-        Access::Write if def.name.starts_with("refetch_") => write.idempotent(false),
+        Access::Write if refetches(def.name) => write.idempotent(false),
         Access::Write | Access::Remove => write.idempotent(true),
     };
     hints.open_world(false)
@@ -62,4 +62,9 @@ pub fn arguments(def: &ToolDef) -> Result<&'static JsonObject, ErrorData> {
 /// against it, whatever the switch).
 pub fn output_schema(name: &str) -> Option<Arc<JsonObject>> {
     built().get(name)?.output_schema.clone()
+}
+
+/// A write that fetches again each time it is called.
+pub(super) fn refetches(name: &str) -> bool {
+    name.starts_with("refetch_") || name == "sync_series"
 }

@@ -185,3 +185,65 @@ async fn ohlcv_and_snapshot_tools() {
         json!({"code": "validation", "fields": {"topic": "unknown"}})
     );
 }
+
+/// `upsert_series` with a connector and `sync_series` (its result is the
+/// REST `202` body); the background run reaches no real provider here.
+#[tokio::test]
+async fn connector_and_sync_tools() {
+    use analysis::connectors::Bases;
+    use analysis::domain::series::sync::SeriesSync;
+    use analysis::domain::series::sync::http::Pauses;
+
+    let db = crate::common::TestDb::new().await;
+    let mut st = crate::common::state(db.conn.clone(), crate::common::PUBLIC_URL, None);
+    // A port nobody listens on: the run fails at once with `connection failed`.
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let base = format!(
+        "http://127.0.0.1:{}",
+        closed.local_addr().expect("addr").port()
+    );
+    drop(closed);
+    st.series_sync = SeriesSync::new(st.fetcher.clone(), Bases::all(&base), Pauses::none());
+    let f = crate::common::seed::Fixture::new(&db.conn, "mcp-sync").await;
+    let c = Ctx {
+        app: analysis::app::router(st),
+        db,
+        f,
+    };
+    let e = c.editor();
+    e.ok("upsert_series", json!({"slug": "eur", "name": "EUR"}))
+        .await;
+    let err = e.err("sync_series", json!({"slug": "eur"})).await;
+    assert_eq!(err["code"], "connector_required");
+    let s = e
+        .ok(
+            "upsert_series",
+            json!({"slug": "eur", "connector": {"kind": "cnb_fx", "params": {"currency": "eur"}}}),
+        )
+        .await;
+    assert_eq!(s["connector"]["params"], json!({"currency": "EUR"}));
+    assert_eq!(s["attribution"]["text"], "Zdroj: ČNB");
+    let err = e
+        .err(
+            "upsert_series",
+            json!({"slug": "eur", "connector": {"kind": "fred", "params": {}}}),
+        )
+        .await;
+    assert_eq!(err["fields"]["connector.params.id"], "required");
+    let started = e
+        .ok("sync_series", json!({"slug": "eur", "backfill": true}))
+        .await;
+    assert_eq!(started, json!({"series": "eur", "backfill": true}));
+    let v = c.viewer();
+    for _ in 0..100 {
+        let got = v.ok("get_series", json!({"slug": "eur"})).await;
+        if !got["sync"]["synced_at"].is_null() {
+            assert_eq!(got["sync"]["error"], "connection failed");
+            let q = v.ok("work_queue", json!({})).await;
+            assert_eq!(q["failed_series"][0]["slug"], "eur");
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    panic!("the sync did not finish");
+}

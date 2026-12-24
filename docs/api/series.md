@@ -1,7 +1,7 @@
 # Time series, charts and diagrams (phase 10)
 
 Part of the API reference ([`../api.md`](../api.md)). Decisions: [`../plan.md`](../plan.md) → Time series,
-charts and diagrams (phase 10); OHLCV points, gaps and the snapshot: phase 12 A
+charts and diagrams (phase 10); OHLCV points, gaps, the snapshot, connectors and their sync: phase 12 A
 ([`../plan/series-connectors.md`](../plan/series-connectors.md)). Space hosts only; reads need `viewer`, writes `editor`, API tokens act with
 their role (as every content route, [`domain.md`](domain.md#conventions)).
 
@@ -14,19 +14,60 @@ points write moves `updated_at`). At most **1000 series per space** (`422 too_ma
 
 | Route | Min | Notes |
 |---|---|---|
-| `GET /api/series?topic=&limit=&offset=` | viewer | `Paged<SeriesSummary>` by slug (`slug, name, unit, topics, point_count, last, updated_at`; `last`: the latest point `{ts, value}` or `null`, read for the whole page in one statement); `topic` includes its subtopics (unknown → `422 topic unknown`) |
-| `POST /api/series` | editor | **create only**: `{slug, name, unit?, description?, topics?}` → `201` + `Series`; a series of that slug exists → `409 exists`, nothing changed (the CSV import uses it, so it never renames a series); otherwise the `422`s of a new series' `PUT` (`slug` = `invalid_chars` … / `reserved`, `name` = `required`, `too_many_series`) |
+| `GET /api/series?topic=&limit=&offset=` | viewer | `Paged<SeriesSummary>` by slug (`slug, name, unit, topics, point_count, last, connector, sync, updated_at`; `last`: the latest point `{ts, value}` or `null`, read for the whole page in one statement); `topic` includes its subtopics (unknown → `422 topic unknown`) |
+| `POST /api/series` | editor | **create only**: `{slug, name, unit?, description?, topics?, connector?}` → `201` + `Series`; a series of that slug exists → `409 exists`, nothing changed (the CSV import uses it, so it never renames a series); otherwise the `422`s of a new series' `PUT` (`slug` = `invalid_chars` … / `reserved`, `name` = `required`, `too_many_series`) |
 | `GET /api/series/snapshot?topic=&series=` | viewer | the agent's summary of ≤ 50 series ([Snapshot](#snapshot)) |
-| `GET /api/series/{slug}` | viewer | `Series`: + `description`, `first` / `last` point |
-| `PUT /api/series/{slug}` | editor | `{name?, unit?, description?, topics?}` — a merge ([`domain.md`](domain.md#merge-writes)): `name` required for a new series (the slug `snapshot` is the route above: a new series of it → `422 slug reserved`, through `POST` or MCP `upsert_series`); `unit` / `description` `null` → empty; `topics` sent replaces the links (`null` / `[]`: none; an unknown slug → `422 topics unknown`); `201` / `200` + `Series` |
+| `GET /api/series/{slug}` | viewer | `Series`: + `description`, `first` / `last` point, `connector`, `attribution`, `sync` ([Connectors](#connectors)) |
+| `PUT /api/series/{slug}` | editor | `{name?, unit?, description?, topics?, connector?}` — a merge ([`domain.md`](domain.md#merge-writes)): `name` required for a new series (the slug `snapshot` is the route above: a new series of it → `422 slug reserved`, through `POST` or MCP `upsert_series`); `unit` / `description` `null` → empty; `topics` sent replaces the links (`null` / `[]`: none; an unknown slug → `422 topics unknown`); `connector` replaces the stored one whole (`null`: none, the points stay; a bad param → `422 connector.params.{name}` = `required` / `invalid` / `unknown`); `201` / `200` + `Series` |
 | `DELETE /api/series/{slug}` | editor | `204`, with its points and topic links |
 | `PUT /api/series/{slug}/topics/{topic}` | editor | links one topic, idempotent → `204`; under the series row lock and the topic `FOR KEY SHARE`, one `ON CONFLICT DO NOTHING` insert (no read-modify-write of `topics`); an unknown series or topic → `404`, the series' 101st topic → `422 topics too_many` |
 | `DELETE /api/series/{slug}/topics/{topic}` | editor | unlinks one topic (not linked: unchanged) → `204`; an unknown series or topic → `404` |
+| `POST /api/series/{slug}/sync` | editor | `{backfill?: bool}` → `202 {series, backfill}`: a sync now, in the background (the last 10 days; `backfill` or a pending one: 10 years); a run in progress → `409 sync_in_progress`, no connector → `422 connector_required`, an unknown series → `404` |
 
 Topics show their series: `GET /api/topics` items and the detail's `topic` carry `series` (slugs), the
 detail `GET /api/topics/{slug}` also `series: [{slug, name, unit, last}]` (the series linked to the topic
 itself; `last` as in the list).
 A topic delete removes its links, never the series.
+
+## Connectors
+
+A series has at most one **connector**, `{kind, params, transform}`: a named source with a fixed URL (no
+user-given URL; every request through the fetcher's egress rule, timeout and size cap) that the server
+syncs itself. `transform`: `none` (default) or `yoy_pct` — each value as its change in % against the value
+one year earlier (the latest within 7 days before that date: a monthly series finds the same month);
+values without such a base are not written.
+
+| `kind` | `params` | Source (fetched) | Writes | Key |
+|---|---|---|---|---|
+| `cnb_fx` | `currency` (ISO 4217, not CZK) | ČNB yearly FX file `rok.txt?rok=` per year of the window | CZK per 1 unit, per day | — |
+| `cnb_repo` | — | ČNB `vyvoj_repo_historie.txt` | a point per change; a backfill also the last change before the window | — |
+| `cnb_pribor` | `tenor`: `1d` `1w` `2w` `1m` `2m` `3m` `6m` `9m` `1y` | ČNB yearly PRIBOR file `rok.txt?year=` (the daily file answers the last fixing for any later date) | PRIBOR per day | — |
+| `csu_cpi` | `index`: COICOP code, default `0` (total) | ČSÚ open data `CEN0101E` CSV (~70 MB, streamed, only the wanted rows kept) | the base index of the latest base year, a point per month | — |
+| `ecb` | `key`: `FLOW.DIMENSIONS` (`EST.B.EU000A2X2A25.WT`) | ECB Data Portal SDMX CSV, data only | as published (daily / monthly / quarterly / annual) | — |
+| `fred` | `id` (`DGS10`) | FRED `series/observations` JSON | as published (`.` skipped) | `fred` |
+| `arad` | `indicator` | ČNB ARAD REST `/data` (`;`-separated, windows-1250, per ARAD-REST-API 1.4) | as published | `arad` |
+| `tiingo` | `symbol` | Tiingo EOD prices (adjusted OHLCV) | OHLCV per day | `tiingo` |
+| `twelvedata` | `symbol` | Twelve Data `time_series` 1day `adjust=all` (+ `/splits` on a daily run) | OHLCV per day | `twelvedata` |
+
+Params are normalized (codes upper-case) and validated per kind. **Keys** are per space, encrypted like the
+OIDC secret, set by the instance admin over the CLI only (`analysis space connector-key set <slug>
+<provider> --stdin`, `unset`, `list` — names only); a keyed connector without its key fails with
+`key_missing`. **`attribution`** `{text, url}` per kind (drawn under charts in part B and on the series page):
+`Zdroj: ČNB` (`cnb_*`), `Zdroj: ČNB ARAD` (url `https://www.cnb.cz/arad/`), `Zdroj: ČSÚ`, `Source: ECB
+statistics`, `Source: FRED, Federal Reserve Bank of St. Louis` (`; Freddie Mac` for `MORTGAGE30US`),
+`Source: Tiingo`, `Source: Twelve Data`.
+
+**Sync** (`sync` of a series with a connector): `{due_at, backfill, in_progress, synced_at, error, points}`
+— the next run, whether it fetches 10 years, a run holding the series (its lease), the last run's end,
+its error (`null`: success) and the points it wrote. A worker syncs due series **daily at 23:30
+Europe/Prague**, rewriting the **last 10 days**; a new or changed connector (kind, params or transform) is
+due at once with a **10-year backfill**; a split inside the window (Tiingo `splitFactor` ≠ 1, a Twelve Data
+split) fetches the whole 10 years again. Per provider one request at a time per process with a pause
+(Tiingo 75 s, Twelve Data 8 s, ARAD 5 s, others 1–2 s); a provider's `429` fails its remaining series of
+the round with `rate_limited` (due again the next day). Errors: `key_missing`, `key_unreadable`,
+`rate_limited`, `HTTP {status}`, `timed out`, `connection failed`, `invalid response: …`, a refused points
+write (`points[3].low invalid`, `too_many_points`). The work queue lists series whose last run failed
+(`failed_series: [{slug, error, synced_at}]`).
 
 ## Points
 
@@ -221,6 +262,6 @@ or export answers `503 render_busy` (try again). Details: [`shares.md`](shares.m
 
 ## MCP
 
-`list_series`, `get_series`, `get_points`, `query_series`, `series_snapshot` (viewer), `upsert_series`, `write_points`
-(editor), `delete_points` and `remove_series` (editor, only with the space's `mcp_remove_tools` on):
+`list_series`, `get_series`, `get_points`, `query_series`, `series_snapshot` (viewer), `upsert_series`, `write_points`,
+`sync_series` (editor), `delete_points` and `remove_series` (editor, only with the space's `mcp_remove_tools` on):
 [`mcp.md`](mcp.md).

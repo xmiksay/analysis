@@ -10,6 +10,7 @@
 pub mod points;
 pub mod query;
 pub mod snapshot;
+pub mod sync;
 
 use std::collections::HashMap;
 
@@ -19,7 +20,9 @@ use uuid::Uuid;
 
 use super::repo::points as points_repo;
 use super::repo::{self, SeriesModel};
-use super::{MAX_SERIES, Series, SeriesInput, SeriesListQuery, SeriesRef, SeriesSummary};
+use super::{
+    MAX_SERIES, Series, SeriesInput, SeriesListQuery, SeriesRef, SeriesSummary, connector,
+};
 use crate::domain::paging::{Page, Paged};
 use crate::domain::{topics, validate};
 use crate::error::AppError;
@@ -112,16 +115,22 @@ pub async fn list(
     let ids: Vec<Uuid> = rows.iter().map(|s| s.id).collect();
     let mut topics = topic_slugs(db, space_id, Some(ids.clone())).await?;
     let mut last = points_repo::last_of(db, space_id, ids).await?;
+    let now = Utc::now();
     let items = rows
         .into_iter()
-        .map(|s| SeriesSummary {
-            topics: topics.remove(&s.id).unwrap_or_default(),
-            slug: s.slug,
-            name: s.name,
-            unit: s.unit,
-            point_count: u64::try_from(s.point_count).unwrap_or(0),
-            last: last.remove(&s.id),
-            updated_at: s.updated_at,
+        .map(|s| {
+            let (connector, _, sync) = connector::view(&s, now);
+            SeriesSummary {
+                topics: topics.remove(&s.id).unwrap_or_default(),
+                slug: s.slug,
+                name: s.name,
+                unit: s.unit,
+                point_count: u64::try_from(s.point_count).unwrap_or(0),
+                last: last.remove(&s.id),
+                connector,
+                sync,
+                updated_at: s.updated_at,
+            }
         })
         .collect();
     Ok(Paged { items, total })
@@ -134,6 +143,7 @@ pub async fn view(db: &impl ConnectionTrait, s: SeriesModel) -> Result<Series, A
         .remove(&s.id)
         .unwrap_or_default();
     let (first, last) = points::ends(db, &s).await?;
+    let (connector, attribution, sync) = connector::view(&s, Utc::now());
     Ok(Series {
         slug: s.slug,
         name: s.name,
@@ -143,6 +153,9 @@ pub async fn view(db: &impl ConnectionTrait, s: SeriesModel) -> Result<Series, A
         point_count: u64::try_from(s.point_count).unwrap_or(0),
         first,
         last,
+        connector,
+        attribution,
+        sync,
         created_at: s.created_at,
         updated_at: s.updated_at,
     })
@@ -182,6 +195,7 @@ async fn save(
     if let Patch::Value(t) = &input.topics {
         validate::at_most("topics", t, validate::TOPICS_MAX)?;
     }
+    let connector = sync::validate(&input.connector)?;
     let now = Utc::now();
     let txn = db.begin().await?;
     let mut existing = repo::find_for_update(&txn, space_id, &slug).await?;
@@ -220,6 +234,10 @@ async fn save(
         let ids: Vec<Uuid> = topics.iter().map(|t| t.id).collect();
         repo::replace_topics(&txn, space_id, saved.id, &ids).await?;
     }
+    let saved = match connector {
+        Some(c) => sync::set(&txn, saved, c).await?,
+        None => saved,
+    };
     let view = view(&txn, saved).await?;
     txn.commit().await?;
     Ok((view, created))

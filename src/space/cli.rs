@@ -1,5 +1,6 @@
 //! `analysis space …` — the instance admin's commands: create a space, and
-//! recover one (OIDC settings, owner grants, the access mode). Creating a space
+//! recover one (OIDC settings, owner grants, the access mode), the series
+//! connectors' API keys. Creating a space
 //! is not possible over HTTP. Each function validates its flags, calls
 //! `service::admin` and returns the text to print.
 
@@ -9,12 +10,14 @@ use sea_orm::DatabaseConnection;
 
 use crate::auth::clients::redirect_uri;
 use crate::auth::oidc::{self, OidcConfig};
+use crate::connectors::Provider;
 use crate::crypto::SecretKey;
 use crate::extract;
 use crate::host::Hosts;
 use crate::space::access::{self, AccessMode, OWNER_GRANT_TTL};
 use crate::space::role::Role;
 use crate::space::service::admin::{self, existing};
+use crate::space::service::connector_keys;
 use crate::space::service::settings::check_discovery;
 use crate::space::{NAME_MAX, slug};
 
@@ -238,4 +241,61 @@ pub async fn delete(db: &DatabaseConnection, slug: &str, yes: bool) -> Result<St
     }
     admin::delete(db, s.id).await?;
     Ok(format!("deleted space {slug}\n"))
+}
+
+/// The keyed provider named `name` (`fred`, `arad`, `tiingo`, `twelvedata`).
+fn keyed_provider(name: &str) -> Result<Provider> {
+    Provider::parse(name)
+        .filter(|p| p.needs_key())
+        .with_context(|| {
+            format!("unknown provider {name:?} (one of: fred, arad, tiingo, twelvedata)")
+        })
+}
+
+/// Stores the space's API key of a connector provider (encrypted).
+pub async fn set_connector_key(
+    db: &DatabaseConnection,
+    key: &SecretKey,
+    slug: &str,
+    provider: &str,
+    secret: &str,
+) -> Result<String> {
+    let s = existing(db, slug).await?;
+    let provider = keyed_provider(provider)?;
+    let secret = secret.trim();
+    if secret.is_empty() || secret.len() > 500 || secret.chars().any(char::is_control) {
+        bail!("the key must be 1–500 characters on one line");
+    }
+    connector_keys::set(db, key, s.id, provider, secret).await?;
+    Ok(format!(
+        "stored the {} key of {slug}; its series sync with it from the next run\n",
+        provider.as_str()
+    ))
+}
+
+/// Deletes the space's API key of a connector provider.
+pub async fn unset_connector_key(
+    db: &DatabaseConnection,
+    slug: &str,
+    provider: &str,
+) -> Result<String> {
+    let s = existing(db, slug).await?;
+    let provider = keyed_provider(provider)?;
+    if !connector_keys::unset(db, s.id, provider).await? {
+        bail!("{slug} has no {} key", provider.as_str());
+    }
+    Ok(format!(
+        "deleted the {} key of {slug}; its series fail with key_missing\n",
+        provider.as_str()
+    ))
+}
+
+/// The providers the space has a key of, one per line (never the keys).
+pub async fn list_connector_keys(db: &DatabaseConnection, slug: &str) -> Result<String> {
+    let s = existing(db, slug).await?;
+    let names = connector_keys::names(db, s.id).await?;
+    if names.is_empty() {
+        return Ok("no connector keys\n".into());
+    }
+    Ok(names.into_iter().map(|n| n + "\n").collect())
 }

@@ -145,13 +145,14 @@ pub fn input(tool: &ToolDef) -> Map<String, Value> {
     standalone(&root)
 }
 
-/// The operation's `200` body as the tool's output schema (`None`: no body),
+/// The operation's `200` (or `202`) body as the tool's output schema (`None`: no body),
 /// without descriptions: the structure is what a client validates, and every
 /// listed tool's schema costs the agent context.
 pub fn output(tool: &ToolDef) -> Option<Map<String, Value>> {
     let body = |id: &str| {
-        operation(id)?
-            .pointer("/responses/200/content/application~1json/schema")
+        let op = operation(id)?;
+        op.pointer("/responses/200/content/application~1json/schema")
+            .or_else(|| op.pointer("/responses/202/content/application~1json/schema"))
             .cloned()
     };
     let own = body(tool.op?)?;

@@ -15,6 +15,7 @@ use serde::Serialize;
 use utoipa::ToSchema;
 
 use crate::domain::kinds::PageKind;
+use crate::domain::series::connector::FailedSeries;
 
 pub fn is_stale(newer_analyses: i64) -> bool {
     newer_analyses > 0
@@ -37,6 +38,8 @@ pub struct WorkQueue {
     pub stale: Vec<StaleItem>,
     /// News waiting for triage (status `new`).
     pub new_news: u64,
+    /// Series whose last connector sync failed, by slug.
+    pub failed_series: Vec<FailedSeries>,
 }
 
 #[cfg(test)]

@@ -119,6 +119,7 @@ pub fn router() -> Router<AppState> {
                 .delete(series::routes::delete_points),
         )
         .route("/series/{slug}/query", get(series::routes::query))
+        .route("/series/{slug}/sync", post(series::routes::sync))
         .route(
             "/series/{slug}/topics/{topic}",
             put(series::routes::link_topic).delete(series::routes::unlink_topic),

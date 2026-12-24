@@ -35,6 +35,7 @@ const WRITE: &[&str] = &[
     "refetch_article",
     "refetch_source_articles",
     "set_source",
+    "sync_series",
     "triage_news",
     "upsert_analysis",
     "upsert_feed",

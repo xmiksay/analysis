@@ -17,6 +17,20 @@ pub struct Model {
     pub point_count: i64,
     pub created_at: DateTimeUtc,
     pub updated_at: DateTimeUtc,
+    /// The connector (phase 12): kind, params (an object), transform; all or none.
+    pub connector_kind: Option<String>,
+    pub connector_params: Option<Json>,
+    pub connector_transform: Option<String>,
+    /// When the worker syncs it next (`None` without a connector).
+    pub sync_due_at: Option<DateTimeUtc>,
+    /// The due run fetches the full 10 years.
+    pub sync_backfill: bool,
+    /// A run holds it until then.
+    pub sync_lease_until: Option<DateTimeUtc>,
+    /// The last run: when, its error (`None`: success), the points it wrote.
+    pub synced_at: Option<DateTimeUtc>,
+    pub sync_error: Option<String>,
+    pub synced_points: Option<i32>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

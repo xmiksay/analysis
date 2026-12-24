@@ -91,7 +91,7 @@ The Makefile defaults match the setup above; put overrides into `.env`.
 | `dev-server` / `dev-frontend` | run the backend / the Vite dev server |
 | `migrate` | apply pending migrations and exit |
 | `db-reset` | local dev only: drop the dev database's schema `public` and migrate afresh (after an unreleased migration was rewritten) |
-| `space` | space CLI: `ARGS='create <slug> --name … --owner-email … --oidc-issuer … --oidc-client-id … --oidc-client-secret-stdin'`, `ARGS='oidc set <slug> …'`, `ARGS='owner add <slug> --email …'` (also `owner list <slug>`, `owner revoke <slug> --email …`), `ARGS='mode set <slug> --mode …'`, `ARGS=list`, `ARGS='delete <slug> --yes'` |
+| `space` | space CLI: `ARGS='create <slug> --name … --owner-email … --oidc-issuer … --oidc-client-id … --oidc-client-secret-stdin'`, `ARGS='oidc set <slug> …'`, `ARGS='owner add <slug> --email …'` (also `owner list <slug>`, `owner revoke <slug> --email …`), `ARGS='mode set <slug> --mode …'`, `ARGS='connector-key set <slug> <provider> --stdin'` (the series connectors' API keys: `fred`, `arad`, `tiingo`, `twelvedata`; also `connector-key unset <slug> <provider>`, `connector-key list <slug>` — names only), `ARGS=list`, `ARGS='delete <slug> --yes'` |
 | `pdfium` | download the pinned `libpdfium.so` (checksum verified) into `target/pdfium/` — the PDF extraction loads it; `dev-server` and `test-integration` depend on it and set `LD_LIBRARY_PATH` |
 | `frontend-install` / `frontend-build` | `npm ci` / build the SPA into `frontend/dist` |
 | `frontend-api-types` | regenerate `frontend/src/api/schema.d.ts` from the backend's OpenAPI document |

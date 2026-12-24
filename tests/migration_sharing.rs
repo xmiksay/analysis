@@ -45,8 +45,8 @@ async fn sharing_rolls_back() {
     ] {
         assert!(db.conn.execute_unprepared(&bad).await.is_err(), "{bad}");
     }
-    // The markdown-only and OHLCV migrations come after it.
-    Migrator::down(&db.conn, Some(3)).await.expect("down");
+    // The markdown-only, OHLCV and connector migrations come after it.
+    Migrator::down(&db.conn, Some(4)).await.expect("down");
     let row = db
         .conn
         .query_one(Statement::from_string(

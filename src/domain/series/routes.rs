@@ -4,6 +4,7 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 
+use super::connector::{SyncInput, SyncStarted};
 use super::service::{self, points};
 use super::snapshot::{SeriesSnapshot, SeriesSnapshotQuery};
 use super::{
@@ -119,7 +120,8 @@ pub async fn unlink_topic(
         (status = 201, description = "Created", body = Series),
         (status = 422, description = "`validation` (`slug` (`reserved`: `snapshot` for a new \
             series), `name` = `required` / `too_long`, \
-            `unit` / `description` = `too_long`, `topics` = `unknown` / `too_many`); \
+            `unit` / `description` = `too_long`, `topics` = `unknown` / `too_many`, \
+            `connector.params.{name}` = `required` / `invalid` / `unknown`); \
             `too_many_series` (a new series beyond 1000 per space)", body = ErrorBody),
     )
 )]
@@ -271,4 +273,30 @@ pub async fn snapshot(
     Ok(Json(
         service::snapshot::snapshot(&state.db, scope.space_id, &q).await?,
     ))
+}
+
+#[utoipa::path(
+    operation_id = "sync_series",
+    post, path = "/api/series/{slug}/sync", tag = "series", params(("slug" = String, Path)),
+    request_body = SyncInput,
+    responses(
+        (status = 202, description = "Started in the background (editor+): the last 10 days, \
+            or 10 years with `backfill`; `GET /api/series/{slug}` shows the outcome (`sync`)",
+            body = SyncStarted),
+        (status = 404, description = "No such series", body = ErrorBody),
+        (status = 409, description = "`sync_in_progress`: a run holds the series",
+            body = ErrorBody),
+        (status = 422, description = "`connector_required`: the series has no connector",
+            body = ErrorBody),
+    )
+)]
+pub async fn sync(
+    State(state): State<AppState>,
+    scope: Editor,
+    Path(slug): Path<String>,
+    Body(body): Body<SyncInput>,
+) -> Result<(StatusCode, Json<SyncStarted>), AppError> {
+    let backfill = body.backfill.unwrap_or(false);
+    let started = super::sync::start(&state, scope.space_id, &slug, backfill).await?;
+    Ok((StatusCode::ACCEPTED, Json(started)))
 }

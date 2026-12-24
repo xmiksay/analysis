@@ -85,6 +85,7 @@ use utoipa::OpenApi;
         crate::domain::series::routes::delete_points,
         crate::domain::series::routes::query,
         crate::domain::series::routes::snapshot,
+        crate::domain::series::routes::sync,
         crate::domain::staleness::routes::get_work_queue,
         crate::domain::search::routes::get_search,
         crate::media::routes::get,

@@ -596,6 +596,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/series/{slug}/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["sync_series"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/series/{slug}/topics/{topic}": {
         parameters: {
             query?: never;
@@ -1501,6 +1517,12 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
+        /** @description The credit line of a connector's source. */
+        Attribution: {
+            text: string;
+            /** @description Where the credit links to (ARAD asks for a link). */
+            url?: string | null;
+        };
         /** @description Who wrote a version: a user or an API token, with its label at the time. */
         Author: {
             label: string;
@@ -1555,6 +1577,35 @@ export interface components {
         };
         /** @enum {string} */
         Confidence: "low" | "medium" | "high";
+        /** @description A validated connector, as stored and read. */
+        Connector: {
+            kind: components["schemas"]["ConnectorKind"];
+            /** @description The kind's parameters, normalized (e.g. `{"currency": "EUR"}`). */
+            params: Record<string, unknown>;
+            transform: components["schemas"]["ConnectorTransform"];
+        };
+        /** @description `connector` of a series write: replaces the stored one whole. */
+        ConnectorInput: {
+            kind: components["schemas"]["ConnectorKind"];
+            /**
+             * @description The kind's parameters (`cnb_fx`: `currency`; `cnb_pribor`: `tenor`
+             *     1d/1w/2w/1m/2m/3m/6m/9m/1y; `csu_cpi`: `index` (optional); `ecb`:
+             *     `key`; `fred`: `id`; `arad`: `indicator`; `tiingo` / `twelvedata`:
+             *     `symbol`; `cnb_repo`: none).
+             */
+            params?: Record<string, unknown> | null;
+            transform?: null | components["schemas"]["ConnectorTransform"];
+        };
+        /**
+         * @description The source of a connector.
+         * @enum {string}
+         */
+        ConnectorKind: "cnb_fx" | "cnb_repo" | "cnb_pribor" | "csu_cpi" | "ecb" | "fred" | "arad" | "tiingo" | "twelvedata";
+        /**
+         * @description What becomes of the fetched values.
+         * @enum {string}
+         */
+        ConnectorTransform: "none" | "yoy_pct";
         /**
          * @description What the SPA needs to boot: which host it runs on and, on a space host,
          *     who is logged in there and the space + their role (only for members).
@@ -1619,11 +1670,12 @@ export interface components {
              *     busy or failing), `render_busy` (503: a share / export block failed for a moment, retry),
              *     `internal` (500); the rule of a 409 (`last_owner`,
              *     `managed_by_idp`, `topic_cycle`, `topic_has_children`, `supersede_cycle`,
-             *     `news_analyzed`, `news_not_ignored`, `news_ignored`, `poll_in_progress`, `exists`,
+             *     `news_analyzed`, `news_not_ignored`, `news_ignored`, `poll_in_progress`,
+             *     `sync_in_progress`, `exists`,
              *     `storage_not_configured`, `not_a_pdf`, `file_deleted`, `extraction_not_ok`, or
              *     `conflict`: a concurrent change won), of a 410 (`file_deleted`), the reason of a 422
              *     (`oidc_discovery_failed`, `smtp_failed`, `smtp_not_configured`, `too_many_feeds`,
-             *     `too_many_attachments`), or of a 502 (`media_unavailable`: the image proxy's upstream
+             *     `too_many_attachments`, `connector_required`), or of a 502 (`media_unavailable`: the image proxy's upstream
              *     failed; `download_failed`: an attachment's URL).
              */
             code: string;
@@ -1639,6 +1691,13 @@ export interface components {
          * @enum {string}
          */
         ExtractStatus: "ok" | "failed" | "none";
+        /** @description A series whose last sync failed (the work queue). */
+        FailedSeries: {
+            error: string;
+            slug: string;
+            /** Format: date-time */
+            synced_at?: string | null;
+        };
         /**
          * @description A feed's articles: `auto` — the entry's content when it has at least
          *     1500 characters of text, else fetched; `feed` — the entry's content
@@ -2211,11 +2270,13 @@ export interface components {
         /** @description One page of a list and the number of all matching items. */
         Paged_SeriesSummary: {
             items: {
+                connector?: null | components["schemas"]["Connector"];
                 last?: null | components["schemas"]["Point"];
                 name: string;
                 /** Format: int64 */
                 point_count: number;
                 slug: string;
+                sync?: null | components["schemas"]["SyncState"];
                 topics: string[];
                 unit: string;
                 /** Format: date-time */
@@ -2817,6 +2878,8 @@ export interface components {
         SearchKind: "analysis" | "news" | "overview" | "attachment" | "topic";
         /** @description A series as read. */
         Series: {
+            attribution?: null | components["schemas"]["Attribution"];
+            connector?: null | components["schemas"]["Connector"];
             /** Format: date-time */
             created_at: string;
             /** @description Markdown. */
@@ -2827,6 +2890,7 @@ export interface components {
             /** Format: int64 */
             point_count: number;
             slug: string;
+            sync?: null | components["schemas"]["SyncState"];
             /** @description Slugs of the linked topics, alphabetical. */
             topics: string[];
             /** @description Free text; empty: none. */
@@ -2836,6 +2900,7 @@ export interface components {
         };
         /** @description `POST /api/series`: a new series only (its slug taken: 409 `exists`). */
         SeriesCreate: {
+            connector?: null | components["schemas"]["ConnectorInput"];
             description?: string | null;
             /** @description ≤ 200 characters (missing / `null`: 422 `required`). */
             name?: string | null;
@@ -2862,6 +2927,7 @@ export interface components {
         };
         /** @description A partial write: an omitted field is kept (see [`Patch`]). */
         SeriesInput: {
+            connector?: null | components["schemas"]["ConnectorInput"];
             /** @description Markdown, ≤ 2000 characters (`null`: empty). */
             description?: string | null;
             /** @description ≤ 200 characters; required for a new series (`null`: 422 `required`). */
@@ -2933,11 +2999,13 @@ export interface components {
         };
         /** @description A list item: no description, no points. */
         SeriesSummary: {
+            connector?: null | components["schemas"]["Connector"];
             last?: null | components["schemas"]["Point"];
             name: string;
             /** Format: int64 */
             point_count: number;
             slug: string;
+            sync?: null | components["schemas"]["SyncState"];
             topics: string[];
             unit: string;
             /** Format: date-time */
@@ -3318,6 +3386,46 @@ export interface components {
             page?: string | null;
             topic: string;
         };
+        /** @description `POST /api/series/{slug}/sync`. */
+        SyncInput: {
+            /** @description Fetch the full 10 years instead of the last 10 days (default `false`). */
+            backfill?: boolean | null;
+        };
+        /**
+         * @description A sync started: it runs in the background; `GET /api/series/{slug}`
+         *     shows its outcome (`sync`).
+         */
+        SyncStarted: {
+            backfill: boolean;
+            series: string;
+        };
+        /** @description The last and the next sync of a series with a connector. */
+        SyncState: {
+            /** @description The next run fetches 10 years. */
+            backfill: boolean;
+            /**
+             * Format: date-time
+             * @description The next run (daily 23:30 Europe/Prague; at once after a change).
+             */
+            due_at?: string | null;
+            /**
+             * @description Why the last run failed (`key_missing`, `rate_limited`, `HTTP 404` …);
+             *     `null`: it succeeded.
+             */
+            error?: string | null;
+            /** @description A run holds the series now. */
+            in_progress: boolean;
+            /**
+             * Format: int32
+             * @description Points the last run wrote.
+             */
+            points?: number | null;
+            /**
+             * Format: date-time
+             * @description When the last run ended (success or not).
+             */
+            synced_at?: string | null;
+        };
         Tag: {
             color: string;
             /** Format: date-time */
@@ -3499,6 +3607,8 @@ export interface components {
         /** @enum {string} */
         WarningCode: "unknown_tag" | "link_unknown";
         WorkQueue: {
+            /** @description Series whose last connector sync failed, by slug. */
+            failed_series: components["schemas"]["FailedSeries"][];
             /**
              * Format: int64
              * @description News waiting for triage (status `new`).
@@ -5274,7 +5384,7 @@ export interface operations {
                     "application/json": components["schemas"]["Series"];
                 };
             };
-            /** @description `validation` (`slug` (`reserved`: `snapshot` for a new series), `name` = `required` / `too_long`, `unit` / `description` = `too_long`, `topics` = `unknown` / `too_many`); `too_many_series` (a new series beyond 1000 per space) */
+            /** @description `validation` (`slug` (`reserved`: `snapshot` for a new series), `name` = `required` / `too_long`, `unit` / `description` = `too_long`, `topics` = `unknown` / `too_many`, `connector.params.{name}` = `required` / `invalid` / `unknown`); `too_many_series` (a new series beyond 1000 per space) */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -5467,6 +5577,59 @@ export interface operations {
                 };
             };
             /** @description `validation` (`from` / `to`, `field` = `invalid` (not `gap_pct` with a gap function), `threshold` = `out_of_range`) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    sync_series: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SyncInput"];
+            };
+        };
+        responses: {
+            /** @description Started in the background (editor+): the last 10 days, or 10 years with `backfill`; `GET /api/series/{slug}` shows the outcome (`sync`) */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncStarted"];
+                };
+            };
+            /** @description No such series */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `sync_in_progress`: a run holds the series */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `connector_required`: the series has no connector */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -7454,7 +7617,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Stale pages / reviews and untriaged news (viewer+) */
+            /** @description Stale pages / reviews, untriaged news and series whose last sync failed (viewer+) */
             200: {
                 headers: {
                     [name: string]: unknown;

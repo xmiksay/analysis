@@ -85,5 +85,13 @@ pub fn routes() -> Vec<Route> {
             "/api/series/v/query?fn=last".into()
         }),
         read("/api/series/snapshot", |_| "/api/series/snapshot".into()),
+        // `v` has no connector: the editor's sync is refused after the role check.
+        write(
+            M::POST,
+            "/api/series/{slug}/sync",
+            |_| "/api/series/v/sync".into(),
+            Some(json!({})),
+            S::UNPROCESSABLE_ENTITY,
+        ),
     ]
 }

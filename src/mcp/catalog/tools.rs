@@ -1,78 +1,9 @@
-//! The tools: name, who may call them, a short description, key arguments and
-//! the REST operation whose inputs / response they share (`schema.rs`).
+//! The tool table.
 
-use crate::space::role::Role;
-
-/// Who sees and may call a tool.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Access {
-    /// viewer+
-    Read,
-    /// editor+
-    Write,
-    /// editor+, only while the space's `mcp_remove_tools` is on.
-    Remove,
-}
-
-impl Access {
-    pub fn allows(self, role: Role, remove_tools: bool) -> bool {
-        match self {
-            Self::Read => role >= Role::Viewer,
-            Self::Write => role >= Role::Editor,
-            Self::Remove => role >= Role::Editor && remove_tools,
-        }
-    }
-}
-
-pub struct ToolDef {
-    pub name: &'static str,
-    pub access: Access,
-    pub description: &'static str,
-    /// Required string arguments that name the record (REST: path segments).
-    pub keys: &'static [(&'static str, &'static str)],
-    /// The REST operation (`operationId`): its query parameters / body fields
-    /// are the other arguments, its `200` body the result.
-    pub op: Option<&'static str>,
-    /// The reader operation of a followed space (`/api/shared/{space}/…`):
-    /// with the optional `space` argument the tool calls it instead.
-    pub shared: Option<&'static str>,
-}
-
-const SLUG: (&str, &str) = ("slug", "Slug");
-const TOPIC: (&str, &str) = ("topic", "Topic slug");
-const PAGE: (&str, &str) = ("slug", "Overview page slug");
-const NEWS_ID: (&str, &str) = ("id", "News id (UUID)");
-const ATTACHMENT_ID: (&str, &str) = ("id", "Attachment id (UUID)");
-const SERIES: (&str, &str) = ("slug", "Series slug");
-const DOMAIN: (&str, &str) = ("domain", "Exact domain, e.g. `www.example.com`");
-const FEED_URL: (&str, &str) = ("url", "Feed URL");
-
-const fn tool(
-    name: &'static str,
-    access: Access,
-    description: &'static str,
-    keys: &'static [(&'static str, &'static str)],
-    op: Option<&'static str>,
-) -> ToolDef {
-    ToolDef {
-        name,
-        access,
-        description,
-        keys,
-        op,
-        shared: None,
-    }
-}
-
-/// `def` with an optional `space` argument: a followed space's `op`.
-const fn with_space(def: ToolDef, op: &'static str) -> ToolDef {
-    ToolDef {
-        shared: Some(op),
-        ..def
-    }
-}
-
-use Access::{Read, Remove, Write};
+use super::Access::{Read, Remove, Write};
+use super::{
+    ATTACHMENT_ID, DOMAIN, FEED_URL, NEWS_ID, PAGE, SERIES, SLUG, TOPIC, ToolDef, tool, with_space,
+};
 
 /// Writes merge: omitted fields keep their value, `null` clears (or resets to
 /// the default), `[]` empties a list.
@@ -187,7 +118,7 @@ pub static TOOLS: &[ToolDef] = &[
     tool(
         "work_queue",
         Read,
-        "What needs work: untriaged news, stale overview pages and reviews.",
+        "What needs work: untriaged news, stale overview pages and reviews, series whose last sync failed.",
         &[],
         Some("work_queue"),
     ),
@@ -328,7 +259,7 @@ pub static TOOLS: &[ToolDef] = &[
     tool(
         "upsert_series",
         Write,
-        "Create or update a time series (merge). `name` is required for a new series; `topics` replaces the links.",
+        "Create or update a time series (merge). `name` is required for a new series; `topics` replaces the links; `connector` {kind, params, transform} keeps it synced daily.",
         &[SERIES],
         Some("upsert_series"),
     ),
@@ -338,6 +269,13 @@ pub static TOOLS: &[ToolDef] = &[
         "Upsert up to 10000 points `{ts, value, open?, high?, low?, volume?}` of a series by time, whole (ts: RFC 3339 or YYYY-MM-DD = 00:00 UTC; value = close).",
         &[SERIES],
         Some("write_points"),
+    ),
+    tool(
+        "sync_series",
+        Write,
+        "Sync a series from its connector now, in the background (last 10 days; `backfill`: 10 years). The outcome shows in get_series `sync`.",
+        &[SERIES],
+        Some("sync_series"),
     ),
     // Remove
     tool("remove_tag", Remove, "Delete a tag.", &[SLUG], None),
@@ -391,7 +329,3 @@ pub static TOOLS: &[ToolDef] = &[
         None,
     ),
 ];
-
-pub fn find(name: &str) -> Option<&'static ToolDef> {
-    TOOLS.iter().find(|t| t.name == name)
-}

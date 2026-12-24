@@ -29,6 +29,7 @@ mod m20261228_000001_series;
 mod m20261229_000001_sharing;
 mod m20261230_000001_markdown_only;
 mod m20261231_000001_series_ohlcv;
+mod m20270101_000001_series_connectors;
 
 pub struct Migrator;
 
@@ -51,6 +52,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261229_000001_sharing::Migration),
             Box::new(m20261230_000001_markdown_only::Migration),
             Box::new(m20261231_000001_series_ohlcv::Migration),
+            Box::new(m20270101_000001_series_connectors::Migration),
         ]
     }
 }

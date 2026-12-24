@@ -1,11 +1,12 @@
 # Analysis — ingest
 
-Part of the architecture ([`../architecture.md`](../architecture.md)): the feed and article workers and the
-HTML / markdown converter. Their HTTP side: [`../api/ingest.md`](../api/ingest.md).
+Part of the architecture ([`../architecture.md`](../architecture.md)): the feed and article workers, the
+series sync worker and the HTML / markdown converter. Their HTTP side: [`../api/ingest.md`](../api/ingest.md).
 
 ## Workers
 
-`serve` spawns two Tokio tasks next to the cleanup (`ingest::spawn`), and with a blob storage the image
+`serve` spawns two Tokio tasks next to the cleanup (`ingest::spawn`), the series sync loops
+(`domain::series::sync::spawn`), and with a blob storage the image
 store worker and the blob GC (at start it also prepares the temp directory of PDF extraction); tests never start them and drive the same functions directly. Tunables are constants in `ingest/` (not env): tick 30 s (feeds) / 10 s
 (articles), 2 feed slots per process (`fetch::FEED_SLOTS`, shared with poll-now), 4 article slots
 (`fetch::ARTICLE_SLOTS`), 10-minute leases, 10 s of processing per job. `main` builds the Tokio runtime with a 16 MiB thread
@@ -67,6 +68,23 @@ stack (workers and blocking threads) as a backstop for the parsers (feed XML, ma
   one transaction inserts the attachment (no file), its figure rows and their blob rows; on failure nothing
   is written. The former asynchronous extraction worker and its queue are gone (the migration
   `m20261230_000001_markdown_only` failed the rows still `pending`).
+- **Series sync** (phase 12, `domain::series::sync`; connectors in `src/connectors/`, self-contained:
+  kinds, param validation, the fixed URLs, the CSV / pipe / JSON parsers, `yoy_pct`, the 23:30
+  Europe/Prague schedule with the EU summer-time rule computed in `connectors::schedule`): one loop per
+  provider (ČNB, ČSÚ, ECB, FRED, ARAD, Tiingo, Twelve Data), every 60 s claiming that provider's due series
+  one at a time (`series_repo::sync::claim_due`: `sync_due_at <= now()`, no live `sync_lease_until`, `FOR
+  UPDATE SKIP LOCKED`, leased for 30 minutes, the pending `sync_backfill` taken) until none is due. A run
+  decrypts the space's key of a keyed provider (`connector_keys`), fetches through the connector, writes the
+  points through the points service in chunks of 10 000 (its validation, cap and row lock; the series'
+  charts forgotten) and records `synced_at` / `sync_error` / `synced_points` and the next 23:30 **only
+  under its lease** (a changed connector meanwhile keeps the series due). Requests go through the
+  `Fetcher` (`Target::Series`: 60 s, 10 MiB; ČSÚ's ~70 MB CSV is streamed by `Fetcher::get_lines`, ≤ 256
+  MiB read, only the wanted lines kept) behind a gate per provider: one request at a time per process and
+  a pause after it (`sync::http::Pauses`: Tiingo 75 s, Twelve Data 8 s, ARAD 5 s, ČNB / ČSÚ / ECB 2 s,
+  FRED 1 s). A `429` (Twelve Data: a `200` with `code: 429`) fails the provider's remaining series of the
+  round with `rate_limited` without asking again. `POST /api/series/{slug}/sync` claims the same lease
+  (`409 sync_in_progress`) and runs in a task. Tests replace the base URLs (`connectors::Bases`) and the
+  pauses and call `sync::run_due` / the route.
 - **Egress** (`ingest::fetch::Fetcher`, one reqwest client in `AppState`, with its `Timeouts` and the feed
   slots): the URL and every redirect target (≤ 5) pass `egress::fetch_url_allowed` (http / https, ports 80 /
   443 / 8080 / 8443, no credentials, IP literals public), names resolve through `PublicResolver`; no proxy;
