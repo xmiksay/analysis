@@ -22,7 +22,7 @@ const { t, locale } = useI18n();
       <h2 class="text-lg font-semibold">{{ t("markets.title") }}</h2>
       <span class="text-sm text-slate-500" data-test="as-of">{{ t("markets.asOf", { at: formatDate(digest.markets.as_of, locale) }) }}</span>
     </header>
-    <div class="overflow-x-auto"><MarketsTable :rows="digest.markets.rows" :plain="!!shared" /></div>
+    <MarketsTable :rows="digest.markets.rows" :plain="!!shared" />
   </section>
 
   <DigestLinks :pages="digest.pages" :analyses="digest.analyses" :series="digest.series" :shared="shared" />

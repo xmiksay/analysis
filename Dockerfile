@@ -18,6 +18,10 @@ COPY Cargo.toml Cargo.lock rust-toolchain.toml build.rs ./
 COPY src/ ./src/
 # rust-embed bakes frontend/dist into the release binary.
 COPY --from=frontend /app/frontend/dist ./frontend/dist
+# The build shown in the SPA's footer (src/build_info.rs reads them at compile time; unset: `dev`).
+# CI passes the commit SHA and the UTC build date (YYYY-MM-DD).
+ARG ANALYSIS_BUILD_COMMIT=""
+ARG ANALYSIS_BUILD_DATE=""
 # Cache mounts keep the crate registry and target/ between builds, so only changed crates
 # recompile. They are not part of the layer: the binary is copied out of target/ in this step.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \

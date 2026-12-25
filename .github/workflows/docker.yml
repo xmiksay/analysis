@@ -105,6 +105,11 @@ jobs:
           fi
           echo "ts=$now" >> "$GITHUB_OUTPUT"
 
+      # The build the SPA's footer shows (Dockerfile → src/build_info.rs): the run's UTC date.
+      - name: Build date
+        id: built
+        run: echo "date=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
         with:
@@ -129,6 +134,9 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            ANALYSIS_BUILD_COMMIT=${{ github.sha }}
+            ANALYSIS_BUILD_DATE=${{ steps.built.outputs.date }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
           # A release is a clean build that never reuses layers written by other runs (master's

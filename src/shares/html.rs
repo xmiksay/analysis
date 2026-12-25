@@ -104,9 +104,9 @@ const CSS: &str = "body{margin:0;font:16px/1.6 system-ui,sans-serif;color:#1f232
 main{max-width:46rem;margin:0 auto;padding:1.5rem 1rem 3rem}\
 header{border-bottom:1px solid #d0d7de;margin-bottom:1.5rem}\
 .meta{color:#59636e;font-size:.875rem;margin:0}h1{line-height:1.25}\
-a{color:#0969da}img{max-width:100%;height:auto}\
+a{color:#0969da}img,svg{max-width:100%;height:auto}main{overflow-wrap:break-word}\
 pre{overflow:auto;background:#f6f8fa;padding:.75rem}code{font-size:.875em}\
-table{border-collapse:collapse}td,th{border:1px solid #d0d7de;padding:.25rem .5rem}\
+table{border-collapse:collapse;display:block;overflow-x:auto}td,th{border:1px solid #d0d7de;padding:.25rem .5rem}\
 blockquote{margin:0;padding-left:1rem;border-left:3px solid #d0d7de;color:#59636e}\
 @media(prefers-color-scheme:dark){body{color:#e6edf3;background:#0d1117}\
 a{color:#4493f8}pre{background:#161b22}.meta,blockquote{color:#9198a1}}";

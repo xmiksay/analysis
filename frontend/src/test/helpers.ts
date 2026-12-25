@@ -9,10 +9,12 @@ import { createAppRouter } from "@/router";
 import { useContextStore } from "@/stores/context";
 
 export const ME = { id: "u-me", email: "me@example.com", name: "Me" };
+/** A local build: no commit or date injected. */
+export const BUILD: Context["build"] = { version: "0.7.1", commit: "dev", built_at: "dev" };
 
 /** The base host knows no user, space or role. */
 export function baseCtx(): Context {
-  return { kind: "base" };
+  return { kind: "base", build: BUILD };
 }
 
 /**
@@ -22,6 +24,7 @@ export function baseCtx(): Context {
 export function spaceCtx(role: Role | null, { loggedIn = true, managedByIdp = false } = {}): Context {
   return {
     kind: "space",
+    build: BUILD,
     user: loggedIn ? ME : null,
     space:
       role && loggedIn

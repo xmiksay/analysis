@@ -2,6 +2,7 @@ pub mod app;
 pub mod attachments;
 pub mod auth;
 pub mod blobs;
+pub mod build_info;
 pub mod cleanup;
 pub mod config;
 pub mod connectors;

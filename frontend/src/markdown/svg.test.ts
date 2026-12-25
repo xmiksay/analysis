@@ -15,6 +15,13 @@ describe("svgElement", () => {
     expect(svgElement("not xml <", "Chart")).toBeNull();
   });
 
+  it("scales to its container on a phone: the viewBox kept, never wider than the box, the height following", () => {
+    const svg = svgElement(wrap("<rect/>", 'viewBox="0 0 1026.5 176" width="1026.5" height="176" style="max-width: 1026.5px;"'), "Chart")!;
+    expect(svg.getAttribute("viewBox")).toBe("0 0 1026.5 176");
+    expect(svg.style.maxWidth).toBe("100%");
+    expect(svg.style.height).toBe("auto");
+  });
+
   it("drops <style>, <set>, <animateMotion>, <image>, <iframe> with their subtree", () => {
     const out = html(
       '<style>body{display:none}</style><set attributeName="href" to="javascript:alert(1)"/><animateMotion path="M0 0"/>' +

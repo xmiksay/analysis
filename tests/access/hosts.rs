@@ -7,7 +7,7 @@ use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set};
 
 use crate::common::request::req;
 use crate::common::seed::{self, Fixture};
-use crate::common::{BASE_HOST, BASE_ORIGIN, TestDb, space_host, space_origin};
+use crate::common::{BASE_HOST, BASE_ORIGIN, TestDb, expected_build, space_host, space_origin};
 use analysis::entity::{invitation, login_state, owner_grant, session};
 use analysis::space::role::Role;
 use analysis::space::service::invitations;
@@ -40,6 +40,8 @@ async fn context_describes_host_user_and_membership() {
     let db = TestDb::new().await;
     let app = db.app();
     let f = Fixture::new(&db.conn, "acme").await;
+    // Every host carries the deployed build (the SPA's footer).
+    let build = expected_build();
 
     // The base host knows nobody, whatever the request carries.
     for r in [
@@ -49,7 +51,7 @@ async fn context_describes_host_user_and_membership() {
     ] {
         let res = r.send(&app).await;
         assert_eq!(res.status, StatusCode::OK);
-        assert_eq!(res.json(), json!({"kind": "base"}));
+        assert_eq!(res.json(), json!({"kind": "base", "build": build}));
     }
 
     let space = req(Method::GET, &f.host(), "/api/context")
@@ -58,6 +60,7 @@ async fn context_describes_host_user_and_membership() {
         .await
         .json();
     assert_eq!(space["kind"], "space");
+    assert_eq!(space["build"], build);
     assert_eq!(space["user"]["email"], "admin@acme.example");
     assert_eq!(
         space["space"],
@@ -78,7 +81,11 @@ async fn context_describes_host_user_and_membership() {
     // Anonymous on an existing and on a missing space: the same answer.
     for host in [f.host(), space_host("nowhere")] {
         let anon = req(Method::GET, &host, "/api/context").send(&app).await;
-        assert_eq!(anon.json(), json!({"kind": "space"}), "{host}");
+        assert_eq!(
+            anon.json(),
+            json!({"kind": "space", "build": build}),
+            "{host}"
+        );
     }
 
     let token = req(Method::GET, &f.host(), "/api/context")

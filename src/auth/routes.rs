@@ -17,6 +17,7 @@ use crate::app::AppState;
 use crate::auth::oidc::Oidc;
 use crate::auth::service::{self, PendingLogin};
 use crate::auth::{Actor, Auth, CurrentUser, SpaceHost, session};
+use crate::build_info::{self, BuildInfo};
 use crate::error::{AppError, ErrorBody};
 use crate::host::Site;
 use crate::space::SpaceInfo;
@@ -55,10 +56,12 @@ pub enum SiteKind {
 }
 
 /// What the SPA needs to boot: which host it runs on and, on a space host,
-/// who is logged in there and the space + their role (only for members).
+/// who is logged in there and the space + their role (only for members);
+/// on every host the deployed build (the footer).
 #[derive(Debug, Serialize, ToSchema)]
 pub struct Context {
     pub kind: SiteKind,
+    pub build: BuildInfo,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub user: Option<UserInfo>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -69,8 +72,8 @@ pub struct Context {
 
 #[utoipa::path(
     get, path = "/api/context", tag = "auth",
-    responses((status = 200, description = "Boot context of the SPA; `{kind: \"base\"}` on the \
-        base host", body = Context))
+    responses((status = 200, description = "Boot context of the SPA; `{kind: \"base\", build}` \
+        on the base host", body = Context))
 )]
 pub async fn context(
     State(state): State<AppState>,
@@ -87,6 +90,7 @@ pub async fn context(
             Site::Base => SiteKind::Base,
             Site::Space(_) => SiteKind::Space,
         },
+        build: build_info::current(),
         user,
         role: found.as_ref().map(|(s, _)| s.role),
         space: found.map(|(_, s)| SpaceInfo::from(&s)),

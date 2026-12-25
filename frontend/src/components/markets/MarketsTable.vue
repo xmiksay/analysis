@@ -8,7 +8,8 @@ import Change from "./Change.vue";
 import Sparkline from "./Sparkline.vue";
 
 /**
- * One group of the markets overview: a row per series with its snapshot; optional columns hide on narrow screens.
+ * One group of the markets overview: a row per series with its snapshot; the less important columns hide on narrow
+ * screens (`COLUMNS`), and whatever still does not fit scrolls inside the table's own box, never the page.
  * `plain`: names and topics as text, not links (another space's frozen table: its series are not readable here).
  */
 defineProps<{ rows: readonly SeriesSnapshotRow[]; plain?: boolean }>();
@@ -20,6 +21,8 @@ const gap = (v: number) => formatChange(v, "pct", locale.value, t("markets.pp"))
 </script>
 
 <template>
+  <!-- `relative`: the cells' `sr-only` text (absolutely positioned) stays in the box instead of widening the page. -->
+  <div class="relative overflow-x-auto">
   <table class="w-full text-left text-sm" data-test="markets-table">
     <thead class="text-xs text-slate-500">
       <tr>
@@ -52,8 +55,8 @@ const gap = (v: number) => formatChange(v, "pct", locale.value, t("markets.pp"))
           <span v-else class="text-slate-400">–</span>
         </td>
         <td class="py-2 pr-3" data-test="d1"><Change :value="r.change_1d" :unit="r.change_unit" :polarity="r.polarity" /></td>
-        <td class="py-2 pr-3" data-test="m1"><Change :value="r.change_1m" :unit="r.change_unit" :polarity="r.polarity" /></td>
-        <td class="py-2 pr-3" data-test="y1"><Change :value="r.change_1y" :unit="r.change_unit" :polarity="r.polarity" /></td>
+        <td class="py-2 pr-3" :class="columnClass('m1')" data-test="m1"><Change :value="r.change_1m" :unit="r.change_unit" :polarity="r.polarity" /></td>
+        <td class="py-2 pr-3" :class="columnClass('y1')" data-test="y1"><Change :value="r.change_1y" :unit="r.change_unit" :polarity="r.polarity" /></td>
         <td class="py-2 pr-3" :class="columnClass('y5')" data-test="y5"><Change :value="r.change_5y" :unit="r.change_unit" :polarity="r.polarity" /></td>
         <td class="py-2 pr-3 whitespace-nowrap tabular-nums" :class="columnClass('range')" data-test="range">
           <template v-if="r.min_52w && r.max_52w">{{ num(r.min_52w.value) }} – {{ num(r.max_52w.value) }}</template>
@@ -70,10 +73,11 @@ const gap = (v: number) => formatChange(v, "pct", locale.value, t("markets.pp"))
           </template>
           <span v-else class="text-slate-400">–</span>
         </td>
-        <td class="py-2">
+        <td class="py-2" :class="columnClass('spark')" data-test="spark-cell">
           <Sparkline :values="r.spark ?? []" :label="t('markets.sparkLabel', { name: r.name, n: r.spark?.length ?? 0 })" />
         </td>
       </tr>
     </tbody>
   </table>
+  </div>
 </template>

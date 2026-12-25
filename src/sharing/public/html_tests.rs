@@ -124,3 +124,15 @@ fn the_policy_forbids_framing_and_scripts() {
     assert!(CSP.contains("default-src 'none'"));
     assert!(!CSP.contains("script-src"));
 }
+
+#[test]
+fn nothing_widens_the_page_on_a_phone() {
+    // Drawings scale to the width, a long URL wraps, a wide table (the markets) scrolls in its own box.
+    for rule in [
+        "img,svg{max-width:100%;height:auto}",
+        "main{overflow-wrap:break-word}",
+        "table{border-collapse:collapse;display:block;overflow-x:auto}",
+    ] {
+        assert!(CSS.contains(rule), "{rule}");
+    }
+}

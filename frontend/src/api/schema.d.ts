@@ -1771,6 +1771,15 @@ export interface components {
          * @enum {string}
          */
         Bucket: "none" | "day" | "week" | "month";
+        /** @description The deployed build, shown in the SPA's footer. */
+        BuildInfo: {
+            /** @description The build's UTC date (`YYYY-MM-DD`); `dev` for a local build. */
+            built_at: string;
+            /** @description The full commit SHA the image was built from; `dev` for a local build. */
+            commit: string;
+            /** @description `Cargo.toml`'s version, e.g. `0.7.1`. */
+            version: string;
+        };
         /**
          * @description How a row's changes are expressed.
          * @enum {string}
@@ -1858,9 +1867,11 @@ export interface components {
         ConnectorTransform: "none" | "yoy_pct";
         /**
          * @description What the SPA needs to boot: which host it runs on and, on a space host,
-         *     who is logged in there and the space + their role (only for members).
+         *     who is logged in there and the space + their role (only for members);
+         *     on every host the deployed build (the footer).
          */
         Context: {
+            build: components["schemas"]["BuildInfo"];
             kind: components["schemas"]["SiteKind"];
             role?: null | components["schemas"]["Role"];
             space?: null | components["schemas"]["SpaceInfo"];
@@ -4911,7 +4922,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Boot context of the SPA; `{kind: "base"}` on the base host */
+            /** @description Boot context of the SPA; `{kind: "base", build}` on the base host */
             200: {
                 headers: {
                     [name: string]: unknown;

@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute } from "vue-router";
+import AppFooter from "@/components/layout/AppFooter.vue";
 import AppHeader from "@/components/layout/AppHeader.vue";
 import SaveNotice from "@/components/SaveNotice.vue";
 import FollowedSpaces from "@/components/layout/FollowedSpaces.vue";
@@ -51,9 +52,9 @@ onBeforeUnmount(() => document.removeEventListener("keydown", onKeydown));
 </script>
 
 <template>
-  <div class="min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
+  <div class="flex min-h-screen flex-col bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
     <AppHeader :sidebar="sidebar" :drawer="drawer" @toggle-sidebar="toggleDrawer" />
-    <div class="mx-auto flex max-w-7xl gap-8 px-4 py-8">
+    <div class="mx-auto flex w-full max-w-7xl flex-1 gap-8 px-4 py-8">
       <div v-if="sidebar && drawer" class="fixed inset-0 z-20 bg-black/40 lg:hidden" data-test="drawer-backdrop" @click="closeDrawer(true)"></div>
       <aside
         v-if="sidebar"
@@ -78,5 +79,6 @@ onBeforeUnmount(() => document.removeEventListener("keydown", onKeydown));
         </template>
       </main>
     </div>
+    <AppFooter />
   </div>
 </template>
