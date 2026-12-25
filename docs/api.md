@@ -12,6 +12,7 @@ configuration: [`architecture.md`](architecture.md).
 | [`api/mcp.md`](api/mcp.md) | the MCP server `/api/mcp`: auth, tools per role, the remove switch, results and errors, connecting Claude Code |
 | [`api/shares.md`](api/shares.md) | shares and export (phase 9): frozen snapshots, their REST routes, the public page `/s/{token}` on the base host, PDFs through mdcast, the direct export |
 | [`api/digests.md`](api/digests.md) | run digests (phase 14 A): one per routine run, keyed by `run`, links to pages (with the version written) / analyses / series, the frozen markets table, search, sharing |
+| [`api/feeds.md`](api/feeds.md) | digest feeds (phase 14 B): feed tokens (`/api/feed-tokens…`), the Atom feed and the widget JSON (`/feeds/{space}/…` on the space host), their rate limit |
 | [`api/series.md`](api/series.md) | time series (phase 10): series, points, bucketed reads and queries, the time grammar; ```` ```chart ```` / ```` ```mermaid ```` blocks, `POST /api/render`, the SVG sanitizer |
 | [`api/spaces.md`](api/spaces.md) | public and shared spaces (phase 11): visibility, indexing, read grants and follows (`/api/sharing…`), reads of followed spaces (`/api/shared/{space}/…`), cross-space links `/@{space}/…`, the merged search, the public pages `/p/{space}/…` and `GET /api/directory` on the base host |
 | [`api/ingest.md`](api/ingest.md) | feeds, poll now, the full-article fetcher and refetch, article images, the image proxy `GET /api/media/{key}` and their stored copies (blob storage, GC), sources (relevance + per-site selectors, `.md` variant, headers, images), the agent's triage workflow |
@@ -38,6 +39,7 @@ is `http://{slug}.analysis.localhost:5173`.
 |---|---|---|
 | Session | cookie `__Host-analysis_session` on https, `analysis_session` on http (opaque, 256 bits; only its SHA-256 is stored), host-only | its own space host only, for a user of the space's current issuer |
 | API token | `Authorization: Bearer an_{8 chars}_{40 chars}` (only its SHA-256 is stored) | its own space host only |
+| Feed token | `?token=af_{8 chars}_{40 chars}` (only its SHA-256 is stored) | the two digest feeds `/feeds/{space}/…` of its own space host, nothing under `/api` ([`api/feeds.md`](api/feeds.md)) |
 
 - A user belongs to one space: identity = `(space_id, issuer, sub)` of that space's provider; the role is on
   the user row (`null`: logged in, no access).
@@ -95,7 +97,7 @@ is `http://{slug}.analysis.localhost:5173`.
      is verified and its domain (exact, case-insensitive) is listed; `idp` — the role becomes the claim
      `roles` (array or string): `viewer` / `editor` / `admin` / `owner` exact, others ignored, highest wins.
      In `idp` mode a lower role drops the user's grants above it (as a demotion below) and no role also
-     deletes all their sessions and API tokens; the last-owner rule does not apply.
+     deletes all their sessions, API and feed tokens; the last-owner rule does not apply.
 
    A session is created and the browser sent (`303`) to `return_to` with the session cookie.
 3. Any failure (missing / different login cookie, unknown / expired / reused state, provider error, PKCE,
@@ -143,9 +145,11 @@ With the flag, plain-http issuers are allowed on loopback only.
 | 410 | `file_deleted` | `GET /api/attachments/{id}/file` of an attachment that keeps no file (a document: markdown only) |
 | 422 | `too_many_feeds`, `too_many_sources`, `too_many_skills`, `too_many_attachments`, `too_many_shares`, `too_many_series` | a new record beyond the space's cap (200 feeds, 500 sources, 200 skills, 1000 attachments, 1000 shares, 1000 series) |
 | 422 | `too_many_grants`, `too_many_follows` | a read grant / follow beyond 100 per space ([`api/spaces.md`](api/spaces.md)) |
+| 422 | `too_many_feed_tokens` | a feed token beyond 20 per member ([`api/feeds.md`](api/feeds.md)) |
 | 422 | `too_many_points` | a points write would take a series past 1 000 000 points ([`api/series.md`](api/series.md)) |
 | 422 | `oidc_discovery_failed` | the new issuer did not answer OIDC discovery as itself (cause logged) |
 | 422 | `smtp_not_configured`, `smtp_failed`, `no_email` | test mail: no SMTP; delivery or settings failed, or the SMTP host was refused (cause logged); the caller has no e-mail verified by the provider |
+| 429 | `too_many_requests` | a digest feed past its token's rate limit, with `Retry-After` ([`api/feeds.md`](api/feeds.md)) |
 | 502 | `download_failed` | `POST /api/attachments/from-url`: the server failed, timed out or the connection broke (cause logged) |
 | 502 | `media_unavailable` | `GET /api/media/{key}`: the image's server failed, timed out, was refused by the egress rule, answered over 5 MiB or not a raster image (cause logged, never sent) |
 | 503 | `unavailable` | the database is down; a provider's discovery failed at login; a space's stored secret cannot be decrypted (`ANALYSIS__SECRET_KEY` lost or changed: ERROR log naming the space and field, never the value — re-enter the secret, see Recovery in `architecture.md`) |
@@ -191,6 +195,9 @@ on the others they get 403 (after the 401 / 404 checks).
 | `GET /api/tokens` | space | admin, no token | `[{id, name, role, prefix, created_at, last_used_at, created_by: {id, name, email, last_login_at} \| null}]` (`null`: the creator's user was deleted) |
 | `POST /api/tokens` | space | admin, no token | `{name, role}` → `201 {token, secret}`; the secret is shown only here |
 | `DELETE /api/tokens/{id}` | space | admin, no token | `204`; the token stops working at once |
+| `GET /api/feed-tokens` | space | viewer, no token | your feed tokens, an admin's: all ([`api/feeds.md`](api/feeds.md)) |
+| `POST /api/feed-tokens` | space | viewer, no token | `{name}` → `201 {token, secret, urls}`; the secret and the feed URLs are shown only here |
+| `DELETE /api/feed-tokens/{id}` | space | viewer, no token | `204`: your own, an admin's any; else `404` |
 
 An id of another space (member, invitation, token) is `404`, exactly like a nonexistent one.
 
@@ -228,7 +235,7 @@ caller's space does not follow.
   the IdP reaches a token only through its creator's next login or the 30-day rule above): in the role
   change's / removal's locked transaction, a demotion deletes the member's pending invitations and revokes
   their API tokens above the new role; a removal or leave deletes all of their pending invitations and API
-  tokens.
+  tokens, and their feed tokens (an `idp` login without a role too; [`api/feeds.md`](api/feeds.md)).
 
 ## Invitations and e-mail
 

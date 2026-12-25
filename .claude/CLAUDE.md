@@ -14,7 +14,8 @@ backend, Vue 3 SPA embedded in the binary. The system never calls an LLM.
   analyses, overview, search): [`docs/api/domain.md`](../docs/api/domain.md); attachments (markdown-only documents,
   images, the extraction): [`docs/api/attachments.md`](../docs/api/attachments.md); feeds, article fetching, article images + the `/api/media/{key}` proxy, sources (relevance + fetch settings + images), triage:
   [`docs/api/ingest.md`](../docs/api/ingest.md); run digests (one per routine run: links to pages with the
-  version written / analyses / series, the frozen markets table, sharing): [`docs/api/digests.md`](../docs/api/digests.md); the MCP server (`/api/mcp`, tools, connecting Claude Code):
+  version written / analyses / series, the frozen markets table, sharing): [`docs/api/digests.md`](../docs/api/digests.md); feed tokens and the digest feeds (Atom, widget JSON, rate limit):
+  [`docs/api/feeds.md`](../docs/api/feeds.md); the MCP server (`/api/mcp`, tools, connecting Claude Code):
   [`docs/api/mcp.md`](../docs/api/mcp.md); shares and export (snapshots, the public `/s/{token}` on the base
   host, PDFs through mdcast): [`docs/api/shares.md`](../docs/api/shares.md); time series and their connectors / sync, ```` ```chart ```` /
   ```` ```mermaid ```` blocks, `POST /api/render` and the SVG sanitizer: [`docs/api/series.md`](../docs/api/series.md);
@@ -51,7 +52,7 @@ Everything goes through `make` (`make help` lists targets). `CARGO_BUILD_JOBS=4`
   Node is `frontend/.nvmrc` = the `node:` image. Bump them together (`make pins-check`).
 - Integration tests need Postgres (`TEST_DATABASE_URL`); they fail, not skip, without it.
 - Every domain query is scoped by `space_id`; never trust an id from the client without its space. A handler
-  gets the space only through the `Viewer` / `Editor` / `Admin` / `Owner` extractors (`space/scope.rs`);
+  gets the space only through the `Viewer` / `Editor` / `Admin` / `Owner` extractors (`space/scope.rs`; the digest feeds: its `FeedReader`, a feed token's space);
   another space's records only through `sharing::scope` (a `ReadScope` or a public space: the `Publisher`
   is built there alone, `src/layering/sharing.rs`). Writes never cross spaces.
 - Layers (`docs/architecture.md` → Layers): only a **repository** (`repo.rs` or a `repo/` directory) touches the

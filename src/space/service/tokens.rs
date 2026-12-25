@@ -32,7 +32,7 @@ pub const IDP_CREATOR_LOGIN_MAX: TimeDelta = TimeDelta::days(30);
 
 /// Why an `idp` mode token of `role` is refused, given its creator (`None`: no
 /// creator, or deleted); `None` when it is accepted.
-fn idp_refusal(
+pub(crate) fn idp_refusal(
     creator: Option<&UserModel>,
     role: Role,
     now: DateTime<Utc>,

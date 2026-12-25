@@ -12,6 +12,7 @@ pub mod egress;
 pub mod entity;
 pub mod error;
 pub mod extract;
+pub mod feeds;
 pub mod health;
 pub mod host;
 pub mod ingest;

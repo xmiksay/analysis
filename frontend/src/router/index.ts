@@ -142,6 +142,7 @@ const spaceRoutes: RouteRecordRaw[] = [
     meta: { minRole: "admin" },
   },
   { path: "/tokens", name: "tokens", component: () => import("@/views/space/TokensView.vue"), meta: { minRole: "admin" } },
+  { path: "/feed-tokens", name: "feed-tokens", component: () => import("@/views/space/FeedTokensView.vue") },
   {
     path: "/settings",
     name: "settings",

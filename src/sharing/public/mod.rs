@@ -9,7 +9,7 @@
 //! shared text shows. A private or unknown space: 404. Traefik rate-limits
 //! `/p/` like `/s/`.
 
-mod digests;
+pub(crate) mod digests;
 pub mod html;
 
 use axum::Router;
@@ -223,7 +223,7 @@ async fn topic(
 }
 
 /// An overview page's text as one markdown.
-fn page_text(summary: &str, body: &str) -> String {
+pub(crate) fn page_text(summary: &str, body: &str) -> String {
     [summary.trim(), body.trim()]
         .into_iter()
         .filter(|p| !p.is_empty())

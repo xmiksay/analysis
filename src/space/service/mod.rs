@@ -5,6 +5,7 @@
 
 pub mod admin;
 pub mod connector_keys;
+pub mod feed_tokens;
 pub mod invitations;
 pub mod login;
 pub mod members;

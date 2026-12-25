@@ -1,15 +1,25 @@
 import { defineStore } from "pinia";
 import { ref } from "vue";
 import { get, send } from "@/api/client";
-import type { Accepted, InvitationInfo, MemberInfo, Role, SpaceInput, TokenInfo } from "@/api/types";
+import type {
+  Accepted,
+  CreatedFeedToken,
+  FeedTokenInfo,
+  InvitationInfo,
+  MemberInfo,
+  Role,
+  SpaceInput,
+  TokenInfo,
+} from "@/api/types";
 import type { Patch } from "@/forms/patch";
 import { useContextStore } from "./context";
 
-/** Server state of the current space host: members, pending invitations, API tokens. */
+/** Server state of the current space host: members, pending invitations, API and feed tokens. */
 export const useSpaceStore = defineStore("space", () => {
   const members = ref<MemberInfo[]>([]);
   const invitations = ref<InvitationInfo[]>([]);
   const tokens = ref<TokenInfo[]>([]);
+  const feedTokens = ref<FeedTokenInfo[]>([]);
 
   async function loadMembers(): Promise<void> {
     members.value = await get("/api/members");
@@ -64,6 +74,23 @@ export const useSpaceStore = defineStore("space", () => {
     tokens.value = tokens.value.filter((t) => t.id !== id);
   }
 
+  /** Your own feed tokens; an admin's: everyone's. */
+  async function loadFeedTokens(): Promise<void> {
+    feedTokens.value = await get("/api/feed-tokens");
+  }
+
+  /** Returns the secret and the feed URLs, which the server shows only once. */
+  async function createFeedToken(name: string): Promise<CreatedFeedToken> {
+    const created = await send("post", "/api/feed-tokens", { body: { name } });
+    feedTokens.value = [created.token, ...feedTokens.value];
+    return created;
+  }
+
+  async function revokeFeedToken(id: string): Promise<void> {
+    await send("delete", "/api/feed-tokens/{id}", { params: { id } });
+    feedTokens.value = feedTokens.value.filter((t) => t.id !== id);
+  }
+
   /** A merge write of the space (name, MCP switches); the context follows. */
   async function update(body: Patch<SpaceInput>): Promise<void> {
     useContextStore().setSpace(await send("put", "/api/space", { body }));
@@ -80,6 +107,7 @@ export const useSpaceStore = defineStore("space", () => {
     members,
     invitations,
     tokens,
+    feedTokens,
     loadMembers,
     setRole,
     removeMember,
@@ -90,6 +118,9 @@ export const useSpaceStore = defineStore("space", () => {
     loadTokens,
     createToken,
     revokeToken,
+    loadFeedTokens,
+    createFeedToken,
+    revokeFeedToken,
     update,
     rename,
     deleteSpace,

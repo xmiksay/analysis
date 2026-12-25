@@ -244,6 +244,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/feed-tokens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_feed_tokens"];
+        put?: never;
+        post: operations["create_feed_token"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/feed-tokens/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["revoke_feed_token"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/feeds": {
         parameters: {
             query?: never;
@@ -1818,6 +1850,10 @@ export interface components {
             space?: null | components["schemas"]["SpaceInfo"];
             user?: null | components["schemas"]["UserInfo"];
         };
+        CreateFeedToken: {
+            /** @description 1–100 characters. */
+            name: string;
+        };
         CreateInvitation: {
             email: string;
             role: components["schemas"]["Role"];
@@ -1826,6 +1862,13 @@ export interface components {
             name: string;
             /** @description ≤ your own role, never `owner`. */
             role: components["schemas"]["Role"];
+        };
+        CreatedFeedToken: {
+            /** @description The full token, shown only in this response. */
+            secret: string;
+            token: components["schemas"]["FeedTokenInfo"];
+            /** @description The feeds with this token, ready to copy (shown only here too). */
+            urls: components["schemas"]["FeedUrls"];
         };
         CreatedInvitation: {
             invitation: components["schemas"]["InvitationInfo"];
@@ -2043,6 +2086,32 @@ export interface components {
             title?: string | null;
             /** @description http(s) feed URL, the key of the upsert (≤ 2048 bytes). */
             url: string;
+        };
+        FeedTokenInfo: {
+            /** Format: date-time */
+            created_at: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            last_used_at?: string | null;
+            member?: null | components["schemas"]["FeedTokenMember"];
+            /** @description The caller's own token. */
+            mine: boolean;
+            name: string;
+            /** @description Identifies the token in lists (`af_{prefix}_…`). */
+            prefix: string;
+        };
+        /** @description The member a feed token belongs to. */
+        FeedTokenMember: {
+            email?: string | null;
+            /** Format: uuid */
+            id: string;
+            name?: string | null;
+        };
+        /** @description The feeds of a token, ready to copy. */
+        FeedUrls: {
+            atom: string;
+            widget: string;
         };
         FeedView: {
             /**
@@ -5021,6 +5090,97 @@ export interface operations {
             };
             /** @description `pdf_unavailable`: no PDF service configured, or it is busy or failing */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_feed_tokens: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Your feed tokens; an admin's: all of the space (any member, not API tokens) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedTokenInfo"][];
+                };
+            };
+        };
+    };
+    create_feed_token: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateFeedToken"];
+            };
+        };
+        responses: {
+            /** @description Created: your own (any member, not API tokens) */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedFeedToken"];
+                };
+            };
+            /** @description `forbidden`: an API token */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `validation` (`name`); `too_many_feed_tokens` (20 per member) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    revoke_feed_token: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Revoked: your own, an admin's any (not API tokens) */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `not_found`: unknown, or another member's (not an admin) */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -141,6 +141,20 @@ checks, the cascade of link rows, rolled back and forth), the role rows `roles_d
 parsing and keys, the merge and the link lists (`digests/input.rs`), `/digests/{run}` links
 (`links/extract.rs`), the public digest pages incl. an older table shape (`sharing/public/digests_tests.rs`), a text's references
 (`sharing/read/media.rs`).
+Phase 14 B tests: the binary `tests/feeds/` — `tokens.rs` (the lifecycle: the secret and the feed URLs once, only
+the digest stored, a member's own list / an admin's all, last use, revoke own / an admin any, people only, the
+name rules, 20 per member; a token dying with its member: removed, left, a user row without a role),
+`access.rs` (one identical 404 for no / a malformed / an unknown / an API / another space's token, a path or host of
+another space, the base host, a token one character off; feed tokens refused by `/api`; the per-token rate limit
+→ 429 with `Retry-After`), `content.rs` (the Atom document parsed as XML: the required elements, entries newest
+first with the full HTML — absolute links, raw HTML as text, inline SVG, code blocks kept, the structured links
+and the frozen markets table —, no token in it, no other space's digest, Czech labels; the widget JSON empty and
+filled); `tests/access/idp.rs` (an `idp` login without a role deletes the feed tokens, a demotion keeps
+them), `tests/migration_feed_tokens.rs` (checks, the same-space member key cascading, rolled back and forth),
+the role rows in `roles_digests.rs`. Unit tests: the token shapes (`token.rs`), whose tokens a role sees
+(`space/service/feed_tokens.rs`), the Atom document and its escaping (`feeds/atom.rs`), the entry HTML and its
+links (`feeds/entry.rs`), the widget (`feeds/widget.rs`), the bucket (`feeds/limit.rs`), the URLs (`feeds/mod.rs`);
+the view `frontend/src/views/space/FeedTokensView.test.ts`.
 Phase 5 MCP tests are the binary `tests/mcp/` (`Ctx`, `Client`: JSON-RPC `POST /api/mcp` with a token or
 session; `ok` checks every result against the tool's output schema with `jsonschema`): `access.rs`
 (initialize, `tools/list` per role / credential and with the remove switch, hidden tools = unknown tools, 401

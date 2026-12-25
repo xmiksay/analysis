@@ -176,6 +176,17 @@ pub fn body_with(
     keep_link: impl Fn(&str) -> bool,
     image_src: impl Fn(&str) -> Option<String>,
 ) -> String {
+    let link = |d: &str| keep_link(d).then(|| d.trim().to_string());
+    body_with_links(md, link, image_src)
+}
+
+/// [`body_with`], each link's destination given by `link` (`None`: its label
+/// only): the feeds make the app's paths absolute.
+pub fn body_with_links(
+    md: &str,
+    link: impl Fn(&str) -> Option<String>,
+    image_src: impl Fn(&str) -> Option<String>,
+) -> String {
     let mut events: Vec<Event> = Vec::new();
     // Per open link: whether its tag was written.
     let mut links: Vec<bool> = Vec::new();
@@ -220,17 +231,16 @@ pub fn body_with(
         match event {
             Event::Html(t) | Event::InlineHtml(t) => events.push(Event::Text(t)),
             Event::Start(Tag::Link { dest_url, .. }) => {
-                let keep = keep_link(&dest_url);
-                links.push(keep);
-                if keep {
-                    let dest = dest_url.trim();
-                    let rel = if dest.starts_with('/') {
+                let href = link(&dest_url);
+                links.push(href.is_some());
+                if let Some(href) = href {
+                    let rel = if dest_url.trim().starts_with('/') {
                         ""
                     } else {
                         " rel=\"nofollow noopener noreferrer\""
                     };
                     events.push(Event::Html(
-                        format!("<a href=\"{}\"{rel}>", escape(dest)).into(),
+                        format!("<a href=\"{}\"{rel}>", escape(&href)).into(),
                     ));
                 }
             }

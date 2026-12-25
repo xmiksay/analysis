@@ -35,6 +35,7 @@ mod m20270103_000001_skill_versions;
 mod m20270104_000001_series_polarity;
 mod m20270105_000001_connector_key_meta;
 mod m20270106_000001_digests;
+mod m20270107_000001_feed_tokens;
 
 pub struct Migrator;
 
@@ -63,6 +64,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20270104_000001_series_polarity::Migration),
             Box::new(m20270105_000001_connector_key_meta::Migration),
             Box::new(m20270106_000001_digests::Migration),
+            Box::new(m20270107_000001_feed_tokens::Migration),
         ]
     }
 }

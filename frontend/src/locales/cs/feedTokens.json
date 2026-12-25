@@ -1,0 +1,12 @@
+{
+  "intro": "Token feedu dovolí čtečce feedů nebo widgetu v telefonu číst souhrny běhů tohoto prostoru (Atom) a připnuté řady (JSON) bez přihlášení. Nic jiného nečte a přestane platit, když prostor opustíte.",
+  "create": "Vytvořit token feedu",
+  "none": "Žádné tokeny feedů.",
+  "member": "Člen",
+  "you": "vy",
+  "confirmRevoke": "Zneplatnit token feedu {name}?",
+  "secretOnce": "Zkopírujte si adresy feedů hned: obsahují token a znovu se už nezobrazí.",
+  "atom": "Souhrny běhů (Atom, pro čtečku feedů)",
+  "widget": "Widget (JSON: poslední souhrn a připnuté řady)",
+  "secret": "Token"
+}

@@ -33,6 +33,7 @@ const SECTIONS = [
 const SPACE_MENU: { name: string; minRole: Role }[] = [
   { name: "members", minRole: "viewer" },
   { name: "shares", minRole: "viewer" },
+  { name: "feed-tokens", minRole: "viewer" },
   { name: "invitations", minRole: "admin" },
   { name: "tokens", minRole: "admin" },
   { name: "settings", minRole: "admin" },

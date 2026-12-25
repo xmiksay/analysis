@@ -125,15 +125,21 @@ async fn authenticate_space(
 
 /// HTTP/2 carries the host in the URI, HTTP/1.1 in `Host`.
 pub fn request_authority(req: &Request) -> Option<String> {
-    req.uri()
-        .authority()
-        .map(|a| a.as_str().to_string())
-        .or_else(|| {
-            req.headers()
-                .get(header::HOST)
-                .and_then(|h| h.to_str().ok())
-                .map(str::to_string)
-        })
+    authority(req.uri(), req.headers())
+}
+
+/// [`request_authority`] of an extractor's request parts.
+pub fn request_authority_of(parts: &Parts) -> Option<String> {
+    authority(&parts.uri, &parts.headers)
+}
+
+fn authority(uri: &axum::http::Uri, headers: &HeaderMap) -> Option<String> {
+    uri.authority().map(|a| a.as_str().to_string()).or_else(|| {
+        headers
+            .get(header::HOST)
+            .and_then(|h| h.to_str().ok())
+            .map(str::to_string)
+    })
 }
 
 fn bearer(value: &str) -> Option<&str> {

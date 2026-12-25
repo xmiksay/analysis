@@ -43,6 +43,15 @@ pub async fn list(
     Ok(Paged { items, total })
 }
 
+/// The latest `limit` digests with their bodies and markets (the feeds).
+pub async fn latest(
+    db: &impl ConnectionTrait,
+    space_id: Uuid,
+    limit: u64,
+) -> Result<Vec<DigestModel>, AppError> {
+    Ok(repo::latest(db, space_id, limit).await?)
+}
+
 /// The stored page references of `d`.
 pub fn stored_pages(d: &DigestModel) -> Result<Vec<StoredPage>, AppError> {
     serde_json::from_value(d.pages.clone()).map_err(|e| AppError::Internal(e.into()))

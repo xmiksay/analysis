@@ -13,7 +13,7 @@
 
 use std::ops::Deref;
 
-use axum::extract::FromRequestParts;
+use axum::extract::{FromRequestParts, Path};
 use axum::http::request::Parts;
 use uuid::Uuid;
 
@@ -23,6 +23,7 @@ use crate::error::AppError;
 use crate::host::Site;
 use crate::space::repo::SpaceModel;
 use crate::space::role::Role;
+use crate::space::service::feed_tokens::{self, FeedAuth};
 use crate::space::service::find_scope;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -133,6 +134,37 @@ impl<const MIN: u8> Deref for UserNeed<MIN> {
 
     fn deref(&self) -> &SpaceScope {
         &self.scope
+    }
+}
+
+/// A digest feed's reader (`crate::feeds`): the space of a live feed token
+/// (`?token=`), on that space's own host and path `/feeds/{space}/…`. Every
+/// refusal is the same 404 — no session or API token counts here, and a feed
+/// token counts nowhere else.
+pub struct FeedReader(pub FeedAuth);
+
+impl FromRequestParts<AppState> for FeedReader {
+    type Rejection = AppError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, AppError> {
+        let host = crate::auth::request_authority_of(parts).and_then(|a| state.hosts.classify(&a));
+        let Some(Site::Space(slug)) = host else {
+            return Err(AppError::NotFound);
+        };
+        let Path(space) = Path::<String>::from_request_parts(parts, state)
+            .await
+            .map_err(|_| AppError::NotFound)?;
+        if space != slug {
+            return Err(AppError::NotFound);
+        }
+        let token = url::form_urlencoded::parse(parts.uri.query().unwrap_or_default().as_bytes())
+            .find(|(k, _)| k == "token")
+            .map(|(_, v)| v.into_owned())
+            .ok_or(AppError::NotFound)?;
+        feed_tokens::authenticate(&state.db, &token, &slug)
+            .await?
+            .map(Self)
+            .ok_or(AppError::NotFound)
     }
 }
 

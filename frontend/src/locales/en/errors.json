@@ -219,6 +219,7 @@
   "origin_gone": "The record was deleted: the link keeps its last copy until you revoke it.",
   "too_many_shares": "The space already has the maximum of 1000 public links: revoke some first.",
   "too_many_series": "The space already has the maximum of 1000 series: delete some first.",
+  "too_many_feed_tokens": "You already have the maximum of 20 feed tokens: revoke some first.",
   "too_many_points": "The series would hold more than 1 000 000 points: nothing was written.",
   "too_many_grants": "The space already granted read to the maximum of 100 spaces: revoke some first.",
   "too_many_follows": "The space already follows the maximum of 100 spaces: unfollow some first.",

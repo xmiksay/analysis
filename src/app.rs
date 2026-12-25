@@ -21,10 +21,12 @@ use crate::host::Hosts;
 use crate::ingest::Fetcher;
 use crate::mail::Mailer;
 use crate::space::routes::{
-    self as space_routes, connector_keys, invitations, members, settings, tokens,
+    self as space_routes, connector_keys, feed_tokens, invitations, members, settings, tokens,
 };
 use crate::storage::Storage;
-use crate::{attachments, auth, domain, health, mcp, media, openapi, render, shares, sharing, spa};
+use crate::{
+    attachments, auth, domain, feeds, health, mcp, media, openapi, render, shares, sharing, spa,
+};
 
 /// Log filter when `RUST_LOG` is unset: one INFO line per request
 /// (`tower_http`), migrations and the app's own events.
@@ -61,6 +63,8 @@ pub struct AppState {
     pub share_pdf_failures: Arc<shares::service::public::Failures>,
     /// The series connectors' paced HTTP and base URLs (the sync worker, manual syncs).
     pub series_sync: crate::domain::series::sync::SeriesSync,
+    /// The feeds' rate limit per feed token (`feeds::limit`).
+    pub feed_limits: Arc<crate::feeds::limit::Limiter>,
     /// Tests: delivers the mail of every space that has SMTP configured instead of SMTP.
     pub mail_override: Option<Arc<dyn Mailer>>,
 }
@@ -95,6 +99,7 @@ impl AppState {
             )?),
             snapshots: Arc::default(),
             share_pdf_failures: Arc::default(),
+            feed_limits: Arc::default(),
             mail_override: None,
         })
     }
@@ -151,6 +156,14 @@ pub fn router(state: AppState) -> Router {
         .route("/invitations/{token}/accept", post(invitations::accept))
         .route("/tokens", get(tokens::list).post(tokens::create))
         .route("/tokens/{id}", axum::routing::delete(tokens::revoke))
+        .route(
+            "/feed-tokens",
+            get(feed_tokens::list).post(feed_tokens::create),
+        )
+        .route(
+            "/feed-tokens/{id}",
+            axum::routing::delete(feed_tokens::revoke),
+        )
         .merge(domain::router())
         .route("/media/{key}", get(media::routes::get))
         .merge(attachments::routes::router())
@@ -175,6 +188,8 @@ pub fn router(state: AppState) -> Router {
         .merge(shares::public::router(state.clone()))
         // The public spaces' pages: base host only (`sharing::public`), never the SPA.
         .merge(sharing::public::router(state.clone()))
+        // The digest feeds: space hosts only, with a feed token (`feeds`).
+        .merge(feeds::router())
         .fallback(fallback)
         .layer(middleware::map_response(harden))
         .layer(
