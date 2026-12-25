@@ -240,3 +240,70 @@ async fn snapshot_rounds_and_limits_1d() {
         (&json!(1.4085), &json!(2.6919))
     );
 }
+
+/// 1m / 1y / 5y count back from each series' last point, not from now: a
+/// monthly series compares with the previous month (month-end dates with the
+/// previous month's end), a stale one still shows its moves, a window before
+/// the first point has no change.
+#[tokio::test]
+async fn snapshot_windows_count_from_the_last_point() {
+    let c = Ctx::new("snapshot-windows").await;
+    let series: [(&str, Value); 4] = [
+        (
+            "monthly",
+            json!([{"ts": "2026-08-01", "value": 100.0}, {"ts": "2026-09-01", "value": 101.0},
+                   {"ts": "2026-10-01", "value": 102.0}, {"ts": "2026-11-01", "value": 104.0}]),
+        ),
+        (
+            "month-end",
+            json!([{"ts": "2026-09-30", "value": 100.0}, {"ts": "2026-10-31", "value": 110.0},
+                   {"ts": "2026-11-30", "value": 121.0}]),
+        ),
+        // Daily, but its last point is half a year old.
+        (
+            "stale",
+            json!([{"ts": "2025-12-01", "value": 50.0}, {"ts": "2026-05-01", "value": 90.0},
+                   {"ts": "2026-05-29", "value": 99.0}, {"ts": "2026-06-01", "value": 100.0}]),
+        ),
+        // A gap of years: every window starts from the one old point.
+        (
+            "gappy",
+            json!([{"ts": "2020-01-15", "value": 10.0}, {"ts": "2026-03-15", "value": 20.0}]),
+        ),
+    ];
+    for (slug, points) in series {
+        c.ok(
+            &format!("/api/series/{slug}"),
+            json!({"name": slug, "unit": "USD"}),
+        )
+        .await;
+        write(&c, slug, points).await;
+    }
+    let snap = c.json("/api/series/snapshot").await;
+    let changes = |slug: &str| {
+        let r = snap["rows"]
+            .as_array()
+            .expect("rows")
+            .iter()
+            .find(|r| r["series"] == slug)
+            .cloned()
+            .expect(slug);
+        [
+            r["change_1m"].clone(),
+            r["change_1y"].clone(),
+            r["change_5y"].clone(),
+        ]
+    };
+    let none = Value::Null;
+    assert_eq!(
+        changes("monthly"),
+        [json!(1.96), none.clone(), none.clone()]
+    );
+    assert_eq!(
+        changes("month-end"),
+        [json!(10.0), none.clone(), none.clone()]
+    );
+    // 1m against 2026-05-01; no point a year before 2026-06-01.
+    assert_eq!(changes("stale"), [json!(11.11), none.clone(), none.clone()]);
+    assert_eq!(changes("gappy"), [json!(100.0), json!(100.0), json!(100.0)]);
+}

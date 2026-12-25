@@ -146,7 +146,7 @@ A point write holds the series row (`FOR NO KEY UPDATE`): the writes of one seri
 series (all filters apply together); **the first 200 by slug** → `{as_of, rows, total, truncated}` (`total`: the
 series that matched, counted in the same statement; `truncated: true` when more than the rows). The MCP output
 grows with the rows (a 200-row table is large but bounded); filter by `topic` / `series` to keep it short. A row, computed in **one statement** (per
-series a few primary-key probes and short range scans: 52 weeks, 3 months, the last month). Rounded for
+series a few primary-key probes and short range scans: 52 weeks, 3 months, the last month; a second one probes the bases of 1m / 1y / 5y). Rounded for
 reading: values (`last` and `min_52w` / `max_52w`, their value and OHLC; not the volume) to at most **4
 decimals** (an FX quote like 22.915 stays exact; the MCP table drops trailing zeros: `4`, `2.3928`), derived
 numbers to **2 decimals** — the changes are computed from the unrounded values:
@@ -156,7 +156,7 @@ numbers to **2 decimals** — the changes are computed from the unrounded values
 | `series`, `name`, `unit` | the series |
 | `last` | the latest point (with its OHLCV), `null` without points |
 | `change_1d` | against the **previous point, only when it lies at most 5 days before the last one** (a weekend or a holiday of a daily series); otherwise `null` (`—` in the table): a monthly or a rarely changing series (the repo rate) has no 1d change |
-| `change_1m`, `change_1y`, `change_5y` | against the last point **at or before now − 1 month / 1 year / 5 years** (`null` without one; counted from now, not from the last point) |
+| `change_1m`, `change_1y`, `change_5y` | against the last point **at or before the last point's instant − 1 month / 1 year / 5 years** — anchored at the last point, not at now, so a monthly series' 1m compares with the previous month and a stale series still shows its moves (calendar months, the day clamped to the month's end; a last point on a month's **last day** counts back to the earlier month's last day: Nov 30 → Oct 31, so a series dated at month ends compares with its previous point, not the one before). `null` without a point that old |
 | `change_unit` | `pct` (% of \|base\|; `null` from 0) or, for a series of unit `%`, `pp` (percentage points: the difference) |
 | `min_52w`, `max_52w` | the lowest / highest point of the last 52 weeks (the earliest of equal ones) |
 | `last_change` | `%` series only: when its value last changed — the first point of the current run of equal values |
@@ -167,7 +167,7 @@ numbers to **2 decimals** — the changes are computed from the unrounded values
 | `topics` | the linked topics `{slug, title}`, by slug (the SPA groups the overview along its topic tree) |
 | `spark` | only with `spark=true`: the **last value of each ISO week** (UTC) of the last 52 weeks that has points, oldest first (≤ 53; `[]` without any) — one extra statement for all rows, a bounded scan of the period |
 
-**Cache**: a snapshot is kept per process for **10 minutes** (its changes count back from now), keyed by the
+**Cache**: a snapshot is kept per process for **10 minutes** (its 52-week, 3-month and 1-month ranges count back from now), keyed by the
 space and the normalized query (`topic`, the `series` slugs as a set, `pinned`, `spark`), ≤ 256 entries (the oldest
 insert goes first); every series write of the space (create, upsert, delete, points write / delete, a sync run that
 wrote points, topic link / unlink) and every topic write (upsert, delete) drops the space's snapshots, as the chart

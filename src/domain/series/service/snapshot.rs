@@ -12,7 +12,7 @@ use uuid::Uuid;
 use super::by_slugs;
 use crate::domain::series::repo::{self as series_repo, snapshot as repo};
 use crate::domain::series::snapshot::{
-    Horizons, MAX_ROWS, SeriesSnapshot, SeriesSnapshotQuery, SnapshotTopic,
+    Horizons, MAX_ROWS, SeriesSnapshot, SeriesSnapshotQuery, SnapshotTopic, window_starts,
 };
 use crate::domain::series::snapshot_cache::{Key, SnapshotCache};
 use crate::domain::topics;
@@ -95,7 +95,18 @@ async fn read(
     let now = Utc::now();
     let h = Horizons::at(now);
     let pinned = q.pinned == Some(true);
-    let (facts, total) = repo::facts(db, space_id, topic, slugs, pinned, h).await?;
+    let (mut facts, total) = repo::facts(db, space_id, topic, slugs, pinned, h).await?;
+    // The changes count back from each series' last point, not from now.
+    let starts = facts
+        .iter()
+        .filter_map(|f| Some((f.id, window_starts(f.last?.ts)?)))
+        .collect();
+    let mut bases = repo::bases(db, space_id, starts).await?;
+    for f in &mut facts {
+        if let Some([m, y, y5]) = bases.remove(&f.id) {
+            (f.base_1m, f.base_1y, f.base_5y) = (m, y, y5);
+        }
+    }
     let truncated = total > facts.len() as u64;
     let ids: Vec<Uuid> = facts.iter().map(|f| f.id).collect();
     let mut sparks = match q.spark {

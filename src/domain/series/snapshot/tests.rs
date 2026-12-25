@@ -139,8 +139,6 @@ fn values_are_rounded_for_reading() {
 fn horizons_count_back_from_now() {
     let h = Horizons::at(at("2026-03-31T12:00:00Z"));
     assert_eq!(h.month, at("2026-02-28T12:00:00Z"));
-    assert_eq!(h.year, at("2025-03-31T12:00:00Z"));
-    assert_eq!(h.five_years, at("2021-03-31T12:00:00Z"));
     assert_eq!(h.weeks_52, at("2025-04-01T12:00:00Z"));
     assert_eq!(h.months_3, at("2025-12-31T12:00:00Z"));
 }

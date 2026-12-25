@@ -3502,7 +3502,8 @@ export interface components {
             change_1d?: number | null;
             /**
              * Format: double
-             * @description Against the last point at or before now − 1 month / 1 year / 5 years.
+             * @description Against the last point at or before the last one's date − 1 month /
+             *     1 year / 5 years (a month-end date: the earlier month's end).
              */
             change_1m?: number | null;
             /** Format: double */
