@@ -54,17 +54,18 @@ stack (workers and blocking threads) as a backstop for the parsers (feed XML, ma
 - **Document extraction** (phase 8, #13: not a worker — `attachments::extract::document`, called by the
   upload / `from-url` request and by the article fetcher's job for a fetched PDF, which wait for it): 2
   extractions per process (`extract::SLOTS`, process-wide; none free within the slot wait, `ANALYSIS__EXTRACT_SLOT_WAIT_SECS`, default 10 s →
-  `503 busy`, the fetcher's item claimed again after its lease). A timed-out PDF extraction still running
-  keeps its slot; it is logged as a WARN every minute, with the stuck and busy slot counts, until pdfium
-  returns: pdf2md cannot be cancelled ([xmiksay/pdfparser#1](https://github.com/xmiksay/pdfparser/issues/1)).
+  `503 busy`, the fetcher's item claimed again after its lease). pdf2md cannot be limited or cancelled
+  ([xmiksay/pdfparser#1](https://github.com/xmiksay/pdfparser/issues/1)), so a PDF is extracted in a child
+  process (`analysis extract-pdf`: `RLIMIT_AS` 1 GiB, `RLIMIT_CPU` 60 s, killed at 60 s); the caller holds
+  the slot until the child is reaped, so a timed-out or runaway PDF frees it at once.
   Text / markdown and HTML go through the converter off the runtime (`ingest::off_runtime`, 60 s). A PDF is
   written to a temporary file (pdf2md reads paths; `ANALYSIS__TEMP_DIR`, removed when the job ends; at start
-  the directory is probed and our copies older than 1 h removed) and runs `attachments::pdf::extract`:
-  pdfium bound once through pdf2md, the page count and the page sizes first from the page tree (> 300:
+  the directory is probed and our copies older than 1 h removed) and runs `attachments::pdf::extract`: in
+  the child, pdfium bound through pdf2md before the limits, the page count and the page sizes first from the page tree (> 300:
   `more than 300 pages`, a page over 2.1 M pt²: `page too large`), pdf2md's markdown with figure
   placeholders, the figures kept (≤ 100 raster, ≤ 5 MiB each), the text through the converter's markdown
-  side, ≤ 1 MiB — all within 60 s (`processing timed out`; the blocking job runs on holding its slot and its
-  file). On success `attachments::service::save` writes the figures' objects (`blobs::service::put`), then
+  side, ≤ 1 MiB — all within 60 s (`processing timed out`: the child killed, its file removed); the answer
+  comes back length-prefixed on stdout and is re-checked by the server (`pdf::wire`). On success `attachments::service::save` writes the figures' objects (`blobs::service::put`), then
   one transaction inserts the attachment (no file), its figure rows and their blob rows; on failure nothing
   is written. The former asynchronous extraction worker and its queue are gone (the migration
   `m20261230_000001_markdown_only` failed the rows still `pending`).
@@ -99,7 +100,17 @@ stack (workers and blocking threads) as a backstop for the parsers (feed XML, ma
   attachment downloads (`from-url`): 60 s, 50 MiB. The timeout covers the body; the cap counts decompressed
   bytes (gzip bombs stop at it). `ANALYSIS__ALLOW_PRIVATE_ENDPOINTS` lifts the address and port rule (tests,
   local feeds).
-- **Untrusted content**: feed XML through feed-rs / quick-xml (no DTD, no external entities). Input caps
+- **Untrusted content**: feed XML through feed-rs / quick-xml (no DTD, no external entities). feed-rs
+  builds every entry, link, category, … before `MAX_ENTRIES` applies, so `parse::bound` first counts them
+  in a byte scan that allocates nothing (XML: start tags + their attributes outside comments / CDATA /
+  PIs, quotes tracked as quick-xml tracks them; JSON Feed: `{` `[` `,` outside strings) and refuses more
+  than 5000 entries or 200 000 nodes — an entry bomb (5 MiB of `<item/>`, a few kB gzipped) is a
+  recorded failure with backoff, not an OOM kill. The scan counts bytes, never decoded text, which is
+  exact for every ASCII-compatible encoding; an XML body feed-rs would decode from another one (UTF-16 by
+  its BOM or pattern, ISO-2022-JP or UTF-16 declared — found as feed-rs finds it, quick-xml's
+  `detect_encoding` then the declaration: a code unit could fake a quote and hide elements) is refused as
+  `unsupported encoding`. Where the scan and quick-xml
+  could otherwise disagree, it counts more. Input caps
   before any conversion: titles and summaries 64 KiB, an entry's content 256 KiB, an article page 2 MiB
   (cut at a char boundary). Everything goes through `ingest::convert` ([Converter](#converter)): HTML
   (summaries, feed content, pages), fetched markdown (never stored verbatim: its events are re-emitted)

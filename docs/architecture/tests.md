@@ -72,9 +72,9 @@ page versions stay sequential, concurrent ingests store each entry once).
 Phase 4 tests are the binary `tests/ingest/` (`Ctx`: a schema, the router, a `Fixture` space, a `Fetcher`
 and `server::Server`, an in-process axum server on 127.0.0.1 serving RSS / Atom / RSS 1.0, ETag + 304, a
 redirect chain, a failing, a slow, an oversized and a gzip-bomb feed, articles, a PDF, a markdown answer,
-a heavy page and a feed with full content — `pages.rs`): `feeds.rs` (upsert / validation / delete keeping
+a heavy page, a feed with full content and an entry bomb — `pages.rs`): `feeds.rs` (upsert / validation / delete keeping
 news / the egress rule and ports with the flag off / isolation / 200 per space), `poll.rs` (formats,
-conditional GET, redirects, backoff, limits, timeouts, dedup by GUID and canonical URL, ignore rule, triage
+conditional GET, redirects, backoff, limits, an entry bomb refused with backoff, timeouts, dedup by GUID and canonical URL, ignore rule, triage
 order), `articles.rs` (ok / failed, refetch, lease recovery, markdown answers and `Accept`, processing
 timeout), `content.rs` (the `articles` setting), `claims.rs` (`SKIP LOCKED`: two claimers get disjoint
 feeds; leases vs interval change and poll-now; fairness across spaces; the worker drain; an article claimed 3
@@ -96,7 +96,9 @@ download headers, a document's `410`, the metadata merge, delete + GC, the remov
 `text/html` answer without an HTML start, a failed extraction and the egress rule), `attachments_legacy.rs` (a legacy
 `failed` PDF extracted in place by an upload or a fetched article of its bytes; a failing retry leaves it), `attachments_pdf.rs` (pdfium from `make pdfium`, the fixture `tests/fixtures/report.pdf`: markdown +
 figures served, no blob of the PDF, dedup; a corrupt PDF, 301 pages, a page over the area cap, empty pages refused
-with nothing created; an unwritable temp dir → `503`), `attachments_limits.rs` (the stale temp file sweep, equal bytes
+with nothing created; an unwritable temp dir → `503`), `pdf_child.rs` (the extraction's child process: a
+16 MP image past a 64 MiB cap is `processing failed`, a 500 ms timeout kills and reaps the child and removes
+its file), `attachments_limits.rs` (the stale temp file sweep, equal bytes
 and the cap under concurrent uploads), `pdf_articles.rs` (the article fetcher's PDFs against `pdf_pages.rs`: extracted
 at once, one attachment shared by two articles, a failed one failing its article with nothing created, the 50 MiB / 5
 MiB caps, without a storage, refetch, delete), `blob_gc.rs` (object ages through file modification times:

@@ -24,6 +24,7 @@ mod media_pages;
 mod media_store;
 mod pages;
 mod pdf_articles;
+mod pdf_child;
 mod pdf_pages;
 mod poll;
 mod server;

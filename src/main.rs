@@ -54,6 +54,18 @@ enum Command {
         #[arg(long)]
         cpu_secs: u64,
     },
+    /// Internal: one PDF extraction (the file → markdown + figures on stdout) under hard memory /
+    /// CPU limits; the server runs it as a child process.
+    #[command(hide = true)]
+    ExtractPdf {
+        #[arg(long)]
+        memory_mb: u64,
+        #[arg(long)]
+        cpu_secs: u64,
+        #[arg(long)]
+        id: uuid::Uuid,
+        path: std::path::PathBuf,
+    },
 }
 
 /// Thread stack of the runtime (workers and blocking threads): a backstop for
@@ -71,6 +83,16 @@ fn main() -> Result<()> {
     } = cli.command
     {
         std::process::exit(analysis::render::mermaid::child::run(memory_mb, cpu_secs));
+    }
+    if let Command::ExtractPdf {
+        memory_mb,
+        cpu_secs,
+        id,
+        path,
+    } = &cli.command
+    {
+        let code = attachments::pdf::child::run(*id, path, *memory_mb, *cpu_secs);
+        std::process::exit(code);
     }
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -106,7 +128,9 @@ async fn run(cli: Cli) -> Result<()> {
             init_tracing();
             collect(dry_run).await
         }
-        Command::RenderMermaid { .. } => unreachable!("handled before the runtime starts"),
+        Command::RenderMermaid { .. } | Command::ExtractPdf { .. } => {
+            unreachable!("handled before the runtime starts")
+        }
     }
 }
 
@@ -157,6 +181,10 @@ async fn serve() -> Result<()> {
     state.render = std::sync::Arc::new(analysis::render::Renderer::for_this_binary(
         cfg.mermaid_memory_mb,
     )?);
+    // PDF extractions run this very binary (`extract-pdf`).
+    attachments::pdf::process::set_program(
+        std::env::current_exe().context("the path of this binary")?,
+    );
     cleanup::spawn(db.clone());
     match &cfg.storage {
         Some(c) => {

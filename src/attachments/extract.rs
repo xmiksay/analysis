@@ -1,6 +1,6 @@
 //! A document's text, extracted while its upload (or the article fetcher's
-//! job) waits: a PDF through pdf2md ([`pdf::extract`]: 60 s, 300 pages, the
-//! figures), plain text / markdown and HTML through the converter (its
+//! job) waits: a PDF through pdf2md in a child process ([`pdf::extract`]:
+//! 60 s, 300 pages, the figures), plain text / markdown and HTML through the converter (its
 //! markdown resp. HTML side). Either holds one of [`SLOTS`] process-wide
 //! extraction slots; none free within the slot wait ([`set_slot_wait`],
 //! default [`DEFAULT_SLOT_WAIT`]) → `503 busy`.
@@ -38,14 +38,8 @@ pub fn set_slot_wait(wait: Duration) {
     SLOT_WAIT_MS.store(ms, Ordering::Relaxed);
 }
 
-/// Process-wide: a timed-out PDF extraction still running keeps its slot, so
-/// stuck jobs cannot pile up.
+/// Process-wide: shared by every space's uploads and fetched PDFs.
 static SLOTS_FREE: LazyLock<Arc<Semaphore>> = LazyLock::new(|| Arc::new(Semaphore::new(SLOTS)));
-
-/// The extraction slots in use (timed-out jobs still running included).
-pub fn busy() -> usize {
-    SLOTS - SLOTS_FREE.available_permits()
-}
 
 async fn slot() -> Result<Slot, AppError> {
     let wait = Duration::from_millis(SLOT_WAIT_MS.load(Ordering::Relaxed));
@@ -74,8 +68,9 @@ pub async fn document(
 ) -> Result<Result<Extracted, &'static str>, AppError> {
     let format = match kind {
         Kind::Pdf => {
-            let slot = slot().await?;
-            return pdf::extract(id, bytes, dir, &slot)
+            // Held until the child is reaped (killed at the timeout).
+            let _slot = slot().await?;
+            return pdf::extract(id, bytes, dir)
                 .await
                 .map_err(AppError::Unavailable);
         }

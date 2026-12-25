@@ -31,6 +31,7 @@ use tokio::sync::Semaphore;
 
 use self::negative::Negative;
 use super::Failure;
+use crate::sandbox;
 
 /// Renders at once per process.
 pub const SLOTS: usize = 2;
@@ -155,15 +156,15 @@ impl Mermaid {
                 Ok(Ended::Exited(status, out))
             }
             Ok(Ok(None)) => {
-                kill(&mut child).await;
+                sandbox::kill(&mut child, "mermaid").await;
                 Ok(Ended::TooLarge)
             }
             Ok(Err(e)) => {
-                kill(&mut child).await;
+                sandbox::kill(&mut child, "mermaid").await;
                 Err(e)
             }
             Err(_) => {
-                kill(&mut child).await;
+                sandbox::kill(&mut child, "mermaid").await;
                 Ok(Ended::TimedOut)
             }
         }
@@ -185,12 +186,6 @@ async fn feed(child: &mut Child, source: &str, max: usize) -> anyhow::Result<Opt
     let ((), read) = tokio::join!(write, read);
     read.context("read the child's stdout")?;
     Ok((out.len() <= max).then_some(out))
-}
-
-async fn kill(child: &mut Child) {
-    if let Err(e) = child.kill().await {
-        tracing::warn!(error = %e, "kill the mermaid child");
-    }
 }
 
 /// The outcome of a child; whether the failure is remembered (it hit a limit).

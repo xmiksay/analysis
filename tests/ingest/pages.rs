@@ -1,5 +1,5 @@
-//! More routes of the test server: a markdown article, a heavy page and a
-//! feed carrying full content.
+//! More routes of the test server: a markdown article, a heavy page, a feed
+//! carrying full content and an entry bomb.
 
 use std::sync::atomic::Ordering;
 
@@ -78,4 +78,9 @@ pub async fn content(State(s): State<St>) -> Response {
         "<rss version=\"2.0\" xmlns:content=\"http://purl.org/rss/1.0/modules/content/\">",
         1,
     ))
+}
+
+/// An entry bomb: ~5 MiB of `<item/>` (700 000 empty entries).
+pub async fn entry_bomb() -> Response {
+    xml(channel("Bomb", &["<item/>".repeat(700_000)]))
 }

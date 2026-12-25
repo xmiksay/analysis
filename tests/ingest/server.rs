@@ -85,6 +85,7 @@ impl Server {
             .route("/md", get(pages::markdown))
             .route("/heavy", get(pages::heavy))
             .route("/content", get(pages::content))
+            .route("/entry-bomb", get(pages::entry_bomb))
             .merge(site_pages::routes())
             .merge(media_pages::routes())
             .merge(pdf_pages::routes())

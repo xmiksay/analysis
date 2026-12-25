@@ -4,50 +4,54 @@
 //! [`FIGURE_MAX_BYTES`] each, the markdown through the converter's markdown
 //! side (safe, allow-listed, ≤ 1 MiB).
 //!
-//! pdfium is bound once per process by pdf2md itself (`libpdfium.so` from
+//! pdf2md has no limits or cancellation of its own
+//! (<https://github.com/xmiksay/pdfparser/issues/1>), and pdfium parses
+//! untrusted bytes in C++: every extraction runs in a child process of this
+//! binary ([`child`], `analysis extract-pdf`) under `RLIMIT_AS`
+//! ([`MEMORY_MB`]) and `RLIMIT_CPU`, killed at [`TIMEOUT`] ([`process`]).
+//! The server never loads pdfium. A crafted PDF costs its child, not the
+//! server: past a limit it is `processing failed` / `processing timed out`,
+//! and the extraction slot frees when the child is reaped.
+//!
+//! In the child, pdfium is bound once by pdf2md itself (`libpdfium.so` from
 //! the dynamic loader's search path: `LD_LIBRARY_PATH`, the image's
 //! `/usr/local/lib`). pdfium-render keeps one global binding and refuses a
-//! second one, so nothing here binds: [`bind`] lets pdf2md do it (a call on
-//! an empty path binds, then fails to open), and the page check reuses its
-//! binding (`Pdfium::default()` once it exists).
-//!
-//! pdf2md runs in process and has no limits or cancellation of its own
-//! (<https://github.com/xmiksay/pdfparser/issues/1>): the page checks are
-//! ours, and a job that outlives [`TIMEOUT`] runs on until pdfium returns,
-//! holding its slot and its temporary file ([`super::temp`]); it is logged
-//! (a WARN every [`STUCK_WARN_EVERY`]) until it ends.
+//! second one, so the child lets pdf2md bind (a call on an empty path binds,
+//! then fails to open), and the page check reuses its binding
+//! (`Pdfium::default()` once it exists).
+
+pub mod child;
+pub mod process;
+mod wire;
 
 use std::collections::HashSet;
 use std::path::Path;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use bytes::Bytes;
 use pdfium_render::prelude::Pdfium;
-use tokio::sync::OnceCell;
-use tokio::task::JoinHandle;
 use url::Url;
 use uuid::Uuid;
 
-use super::temp::TempPdf;
-
 use crate::domain::validate;
-use crate::ingest::Slot;
 use crate::ingest::convert::{self, Filter, Format, ImageAction, Limits, growth_max};
 use crate::ingest::markdown::TRUNCATED;
 use crate::storage::sha256_hex;
 
 /// One extraction, everything included.
 pub const TIMEOUT: Duration = Duration::from_secs(60);
+/// The child's address space, MiB: the binary and libpdfium, the document
+/// (≤ 50 MiB), one page rendered at 2.5× (≤ ~105 MB, [`PAGE_AREA_MAX`]),
+/// every figure pdf2md emits (also those `finish` drops: a figure-heavy
+/// report holds hundreds of MiB) and the text. Measured: one 16 MP image
+/// needs 128–256 MiB. Past it the child aborts: `processing failed`.
+pub const MEMORY_MB: u64 = 1024;
 pub const PAGES_MAX: usize = 300;
 /// The largest page, width × height in points: A2 (1191 × 1684 pt) fits.
 /// pdf2md renders a page with vector figures whole at 2.5× scale into an RGBA
 /// bitmap and converts it to an image (a second copy): 2.1e6 pt² ≈ 13 M px ≈
 /// 105 MB at peak; 3000 × 3000 pt would be ≈ 450 MB per extraction.
 pub const PAGE_AREA_MAX: f64 = 2.1e6;
-/// How often an extraction past its timeout is logged.
-pub const STUCK_WARN_EVERY: Duration = Duration::from_secs(60);
 /// Figures kept per document (the rest are dropped from the text).
 pub const FIGURES_MAX: usize = 100;
 pub const FIGURE_MAX_BYTES: usize = 5 * 1024 * 1024;
@@ -86,119 +90,19 @@ pub struct Figure {
     pub bytes: Bytes,
 }
 
-static BOUND: OnceCell<Result<(), String>> = OnceCell::const_new();
-
-/// Binds pdfium through pdf2md once; `Err`: the library cannot be loaded
-/// (logged; pdf2md keeps that answer until a restart).
-async fn bind() -> Result<(), &'static str> {
-    let bound = BOUND
-        .get_or_init(|| async {
-            match pdf2md::extract(Path::new("")).await {
-                Err(pdf2md::PdfError::PdfiumBind(e)) => Err(e),
-                _ => Ok(()),
-            }
-        })
-        .await;
-    bound.as_ref().map(drop).map_err(|e| {
-        tracing::error!(error = %e, "libpdfium cannot be loaded: PDF extraction is off");
-        UNAVAILABLE
-    })
-}
-
-/// Extractions past their [`TIMEOUT`] that still run (their slots held).
-static STUCK: AtomicUsize = AtomicUsize::new(0);
-
-pub fn stuck() -> usize {
-    STUCK.load(Ordering::Relaxed)
-}
-
-type Job = JoinHandle<Result<Extracted, &'static str>>;
-
 /// Extracts the PDF `bytes` of attachment `id` (temporary file in `dir`)
-/// within [`TIMEOUT`], holding `slot` until the job really ends: `Ok(Err)`
-/// is the stored error text, `Err` a transient failure (the temporary file
-/// cannot be written: nothing to record).
+/// in a child process within [`TIMEOUT`] ([`process::extract_with`]); the
+/// caller holds the extraction slot until this returns.
 pub async fn extract(
     id: Uuid,
     bytes: Bytes,
     dir: &Path,
-    slot: &Slot,
 ) -> anyhow::Result<Result<Extracted, &'static str>> {
-    if let Err(e) = bind().await {
-        return Ok(Err(e));
-    }
-    let file = TempPdf::write(dir, &bytes).await?;
-    drop(bytes);
-    let slot = Arc::clone(slot);
-    let started = Instant::now();
-    let mut job: Job = tokio::spawn(async move {
-        let result = run(id, file.path()).await;
-        drop((slot, file));
-        result
-    });
-    Ok(match tokio::time::timeout(TIMEOUT, &mut job).await {
-        Ok(Ok(result)) => result,
-        Ok(Err(_)) => Err(FAILED),
-        Err(_) => {
-            tokio::spawn(watch(id, started, job));
-            Err(TIMED_OUT)
-        }
-    })
-}
-
-/// Logs a timed-out job until it ends (it cannot be cancelled).
-async fn watch(id: Uuid, started: Instant, mut job: Job) {
-    STUCK.fetch_add(1, Ordering::Relaxed);
-    loop {
-        tracing::warn!(
-            attachment = %id,
-            held_secs = started.elapsed().as_secs(),
-            stuck = stuck(),
-            busy = super::extract::busy(),
-            slots = super::extract::SLOTS,
-            "a PDF extraction outlived its timeout: pdfium still runs and holds its slot"
-        );
-        if tokio::time::timeout(STUCK_WARN_EVERY, &mut job)
-            .await
-            .is_ok()
-        {
-            break;
-        }
-    }
-    STUCK.fetch_sub(1, Ordering::Relaxed);
-    tracing::info!(
-        attachment = %id,
-        held_secs = started.elapsed().as_secs(),
-        "the timed-out PDF extraction ended: its slot is free"
-    );
-}
-
-async fn run(id: Uuid, path: &Path) -> Result<Extracted, &'static str> {
-    let checked = path.to_path_buf();
-    tokio::task::spawn_blocking(move || check_pages(&checked))
-        .await
-        .map_err(|_| FAILED)??;
-    let config = pdf2md::ExtractConfig {
-        image_emitter: Arc::new(|hash, _alt| format!("![](https://{FIGURE_HOST}/{hash})")),
-    };
-    let doc = pdf2md::extract_with_config(path, config)
-        .await
-        .map_err(|e| {
-            tracing::debug!(attachment = %id, error = %e, "PDF extraction failed");
-            match e {
-                pdf2md::PdfError::PdfiumBind(_) => UNAVAILABLE,
-                pdf2md::PdfError::PdfParse(_) => UNREADABLE,
-                pdf2md::PdfError::Io(_) => FAILED,
-            }
-        })?;
-    let figures = doc.figures.into_iter().map(|f| (f.hash, f.bytes)).collect();
-    tokio::task::spawn_blocking(move || finish(id, &doc.markdown, figures))
-        .await
-        .map_err(|_| FAILED)?
+    process::extract_with(&process::Limits::default(), id, bytes, dir).await
 }
 
 /// At most [`PAGES_MAX`] pages, none larger than [`PAGE_AREA_MAX`]: read from
-/// the page tree without loading a page (pdfium is bound: [`bind`]).
+/// the page tree without loading a page (in the child, after pdf2md bound pdfium: [`child`]).
 fn check_pages(path: &Path) -> Result<(), &'static str> {
     let pdfium = Pdfium::default();
     let doc = pdfium
@@ -282,7 +186,9 @@ pub fn finish(
     let figures = kept
         .into_iter()
         .map(|(_, f)| f)
-        .filter(|f| shown.contains(&f.sha256))
+        // Once per SHA-256: pdf2md may emit equal bytes under two hashes, and
+        // the figure rows are keyed by (attachment, sha256).
+        .filter(|f| shown.remove(&f.sha256))
         .collect();
     Ok(Extracted {
         markdown: validate::stored_text(markdown),
@@ -363,6 +269,21 @@ mod tests {
         assert!(!page_fits(14_400.0, 14_400.0));
         assert!(!page_fits(f32::INFINITY, 1.0));
         assert!(!page_fits(f32::NAN, 1.0));
+    }
+
+    #[test]
+    fn equal_figures_are_returned_once() {
+        let raw = format!(
+            "a\n\n{}\n\nb\n\n{}\n\nc\n\n{}",
+            fig("h1"),
+            fig("h2"),
+            fig("h1")
+        );
+        let figures = vec![("h1".into(), PNG.to_vec()), ("h2".into(), PNG.to_vec())];
+        let got = finish(Uuid::nil(), &raw, figures).expect("extracted");
+        assert_eq!(got.figures.len(), 1);
+        assert_eq!(got.figures[0].sha256, sha256_hex(PNG));
+        assert_eq!(got.markdown.matches("/figures/").count(), 3);
     }
 
     #[test]

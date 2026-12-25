@@ -39,7 +39,10 @@ error then: `URL not allowed` / `redirect refused …`).
    and converting the entries at most 10 s (`processing timed out`). At most 2 feeds are fetched + parsed at
    once per process (the worker and poll-now share the slots); a timed-out parse still running keeps its slot
    until it ends (the poll is recorded failed at the timeout).
-3. At most 500 entries are read. Each entry: its `alternate` (or untyped, else first) link resolved against
+3. A body of more than 5000 entries (`<item>` / `<entry>`) or 200 000 XML elements + attributes / JSON Feed
+   values is refused before it is parsed (`feed refused: too many entries or elements`, a failure with backoff):
+   the parser would build every one of them. So is a body in an encoding that is not ASCII-compatible — UTF-16,
+   ISO-2022 (`feed refused: unsupported encoding`). At most 500 entries are read. Each entry: its `alternate` (or untyped, else first) link resolved against
    the feed URL — no usable http(s) link → skipped; `guid` = the entry id (Atom `id`, RSS `guid`; none in
    RSS 1.0), trimmed, longer than 1024 bytes → `sha256:<hex>`; `title` — plain text, never markdown
    (HTML reduced to its text, entities decoded, scripts / styles dropped; one line, ≤ 500 chars, else the

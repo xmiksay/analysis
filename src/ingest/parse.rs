@@ -3,7 +3,9 @@
 //! `feed-rs` reads XML with quick-xml, which resolves only the predefined and
 //! character entities: no DTD, no external entities (XXE), no entity expansion.
 //! At most [`MAX_ENTRIES`] entries are read; an entry without a usable http(s)
-//! link is skipped. A title or summary is processed from at most
+//! link is skipped. A body of more than [`bound::ENTRIES_MAX`] entries or
+//! [`bound::NODES_MAX`] elements is refused before `feed-rs` builds them
+//! ([`bound`]). A title or summary is processed from at most
 //! [`TEXT_INPUT_MAX`] bytes, an entry's content from at most
 //! [`CONTENT_INPUT_MAX`]: converting stays cheap per entry. Titles are plain
 //! text (HTML reduced to its text), summaries and contents safe markdown
@@ -63,6 +65,7 @@ pub fn parse(
     articles: FeedArticles,
     sites: &Sites,
 ) -> Result<Parsed, &'static str> {
+    bound::check(bytes)?;
     let feed = feed_rs::parser::Builder::new()
         .base_uri(Some(base.as_str()))
         // No invented ids: an entry without one dedups by canonical URL only.
@@ -219,6 +222,9 @@ pub fn item(
         .stored(),
     )
 }
+
+mod bound;
+pub use bound::{TOO_MANY_NODES, UNSUPPORTED_ENCODING};
 
 #[cfg(test)]
 mod tests;
