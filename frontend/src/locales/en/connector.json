@@ -53,6 +53,7 @@
   "syncedAt": "Last run",
   "pointsWritten": "Points written",
   "error": "Error",
+  "keyLink": "Set the API key in the settings",
   "dueAt": "Next run",
   "sync": "Sync now",
   "backfill": "Backfill",

@@ -12,6 +12,7 @@ use crate::auth::clients::redirect_uri;
 use crate::auth::oidc::{self, OidcConfig};
 use crate::connectors::Provider;
 use crate::crypto::SecretKey;
+use crate::domain::authors::Author;
 use crate::extract;
 use crate::host::Hosts;
 use crate::space::access::{self, AccessMode, OWNER_GRANT_TTL};
@@ -245,11 +246,10 @@ pub async fn delete(db: &DatabaseConnection, slug: &str, yes: bool) -> Result<St
 
 /// The keyed provider named `name` (`fred`, `arad`, `tiingo`, `twelvedata`).
 fn keyed_provider(name: &str) -> Result<Provider> {
-    Provider::parse(name)
-        .filter(|p| p.needs_key())
-        .with_context(|| {
-            format!("unknown provider {name:?} (one of: fred, arad, tiingo, twelvedata)")
-        })
+    connector_keys::keyed(name).with_context(|| {
+        let all: Vec<_> = connector_keys::keyed_all().map(Provider::as_str).collect();
+        format!("unknown provider {name:?} (one of: {})", all.join(", "))
+    })
 }
 
 /// Stores the space's API key of a connector provider (encrypted).
@@ -262,11 +262,10 @@ pub async fn set_connector_key(
 ) -> Result<String> {
     let s = existing(db, slug).await?;
     let provider = keyed_provider(provider)?;
-    let secret = secret.trim();
-    if secret.is_empty() || secret.len() > 500 || secret.chars().any(char::is_control) {
-        bail!("the key must be 1–500 characters on one line");
-    }
-    let due = connector_keys::set(db, key, s.id, provider, secret).await?;
+    let Ok(secret) = connector_keys::check_key(secret) else {
+        bail!("the key must be 8–500 printable ASCII characters without spaces");
+    };
+    let (_, due) = connector_keys::set(db, key, s.id, provider, secret, Author::cli()).await?;
     Ok(format!(
         "stored the {} key of {slug}; {due} series that failed for their key sync at the \
          worker's next round (within a minute), the others at their next daily run\n",

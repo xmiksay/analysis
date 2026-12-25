@@ -62,6 +62,19 @@ describe("series connector section", () => {
     for (const t of ["connector-edit", "connector-remove", "sync-buttons"]) expect(wrapper.find(`${c} [data-test=${t}]`).exists()).toBe(false);
   });
 
+  it.each([
+    ["admin", "key_missing", true],
+    ["owner", "key_unreadable", true],
+    ["editor", "key_missing", false],
+    ["admin", "HTTP 503", false],
+  ] as const)("links a %s to the connector keys on %s: %s", async (role, error, shown) => {
+    seriesPage(series("s", { ...FX, sync: { ...FX.sync!, error } }));
+    const { wrapper } = await mountApp("/series/s", spaceCtx(role));
+    const link = wrapper.find("[data-test=connector] [data-test=key-link]");
+    expect(link.exists()).toBe(shown);
+    if (shown) expect(link.attributes("href")).toBe("/settings?tab=connectors");
+  });
+
   it("says when there is none and offers an editor to set one in the series form", async () => {
     seriesPage(series("s"));
     const { wrapper } = await mountApp("/series/s", spaceCtx("editor"));

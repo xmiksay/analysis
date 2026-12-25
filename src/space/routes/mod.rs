@@ -1,6 +1,7 @@
 //! `/api/space…`, `/api/members…`, `/api/invitations…`, `/api/tokens…`: the
 //! HTTP side of [`crate::space::service`].
 
+pub mod connector_keys;
 pub mod invitations;
 pub mod members;
 pub mod settings;

@@ -55,7 +55,8 @@ Phase 12 = **A** backend (OHLCV points, connectors, the sync worker, gaps, snaps
   second series.
 - **API keys per space**, encrypted like the OIDC secret (`crypto.rs`), set by the **owner over the CLI
   only**: `space connector-key set <slug> <provider> --stdin`, `… unset`, `… list` (names only). A
-  connector whose key is missing fails with `error: key_missing`.
+  connector whose key is missing fails with `error: key_missing`. (Superseded 2026-12-25: also in the UI,
+  see the end of this file.)
 - **Attribution** per kind, a fixed text drawn under every chart that shows the series (B) and on the series
   page: `Zdroj: ČNB` (`cnb_*`), `Zdroj: ČNB ARAD` (linked), `Source: ECB statistics`, `Source: FRED,
   Federal Reserve Bank of St. Louis` (+ `Freddie Mac` for `MORTGAGE30US`), `Zdroj: ČSÚ`, `Source: Tiingo`,
@@ -147,6 +148,15 @@ widget): `up_good` a rise green and a fall red, `up_bad` the reverse, `neutral` 
 a zero change is always neutral; favourable / unfavourable is also said in words (tooltip, screen-reader text), never
 by color alone. Existing series start `neutral` after the upgrade (the migration's default); their polarity is set
 by hand on prod right after the deploy. Released with phase 13 as 0.6.0.
+
+Decided 2026-12-25: **connector keys in the UI** — only the server operator has the CLI, so a space **admin** sets,
+replaces and deletes the keys in the settings ("Connector keys" tab; REST `GET` / `PUT` / `DELETE
+/api/space/connector-keys[/{provider}]`, people only, not over MCP); the CLI stays. Editors (and tokens) see only
+which providers have a key. A key is never readable back; beside it, unencrypted (migration
+`m20270105_000001_connector_key_meta`): its last 4 characters (only of a key of ≥ 16), when and by whom it was set
+(the author label; `CLI` for the CLI). The UI and the CLI take 8–500 printable ASCII characters without spaces (the CLI took any 1–500 before). Saving makes
+the provider's `key_missing` / `key_unreadable` series due at once, as the CLI does; a series' such error links an
+admin to the tab. Reference: [`../api/series.md`](../api/series.md#connectors).
 
 ## D — starter series and the routine
 

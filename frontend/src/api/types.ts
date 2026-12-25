@@ -5,6 +5,7 @@ type Schemas = components["schemas"];
 export type Accepted = Schemas["Accepted"];
 export type AccessMode = Schemas["AccessMode"];
 export type AccessPolicy = Schemas["AccessPolicy"];
+export type ConnectorKeyState = Schemas["ConnectorKeyState"];
 export type Context = Schemas["Context"];
 export type CreatedInvitation = Schemas["CreatedInvitation"];
 export type CreatedToken = Schemas["CreatedToken"];

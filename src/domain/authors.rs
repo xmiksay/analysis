@@ -27,6 +27,11 @@ impl Author {
             label,
         }
     }
+
+    /// The instance admin's CLI (neither a user nor a token).
+    pub fn cli() -> Self {
+        Self::new(None, None, "CLI".into())
+    }
 }
 
 /// `(user_id, token_id, label)` of the caller, as a write stores them.

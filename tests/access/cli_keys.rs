@@ -21,11 +21,11 @@ async fn connector_keys_are_stored_encrypted_and_listed_by_name() {
     cli::set_connector_key(&db.conn, &key(), "keys", "fred", " s3cret-fred\n")
         .await
         .expect("set");
-    cli::set_connector_key(&db.conn, &key(), "keys", "tiingo", "t1")
+    cli::set_connector_key(&db.conn, &key(), "keys", "tiingo", "tiingo-key-1")
         .await
         .expect("set");
     // Set again: replaced.
-    cli::set_connector_key(&db.conn, &key(), "keys", "tiingo", "t2")
+    cli::set_connector_key(&db.conn, &key(), "keys", "tiingo", "tiingo-key-2")
         .await
         .expect("replace");
     let listed = cli::list_connector_keys(&db.conn, "keys")
@@ -36,7 +36,7 @@ async fn connector_keys_are_stored_encrypted_and_listed_by_name() {
     let got = connector_keys::get(&db.conn, &key(), s.id, Provider::Fred).await;
     assert!(matches!(got.expect("get"), StoredKey::Readable(k) if k == "s3cret-fred"));
     let t = connector_keys::get(&db.conn, &key(), s.id, Provider::Tiingo).await;
-    assert!(matches!(t.expect("get"), StoredKey::Readable(k) if k == "t2"));
+    assert!(matches!(t.expect("get"), StoredKey::Readable(k) if k == "tiingo-key-2"));
     // Another instance key: unreadable, not a database error.
     let other = analysis::crypto::SecretKey::new([9; 32]);
     let t = connector_keys::get(&db.conn, &other, s.id, Provider::Tiingo).await;
@@ -53,7 +53,9 @@ async fn connector_keys_are_stored_encrypted_and_listed_by_name() {
         ("cnb", "x"),
         ("yahoo", "x"),
         ("fred", ""),
-        ("fred", "a\u{7}b"),
+        ("fred", "a\u{7}bcdefghi"),
+        ("fred", "short"),
+        ("fred", "with a space"),
     ] {
         let res = cli::set_connector_key(&db.conn, &key(), "keys", provider, secret).await;
         assert!(res.is_err(), "{provider} {secret:?}");

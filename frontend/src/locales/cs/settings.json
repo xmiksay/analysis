@@ -8,7 +8,28 @@
     "auth": "Přihlašování",
     "email": "E-mail",
     "access": "Přístup",
-    "sharing": "Sdílení"
+    "sharing": "Sdílení",
+    "connectors": "Klíče konektorů"
+  },
+  "connectorKeys": {
+    "intro": "API klíče konektorů řad, které klíč potřebují. Klíč se ukládá šifrovaně a už nikdy se nezobrazí: jen jeho poslední 4 znaky, kdy a kdo ho nastavil.",
+    "hint": "8–500 tisknutelných znaků bez mezer. Po uložení klíče se řady, které selhaly kvůli chybějícímu klíči, do minuty synchronizují.",
+    "providers": {
+      "fred": "FRED (Federal Reserve Bank of St. Louis)",
+      "arad": "ČNB ARAD",
+      "tiingo": "Tiingo",
+      "twelvedata": "Twelve Data"
+    },
+    "key": "API klíč",
+    "set": "Klíč je nastaven",
+    "notSet": "Bez klíče",
+    "endsWith": "Klíč …{last4}",
+    "replacePlaceholder": "nový klíč (nahradí uložený)",
+    "replace": "Nahradit",
+    "remove": "Smazat klíč",
+    "confirmRemove": "Smazat klíč {provider}? Jeho řady budou selhávat s key_missing, dokud nenastavíte nový.",
+    "saved": "Uloženo. Řad čekajících na tento klíč: {n}; synchronizují se do minuty.",
+    "removed": "Klíč smazán."
   },
   "unchanged": "beze změny",
   "oidc": {

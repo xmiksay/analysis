@@ -1060,6 +1060,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/space/connector-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_connector_keys"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/space/connector-keys/{provider}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["set_connector_key"];
+        post?: never;
+        delete: operations["delete_connector_key"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/space/settings": {
         parameters: {
             query?: never;
@@ -1675,6 +1707,32 @@ export interface components {
              */
             params?: Record<string, unknown> | null;
             transform?: null | components["schemas"]["ConnectorTransform"];
+        };
+        ConnectorKeySaved: {
+            key: components["schemas"]["ConnectorKeyState"];
+            /**
+             * Format: int64
+             * @description The provider's series that had failed for their key (`key_missing`,
+             *     `key_unreadable`), now due: they sync within a minute.
+             */
+            series_due: number;
+        };
+        /** @description One keyed provider's key, without the key. */
+        ConnectorKeyState: {
+            /**
+             * @description The key's last 4 characters (admins; `null` for a key stored before they
+             *     were kept or one shorter than 16 characters).
+             */
+            last4?: string | null;
+            /** @description `fred`, `arad`, `tiingo` or `twelvedata`. */
+            provider: string;
+            set: boolean;
+            /**
+             * Format: date-time
+             * @description When it was set (admins).
+             */
+            set_at?: string | null;
+            set_by?: null | components["schemas"]["Author"];
         };
         /**
          * @description The source of a connector.
@@ -3141,6 +3199,10 @@ export interface components {
             unit: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        SetConnectorKey: {
+            /** @description 8–500 printable ASCII characters without spaces (trimmed). */
+            key: string;
         };
         SetOidc: {
             client_id: string;
@@ -7078,6 +7140,128 @@ export interface operations {
             };
             /** @description `validation` (`slug` does not match) */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_connector_keys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every keyed provider, whether the space has its key (editor+); `last4`, `set_at` and `set_by` for admins (people) only, else `null`. Never the key */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectorKeyState"][];
+                };
+            };
+            /** @description `forbidden` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    set_connector_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description `fred`, `arad`, `tiingo`, `twelvedata` */
+                provider: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetConnectorKey"];
+            };
+        };
+        responses: {
+            /** @description Stored encrypted, replacing the previous key (admin, not API tokens); the provider's series that failed for their key are due at once */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectorKeySaved"];
+                };
+            };
+            /** @description `forbidden` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `not_found`: not a keyed provider */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `validation` (`key`: `required`, `too_short`, `too_long`, `invalid`) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_connector_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description `fred`, `arad`, `tiingo`, `twelvedata` */
+                provider: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted (admin, not API tokens): the provider's series fail with `key_missing` */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `forbidden` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `not_found`: not a keyed provider, or no key stored */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

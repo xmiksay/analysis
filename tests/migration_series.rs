@@ -1,5 +1,5 @@
-//! The series migrations (phase 10, phase 12 OHLCV, connectors and pinned, phase 13 polarity) rolled back and forth (a
-//! binary of its own: `migration.rs` is at the size cap).
+//! The series migrations (phase 10, phase 12 OHLCV, connectors and pinned, phase 13 polarity, connector key
+//! metadata) rolled back and forth (a binary of its own: `migration.rs` is at the size cap).
 
 #[path = "common/mod.rs"]
 mod common;
@@ -256,6 +256,63 @@ async fn polarity_rolls_back() {
             "SELECT count(*) AS n, bool_and(NOT EXISTS (SELECT 1 FROM information_schema.columns \
                WHERE table_schema = current_schema() AND table_name = 'series' \
                  AND column_name = 'polarity')) AS gone FROM series",
+        ))
+        .await
+        .expect("query")
+        .expect("row");
+    assert_eq!(row.try_get::<i64>("", "n").expect("n"), 1);
+    assert!(row.try_get::<bool>("", "gone").expect("gone"));
+    Migrator::up(&db.conn, None).await.expect("up again");
+}
+
+/// `m20270105_000001_connector_key_meta`: a key stored before has no last 4
+/// characters and no author; the table refuses a `last4` of another length;
+/// rolled back, the key stays and the columns go.
+#[tokio::test]
+async fn connector_key_meta_rolls_back() {
+    let db = TestDb::new().await;
+    let space = common::seed::space(&db.conn, "mig-keymeta").await.id;
+    db.roll_back_through("m20270105_000001_connector_key_meta")
+        .await;
+    db.conn
+        .execute_unprepared(&format!(
+            "INSERT INTO connector_keys (space_id, provider, secret) \
+             VALUES ('{space}', 'fred', '\\x00'::bytea)"
+        ))
+        .await
+        .expect("a key");
+    Migrator::up(&db.conn, None).await.expect("up");
+    let query = |sql: &str| Statement::from_string(db.conn.get_database_backend(), sql.to_string());
+    let row = db
+        .conn
+        .query_one(query(
+            "SELECT last4 IS NULL AND set_by_user_id IS NULL AND set_by_token_id IS NULL \
+               AND set_by_label IS NULL AS empty FROM connector_keys",
+        ))
+        .await
+        .expect("query")
+        .expect("row");
+    assert!(row.try_get::<bool>("", "empty").expect("empty"));
+    db.conn
+        .execute_unprepared("UPDATE connector_keys SET last4 = 'ab12', set_by_label = 'CLI'")
+        .await
+        .expect("metadata");
+    for bad in ["'abc'", "'abcde'", "''"] {
+        let res = db
+            .conn
+            .execute_unprepared(&format!("UPDATE connector_keys SET last4 = {bad}"))
+            .await;
+        assert!(res.is_err(), "{bad} stored");
+    }
+    db.roll_back_through("m20270105_000001_connector_key_meta")
+        .await;
+    let row = db
+        .conn
+        .query_one(query(
+            "SELECT count(*) AS n, bool_and(NOT EXISTS (SELECT 1 FROM information_schema.columns \
+               WHERE table_schema = current_schema() AND table_name = 'connector_keys' \
+                 AND column_name IN ('last4', 'set_by_user_id', 'set_by_token_id', \
+                   'set_by_label'))) AS gone FROM connector_keys",
         ))
         .await
         .expect("query")

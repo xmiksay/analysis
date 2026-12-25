@@ -26,6 +26,13 @@ struct Sync {
     stub: Stub,
 }
 
+/// Stores `secret` as the key of `provider` (as the CLI does); how many series became due.
+async fn set_key(c: &Ctx, provider: Provider, secret: &str) -> u64 {
+    let by = analysis::domain::authors::Author::cli();
+    let set = connector_keys::set(&c.db.conn, &key(), c.f.space.id, provider, secret, by).await;
+    set.expect("key").1
+}
+
 async fn setup(slug: &str) -> Sync {
     let db = TestDb::new().await;
     let stub = Stub::start().await;
@@ -321,20 +328,15 @@ async fn failures_show_in_the_work_queue_until_fixed() {
     assert_eq!(run_due(&s.state, Provider::Fred).await.expect("run"), 0);
 
     // A key set: due at once (a wrong one: the provider's refusal, still pending).
-    let space = c.f.space.id;
-    let due = connector_keys::set(&c.db.conn, &key(), space, Provider::Fred, "wrong").await;
-    assert_eq!(due.expect("key"), 1);
+    assert_eq!(set_key(c, Provider::Fred, "wrong").await, 1);
     assert_eq!(run_due(&s.state, Provider::Fred).await.expect("run"), 1);
     let refused = c.json("/api/series/us-10y").await;
     assert_eq!(refused["sync"]["error"], "HTTP 400");
     assert_eq!(refused["sync"]["backfill"], true);
     // Another error than the key's: setting a key does not make it due.
-    let due = connector_keys::set(&c.db.conn, &key(), space, Provider::Fred, "x").await;
-    assert_eq!(due.expect("key"), 0);
+    assert_eq!(set_key(c, Provider::Fred, "x").await, 0);
 
-    connector_keys::set(&c.db.conn, &key(), space, Provider::Fred, "fred-key")
-        .await
-        .expect("key");
+    set_key(c, Provider::Fred, "fred-key").await;
     s.sync("us-10y", json!({})).await;
     let ok = s.synced("us-10y").await;
     assert!(ok["sync"]["error"].is_null(), "{ok}");
@@ -353,9 +355,7 @@ async fn failures_show_in_the_work_queue_until_fixed() {
 async fn a_rate_limit_stops_the_providers_round() {
     let s = setup("conn-429").await;
     let c = &s.c;
-    connector_keys::set(&c.db.conn, &key(), c.f.space.id, Provider::Tiingo, "t")
-        .await
-        .expect("key");
+    set_key(c, Provider::Tiingo, "t").await;
     for sym in ["nvda", "msft"] {
         c.ok(
             &format!("/api/series/{sym}"),
