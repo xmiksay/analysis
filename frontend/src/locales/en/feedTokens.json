@@ -1,0 +1,12 @@
+{
+  "intro": "A feed token lets a feed reader or a phone widget read this space's run digests (Atom) and the pinned series (JSON) without logging in. It reads nothing else, and it stops working when you leave the space.",
+  "create": "Create feed token",
+  "none": "No feed tokens.",
+  "member": "Member",
+  "you": "you",
+  "confirmRevoke": "Revoke the feed token {name}?",
+  "secretOnce": "Copy the feed addresses now: they contain the token and will not be shown again.",
+  "atom": "Digests (Atom, for a feed reader)",
+  "widget": "Widget (JSON: the latest digest and the pinned series)",
+  "secret": "Token"
+}

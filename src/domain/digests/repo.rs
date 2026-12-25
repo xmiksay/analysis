@@ -31,6 +31,20 @@ pub async fn find(
     by_run(space_id, run).one(db).await
 }
 
+/// The latest `limit` digests, whole (the feeds), newest run first.
+pub async fn latest(
+    db: &impl ConnectionTrait,
+    space_id: Uuid,
+    limit: u64,
+) -> Result<Vec<DigestModel>, DbErr> {
+    digest::Entity::find()
+        .filter(Column::SpaceId.eq(space_id))
+        .order_by_desc(Column::Run)
+        .limit(limit)
+        .all(db)
+        .await
+}
+
 /// The digest, its row locked (`FOR NO KEY UPDATE`) until the transaction ends.
 pub async fn find_for_update(
     db: &impl ConnectionTrait,

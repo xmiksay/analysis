@@ -3,6 +3,7 @@
 //! connection or transaction; the rules live in `space::service`.
 
 pub mod connector_keys;
+pub mod feed_tokens;
 pub mod grants;
 pub mod invitations;
 pub mod tokens;

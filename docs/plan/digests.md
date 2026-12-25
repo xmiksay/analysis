@@ -78,6 +78,38 @@ Phase 14 = **A** the digest record (REST, MCP, UI), **B** feed tokens, the Atom 
   url) and the pinned series (name, last, 1d, polarity). Cached like the snapshot.
 - Rate limited per token; a revoked or unknown token → `404`.
 
+### Decided in the implementation (B)
+
+Reference: [`../api/feeds.md`](../api/feeds.md).
+
+- **Token**: `af_{8}_{40}` (the API token's shape, its own tag), table `feed_tokens` keyed to the member's user
+  row `(space_id, user_id)` `ON DELETE CASCADE`: removal and leaving delete it through the foreign key; losing
+  the role at an `idp` login deletes it with the other grants; a member without a role (or, in `idp` mode, not
+  logged in for 30 days — the API tokens' rule) cannot use it. A demotion keeps it (viewer suffices). Looked
+  up by its public prefix, the whole token's digest compared in constant time. ≤ **20 per member** (`422
+  too_many_feed_tokens`). REST `/api/feed-tokens` (every member, people only — `UserViewer`): a member's list
+  is their own, an admin's everyone's (`mine`, `member`); revoking another's as a non-admin is `404`.
+  `POST` answers the secret **and the ready URLs** once. **No MCP tools** (a human feature, like API tokens).
+- **Feeds**: `/feeds/{space}/…` on the space host only (outside `/api`: no session, CSRF or `Authorization`;
+  never the SPA); `{space}` must be the host's. Every refusal — host, path, missing / malformed / unknown /
+  revoked / foreign token, an API token — is one identical `404 not_found`. The token in the query is never
+  logged (the request log has the path only) and never in the document (`rel="self"` is token-less).
+- **Rate limit**: an in-process token bucket per feed token, 20 requests refilled by one a minute, both feeds
+  together; `429 too_many_requests` + `Retry-After`; per replica; bounded (idle buckets dropped past 10 000).
+- **Atom**: 50 latest by run; feed `updated` = the latest `updated_at` (an older run's merge write moves it);
+  entry `published` = the run, `updated` = `updated_at`; `summary` the digest's summary; `content` the summary
+  + body HTML (the public pages' renderer: raw HTML as text; links `http(s)` / `mailto:` kept, app paths
+  absolute on the space origin; **images as alt text** — a reader has no session for `/api/media`), chart **and
+  mermaid** blocks inline SVG (sanitized, render cache), then the structured links by key (no lookups) and the
+  frozen markets table (the public page's). Labels follow `Accept-Language` (cs / en). `Cache-Control: private,
+  max-age=300`, `Vary: accept-language`. No per-feed cache or `ETag` beyond the render cache: the charts draw
+  the series as they are now, so a digest-based validator would freeze them; the rate limit bounds the work.
+- **Widget**: `{space, digest|null, as_of, series: [{slug, name, unit, change_unit, last: {ts, value}|null,
+  change_1d, polarity}]}` — `unit` / `change_unit` added (a `pp` change is not a percent); the pinned
+  snapshot through the snapshot cache (the "cached like the snapshot"), the latest digest read per request;
+  `Cache-Control: private, max-age=60`.
+- **UI**: `/feed-tokens` in the Space menu for every member (not settings: admins-only there).
+
 ## C — the Kindle edition
 
 - Space settings (admin): the send time (default **07:30 Europe/Prague**) and **0..N Kindle addresses**

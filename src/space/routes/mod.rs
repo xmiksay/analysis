@@ -2,6 +2,7 @@
 //! HTTP side of [`crate::space::service`].
 
 pub mod connector_keys;
+pub mod feed_tokens;
 pub mod invitations;
 pub mod members;
 pub mod settings;

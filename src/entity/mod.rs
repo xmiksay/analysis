@@ -11,6 +11,7 @@ pub mod blob;
 pub mod connector_key;
 pub mod digest;
 pub mod feed;
+pub mod feed_token;
 pub mod invitation;
 pub mod job;
 pub mod login_state;

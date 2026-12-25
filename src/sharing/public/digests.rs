@@ -15,7 +15,7 @@ use crate::app::AppState;
 use crate::domain::digests::{DigestsQuery, run_key};
 use crate::domain::series::snapshot::{ChangeUnit, format_change, round_value};
 use crate::error::AppError;
-use crate::shares::html::escape;
+use crate::shares::html::{Lang, escape};
 use crate::sharing::read::{self, Style};
 use crate::sharing::scope;
 use crate::sharing::views::{SharedDigest, SharedDigestItem};
@@ -85,8 +85,8 @@ struct FrozenPoint {
 }
 
 /// The frozen markets table: series, last value with its unit and date, the
-/// 1d / 1m / 1y changes.
-fn markets(site: &Site, stored: &serde_json::Value) -> String {
+/// 1d / 1m / 1y changes (also of each Atom entry, `crate::feeds`).
+pub(crate) fn markets(lang: Lang, stored: &serde_json::Value) -> String {
     let m: Frozen = serde_json::from_value(stored.clone()).unwrap_or_default();
     if m.rows.is_empty() {
         return String::new();
@@ -95,10 +95,10 @@ fn markets(site: &Site, stored: &serde_json::Value) -> String {
     let mut out = format!(
         "<h2>{}</h2><p class=\"meta\">{} {as_of}</p><table><thead><tr><th>{}</th><th>{}</th>\
          <th>1d</th><th>1m</th><th>1y</th></tr></thead><tbody>",
-        t(site.lang, "markets"),
-        t(site.lang, "as_of"),
-        t(site.lang, "series"),
-        t(site.lang, "last"),
+        t(lang, "markets"),
+        t(lang, "as_of"),
+        t(lang, "series"),
+        t(lang, "last"),
     );
     for r in &m.rows {
         let last = match &r.last {
@@ -159,7 +159,7 @@ pub fn digest_html(site: &Site, d: &SharedDigest, body_html: &str) -> String {
             ));
         }
     }
-    main.push_str(&markets(site, &d.markets));
+    main.push_str(&markets(site.lang, &d.markets));
     let path = format!("/digests/{}", run_key(d.run));
     let text = format!("{}\n\n{}", d.summary, d.body);
     shell(site, &path, &d.title, &text, &main)

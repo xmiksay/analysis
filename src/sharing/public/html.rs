@@ -60,7 +60,7 @@ pub static CSP: LazyLock<String> = LazyLock::new(|| {
 });
 
 /// A label in the page's language.
-pub(super) fn t(lang: Lang, key: &str) -> &'static str {
+pub(crate) fn t(lang: Lang, key: &str) -> &'static str {
     let cs = lang == Lang::Cs;
     match key {
         "topics" if cs => "Témata",
@@ -91,6 +91,10 @@ pub(super) fn t(lang: Lang, key: &str) -> &'static str {
         "series" => "Series",
         "last" if cs => "Poslední",
         "last" => "Last",
+        "pages_reviews" if cs => "Přehledy a shrnutí témat",
+        "pages_reviews" => "Overview pages and reviews",
+        "series_list" if cs => "Řady",
+        "series_list" => "Series",
         "superseded" if cs => "Tuto analýzu nahradila novější:",
         "superseded" => "This analysis was superseded by:",
         "none" if cs => "Zatím nic.",

@@ -102,8 +102,20 @@ async fn a_lower_claim_demotes_and_revokes_grants_above_it() {
     invitations::insert(&db.conn, s.id, "n@x.cz".into(), Role::Viewer, Some(boss.id))
         .await
         .expect("invitation");
+    let feed_token = req(Method::POST, &space_host("acme"), "/api/feed-tokens")
+        .session(&session)
+        .json(json!({"name": "reader"}))
+        .send(&app)
+        .await
+        .json()["secret"]
+        .as_str()
+        .expect("feed token")
+        .to_string();
+    let widget = format!("/feeds/acme/widget.json?token={feed_token}");
 
     idp_login(&app, &mock, "boss", json!(["editor"])).await;
+    // A feed token needs only membership.
+    assert_eq!(get(&app, &widget, None, None).await.status, StatusCode::OK);
     assert_eq!(role(&db.conn, "boss").await, Some(Role::Editor));
     assert_eq!(
         get(&app, "/api/members", None, Some(&admin_token))
@@ -140,6 +152,18 @@ async fn a_lower_claim_demotes_and_revokes_grants_above_it() {
             .await
             .status,
         StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        get(&app, &widget, None, None).await.status,
+        StatusCode::NOT_FOUND
+    );
+    assert!(
+        analysis::entity::feed_token::Entity::find()
+            .all(&db.conn)
+            .await
+            .expect("q")
+            .is_empty(),
+        "deleted with the membership"
     );
     // The row stays; the session of this login shows "no access".
     let ctx = get(&app, "/api/context", Some(&last), None).await.json();

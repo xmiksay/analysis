@@ -1,6 +1,7 @@
 //! The phase 14 rows of the role table: digests, `viewer` to read and
 //! `editor` to write or delete, API tokens allowed; a followed space's
-//! digests any member's. Every cell's space has the digest of [`RUN`], and so
+//! digests any member's; feed tokens any member's, never an API token's. Every
+//! cell's space has the digest of [`RUN`], and so
 //! has its publisher `{slug}-p` (seeded after the phase 11 targets).
 
 use axum::http::{Method, StatusCode};
@@ -95,5 +96,38 @@ pub fn routes() -> Vec<Route> {
             Role::Viewer,
             S::OK,
         ),
+        // Feed tokens (phase 14 B): every member, people only.
+        Route {
+            tokens: false,
+            ..route(
+                M::GET,
+                "/api/feed-tokens",
+                |_| "/api/feed-tokens".into(),
+                Role::Viewer,
+                S::OK,
+            )
+        },
+        Route {
+            tokens: false,
+            body: Some(json!({"name": "reader"})),
+            ..route(
+                M::POST,
+                "/api/feed-tokens",
+                |_| "/api/feed-tokens".into(),
+                Role::Viewer,
+                S::CREATED,
+            )
+        },
+        // Whose token a member may revoke: `tests/feeds/tokens.rs`; here an unknown one.
+        Route {
+            tokens: false,
+            ..route(
+                M::DELETE,
+                "/api/feed-tokens/{id}",
+                |_| format!("/api/feed-tokens/{}", uuid::Uuid::nil()),
+                Role::Viewer,
+                S::NOT_FOUND,
+            )
+        },
     ]
 }

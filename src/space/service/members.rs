@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use crate::error::AppError;
 use crate::space::access;
-use crate::space::repo::{SpaceModel, UserModel, invitations, tokens, users};
+use crate::space::repo::{SpaceModel, UserModel, feed_tokens, invitations, tokens, users};
 use crate::space::role::{self, Role};
 
 /// Locks the space row and returns `user_id`'s role as of now (it may have
@@ -40,7 +40,8 @@ pub(crate) async fn lock_member(
 
 /// What `user_id` granted must not outlive the role it was granted under: their
 /// pending invitations go, and their API tokens above `kept` (all of them when
-/// `None`: removal). Runs before a removal: the FKs would null `created_by`.
+/// `None`: removal, which also takes their feed tokens). Runs before a
+/// removal: the FKs would null `created_by`.
 pub(crate) async fn drop_grants(
     txn: &impl ConnectionTrait,
     space_id: Uuid,
@@ -51,6 +52,11 @@ pub(crate) async fn drop_grants(
     // `role` is text: compare by the enum's order, not the strings'.
     let above = kept.map(|kept| Role::iter().filter(|r| *r > kept).collect());
     tokens::delete_by_creator(txn, space_id, user_id, above).await?;
+    if kept.is_none() {
+        // Feed tokens need only membership: they go with it (a removal's
+        // cascade would take them too; losing the role at an `idp` login does not).
+        feed_tokens::delete_of_user(txn, space_id, user_id).await?;
+    }
     Ok(())
 }
 

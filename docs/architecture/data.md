@@ -105,6 +105,11 @@ concurrent writers are ordered.
   `from_kind` (the generated `digest_id` cascading from it, partial index `links_digest`) and `series` /
   `digest` as `to_kind` (raw SQL: the builder cannot replace a column's check). `down()` deletes those link
   rows, drops the column and the table.
+- `m20270107_000001_feed_tokens` (phase 14 B, [`../api/feeds.md`](../api/feeds.md)): the table `feed_tokens` —
+  `space_id`, `user_id`, `name` (1–100), `prefix` (unique, the lookup key), `token_digest` (unique, SHA-256),
+  `created_at`, `last_used_at`; `(space_id, user_id) → users (space_id, id) ON DELETE CASCADE` (a token is a
+  member's of the same space and dies with the user row), index `feed_tokens_user (space_id, user_id)`; ≤ 20 per
+  member (an app rule, under the space lock). `down()` drops the table.
 - `m20261218_000001_auth_spaces` (uuid keys, `timestamptz`):
 
 | Table | Holds |
@@ -124,7 +129,8 @@ concurrent writers are ordered.
   NULL (created_by)`): the creator is a user of the same space, so a row can never point into another space.
   Deleting a space cascades to all of it; removing a member deletes their user row (and sessions).
   Demoting or removing a member — also by the IdP at login in `idp` mode — deletes their pending
-  invitations and API tokens above the new role (all on removal / no role) first, in the same transaction.
+  invitations and API tokens above the new role (all on removal / no role, with their feed tokens) first, in
+  the same transaction.
 - `m20261219_000001_domain`: every table has `space_id`, every cross-row reference is a composite
   `(space_id, id)` foreign key (no link can cross spaces), enumerations are `text` + `CHECK`, slugs have a DB
   check of their shape. Tags are the exception: `tags text[]` (≤ 20 slugs) on topics, news, analyses and

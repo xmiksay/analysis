@@ -33,6 +33,8 @@ export default defineConfig({
     // changeOrigin false: the backend tells the base host and spaces apart by the Host header.
     proxy: {
       "/api": { target: BACKEND, changeOrigin: false },
+      // The digest feeds (`docs/api/feeds.md`) only: `/feeds` itself is the SPA's RSS feeds page.
+      "^/feeds/[^/]+/(digests\\.atom|widget\\.json)": { target: BACKEND, changeOrigin: false },
     },
   },
   build: {

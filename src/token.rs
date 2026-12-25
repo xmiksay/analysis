@@ -53,26 +53,42 @@ fn alnum(len: usize) -> Result<String> {
 
 /// A new API token: `(prefix, full token)`. The prefix identifies it in lists.
 pub fn new_api_token() -> Result<(String, String)> {
+    new_prefixed("an")
+}
+
+/// A new feed token (`af_{prefix}_{secret}`, the API token's shape):
+/// `(prefix, full token)`.
+pub fn new_feed_token() -> Result<(String, String)> {
+    new_prefixed("af")
+}
+
+fn new_prefixed(tag: &str) -> Result<(String, String)> {
     let prefix = alnum(API_PREFIX_LEN)?;
-    let token = format!("an_{prefix}_{}", alnum(API_SECRET_LEN)?);
+    let token = format!("{tag}_{prefix}_{}", alnum(API_SECRET_LEN)?);
     Ok((prefix, token))
 }
 
 /// `true` when `token` has the API token shape (checked before any DB lookup).
 pub fn is_api_token(token: &str) -> bool {
+    shaped("an", token).is_some()
+}
+
+/// The prefix of `token` when it has the feed token shape (checked before any
+/// DB lookup).
+pub fn feed_token_prefix(token: &str) -> Option<&str> {
+    shaped("af", token)
+}
+
+/// The prefix of `token` when it is `{tag}_{prefix}_{secret}`.
+fn shaped<'a>(tag: &str, token: &'a str) -> Option<&'a str> {
     let is_alnum = |s: &str| s.bytes().all(|b| ALPHABET.contains(&b));
-    let Some(rest) = token.strip_prefix("an_") else {
-        return false;
-    };
-    match rest.split_once('_') {
-        Some((prefix, secret)) => {
-            prefix.len() == API_PREFIX_LEN
-                && secret.len() == API_SECRET_LEN
-                && is_alnum(prefix)
-                && is_alnum(secret)
-        }
-        None => false,
-    }
+    let rest = token.strip_prefix(tag)?.strip_prefix('_')?;
+    let (prefix, secret) = rest.split_once('_')?;
+    (prefix.len() == API_PREFIX_LEN
+        && secret.len() == API_SECRET_LEN
+        && is_alnum(prefix)
+        && is_alnum(secret))
+    .then_some(prefix)
 }
 
 #[cfg(test)]
@@ -135,5 +151,17 @@ mod tests {
             assert!(!is_api_token(&bad), "{bad}");
         }
         assert!(is_api_token(&format!("an_abcdefgh_{secret}")));
+    }
+
+    #[test]
+    fn feed_tokens_are_not_api_tokens() {
+        let (prefix, token) = new_feed_token().expect("rng");
+        assert!(token.starts_with(&format!("af_{prefix}_")), "{token}");
+        assert_eq!(feed_token_prefix(&token), Some(prefix.as_str()));
+        assert!(!is_api_token(&token));
+        let (_, api) = new_api_token().expect("rng");
+        assert_eq!(feed_token_prefix(&api), None);
+        assert_eq!(feed_token_prefix("af_abcdefgh_short"), None);
+        assert_eq!(feed_token_prefix(&format!("afx_{}", &token[3..])), None);
     }
 }
