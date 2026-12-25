@@ -24,6 +24,8 @@ describe("news store", () => {
     await store.load({ status: "new" });
     for (const id of ["n1", "n2", "n3"]) await store.triage(id, { status: "triaged" });
     expect(store.outOfFilter.size).toBe(3);
+    // The total stays the server's answer until the next page.
+    expect(store.total).toBe(120);
     expect(store.hasMore).toBe(true);
 
     await store.more();
@@ -31,6 +33,17 @@ describe("news store", () => {
     expect(fn.mock.calls.map(([url]) => url)).toContain("/api/news?status=new&offset=47&limit=50");
     expect(store.items.map((n) => n.id)).toEqual(ids(1, 100));
     expect(store.hasMore).toBe(true);
+  });
+
+  it("offers no more once a triage took a row out of a fully loaded list", async () => {
+    mockApi({
+      "GET /api/news?status=new&offset=0&limit=50": page(ids(1, 2), 2),
+      "PUT /api/news/n1/topics": triaged("n1"),
+    });
+    const store = useNewsStore();
+    await store.load({ status: "new" });
+    await store.triage("n1", { status: "triaged" });
+    expect([store.total, store.hasMore]).toEqual([2, false]);
   });
 
   it("counts a row back in the filter again", async () => {

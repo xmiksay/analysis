@@ -21,6 +21,8 @@ export function pagedList<T, Q extends object>(
   let seq = 0;
   /** A request of the latest `load` / `more` is in flight. */
   let pending = false;
+  /** Loaded items not `matching` when the last page came: its `total` already left them out. */
+  const excludedAtFetch = ref(0);
 
   async function fetchPage(offset: number): Promise<void> {
     const mine = ++seq;
@@ -44,6 +46,7 @@ export function pagedList<T, Q extends object>(
       items.value = [...items.value, ...page.items.filter((i) => !seen.has(key(i)))];
     }
     total.value = page.total;
+    excludedAtFetch.value = items.value.length - matching(items.value);
   }
 
   function load(q: Q): Promise<void> {
@@ -53,7 +56,9 @@ export function pagedList<T, Q extends object>(
 
   /** A no-op while a request is in flight: during a `load` it would page the old query's list. */
   const more = () => (pending ? Promise.resolve() : fetchPage(matching(items.value)));
-  const hasMore = computed(() => matching(items.value) < total.value);
+  // The server lists `total` matching items, minus those taken out since its answer: more remain while the
+  // matching ones shown are fewer — `matching < total - (excluded now - excludedAtFetch)`, simplified.
+  const hasMore = computed(() => items.value.length < total.value + excludedAtFetch.value);
 
   return { items, total, hasMore, load, more };
 }
