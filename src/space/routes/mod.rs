@@ -4,6 +4,7 @@
 pub mod connector_keys;
 pub mod feed_tokens;
 pub mod invitations;
+pub mod manifest;
 pub mod members;
 pub mod settings;
 pub mod tokens;

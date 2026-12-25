@@ -17,6 +17,7 @@ use utoipa::OpenApi;
         crate::auth::routes::logout,
         crate::space::routes::update,
         crate::space::routes::delete,
+        crate::space::routes::manifest::get,
         crate::space::routes::settings::get,
         crate::space::routes::settings::set_oidc,
         crate::space::routes::settings::set_smtp,

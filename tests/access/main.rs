@@ -14,6 +14,7 @@ mod idp_tokens;
 mod invitations;
 mod isolation;
 mod login;
+mod manifest;
 mod members;
 mod oidc;
 mod policy;

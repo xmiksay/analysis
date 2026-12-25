@@ -95,6 +95,7 @@ The Makefile defaults match the setup above; put overrides into `.env`.
 | `pdfium` | download the pinned `libpdfium.so` (checksum verified) into `target/pdfium/` — the PDF extraction loads it; `dev-server` and `test-integration` depend on it and set `LD_LIBRARY_PATH` |
 | `frontend-install` / `frontend-build` | `npm ci` / build the SPA into `frontend/dist` |
 | `frontend-api-types` | regenerate `frontend/src/api/schema.d.ts` from the backend's OpenAPI document |
+| `pwa-icons` | regenerate the installable app's PNG icons in `frontend/public/icons/` from the favicon (needs `rsvg-convert`; the PNGs are committed) |
 | `fmt` | `cargo fmt` |
 | `lint` | `pins-check` (Rust / Node versions agree), `lint-backend` (fmt check + clippy `-D warnings`), `lint-frontend` (ESLint + vue-tsc), `api-types-check` |
 | `test` | `test-unit`, `test-integration` (needs Postgres, builds the SPA), `test-frontend` |

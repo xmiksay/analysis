@@ -56,6 +56,34 @@ async fn hashed_assets_are_cached_forever() {
     );
 }
 
+/// The installable app's files (phase 14 E): the service worker revalidates (a
+/// browser would keep an old one up to 24 h otherwise) under the default CSP,
+/// whose `script-src 'self'` admits it as a worker; the manifest's icons exist.
+#[tokio::test]
+async fn the_app_install_files_are_served() {
+    require_built_spa();
+    for (uri, mime) in [
+        ("/sw.js", "text/javascript"),
+        ("/offline.html", "text/html"),
+        ("/icons/icon-192.png", "image/png"),
+        ("/icons/icon-512.png", "image/png"),
+        ("/icons/maskable-512.png", "image/png"),
+        ("/icons/apple-touch-icon.png", "image/png"),
+    ] {
+        let res = get(app_without_db().await, uri).await;
+        assert_eq!(res.status, StatusCode::OK, "{uri}");
+        assert_eq!(res.header("content-type"), mime, "{uri}");
+        assert_eq!(res.header("cache-control"), "no-cache", "{uri}");
+        assert_eq!(
+            res.header("content-security-policy"),
+            analysis::app::CSP,
+            "{uri}"
+        );
+    }
+    let sw = get(app_without_db().await, "/sw.js").await;
+    assert!(sw.text().contains("addEventListener(\"fetch\""));
+}
+
 #[tokio::test]
 async fn missing_files_are_404_not_index_html() {
     require_built_spa();

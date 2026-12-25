@@ -39,6 +39,7 @@ Everything goes through `make` (`make help` lists targets). `CARGO_BUILD_JOBS=4`
 | Lint parts | `make pins-check`, `make lint-backend`, `make lint-frontend`, `make api-types-check` |
 | Test parts | `make test-unit`, `make test-integration` (Postgres; builds the SPA), `make test-frontend`; `make test-db-clean` drops leftover `test_*` schemas |
 | After changing an API route / schema | `make frontend-api-types` (generated `frontend/src/api/schema.d.ts`) |
+| After changing the favicon | `make pwa-icons` (the installable app's committed PNG icons; needs `rsvg-convert`) |
 | Migrations | `make migrate`; new file in `src/migration/`, append-only once released (Rules); `make db-reset` re-creates the dev DB |
 | Image | `make docker-build` |
 | Disk | `make trim` (`cargo clean` when `target/` > 15 GiB, `TRIM_GIB=…`); run before each phase and after heavy test loops |

@@ -6,7 +6,7 @@ series worth a look — read in the app, a feed reader, a phone widget and, once
 
 Phase 14 = **A** the digest record (REST, MCP, UI), **B** feed tokens, the Atom feed and the widget JSON,
 **C** the Kindle edition (needs mdcast EPUB, [xmiksay/mdcast#124](https://github.com/xmiksay/mdcast/issues/124)),
-**D** the routine writes digests. One PR per part, in that order.
+**D** the routine writes digests, **E** the installable app (PWA). One PR per part.
 
 ## A — the digest
 
@@ -127,6 +127,40 @@ Reference: [`../api/feeds.md`](../api/feeds.md).
 - `triage-beh` (skill in the space) ends by writing the run's digest: what the run changed (the slugs
   returned by `psani-analyzy` and `prehledy`), a short "what happened" text, notable series moves from
   `series_snapshot` (polarity-aware), charts where a trend matters. The systemd timer stays as it is.
+
+## E — installable app (PWA)
+
+Goal: the space on a phone's home screen in one click — Android Chrome "Install", iOS Safari "Add to Home
+Screen" — with nothing to publish or maintain: no native app. A live home-screen widget is not possible for a
+PWA on Android or iOS and is out of scope (the widget JSON of B serves native widget apps).
+
+- **Manifest** `GET /api/space/manifest` (space host, any member, API tokens too; `401` / `404` like every
+  space route — the space's name is not told to others): `name` = `short_name` = the space's name, `id` `/`
+  (stable when `start_url` changes), `start_url` `/today`, `scope` `/`, `display: standalone`, background and
+  theme `#f8fafc` (the page background, `slate-50`), icons 192 / 512 `any` + 512 `maskable`;
+  `application/manifest+json`, `Cache-Control: private, no-cache`. Linked from the SPA only for a member
+  (`src/pwa.ts`), with `crossorigin="use-credentials"`: browsers fetch a manifest without cookies otherwise.
+- **Icons**: PNGs committed in `frontend/public/icons/` (no runtime image dependency), made by
+  `make pwa-icons` (rsvg-convert) from `favicon.svg` (`any`) and `frontend/icons/full-bleed.svg` (the same mark
+  on a full square inside the maskable safe zone: `maskable` and the 180 px `apple-touch-icon`). `index.html`
+  carries the apple-touch-icon and `theme-color` for light (`#f8fafc`) and dark (`#020617`); iOS takes the
+  home-screen name from `apple-mobile-web-app-title`, set to the space's name by `src/pwa.ts`.
+- **Service worker** `frontend/public/sw.js` (plain script, scope `/`, registered for members in production
+  builds only): it caches **only** `/offline.html` (bilingual, no script) and answers it to an SPA navigation
+  when the network fails. It caches no `/api` answer (data stays fresh and authenticated), sends no push, and
+  never touches what is not an SPA navigation of its own origin: `/api` (the OIDC login and callback
+  included), `/feeds/…` (the digest feeds; `/feeds` alone is the SPA page), `/s/…`, `/p/…`, every non-GET and
+  every sub-resource request. Navigation preload is on (a navigation does not wait for the worker to boot).
+  The cache is renamed with every change of `offline.html` (its hash is pinned to the name in
+  `src/pwa.test.ts`: a browser reinstalls a worker only when `sw.js` changes); the new name drops the old cache
+  on activate. "Try again" on the offline page retries the URL that failed.
+- **Backend**: no new header. The default CSP has no `default-src`, so `script-src 'self'` admits the worker
+  and nothing restricts the manifest (unit-tested); `sw.js`, `offline.html` and the icons are ordinary SPA files
+  (`no-cache`: a changed worker is picked up on the next visit).
+- **Today** `/today` (menu, the manifest's start page): phone first — today's date, the latest digest
+  (`LatestDigest`: title linking the detail, run time, summary) and the pinned series (`MarketsWidget compact`:
+  name, last value, the 1d change colored by polarity; no 1m, no sparkline), then a link to the dashboard.
+  The normal session (never a feed token), the existing stores and endpoints, cs + en, dark mode.
 
 ## Not in this phase
 

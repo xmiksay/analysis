@@ -24,6 +24,17 @@ pub fn routes() -> Vec<Route> {
             tokens: true,
             ..r(
                 M::GET,
+                "/api/space/manifest",
+                |_| "/api/space/manifest".into(),
+                None,
+                Role::Viewer,
+                S::OK,
+            )
+        },
+        Route {
+            tokens: true,
+            ..r(
+                M::GET,
                 "/api/members",
                 |_| "/api/members".into(),
                 None,

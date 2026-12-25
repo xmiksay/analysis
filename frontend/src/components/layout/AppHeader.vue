@@ -18,6 +18,7 @@ const logout = useAction();
 /** Reading sections: every member may read everything. */
 const SECTIONS = [
   { name: "dashboard", path: "/" },
+  { name: "today", path: "/today" },
   { name: "news", path: "/news" },
   { name: "analyses", path: "/analyses" },
   { name: "digests", path: "/digests" },

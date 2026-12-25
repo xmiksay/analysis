@@ -52,6 +52,12 @@ export default tseslint.config(
     },
   },
 
+  // The service worker: a classic script in the worker's scope.
+  {
+    files: ["public/sw.js"],
+    languageOptions: { sourceType: "script", globals: { ...globals.serviceworker } },
+  },
+
   {
     files: ["*.config.{js,ts}"],
     languageOptions: { globals: { ...globals.node } },
