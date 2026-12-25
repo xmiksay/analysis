@@ -61,12 +61,12 @@ async fn keep(
     space_id: Uuid,
     images: &[Frozen],
 ) -> Result<Vec<String>, AppError> {
-    let mut shas = Vec::with_capacity(images.len());
-    for f in images {
-        blobs::service::keep(txn, space_id, &f.sha256, f.bytes.len(), f.content_type).await?;
-        shas.push(f.sha256.clone());
-    }
-    Ok(shas)
+    let rows = images
+        .iter()
+        .map(|f| (f.sha256.as_str(), f.bytes.len(), f.content_type))
+        .collect();
+    blobs::service::keep_all(txn, space_id, rows).await?;
+    Ok(images.iter().map(|f| f.sha256.clone()).collect())
 }
 
 /// A new share of the record `input.kind` / `input.key` (unknown: 422
@@ -104,7 +104,12 @@ pub async fn create(
     };
     let txn = src.db.begin().await?;
     space::service::lock(&txn, space_id).await?;
-    if repo::count(&txn, space_id).await? >= MAX_SHARES {
+    // At the cap, the expired shares the hourly purge has not reached yet
+    // make room; the cap still bounds the rows a space holds.
+    if repo::count(&txn, space_id).await? >= MAX_SHARES
+        && (repo::delete_expired(&txn, Some(space_id)).await? == 0
+            || repo::count(&txn, space_id).await? >= MAX_SHARES)
+    {
         return Err(AppError::Unprocessable("too_many_shares"));
     }
     let shas = keep(&txn, space_id, &public.images).await?;
@@ -224,5 +229,5 @@ pub async fn list(
 
 /// Deletes the expired shares of every space (the hourly cleanup); how many.
 pub async fn purge_expired(db: &DatabaseConnection) -> anyhow::Result<u64> {
-    repo::delete_expired(db).await
+    repo::delete_expired(db, None).await
 }

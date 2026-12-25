@@ -90,6 +90,13 @@ fn is_retry(a: &AttachmentModel, kind: Kind) -> bool {
     a.extract_status == ExtractStatus::Failed && !matches!(kind, Kind::Image(_))
 }
 
+/// The blob rows of a document's figures.
+fn figure_rows(done: &Extracted) -> Vec<blobs::service::Kept<'_>> {
+    let rows = done.figures.iter();
+    rows.map(|f| (f.sha256.as_str(), f.bytes.len(), f.content_type))
+        .collect()
+}
+
 /// The locked legacy row `a` turned `ok` with `done` (its figures' blob rows
 /// held, its file dropped).
 async fn extracted(
@@ -99,10 +106,7 @@ async fn extracted(
     done: Extracted,
     now: chrono::DateTime<Utc>,
 ) -> Result<AttachmentModel, AppError> {
-    for fig in &done.figures {
-        let (len, ct) = (fig.bytes.len(), fig.content_type);
-        blobs::service::keep(txn, space_id, &fig.sha256, len, ct).await?;
-    }
+    blobs::service::keep_all(txn, space_id, figure_rows(&done)).await?;
     let figures = done.figures.into_iter().map(|f| f.sha256).collect();
     let a = repo::set_extracted(txn, a, done.markdown, now).await?;
     repo::insert_figures(txn, space_id, a.id, figures).await?;
@@ -210,10 +214,7 @@ pub async fn save(
             a.blob_sha256 = Some(sha);
         }
         Content::Document(done) => {
-            for fig in &done.figures {
-                let (len, ct) = (fig.bytes.len(), fig.content_type);
-                blobs::service::keep(&txn, t.space_id, &fig.sha256, len, ct).await?;
-            }
+            blobs::service::keep_all(&txn, t.space_id, figure_rows(&done)).await?;
             figures = done.figures.into_iter().map(|f| f.sha256).collect();
             a.extract_status = ExtractStatus::Ok;
             a.markdown = Some(done.markdown);

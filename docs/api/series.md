@@ -286,7 +286,8 @@ A block that cannot be drawn is an error box SVG with `X-Render-Status: error` (
 not the expected JSON is `400`. `Cache-Control: no-store`, the image CSP (`sandbox; default-src 'none'`).
 Results are cached in memory per process (1024 entries / 32 MiB, the oldest first): diagrams a day, charts
 60 s per space, source and layout — and every write of a series of the space (series create / upsert / delete,
-points write / delete) drops that space's charts at once, so a chart redraws immediately. A temporary
+points write / delete) drops that space's charts at once, so a chart redraws immediately; it also moves the space's generation, so a chart
+drawn from data read before the write is not stored. A temporary
 failure (renderer busy or timed out, the database down) is not cached. The SPA inlines the SVG
 (reader and editor preview). Phase 11: `?space={slug}` (a followed space) draws a chart with **that**
 space's series, but only a chart block one of its shared texts holds (another is an error box, so its

@@ -9,7 +9,7 @@
 //!   period covers that whole day (up to 23:59:59.999999 UTC). Periods are
 //!   inclusive at both ends.
 
-use chrono::{DateTime, Days, Duration, Months, NaiveDate, NaiveTime, Utc};
+use chrono::{DateTime, Days, Duration, Months, NaiveDate, NaiveTime, SubsecRound, Utc};
 
 use crate::error::AppError;
 
@@ -38,10 +38,12 @@ fn date(raw: &str) -> Option<NaiveDate> {
         .flatten()
 }
 
+/// Truncated to microseconds, what Postgres stores: two times apart by less
+/// would dedup as two points and then bind as one row (a failing upsert).
 fn rfc3339(raw: &str) -> Option<DateTime<Utc>> {
     DateTime::parse_from_rfc3339(raw)
         .ok()
-        .map(|t| t.with_timezone(&Utc))
+        .map(|t| t.with_timezone(&Utc).trunc_subsecs(6))
 }
 
 fn midnight(d: NaiveDate) -> DateTime<Utc> {
@@ -154,6 +156,16 @@ mod tests {
         ] {
             assert_eq!(instant(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn times_are_truncated_to_microseconds() {
+        let us = at("2026-01-02T10:00:00.000001Z");
+        assert_eq!(instant("2026-01-02T10:00:00.0000019Z"), Some(us));
+        assert_eq!(
+            parse_bound("2026-01-02T10:00:00.0000019Z", Edge::To, us),
+            Some(us)
+        );
     }
 
     #[test]

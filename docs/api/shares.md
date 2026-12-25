@@ -55,7 +55,7 @@ characters; `render_failed`: the block's kind and message) and `code` one of `im
 | Route | Answer |
 |---|---|
 | `GET /api/shares?kind=&key=&limit=&offset=` | `Paged<ShareSummary>`, newest first; `key` needs `kind` (422 `kind` = `required`; a news `key` not a UUID: `invalid`); expired shares are not listed |
-| `POST /api/shares` `{kind, key, expires_at?}` | `201 {share: ShareView, warnings}`; 422 `key` = `unknown` (no such record) / `too_large` (snapshot over 2 MiB), `expires_at` = `in_past`, `too_many_shares` (1000 per space) |
+| `POST /api/shares` `{kind, key, expires_at?}` | `201 {share: ShareView, warnings}`; 422 `key` = `unknown` (no such record) / `too_large` (snapshot over 2 MiB), `expires_at` = `in_past`, `too_many_shares` (1000 per space; at the cap the space's expired shares not purged yet are deleted first) |
 | `GET /api/shares/{id}` | `ShareView` (with `markdown`); expired: 404 |
 | `PUT /api/shares/{id}` `{expires_at?}` | a merge: omitted kept, `null` never expires, a time in the past 422 `in_past`; expired: 404 (an expiry cannot revive it) |
 | `POST /api/shares/{id}/refresh` | `200 {share, warnings}`: a new snapshot of the record's current version, same token; the previous images and the stored PDF are dropped; `409 origin_gone` when the record was deleted; expired: 404 |

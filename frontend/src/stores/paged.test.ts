@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { defineComponent } from "vue";
+import { defineComponent, ref } from "vue";
 import { flushPromises, mount } from "@vue/test-utils";
 import { ApiError } from "@/api/client";
 import { useAction } from "@/composables/useAction";
@@ -84,6 +84,32 @@ describe("pagedList", () => {
     requests[1]!.reply.resolve({ items: items("y", "z"), total: 5 });
     await more;
     expect(list.items.value).toEqual(items("x", "y", "z"));
+  });
+
+  it("pages from the count of the loaded items still matching, and derives hasMore from it", async () => {
+    const requests: (Q & { offset: number; limit: number })[] = [];
+    const replies = [
+      { items: items("x", "y"), total: 3 },
+      // "x" left the filter meanwhile: the server lists y, z.
+      { items: items("y", "z"), total: 2 },
+    ];
+    const out = ref(new Set<string>());
+    const list = pagedList<Item, Q>(
+      (query) => {
+        requests.push(query);
+        return Promise.resolve(replies[requests.length - 1]!);
+      },
+      (i) => i.id,
+      2,
+      (shown) => shown.filter((i) => !out.value.has(i.id)).length,
+    );
+    await list.load({});
+    out.value = new Set(["x"]);
+    expect(list.hasMore.value).toBe(true);
+    await list.more();
+    expect(requests[1]).toEqual({ offset: 1, limit: 2 });
+    expect(list.items.value).toEqual(items("x", "y", "z"));
+    expect(list.hasMore.value).toBe(false);
   });
 
   it("does not page while a load is in flight", async () => {
