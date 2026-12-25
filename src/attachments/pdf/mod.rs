@@ -186,7 +186,9 @@ pub fn finish(
     let figures = kept
         .into_iter()
         .map(|(_, f)| f)
-        .filter(|f| shown.contains(&f.sha256))
+        // Once per SHA-256: pdf2md may emit equal bytes under two hashes, and
+        // the figure rows are keyed by (attachment, sha256).
+        .filter(|f| shown.remove(&f.sha256))
         .collect();
     Ok(Extracted {
         markdown: validate::stored_text(markdown),
@@ -267,6 +269,21 @@ mod tests {
         assert!(!page_fits(14_400.0, 14_400.0));
         assert!(!page_fits(f32::INFINITY, 1.0));
         assert!(!page_fits(f32::NAN, 1.0));
+    }
+
+    #[test]
+    fn equal_figures_are_returned_once() {
+        let raw = format!(
+            "a\n\n{}\n\nb\n\n{}\n\nc\n\n{}",
+            fig("h1"),
+            fig("h2"),
+            fig("h1")
+        );
+        let figures = vec![("h1".into(), PNG.to_vec()), ("h2".into(), PNG.to_vec())];
+        let got = finish(Uuid::nil(), &raw, figures).expect("extracted");
+        assert_eq!(got.figures.len(), 1);
+        assert_eq!(got.figures[0].sha256, sha256_hex(PNG));
+        assert_eq!(got.markdown.matches("/figures/").count(), 3);
     }
 
     #[test]
