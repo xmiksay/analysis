@@ -46,3 +46,42 @@ pub async fn keep(
     repo::keep(db, space_id, sha256, size, content_type).await?;
     Ok(())
 }
+
+/// A blob row to [`keep`]: its SHA-256, size and type.
+pub type Kept<'a> = (&'a str, usize, &'a str);
+
+/// [`keep`] of several rows, in the global lock order (by SHA-256, each
+/// once): two writes holding shared blobs in their own text order deadlock.
+pub async fn keep_all(
+    db: &impl ConnectionTrait,
+    space_id: Uuid,
+    blobs: Vec<Kept<'_>>,
+) -> Result<(), AppError> {
+    for (sha256, size, content_type) in in_lock_order(blobs) {
+        keep(db, space_id, sha256, size, content_type).await?;
+    }
+    Ok(())
+}
+
+fn in_lock_order(mut blobs: Vec<Kept<'_>>) -> Vec<Kept<'_>> {
+    blobs.sort_unstable_by(|a, b| a.0.cmp(b.0));
+    blobs.dedup_by(|a, b| a.0 == b.0);
+    blobs
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blobs_are_kept_by_sha256_each_once() {
+        let blobs = vec![
+            ("cc", 1, "image/png"),
+            ("aa", 2, "image/png"),
+            ("cc", 1, "image/png"),
+            ("bb", 3, "image/jpeg"),
+        ];
+        let order: Vec<&str> = in_lock_order(blobs).into_iter().map(|b| b.0).collect();
+        assert_eq!(order, ["aa", "bb", "cc"]);
+    }
+}

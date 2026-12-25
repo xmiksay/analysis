@@ -61,12 +61,12 @@ async fn keep(
     space_id: Uuid,
     images: &[Frozen],
 ) -> Result<Vec<String>, AppError> {
-    let mut shas = Vec::with_capacity(images.len());
-    for f in images {
-        blobs::service::keep(txn, space_id, &f.sha256, f.bytes.len(), f.content_type).await?;
-        shas.push(f.sha256.clone());
-    }
-    Ok(shas)
+    let rows = images
+        .iter()
+        .map(|f| (f.sha256.as_str(), f.bytes.len(), f.content_type))
+        .collect();
+    blobs::service::keep_all(txn, space_id, rows).await?;
+    Ok(images.iter().map(|f| f.sha256.clone()).collect())
 }
 
 /// A new share of the record `input.kind` / `input.key` (unknown: 422
