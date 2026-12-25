@@ -16,17 +16,23 @@ export function toSummary(v: NewsView): NewsSummary {
 const withoutWarnings = ({ warnings: _, ...view }: NewsSaved): NewsView => view;
 
 export const useNewsStore = defineStore("news", () => {
-  const list = pagedList((query: NewsQuery) => get("/api/news", { query }), (n) => n.id);
+  /**
+   * Loaded rows a write here took out of the filter (e.g. triaged under `status=new`): they stay in place, marked,
+   * and the total stays the server's until the next load. The server no longer lists them, so `more` pages past
+   * the matching rows only.
+   */
+  const outOfFilter = ref(new Set<string>());
+  const list = pagedList(
+    (query: NewsQuery) => get("/api/news", { query }),
+    (n) => n.id,
+    50,
+    (items) => items.filter((n) => !outOfFilter.value.has(n.id)).length,
+  );
   const detail = ref<NewsView | null>(null);
   const latest = latestOnly();
   const topics = useTopicsStore();
   /** The filter of the loaded list. */
   let query: NewsQuery = {};
-  /**
-   * Loaded rows a write here took out of the filter (e.g. triaged under `status=new`): they stay in place, marked,
-   * and the total stays the server's until the next load.
-   */
-  const outOfFilter = ref(new Set<string>());
 
   function load(q: NewsQuery): Promise<void> {
     query = q;

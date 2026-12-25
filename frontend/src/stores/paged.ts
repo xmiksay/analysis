@@ -5,12 +5,15 @@ type Page<T> = { items: T[]; total: number };
 /**
  * A "load more" list: `load` starts over from offset 0, `more` appends the next page. Only the latest request's
  * answer (or failure) lands, so a quick filter change never shows an older one's results or errors. `key`
- * identifies an item: an appended page drops the items already shown.
+ * identifies an item: an appended page drops the items already shown. `matching` counts the loaded items the server
+ * still lists under the query (default: all): the next page's offset, so rows a write took out of the filter (kept
+ * in place by the caller) do not shift it past items never shown.
  */
 export function pagedList<T, Q extends object>(
   fetch: (query: Q & { offset: number; limit: number }) => Promise<Page<T>>,
   key: (item: T) => string,
   limit = 50,
+  matching: (items: T[]) => number = (items) => items.length,
 ) {
   const items = ref([]) as Ref<T[]>;
   const total = ref(0);
@@ -49,8 +52,8 @@ export function pagedList<T, Q extends object>(
   }
 
   /** A no-op while a request is in flight: during a `load` it would page the old query's list. */
-  const more = () => (pending ? Promise.resolve() : fetchPage(items.value.length));
-  const hasMore = computed(() => items.value.length < total.value);
+  const more = () => (pending ? Promise.resolve() : fetchPage(matching(items.value)));
+  const hasMore = computed(() => matching(items.value) < total.value);
 
   return { items, total, hasMore, load, more };
 }

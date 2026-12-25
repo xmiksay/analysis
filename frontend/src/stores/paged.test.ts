@@ -86,6 +86,24 @@ describe("pagedList", () => {
     expect(list.items.value).toEqual(items("x", "y", "z"));
   });
 
+  it("pages from the count of the loaded items still matching, and derives hasMore from it", async () => {
+    const requests: (Q & { offset: number; limit: number })[] = [];
+    const out = new Set(["x"]);
+    const list = pagedList<Item, Q>(
+      (query) => {
+        requests.push(query);
+        return Promise.resolve({ items: items("x", "y"), total: 2 });
+      },
+      (i) => i.id,
+      2,
+      (shown) => shown.filter((i) => !out.has(i.id)).length,
+    );
+    await list.load({});
+    expect(list.hasMore.value).toBe(true);
+    await list.more();
+    expect(requests[1]).toEqual({ offset: 1, limit: 2 });
+  });
+
   it("does not page while a load is in flight", async () => {
     const { list, requests } = controlled();
     const first = list.load({ q: "a" });
