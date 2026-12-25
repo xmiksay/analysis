@@ -34,6 +34,17 @@
   .markdown img {
     @apply max-h-[32rem];
   }
+  /*
+   * Nothing in a text may widen the page on a phone (a wider page shrinks or pushes its charts out of view): a long
+   * word or URL wraps, a wide table scrolls inside its own box (markdown/render.ts). Drawn blocks scale to the width
+   * (markdown/svg.ts).
+   */
+  .markdown {
+    @apply break-words;
+  }
+  .markdown .md-table {
+    @apply relative overflow-x-auto;
+  }
   mark {
     @apply rounded-sm bg-yellow-200 px-0.5 text-inherit dark:bg-yellow-800;
   }

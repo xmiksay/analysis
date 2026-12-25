@@ -58,6 +58,16 @@ describe("markets overview", () => {
     expect(nvda.find("[data-test=y1]").text()).toBe("↓ −10.00 %");
     expect(nvda.find("[data-test=y5]").text()).toBe("–");
     expect(nvda.find("[data-test=y5]").classes()).toContain("hidden");
+    // A phone (< sm) keeps name, last and 1d; the rest shows from its breakpoint, header and cells alike.
+    const shown = wrapper.findAll("[data-test=group-cnb] th").filter((th) => !th.classes().includes("hidden"));
+    expect(shown.map((th) => th.attributes("data-col"))).toEqual(["name", "last", "d1"]);
+    expect(nvda.find("[data-test=m1]").classes()).toEqual(expect.arrayContaining(["hidden", "sm:table-cell"]));
+    expect(nvda.find("[data-test=y1]").classes()).toEqual(expect.arrayContaining(["hidden", "sm:table-cell"]));
+    expect(nvda.find("[data-test=spark-cell]").classes()).toEqual(expect.arrayContaining(["hidden", "md:table-cell"]));
+    // Whatever does not fit scrolls inside the table's box, which holds the changes' screen-reader text (`sr-only`,
+    // absolutely positioned: without `relative` it escapes the box and widens the page).
+    const box = wrapper.find("[data-test=markets-table]").element.parentElement!.classList;
+    expect([box.contains("overflow-x-auto"), box.contains("relative")]).toEqual([true, true]);
     expect(nvda.find("[data-test=volume]").text()).toBe("2.29×");
     expect(nvda.find("[data-test=gap]").text()).toBe("+5.56 % 2026-12-04");
     expect(wrapper.find("[data-test=truncated]").exists()).toBe(false);

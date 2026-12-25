@@ -93,23 +93,30 @@ export function sparkPath(values: readonly number[], width: number, height: numb
   return values.map((v, i) => `${i ? "L" : "M"}${r(x(i))},${r(y(v))}`).join(" ");
 }
 
-/** The overview's columns; `optional` ones are hidden on narrow screens (no sideways page scroll). */
+/**
+ * The overview's columns and the breakpoint each shows from (`null`: always). A phone (< 640 px) keeps name, last and
+ * 1d — the table then fits 360 px with no sideways scroll —, `sm` adds 1m / 1y, `md` the sparkline, `lg` the rest.
+ */
 export const COLUMNS = [
-  { key: "name", optional: false },
-  { key: "topic", optional: true },
-  { key: "last", optional: false },
-  { key: "d1", optional: false },
-  { key: "m1", optional: false },
-  { key: "y1", optional: false },
-  { key: "y5", optional: true },
-  { key: "range", optional: true },
-  { key: "volume", optional: true },
-  { key: "gap", optional: true },
-  { key: "spark", optional: false },
+  { key: "name", from: null },
+  { key: "topic", from: "lg" },
+  { key: "last", from: null },
+  { key: "d1", from: null },
+  { key: "m1", from: "sm" },
+  { key: "y1", from: "sm" },
+  { key: "y5", from: "lg" },
+  { key: "range", from: "lg" },
+  { key: "volume", from: "lg" },
+  { key: "gap", from: "lg" },
+  { key: "spark", from: "md" },
 ] as const;
 export type ColumnKey = (typeof COLUMNS)[number]["key"];
 
-/** The cell classes of a column: an optional one shows from the `lg` breakpoint. */
+// Whole class names: Tailwind only generates the ones it finds spelled out in the sources.
+const SHOW_FROM = { sm: "hidden sm:table-cell", md: "hidden md:table-cell", lg: "hidden lg:table-cell" } as const;
+
+/** The cell classes of a column: hidden below its breakpoint. */
 export function columnClass(key: ColumnKey): string {
-  return COLUMNS.find((c) => c.key === key)?.optional ? "hidden lg:table-cell" : "";
+  const from = COLUMNS.find((c) => c.key === key)?.from;
+  return from ? SHOW_FROM[from] : "";
 }

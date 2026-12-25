@@ -234,6 +234,11 @@ describe("rendering", () => {
     expect(el.querySelector("s")?.textContent).toBe("gone");
   });
 
+  it("puts a table in its own scroll box (a wide one never widens the page)", () => {
+    const el = dom("| a | b |\n|---|---|\n| 1 | 2 |");
+    expect(el.querySelector("table")?.parentElement?.className).toBe("md-table");
+  });
+
   it("has no math and no typographer", () => {
     const html = renderMarkdown("$x^2$ -- (c) \"q\"");
     expect(html).toContain("$x^2$ -- (c) &quot;q&quot;");

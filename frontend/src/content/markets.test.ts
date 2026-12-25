@@ -74,10 +74,12 @@ describe("markets formatting", () => {
     expect(sparkPath([], 10, 6)).toBeNull();
   });
 
-  it("hides the less important columns on narrow screens", () => {
-    const hidden = COLUMNS.filter((c) => columnClass(c.key) === "hidden lg:table-cell").map((c) => c.key);
-    expect(hidden).toEqual(["topic", "y5", "range", "volume", "gap"]);
-    expect(columnClass("d1")).toBe("");
-    expect(columnClass("spark")).toBe("");
+  it("keeps only name, last and 1d on a phone; 1m / 1y from sm, the sparkline from md, the rest from lg", () => {
+    const always = COLUMNS.filter((c) => columnClass(c.key) === "").map((c) => c.key);
+    expect(always).toEqual(["name", "last", "d1"]);
+    const from = (bp: string) => COLUMNS.filter((c) => columnClass(c.key) === `hidden ${bp}:table-cell`).map((c) => c.key);
+    expect(from("sm")).toEqual(["m1", "y1"]);
+    expect(from("md")).toEqual(["spark"]);
+    expect(from("lg")).toEqual(["topic", "y5", "range", "volume", "gap"]);
   });
 });

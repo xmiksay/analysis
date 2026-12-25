@@ -27,7 +27,7 @@ onMounted(() => void load.run(() => store.load({})));
     <p v-if="load.message.value" class="error" data-test="error">{{ load.message.value }}</p>
     <p v-else-if="load.busy.value && !store.items.length" class="text-slate-500" data-test="loading">{{ t("common.loading") }}</p>
     <p v-else-if="!store.items.length" class="text-slate-500" data-test="none">{{ t("shares.none") }}</p>
-    <div v-else class="overflow-x-auto">
+    <div v-else class="relative overflow-x-auto">
       <table class="w-full text-left text-sm" data-test="share-table">
         <thead class="text-slate-500">
           <tr>

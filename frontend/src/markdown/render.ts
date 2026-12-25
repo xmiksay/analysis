@@ -185,6 +185,13 @@ export function renderKindOf(info: string): "chart" | "mermaid" | null {
 }
 
 /**
+ * A table in its own scroll box (`.md-table`, style.css): a wide one scrolls there, never the page. `relative`
+ * holds the box's absolutely positioned descendants (`sr-only` text), which would escape it and widen the page.
+ */
+md.renderer.rules.table_open = (tokens, idx, opts, _env, self) => `<div class="md-table">${self.renderToken(tokens, idx, opts)}`;
+md.renderer.rules.table_close = (tokens, idx, opts, _env, self) => `${self.renderToken(tokens, idx, opts)}</div>\n`;
+
+/**
  * A ```` ```chart ```` / ```` ```mermaid ```` fence becomes a placeholder holding its source as a hidden code
  * block: `Markdown.vue` fills it with the server's SVG after render (`hydrateBlocks`), raw HTML staying off.
  */

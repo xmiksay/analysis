@@ -92,6 +92,18 @@ fn the_style_matches_the_csp_hash() {
 }
 
 #[test]
+fn nothing_widens_the_page_on_a_phone() {
+    // Drawings scale to the width, a long URL wraps, a wide table scrolls in its own box.
+    for rule in [
+        "img,svg{max-width:100%;height:auto}",
+        "main{overflow-wrap:break-word}",
+        "table{border-collapse:collapse;display:block;overflow-x:auto}",
+    ] {
+        assert!(CSS.contains(rule), "{rule}");
+    }
+}
+
+#[test]
 fn description_is_the_start_of_the_text() {
     let long = "word ".repeat(100);
     let d = description(&format!("# Head\n\n{long}"));
