@@ -1,7 +1,9 @@
 //! The rendered SVGs in memory, per process: bounded by entries and bytes,
 //! the oldest insert evicted first, each entry with its own lifetime
 //! (diagrams long, charts briefly: their data change). A chart entry carries
-//! its space: a series write drops them all ([`Cache::forget_space`]).
+//! its space: a series write drops them all ([`Cache::forget_space`]) and
+//! moves the space's generation, so a chart drawn from data read before the
+//! write is not stored after it.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -27,6 +29,8 @@ struct Inner {
     map: HashMap<Key, Entry>,
     order: VecDeque<Key>,
     bytes: usize,
+    /// Per space, bumped by every [`Cache::forget_space`].
+    generations: HashMap<Uuid, u64>,
 }
 
 #[derive(Default)]
@@ -46,10 +50,18 @@ impl Cache {
         (e.until > now).then(|| (e.svg.clone(), e.error.clone()))
     }
 
+    /// The space's generation, read before a chart's data are.
+    pub fn generation(&self, space: Uuid) -> u64 {
+        self.inner().generations.get(&space).copied().unwrap_or(0)
+    }
+
+    /// Stores a drawing; a chart with its space and the [`Cache::generation`]
+    /// read before its data: a write of the space since then (another
+    /// generation) leaves it out, it may show the data the write replaced.
     pub fn put(
         &self,
         key: Key,
-        space: Option<Uuid>,
+        space: Option<(Uuid, u64)>,
         svg: Arc<str>,
         error: Option<Arc<str>>,
         ttl: Duration,
@@ -59,6 +71,11 @@ impl Cache {
             return;
         }
         let mut inner = self.inner();
+        if let Some((space, generation)) = space
+            && inner.generations.get(&space).copied().unwrap_or(0) != generation
+        {
+            return;
+        }
         if let Some(old) = inner.map.remove(&key) {
             inner.bytes -= old.svg.len();
             inner.order.retain(|k| k != &key);
@@ -79,7 +96,7 @@ impl Cache {
                 svg,
                 error,
                 until: now + ttl,
-                space,
+                space: space.map(|(s, _)| s),
             },
         );
     }
@@ -87,7 +104,13 @@ impl Cache {
     /// Drops every entry of `space` (its charts: their series changed).
     pub fn forget_space(&self, space: Uuid) {
         let mut inner = self.inner();
-        let Inner { map, order, bytes } = &mut *inner;
+        let Inner {
+            map,
+            order,
+            bytes,
+            generations,
+        } = &mut *inner;
+        *generations.entry(space).or_default() += 1;
         map.retain(|_, e| {
             let keep = e.space != Some(space);
             if !keep {
@@ -197,8 +220,8 @@ mod tests {
         let now = Instant::now();
         let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
         let ttl = Duration::from_secs(60);
-        c.put(key(1), Some(a), "<svg>a</svg>".into(), None, ttl, now);
-        c.put(key(2), Some(b), "<svg>b</svg>".into(), None, ttl, now);
+        c.put(key(1), Some((a, 0)), "<svg>a</svg>".into(), None, ttl, now);
+        c.put(key(2), Some((b, 0)), "<svg>b</svg>".into(), None, ttl, now);
         c.put(key(3), None, "<svg/>".into(), None, ttl, now);
         c.forget_space(a);
         assert!(c.get(&key(1), now).is_none());
@@ -207,5 +230,26 @@ mod tests {
         assert_eq!(c.len(), (2, 12 + 6));
         // The order queue follows: later inserts still evict correctly.
         assert_eq!(c.inner().order.len(), 2);
+    }
+
+    #[test]
+    fn a_chart_drawn_before_a_write_is_not_stored() {
+        let c = Cache::default();
+        let now = Instant::now();
+        let a = Uuid::new_v4();
+        let ttl = Duration::from_secs(60);
+        let before = c.generation(a);
+        c.forget_space(a);
+        c.put(key(1), Some((a, before)), "<svg/>".into(), None, ttl, now);
+        assert!(c.get(&key(1), now).is_none());
+        c.put(
+            key(1),
+            Some((a, c.generation(a))),
+            "<svg/>".into(),
+            None,
+            ttl,
+            now,
+        );
+        assert!(c.get(&key(1), now).is_some());
     }
 }

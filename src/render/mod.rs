@@ -201,6 +201,8 @@ impl Renderer {
                 temporary: false,
             };
         }
+        // Read before the data: a write meanwhile keeps this drawing out of the cache.
+        let space = space.map(|s| (s, self.cache.generation(s)));
         let drawn = self.draw(db, space_id, kind, source, layout).await;
         let (svg, failure) = match drawn.map(|svg| sanitize::sanitize(&svg)) {
             Ok(Ok(svg)) => (svg, None),
