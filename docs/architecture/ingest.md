@@ -99,7 +99,17 @@ stack (workers and blocking threads) as a backstop for the parsers (feed XML, ma
   attachment downloads (`from-url`): 60 s, 50 MiB. The timeout covers the body; the cap counts decompressed
   bytes (gzip bombs stop at it). `ANALYSIS__ALLOW_PRIVATE_ENDPOINTS` lifts the address and port rule (tests,
   local feeds).
-- **Untrusted content**: feed XML through feed-rs / quick-xml (no DTD, no external entities). Input caps
+- **Untrusted content**: feed XML through feed-rs / quick-xml (no DTD, no external entities). feed-rs
+  builds every entry, link, category, … before `MAX_ENTRIES` applies, so `parse::bound` first counts them
+  in a byte scan that allocates nothing (XML: start tags + their attributes outside comments / CDATA /
+  PIs, quotes tracked as quick-xml tracks them; JSON Feed: `{` `[` `,` outside strings) and refuses more
+  than 5000 entries or 200 000 nodes — an entry bomb (5 MiB of `<item/>`, a few kB gzipped) is a
+  recorded failure with backoff, not an OOM kill. The scan counts bytes, never decoded text, which is
+  exact for every ASCII-compatible encoding; an XML body feed-rs would decode from another one (UTF-16 by
+  its BOM or pattern, ISO-2022-JP or UTF-16 declared — found as feed-rs finds it, quick-xml's
+  `detect_encoding` then the declaration: a code unit could fake a quote and hide elements) is refused as
+  `unsupported encoding`. Where the scan and quick-xml
+  could otherwise disagree, it counts more. Input caps
   before any conversion: titles and summaries 64 KiB, an entry's content 256 KiB, an article page 2 MiB
   (cut at a char boundary). Everything goes through `ingest::convert` ([Converter](#converter)): HTML
   (summaries, feed content, pages), fetched markdown (never stored verbatim: its events are re-emitted)

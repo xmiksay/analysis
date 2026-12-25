@@ -153,6 +153,26 @@ async fn size_limits_apply_after_decompression() {
 }
 
 #[tokio::test]
+async fn an_entry_bomb_is_refused_and_backs_off() {
+    let c = Ctx::new("poll").await;
+    let id = c.feed("/entry-bomb").await;
+    let start = Instant::now();
+    let res = c.poll(&id).await;
+    assert_eq!(res["error"], analysis::ingest::parse::TOO_MANY_NODES);
+    assert!(
+        start.elapsed() < Duration::from_secs(10),
+        "{:?}",
+        start.elapsed()
+    );
+    let f = c.feed_view(&id).await;
+    assert_eq!(f["last_error"], analysis::ingest::parse::TOO_MANY_NODES);
+    assert_eq!(f["consecutive_failures"], 1);
+    assert_eq!(f["enabled"], true);
+    assert_eq!(scheduled_in(&f), 120);
+    assert!(c.news().await.is_empty());
+}
+
+#[tokio::test]
 async fn a_slow_feed_times_out() {
     let c = Ctx::new("poll").await;
     let id = c.feed("/slow").await;
