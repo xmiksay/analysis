@@ -45,7 +45,7 @@ pub const ARTICLE_LEASE: chrono::Duration = chrono::Duration::minutes(10);
 /// Claims of one article without a recorded result before it fails with
 /// [`INTERRUPTED`]: a fetched PDF that kills the process (OOM) is not
 /// claimed forever. Low, because a claim that found no extraction slot
-/// (`503 busy` after 10 s, retried after the lease) also counts.
+/// (`503 busy` after the slot wait, retried after the lease) also counts.
 pub const ARTICLE_ATTEMPTS: i16 = 3;
 /// The stored error of an article claimed [`ARTICLE_ATTEMPTS`] times
 /// without a result.

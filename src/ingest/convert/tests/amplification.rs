@@ -1,7 +1,7 @@
 //! Inputs that amplify a tree builder (formatting-element reconstruction,
 //! adoption agency, deep nesting) or the tokenizer (attributes) stay linear:
-//! the output (uncapped) at most 4× the input, each well within seconds even
-//! in an unoptimized build under a parallel test run.
+//! the output (uncapped) at most 4× the input, each well within seconds of CPU
+//! time even in an unoptimized build under a parallel test run.
 
 use std::time::{Duration, Instant};
 
@@ -24,6 +24,16 @@ fn bold60() -> String {
     (0..60).map(|i| format!("<b id={i}>")).collect()
 }
 
+/// The CPU time this thread has run (Linux `schedstat`, ns; `None`
+/// elsewhere: wall-clock time then). What blows up is the conversion's
+/// work, so its CPU time is the bound: wall-clock time also counts the
+/// waits for a CPU on a loaded machine and failed there (load ~66).
+fn cpu_time() -> Option<Duration> {
+    let stat = std::fs::read_to_string("/proc/thread-self/schedstat").ok()?;
+    let ns = stat.split_whitespace().next()?.parse().ok()?;
+    Some(Duration::from_nanos(ns))
+}
+
 fn assert_linear(name: &str, input: &str, format: Format) -> Output {
     assert_linear_with(name, input, format, &Filter::default())
 }
@@ -33,15 +43,18 @@ fn assert_linear_with(name: &str, input: &str, format: Format, filter: &Filter) 
         output_bytes: usize::MAX,
         ..Limits::default()
     };
-    let start = Instant::now();
+    let (wall, cpu) = (Instant::now(), cpu_time());
     let out = convert(input, format, None, &limits, filter);
-    let took = start.elapsed();
+    let took = match (cpu, cpu_time()) {
+        (Some(before), Some(after)) => after.saturating_sub(before),
+        _ => wall.elapsed(),
+    };
     assert!(
         out.markdown.len() <= 4 * input.len().min(MIB2),
         "{name}: {} bytes out",
         out.markdown.len()
     );
-    // ~0.2 s in a release build; the tree builder took 13–30 s and 3–5 GB.
+    // ~0.2 s CPU in a release build; the tree builder took 13–30 s and 3–5 GB.
     assert!(took < Duration::from_secs(10), "{name}: {took:?}");
     out
 }

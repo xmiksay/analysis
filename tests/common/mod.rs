@@ -81,6 +81,11 @@ pub fn mermaid(limits: analysis::render::mermaid::Limits) -> analysis::render::m
     analysis::render::mermaid::Mermaid::new(env!("CARGO_BIN_EXE_analysis").into(), limits)
 }
 
+/// How long a test's document waits for an extraction slot: long enough for
+/// the binary's other extractions under load, bounded so a stuck one still
+/// fails the test.
+const EXTRACT_SLOT_WAIT: std::time::Duration = std::time::Duration::from_secs(300);
+
 pub fn test_database_url() -> String {
     std::env::var("TEST_DATABASE_URL").expect(
         "TEST_DATABASE_URL must be set for the integration tests \
@@ -178,6 +183,12 @@ impl TestDb {
 
     /// A fresh schema without any migration applied.
     pub async fn empty() -> Self {
+        // The extraction slots are process-wide, so all tests of a binary
+        // share them: under load the parallel tests' PDFs hold both longer
+        // than the production wait and an unrelated upload got `503 busy`.
+        // Tests queue for a slot instead (the limit itself: a unit test of
+        // `attachments::extract`).
+        analysis::attachments::extract::set_slot_wait(EXTRACT_SLOT_WAIT);
         let base_url = test_database_url();
         let schema = unique_schema();
 

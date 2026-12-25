@@ -53,7 +53,7 @@ stack (workers and blocking threads) as a backstop for the parsers (feed XML, ma
   (`blobs::gc`) is spawned with it: [data → Blobs and the GC](data.md#blobs-and-the-gc).
 - **Document extraction** (phase 8, #13: not a worker — `attachments::extract::document`, called by the
   upload / `from-url` request and by the article fetcher's job for a fetched PDF, which wait for it): 2
-  extractions per process (`extract::SLOTS`, process-wide; none free within `extract::SLOT_WAIT` = 10 s →
+  extractions per process (`extract::SLOTS`, process-wide; none free within the slot wait, `ANALYSIS__EXTRACT_SLOT_WAIT_SECS`, default 10 s →
   `503 busy`, the fetcher's item claimed again after its lease). A timed-out PDF extraction still running
   keeps its slot; it is logged as a WARN every minute, with the stuck and busy slot counts, until pdfium
   returns: pdf2md cannot be cancelled ([xmiksay/pdfparser#1](https://github.com/xmiksay/pdfparser/issues/1)).
