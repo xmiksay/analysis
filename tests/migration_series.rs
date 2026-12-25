@@ -1,4 +1,4 @@
-//! The series migrations (phase 10, phase 12 OHLCV, connectors and pinned) rolled back and forth (a
+//! The series migrations (phase 10, phase 12 OHLCV, connectors and pinned, phase 13 polarity) rolled back and forth (a
 //! binary of its own: `migration.rs` is at the size cap).
 
 #[path = "common/mod.rs"]
@@ -40,7 +40,7 @@ async fn series_roll_back() {
             .await;
         assert!(res.is_err(), "{bad} stored");
     }
-    Migrator::down(&db.conn, Some(7)).await.expect("down");
+    db.roll_back_through("m20261228_000001_series").await;
     let row = db
         .conn
         .query_one(Statement::from_string(
@@ -90,7 +90,7 @@ async fn ohlcv_roll_back() {
         let res = db.conn.execute_unprepared(&insert(3, cols, vals)).await;
         assert!(res.is_err(), "{cols} {vals} stored");
     }
-    Migrator::down(&db.conn, Some(4)).await.expect("down");
+    db.roll_back_through("m20261231_000001_series_ohlcv").await;
     let row = db
         .conn
         .query_one(Statement::from_string(
@@ -153,7 +153,8 @@ async fn connectors_roll_back() {
         ))
         .await;
     assert!(res.is_err(), "unknown provider stored");
-    Migrator::down(&db.conn, Some(3)).await.expect("down");
+    db.roll_back_through("m20270101_000001_series_connectors")
+        .await;
     let row = db
         .conn
         .query_one(Statement::from_string(
@@ -193,14 +194,68 @@ async fn pinned_rolls_back() {
         .expect("query")
         .expect("row");
     assert!(!row.try_get::<bool>("", "any").expect("any"));
-    // The skill-version migration comes after it.
-    Migrator::down(&db.conn, Some(2)).await.expect("down");
+    db.roll_back_through("m20270102_000001_series_pinned").await;
     let row = db
         .conn
         .query_one(query(
             "SELECT count(*) AS n, bool_and(NOT EXISTS (SELECT 1 FROM information_schema.columns \
                WHERE table_schema = current_schema() AND table_name = 'series' \
                  AND column_name = 'pinned')) AS gone FROM series",
+        ))
+        .await
+        .expect("query")
+        .expect("row");
+    assert_eq!(row.try_get::<i64>("", "n").expect("n"), 1);
+    assert!(row.try_get::<bool>("", "gone").expect("gone"));
+    Migrator::up(&db.conn, None).await.expect("up again");
+}
+
+/// `m20270104_000001_series_polarity`: an existing series becomes `neutral`;
+/// the table refuses another value; rolled back, the series stay.
+#[tokio::test]
+async fn polarity_rolls_back() {
+    let db = TestDb::new().await;
+    let space = common::seed::space(&db.conn, "mig-polarity").await.id;
+    db.roll_back_through("m20270104_000001_series_polarity")
+        .await;
+    db.conn
+        .execute_unprepared(&format!(
+            "INSERT INTO series (id, space_id, slug, name, point_count) \
+             VALUES ('{}', '{space}', 's', 'S', 0)",
+            uuid::Uuid::new_v4()
+        ))
+        .await
+        .expect("a series");
+    Migrator::up(&db.conn, None).await.expect("up");
+    let query = |sql: &str| Statement::from_string(db.conn.get_database_backend(), sql.to_string());
+    let row = db
+        .conn
+        .query_one(query("SELECT string_agg(polarity, ',') AS p FROM series"))
+        .await
+        .expect("query")
+        .expect("row");
+    assert_eq!(row.try_get::<String>("", "p").expect("p"), "neutral");
+    for ok in ["up_good", "up_bad", "neutral"] {
+        db.conn
+            .execute_unprepared(&format!("UPDATE series SET polarity = '{ok}'"))
+            .await
+            .expect(ok);
+    }
+    for bad in ["'up'", "''", "NULL"] {
+        let res = db
+            .conn
+            .execute_unprepared(&format!("UPDATE series SET polarity = {bad}"))
+            .await;
+        assert!(res.is_err(), "{bad} stored");
+    }
+    db.roll_back_through("m20270104_000001_series_polarity")
+        .await;
+    let row = db
+        .conn
+        .query_one(query(
+            "SELECT count(*) AS n, bool_and(NOT EXISTS (SELECT 1 FROM information_schema.columns \
+               WHERE table_schema = current_schema() AND table_name = 'series' \
+                 AND column_name = 'polarity')) AS gone FROM series",
         ))
         .await
         .expect("query")

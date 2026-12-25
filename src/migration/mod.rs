@@ -32,6 +32,7 @@ mod m20261231_000001_series_ohlcv;
 mod m20270101_000001_series_connectors;
 mod m20270102_000001_series_pinned;
 mod m20270103_000001_skill_versions;
+mod m20270104_000001_series_polarity;
 
 pub struct Migrator;
 
@@ -57,6 +58,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20270101_000001_series_connectors::Migration),
             Box::new(m20270102_000001_series_pinned::Migration),
             Box::new(m20270103_000001_skill_versions::Migration),
+            Box::new(m20270104_000001_series_polarity::Migration),
         ]
     }
 }

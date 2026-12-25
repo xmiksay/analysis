@@ -114,6 +114,14 @@ text_enum! {
 }
 
 text_enum! {
+    /// Whether a rise of a series is good news from the space's viewpoint (a
+    /// higher mortgage rate: bad for a borrower, good for a bank); colours its
+    /// changes. `neutral`: neither (the default).
+    #[derive(Default)]
+    SeriesPolarity { UpGood, UpBad, #[default] Neutral }
+}
+
+text_enum! {
     /// What a search hit is.
     SearchKind { Analysis, News, Overview, Attachment, Topic }
 }
@@ -129,6 +137,7 @@ mod tests {
         assert!(SourceRelevance::High < SourceRelevance::Primary);
         assert!(AnalysisRelevance::High < AnalysisRelevance::Critical);
         assert_eq!(ArticleStatus::None.to_value(), "none");
+        assert_eq!(SeriesPolarity::UpGood.to_value(), "up_good");
         assert_eq!(
             serde_json::to_value(NewsStatus::Triaged).expect("json"),
             "triaged"

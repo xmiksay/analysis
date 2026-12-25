@@ -46,10 +46,10 @@ const gap = (v: number) => formatChange(v, "pct", locale.value, t("markets.pp"))
           </template>
           <span v-else class="text-slate-400">–</span>
         </td>
-        <td class="py-2 pr-3" data-test="d1"><Change :value="r.change_1d" :unit="r.change_unit" /></td>
-        <td class="py-2 pr-3" data-test="m1"><Change :value="r.change_1m" :unit="r.change_unit" /></td>
-        <td class="py-2 pr-3" data-test="y1"><Change :value="r.change_1y" :unit="r.change_unit" /></td>
-        <td class="py-2 pr-3" :class="columnClass('y5')" data-test="y5"><Change :value="r.change_5y" :unit="r.change_unit" /></td>
+        <td class="py-2 pr-3" data-test="d1"><Change :value="r.change_1d" :unit="r.change_unit" :polarity="r.polarity" /></td>
+        <td class="py-2 pr-3" data-test="m1"><Change :value="r.change_1m" :unit="r.change_unit" :polarity="r.polarity" /></td>
+        <td class="py-2 pr-3" data-test="y1"><Change :value="r.change_1y" :unit="r.change_unit" :polarity="r.polarity" /></td>
+        <td class="py-2 pr-3" :class="columnClass('y5')" data-test="y5"><Change :value="r.change_5y" :unit="r.change_unit" :polarity="r.polarity" /></td>
         <td class="py-2 pr-3 whitespace-nowrap tabular-nums" :class="columnClass('range')" data-test="range">
           <template v-if="r.min_52w && r.max_52w">{{ num(r.min_52w.value) }} – {{ num(r.max_52w.value) }}</template>
           <span v-else class="text-slate-400">–</span>

@@ -11,6 +11,7 @@ use sea_orm::{ConnectionTrait, FromQueryResult};
 use uuid::Uuid;
 
 use super::gaps;
+use crate::domain::kinds::SeriesPolarity;
 use crate::domain::series::Point;
 use crate::domain::series::snapshot::{DAY_CHANGE_MAX_DAYS, Facts, Horizons, MAX_ROWS};
 use crate::repo_util::{Sql, subtree};
@@ -40,6 +41,7 @@ struct Row {
     gap_pct: Option<f64>,
     last_change: Option<DateTime<Utc>>,
     pinned: bool,
+    polarity: SeriesPolarity,
     total: i64,
 }
 
@@ -73,6 +75,7 @@ impl From<Row> for Facts {
             max_gap: r.gap_ts.map(|at| (at, r.gap_pct)),
             last_change: r.last_change,
             pinned: r.pinned,
+            polarity: r.polarity,
         }
     }
 }
@@ -119,9 +122,9 @@ pub async fn facts(
     let (base_1m, base_1y, base_5y) = (before(&m1), before(&y1), before(&y5));
     let month_gaps = gaps::rows_of(&s, "s.id", Some(&m1), None);
     q.push(&format!(
-        "WITH s AS (SELECT id, slug, name, unit, pinned, count(*) OVER () AS total FROM series WHERE space_id = {s}{filter} \
+        "WITH s AS (SELECT id, slug, name, unit, pinned, polarity, count(*) OVER () AS total FROM series WHERE space_id = {s}{filter} \
            ORDER BY slug LIMIT {lim}) \
-         SELECT s.id, s.slug, s.name, s.unit, s.pinned, s.total, l.ts AS last_ts, l.value AS last_value, \
+         SELECT s.id, s.slug, s.name, s.unit, s.pinned, s.polarity, s.total, l.ts AS last_ts, l.value AS last_value, \
            l.open AS last_open, l.high AS last_high, l.low AS last_low, \
            l.volume AS last_volume, \
            (SELECT value {of} AND p.ts < l.ts \

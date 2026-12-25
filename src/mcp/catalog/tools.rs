@@ -174,7 +174,7 @@ pub static TOOLS: &[ToolDef] = &[
     tool(
         "series_snapshot",
         Read,
-        "≤ 200 series as a table: last value, change 1d/1m/1y/5y (`%` series in pb), 52w range, volume ×3m avg, max gap 1m. `topic` (incl. subtopics) or `series` (a,b); `pinned`: only pinned series.",
+        "≤ 200 series as a table: last, change 1d/1m/1y/5y (`%` series in pb), 52w range, volume ×3m avg, max gap 1m, rise good/bad. `topic` (incl. subtopics) or `series` (a,b); `pinned`: only pinned ones.",
         &[],
         Some("series_snapshot"),
     ),
@@ -266,7 +266,7 @@ pub static TOOLS: &[ToolDef] = &[
     tool(
         "upsert_series",
         Write,
-        "Create or update a time series (merge). `name` is required for a new series; `topics` replaces the links; `connector` {kind, params, transform} syncs it daily; `pinned`: on the dashboard.",
+        "Create or update a series (merge): `name` required if new; `topics` replaces links; `connector` {kind, params, transform} syncs daily; `pinned`: on dashboard; `polarity`: up_good/up_bad/neutral.",
         &[SERIES],
         Some("upsert_series"),
     ),

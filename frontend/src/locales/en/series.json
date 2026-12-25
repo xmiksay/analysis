@@ -8,6 +8,14 @@
   "unit": "Unit",
   "unitHint": "Free text, at most 40 characters: CZK, %, USD bn. Empty: none.",
   "unitIs": "unit {unit}",
+  "polarity": "A rise is",
+  "polarityHint": "Whether a rise is good news from this space's viewpoint (a higher mortgage rate is bad for a borrower, good for a bank). It colors the changes: favorable green, unfavorable red, a neutral series without color.",
+  "polarities": {
+    "up_good": "good",
+    "up_bad": "bad",
+    "neutral": "neutral"
+  },
+  "polarityIs": "a rise is {what}",
   "topics": "Topics",
   "description": "Description",
   "descriptionHint": "{n} / {max} characters",

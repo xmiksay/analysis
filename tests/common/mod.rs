@@ -136,6 +136,25 @@ pub struct TestDb {
 }
 
 impl TestDb {
+    /// Rolls back the migration `name` and every one after it; how many. By
+    /// name, not by count: a new migration leaves the other tests' targets alone.
+    pub async fn roll_back_through(&self, name: &str) -> usize {
+        use analysis::migration::{Migrator, MigratorTrait};
+        let all = Migrator::migrations();
+        let at = all
+            .iter()
+            .position(|m| m.name() == name)
+            .unwrap_or_else(|| panic!("no migration {name}"));
+        let n = all.len() - at;
+        Migrator::down(
+            &self.conn,
+            Some(u32::try_from(n).expect("a few migrations")),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("roll back through {name}: {e}"));
+        n
+    }
+
     /// A fresh schema with every migration applied.
     pub async fn new() -> Self {
         let db = Self::empty().await;

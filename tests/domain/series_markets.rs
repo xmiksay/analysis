@@ -1,5 +1,6 @@
 //! Phase 12 C: `pinned` series, the snapshot's `pinned` / `spark` filters and
-//! row topics, its per-process cache, 200 rows with the total matched.
+//! row topics, its per-process cache, 200 rows with the total matched; phase
+//! 13: a series' `polarity` (a merge field, in the snapshot rows).
 
 use axum::http::{Method, StatusCode};
 use chrono::{Datelike, Duration, Utc};
@@ -72,6 +73,58 @@ async fn pinned_is_a_merge_field_and_a_snapshot_filter() {
     );
     let pinned = c.json("/api/series/snapshot?pinned=true").await;
     assert_eq!(slugs(&pinned), ["c"]);
+}
+
+#[tokio::test]
+async fn polarity_is_a_merge_field_defaulting_to_neutral() {
+    let c = Ctx::new("markets").await;
+    let s = c.ok("/api/series/rate", json!({"name": "Rate"})).await;
+    assert_eq!(s["polarity"], "neutral");
+    let res = c
+        .call(
+            Method::POST,
+            "/api/series",
+            Some(json!({"slug": "gdp", "name": "GDP", "polarity": "up_good"})),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.text());
+    assert_eq!(res.json()["polarity"], "up_good");
+    let s = c
+        .ok("/api/series/rate", json!({"polarity": "up_bad"}))
+        .await;
+    assert_eq!(s["polarity"], "up_bad");
+    // Omitted: kept.
+    assert_eq!(
+        c.ok("/api/series/rate", json!({"unit": "%"})).await["polarity"],
+        "up_bad"
+    );
+    assert_eq!(c.json("/api/series/rate").await["polarity"], "up_bad");
+    let list = c.json("/api/series").await;
+    let items: Vec<&Value> = list["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|i| &i["polarity"])
+        .collect();
+    assert_eq!(items, [&json!("up_good"), &json!("up_bad")]);
+    let snap = c.json("/api/series/snapshot").await;
+    assert_eq!(slugs(&snap), ["gdp", "rate"]);
+    assert_eq!(
+        (&snap["rows"][0]["polarity"], &snap["rows"][1]["polarity"]),
+        (&json!("up_good"), &json!("up_bad"))
+    );
+    // `null`: back to neutral; the cached snapshot is dropped by the write.
+    assert_eq!(
+        c.ok("/api/series/rate", json!({"polarity": null})).await["polarity"],
+        "neutral"
+    );
+    let snap = c.json("/api/series/snapshot").await;
+    assert_eq!(snap["rows"][1]["polarity"], "neutral");
+    // An unknown value is a malformed body, like every typed enum (docs/api.md).
+    let res = c.put("/api/series/rate", json!({"polarity": "up"})).await;
+    assert_eq!(res.json()["code"], "bad_request");
+    assert_eq!(res.status, StatusCode::BAD_REQUEST, "{}", res.text());
+    assert_eq!(c.json("/api/series/rate").await["polarity"], "neutral");
 }
 
 #[tokio::test]

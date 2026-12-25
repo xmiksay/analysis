@@ -50,6 +50,9 @@ describe("markets overview", () => {
     expect(repo.find("[data-test=spark]").attributes("aria-label")).toBe("Repo: the last close of each week, 3 weeks");
     expect(repo.find("[data-test=spark] path").attributes("d")).toMatch(/^M1,/);
 
+    // Neutral by default: muted both ways, the arrow kept.
+    expect(repo.find("[data-test=m1] [data-tone]").attributes("data-tone")).toBe("neutral");
+
     const nvda = wrapper.find("[data-test=row-nvda]");
     expect(nvda.find("[data-test=d1]").text()).toBe("↑ +1.50 %");
     expect(nvda.find("[data-test=y1]").text()).toBe("↓ −10.00 %");
@@ -61,6 +64,52 @@ describe("markets overview", () => {
     expect(nvda.find("[data-test=no-spark]").exists()).toBe(true);
     // The overview is its own nav section, not also Series.
     expect(wrapper.find("[data-test=nav] [aria-current=page]").text()).toBe("Markets");
+  });
+
+  it("colors the changes by each series' polarity, with the arrow; no change stays neutral", async () => {
+    mockApi({
+      "GET /api/series/snapshot?spark=true": snapshot([
+        snapshotRow("mortgage", { polarity: "up_bad", change_1d: 0.25, change_1m: -0.5, change_1y: 0 }),
+        snapshotRow("gdp", { polarity: "up_good", change_1d: 1, change_1m: -2 }),
+        snapshotRow("fx", { change_1d: 1, change_1m: -2 }),
+      ]),
+    });
+    const { wrapper } = await mountApp("/markets", spaceCtx("viewer"));
+    const tones = (slug: string) =>
+      ["d1", "m1", "y1"].map((c) => {
+        const el = wrapper.find(`[data-test=row-${slug}] [data-test=${c}] [data-test=change]`);
+        return [el.attributes("data-tone"), el.text().slice(0, 1), el.classes().find((k) => k.startsWith("text-"))];
+      });
+    expect(tones("mortgage")).toEqual([
+      ["bad", "↑", "text-red-700"],
+      ["good", "↓", "text-green-700"],
+      ["neutral", "→", "text-slate-600"],
+    ]);
+    expect(tones("gdp").slice(0, 2)).toEqual([
+      ["good", "↑", "text-green-700"],
+      ["bad", "↓", "text-red-700"],
+    ]);
+    expect(tones("fx").slice(0, 2)).toEqual([
+      ["neutral", "↑", "text-slate-600"],
+      ["neutral", "↓", "text-slate-600"],
+    ]);
+    // Good or bad also in words: a tooltip and screen-reader text; none when neutral.
+    const words = (slug: string) =>
+      ["d1", "m1", "y1"].map((c) => {
+        const el = wrapper.find(`[data-test=row-${slug}] [data-test=${c}] [data-test=change]`);
+        const sr = el.find("[data-test=tone]");
+        return [el.attributes("title") ?? null, sr.exists() ? [sr.text(), sr.classes()] : null];
+      });
+    expect(words("mortgage")).toEqual([
+      ["unfavourable", [", unfavourable", ["sr-only"]]],
+      ["favourable", [", favourable", ["sr-only"]]],
+      [null, null],
+    ]);
+    expect(words("fx").slice(0, 2)).toEqual([
+      [null, null],
+      [null, null],
+    ]);
+    expect(wrapper.find("[data-test=row-gdp] [data-test=d1]").text()).toBe("↑ +1.00 %, favourable");
   });
 
   it("says how many series a truncated snapshot leaves out", async () => {
@@ -99,6 +148,14 @@ describe("dashboard markets widget", () => {
     expect(wrapper.find("[data-test=overview-link]").attributes("href")).toBe("/markets");
   });
 
+  it("colors the widget's changes by polarity", async () => {
+    dashboard([snapshotRow("rate", { polarity: "up_bad", change_1d: 0.1, change_1m: -0.2 }), snapshotRow("eur", { polarity: "up_good", change_1d: 0.1, change_1m: 0 })]);
+    const { wrapper } = await mountApp("/", spaceCtx("viewer"));
+    const tones = (slug: string) => wrapper.findAll(`[data-test=pinned-${slug}] [data-test=change]`).map((c) => c.attributes("data-tone"));
+    expect(tones("rate")).toEqual(["bad", "good"]);
+    expect(tones("eur")).toEqual(["good", "neutral"]);
+  });
+
   it("shows a failed read", async () => {
     mockApi({
       "GET /api/work-queue": { body: { new_news: 0, stale: [], failed_series: [] } },
@@ -120,6 +177,46 @@ describe("dashboard markets widget", () => {
     const editor = await mountApp("/", spaceCtx("editor"));
     expect(editor.wrapper.find("[data-test=markets-widget]").exists()).toBe(false);
     expect(editor.wrapper.find("[data-test=pin-hint]").exists()).toBe(true);
+  });
+});
+
+describe("a series' polarity", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("is chosen in the edit form (a merge write of the field) and shown on the series page", async () => {
+    const puts: unknown[] = [];
+    let stored = series("s");
+    mockApi({
+      "GET /api/series/s": () => ({ body: stored }),
+      "PUT /api/series/s": (body) => {
+        puts.push(body);
+        stored = series("s", { polarity: "up_bad" });
+        return { body: stored };
+      },
+      "POST /api/render": { text: '<svg xmlns="http://www.w3.org/2000/svg"/>' },
+      "GET /api/series/s/points?limit=100": { body: { series: "s", unit: "", bucket: "none", points: [], truncated: false } },
+    });
+    const { wrapper, router } = await mountApp("/series/s/edit", spaceCtx("editor"));
+    const select = wrapper.find("[data-test=polarity]");
+    expect((select.element as HTMLSelectElement).value).toBe("neutral");
+    expect(select.findAll("option").map((o) => o.text())).toEqual(["neutral", "good", "bad"]);
+    await select.setValue("up_bad");
+    await submit(wrapper, "series-form");
+    expect(puts).toEqual([{ polarity: "up_bad" }]);
+    await arrive(router, "/series/s");
+    expect(wrapper.find("[data-test=polarity]").text()).toBe("a rise is bad");
+  });
+
+  it("is neutral for a new series and not shown on its page", async () => {
+    mockApi({
+      "GET /api/series/s": { body: series("s") },
+      "POST /api/render": { text: '<svg xmlns="http://www.w3.org/2000/svg"/>' },
+      "GET /api/series/s/points?limit=100": { body: { series: "s", unit: "", bucket: "none", points: [], truncated: false } },
+    });
+    const created = await mountApp("/new/series", spaceCtx("editor"));
+    expect((created.wrapper.find("[data-test=polarity]").element as HTMLSelectElement).value).toBe("neutral");
+    const { wrapper } = await mountApp("/series/s", spaceCtx("viewer"));
+    expect(wrapper.find("[data-test=polarity]").exists()).toBe(false);
   });
 });
 

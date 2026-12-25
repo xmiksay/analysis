@@ -1,4 +1,4 @@
-import type { ChangeUnit, SeriesSnapshotRow, Topic } from "@/api/types";
+import type { ChangeUnit, SeriesPolarity, SeriesSnapshotRow, Topic } from "@/api/types";
 import type { TopicNode } from "./tree";
 
 // The markets overview (`/markets`) and the dashboard's widget, over `GET /api/series/snapshot`.
@@ -53,6 +53,18 @@ export function groupRows(rows: readonly SeriesSnapshotRow[], tree: readonly Top
 /** The direction of a change: drawn as an arrow beside its color, never by color alone. */
 export type Direction = "up" | "down" | "flat";
 export const ARROWS: Record<Direction, string> = { up: "↑", down: "↓", flat: "→" };
+
+/** How a change reads from the space's viewpoint: its color (the arrow tells the direction). */
+export type Tone = "good" | "bad" | "neutral";
+
+/**
+ * The tone of a change of `dir` for a series of `polarity`: `up_good` makes a rise good and a fall bad, `up_bad` the
+ * reverse; `neutral` and no change at all are neutral.
+ */
+export function changeTone(dir: Direction, polarity: SeriesPolarity): Tone {
+  if (dir === "flat" || polarity === "neutral") return "neutral";
+  return (dir === "up") === (polarity === "up_good") ? "good" : "bad";
+}
 
 /**
  * A change as read: its direction and the signed number with 2 decimals and its unit (`%`, or the percentage

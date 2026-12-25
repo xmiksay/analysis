@@ -94,6 +94,7 @@ export type SeriesCreate = Schemas["SeriesCreate"];
 export type SeriesInput = Schemas["SeriesInput"];
 export type SeriesRef = Schemas["SeriesRef"];
 export type SeriesSummary = Schemas["SeriesSummary"];
+export type SeriesPolarity = Schemas["SeriesPolarity"];
 export type SearchKind = Schemas["SearchKind"];
 export type NewShare = Schemas["NewShare"];
 export type ShareInput = Schemas["ShareInput"];

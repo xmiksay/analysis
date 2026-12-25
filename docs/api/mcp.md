@@ -65,7 +65,7 @@ the OpenAPI document; its output schema is the REST operation's `200` (`sync_ser
 | `get_series` | viewer | `slug` | a series with topics, point count, first / last point, its connector, attribution and sync state |
 | `get_points` | viewer | `slug` | `GET /api/series/{slug}/points`: `from`, `to` (dates, RFC 3339, `now`, `-30d` / `-6m` / `-1y`), `bucket`, `fn`, `limit`, `field` (`close` / `open` / `high` / `low` / `volume` / `gap_pct`); points with their OHLCV, buckets with their candle |
 | `query_series` | viewer | `slug` | `GET /api/series/{slug}/query`: one number (`fn`) of a `field` over a period with the first / last (min / max) point it rests on; `gap_max`, `gaps` (`threshold` %, default 2: ≤ 100 newest first) |
-| `series_snapshot` | viewer | | `GET /api/series/snapshot`: `topic` (incl. subtopics) and / or `series` (`a,b`), `pinned`, `spark`, ≤ 200 rows with `total`; the text is a markdown table, then the JSON ([`series.md`](series.md#snapshot)) |
+| `series_snapshot` | viewer | | `GET /api/series/snapshot`: `topic` (incl. subtopics) and / or `series` (`a,b`), `pinned`, `spark`, ≤ 200 rows with `total`; the text is a markdown table (its last column `Rise`: whether a rise is good), then the JSON ([`series.md`](series.md#snapshot)) |
 | `upsert_skill` | editor | `slug` | `PUT /api/skills/{slug}` (phase 13; a changed text stores a version; no MCP delete or restore) |
 | `upsert_tag` | editor | `slug` | `PUT /api/tags/{slug}` |
 | `upsert_topic` | editor | `slug` | `PUT /api/topics/{slug}` |
@@ -78,7 +78,7 @@ the OpenAPI document; its output schema is the REST operation's `200` (`sync_ser
 | `upsert_feed` | editor | (`url` in the body) | `PUT /api/feeds` |
 | `set_source` | editor | `domain` | `PUT /api/sources/{domain}` |
 | `refetch_source_articles` | editor | `domain` | `POST /api/sources/{domain}/refetch` |
-| `upsert_series` | editor | `slug` | `PUT /api/series/{slug}` (`connector` `{kind, params, transform}`: [`series.md`](series.md#connectors); `pinned`: on the dashboard) |
+| `upsert_series` | editor | `slug` | `PUT /api/series/{slug}` (`name` required for a new series; `topics` replaces the links; `connector` `{kind, params, transform}`: [`series.md`](series.md#connectors); `pinned`: on the dashboard; `polarity`: `up_good` / `up_bad` / `neutral`) |
 | `write_points` | editor | `slug` | `POST /api/series/{slug}/points` (≤ 10 000 points `{ts, value, open?, high?, low?, volume?}`, upserted by time, whole) |
 | `sync_series` | editor | `slug` | `POST /api/series/{slug}/sync` (`backfill`): starts a sync in the background → `{series, backfill}`; `get_series` shows the outcome |
 | `remove_tag` | editor + switch | `slug` | `DELETE /api/tags/{slug}` |

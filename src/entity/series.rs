@@ -1,5 +1,7 @@
 use sea_orm::entity::prelude::*;
 
+use crate::domain::kinds::SeriesPolarity;
+
 /// A space-global time series (keyed by slug), linked M:N to topics.
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
 #[sea_orm(table_name = "series")]
@@ -35,6 +37,8 @@ pub struct Model {
     pub synced_points: Option<i32>,
     /// Shown on the dashboard's markets widget (phase 12 C).
     pub pinned: bool,
+    /// Whether a rise is good (phase 13): colours the changes.
+    pub polarity: SeriesPolarity,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

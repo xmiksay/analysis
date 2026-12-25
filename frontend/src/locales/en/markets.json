@@ -7,6 +7,10 @@
   "truncated": "{n} of the {total} series are not shown (only the first 200 by slug fit).",
   "pp": "pp",
   "changedOn": "changed {date}",
+  "tones": {
+    "good": "favourable",
+    "bad": "unfavourable"
+  },
   "sparkLabel": "{name}: the last close of each week, {n} weeks",
   "columns": {
     "name": "Series",

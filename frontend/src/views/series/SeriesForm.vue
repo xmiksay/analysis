@@ -3,7 +3,7 @@ import { computed, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
 import { get } from "@/api/client";
-import type { Series, SeriesInput } from "@/api/types";
+import type { Series, SeriesInput, SeriesPolarity } from "@/api/types";
 import LoadState from "@/components/content/LoadState.vue";
 import MarkdownEditor from "@/components/editor/MarkdownEditor.vue";
 import Field from "@/components/form/Field.vue";
@@ -28,9 +28,19 @@ const notice = useNoticeStore();
 const load = useAction();
 const f = useEditForm<Model>();
 
-type Model = { slug: string; name: string; unit: string; description: string; topics: string[]; pinned: boolean; connector: ConnectorModel };
+type Model = {
+  slug: string;
+  name: string;
+  unit: string;
+  description: string;
+  topics: string[];
+  pinned: boolean;
+  polarity: SeriesPolarity;
+  connector: ConnectorModel;
+};
 /** docs/api/series.md → Series. */
 const UNIT_MAX = 40;
+const POLARITIES: readonly SeriesPolarity[] = ["neutral", "up_good", "up_bad"];
 const DESCRIPTION_MAX = 2000;
 
 const creating = computed(() => !props.slug);
@@ -41,6 +51,7 @@ const toModel = (s: Series): Model => ({
   description: s.description,
   topics: [...s.topics],
   pinned: s.pinned,
+  polarity: s.polarity,
   connector: connectorModel(s.connector),
 });
 // `connector` is sent whole when it changed (the server replaces the stored one).
@@ -50,6 +61,7 @@ const toInput = (m: Model): SeriesInput => ({
   description: m.description,
   topics: [...m.topics].sort(),
   pinned: m.pinned,
+  polarity: m.polarity,
   connector: connectorInput(m.connector),
 });
 
@@ -71,7 +83,7 @@ async function init(): Promise<void> {
     if (slug !== props.slug || detail?.slug !== slug) return;
     f.start(toModel(detail));
   } else {
-    f.start({ slug: "", name: "", unit: "", description: "", topics: [], pinned: false, connector: connectorModel(null) });
+    f.start({ slug: "", name: "", unit: "", description: "", topics: [], pinned: false, polarity: "neutral", connector: connectorModel(null) });
   }
 }
 watch(() => props.slug, () => void load.run(init), { immediate: true });
@@ -108,6 +120,11 @@ function submit() {
         </Field>
         <Field v-slot="{ control }" :label="t('series.unit')" :hint="t('series.unitHint')" :error="f.fieldError('unit')" name="unit">
           <input v-bind="control" v-model="f.model.value.unit" class="input max-w-xs" :maxlength="UNIT_MAX" data-test="unit" />
+        </Field>
+        <Field v-slot="{ control }" :label="t('series.polarity')" :hint="t('series.polarityHint')" name="polarity">
+          <select v-bind="control" v-model="f.model.value.polarity" class="input max-w-xs" data-test="polarity">
+            <option v-for="p in POLARITIES" :key="p" :value="p">{{ t(`series.polarities.${p}`) }}</option>
+          </select>
         </Field>
         <Field :label="t('series.topics')" :error="f.fieldError('topics')" name="topics">
           <TopicCheckboxes v-model="f.model.value.topics" />

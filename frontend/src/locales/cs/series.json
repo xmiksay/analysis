@@ -8,6 +8,14 @@
   "unit": "Jednotka",
   "unitHint": "Volný text, nejvýše 40 znaků: CZK, %, USD mld. Prázdné: bez jednotky.",
   "unitIs": "jednotka {unit}",
+  "polarity": "Růst je",
+  "polarityHint": "Zda je růst z pohledu tohoto prostoru dobrá zpráva (vyšší sazba hypotéky je špatná pro dlužníka, dobrá pro banku). Podle toho se barví změny: příznivá zeleně, nepříznivá červeně, u neutrální řady bez barvy.",
+  "polarities": {
+    "up_good": "dobrý",
+    "up_bad": "špatný",
+    "neutral": "neutrální"
+  },
+  "polarityIs": "růst je {what}",
   "topics": "Témata",
   "description": "Popis",
   "descriptionHint": "{n} / {max} znaků",
