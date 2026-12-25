@@ -118,7 +118,7 @@ const TEXT_ATTRIBUTES: &[&str] = &["aria-label", "aria-roledescription", "font-f
 fn simple(value: &str) -> bool {
     value.chars().all(|c| {
         c.is_ascii_alphanumeric()
-            || c.is_whitespace()
+            || c.is_ascii_whitespace()
             || matches!(
                 c,
                 '#' | '.' | ',' | '%' | '(' | ')' | '+' | '-' | '_' | ':' | ';' | '/'
@@ -152,9 +152,11 @@ fn calls_ok(value: &str) -> bool {
     let mut rest = value;
     while let Some(at) = rest.find('(') {
         let before = &rest[..at];
+        // The byte after the last non-name char: it may be multi-byte (NBSP passes `simple`).
         let name_start = before
-            .rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
-            .map_or(0, |i| i + 1);
+            .char_indices()
+            .rfind(|&(_, c)| !(c.is_ascii_alphanumeric() || c == '-'))
+            .map_or(0, |(i, c)| i + c.len_utf8());
         let name = before[name_start..].to_ascii_lowercase();
         if !FUNCTIONS.contains(&name.as_str()) {
             return false;
@@ -385,5 +387,7 @@ pub fn sanitize(svg: &str) -> Result<String, Refused> {
     }
 }
 
+#[cfg(test)]
+mod multibyte_tests;
 #[cfg(test)]
 mod tests;
