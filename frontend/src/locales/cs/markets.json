@@ -23,7 +23,8 @@
     "range": "52t min – max",
     "volume": "Obj. ×3m",
     "gap": "Max. gap 1m",
-    "spark": "52 týdnů"
+    "spark": "52 týdnů",
+    "sparkNarrow": "52t"
   },
   "widget": "Trhy",
   "fullOverview": "Celý přehled →",

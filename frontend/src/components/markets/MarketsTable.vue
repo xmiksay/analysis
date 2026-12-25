@@ -2,7 +2,7 @@
 import { useI18n } from "vue-i18n";
 import type { SeriesSnapshotRow } from "@/api/types";
 import { topicPath } from "@/content/links";
-import { columnClass, COLUMNS, formatChange } from "@/content/markets";
+import { columnClass, COLUMNS, formatChange, NARROW_SPARK } from "@/content/markets";
 import { formatPointTime, formatValue, seriesPath } from "@/content/series";
 import Change from "./Change.vue";
 import Sparkline from "./Sparkline.vue";
@@ -55,6 +55,9 @@ const gap = (v: number) => formatChange(v, "pct", locale.value, t("markets.pp"))
           <span v-else class="text-slate-400">–</span>
         </td>
         <td class="py-2 pr-3" data-test="d1"><Change :value="r.change_1d" :unit="r.change_unit" :polarity="r.polarity" /></td>
+        <td class="w-[60px] py-2 pr-3" :class="columnClass('sparkNarrow')" data-test="spark-narrow-cell">
+          <Sparkline :values="r.spark ?? []" :label="t('markets.sparkLabel', { name: r.name, n: r.spark?.length ?? 0 })" v-bind="NARROW_SPARK" />
+        </td>
         <td class="py-2 pr-3" :class="columnClass('m1')" data-test="m1"><Change :value="r.change_1m" :unit="r.change_unit" :polarity="r.polarity" /></td>
         <td class="py-2 pr-3" :class="columnClass('y1')" data-test="y1"><Change :value="r.change_1y" :unit="r.change_unit" :polarity="r.polarity" /></td>
         <td class="py-2 pr-3" :class="columnClass('y5')" data-test="y5"><Change :value="r.change_5y" :unit="r.change_unit" :polarity="r.polarity" /></td>

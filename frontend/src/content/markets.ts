@@ -94,14 +94,16 @@ export function sparkPath(values: readonly number[], width: number, height: numb
 }
 
 /**
- * The overview's columns and the breakpoint each shows from (`null`: always). A phone (< 640 px) keeps name, last and
- * 1d — the table then fits 360 px with no sideways scroll —, `sm` adds 1m / 1y, `md` the sparkline, `lg` the rest.
+ * The overview's columns and the breakpoint each shows from (`null`: always) or hides from (`until`). A phone
+ * (< 640 px) keeps name, last, 1d and a narrow sparkline right after it — the table then fits 360 px with no sideways
+ * scroll —, `sm` adds 1m / 1y, `md` swaps the narrow sparkline for the wide one at the end, `lg` adds the rest.
  */
 export const COLUMNS = [
   { key: "name", from: null },
   { key: "topic", from: "lg" },
   { key: "last", from: null },
   { key: "d1", from: null },
+  { key: "sparkNarrow", from: null, until: "md" },
   { key: "m1", from: "sm" },
   { key: "y1", from: "sm" },
   { key: "y5", from: "lg" },
@@ -114,9 +116,14 @@ export type ColumnKey = (typeof COLUMNS)[number]["key"];
 
 // Whole class names: Tailwind only generates the ones it finds spelled out in the sources.
 const SHOW_FROM = { sm: "hidden sm:table-cell", md: "hidden md:table-cell", lg: "hidden lg:table-cell" } as const;
+const HIDE_FROM = { md: "md:hidden" } as const;
 
-/** The cell classes of a column: hidden below its breakpoint. */
+/** The cell classes of a column: hidden below its breakpoint, or from it on. */
 export function columnClass(key: ColumnKey): string {
-  const from = COLUMNS.find((c) => c.key === key)?.from;
-  return from ? SHOW_FROM[from] : "";
+  const col = COLUMNS.find((c) => c.key === key);
+  if (col && "until" in col) return HIDE_FROM[col.until];
+  return col?.from ? SHOW_FROM[col.from] : "";
 }
+
+/** The narrow sparkline's box (a phone's column after 1d, the compact widgets), in px. */
+export const NARROW_SPARK = { width: 60, height: 20 } as const;

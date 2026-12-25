@@ -47,8 +47,8 @@ describe("markets overview", () => {
     expect(repo.find("[data-test=d1]").text()).toBe("→ 0.00 pp");
     expect(repo.find("[data-test=m1] [data-dir]").attributes("data-dir")).toBe("down");
     expect(repo.find("[data-test=m1]").text()).toBe("↓ −0.25 pp");
-    expect(repo.find("[data-test=spark]").attributes("aria-label")).toBe("Repo: the last close of each week, 3 weeks");
-    expect(repo.find("[data-test=spark] path").attributes("d")).toMatch(/^M1,/);
+    expect(repo.find("[data-test=spark-cell] [data-test=spark]").attributes("aria-label")).toBe("Repo: the last close of each week, 3 weeks");
+    expect(repo.find("[data-test=spark-cell] [data-test=spark] path").attributes("d")).toMatch(/^M1,/);
 
     // Neutral by default: muted both ways, the arrow kept.
     expect(repo.find("[data-test=m1] [data-tone]").attributes("data-tone")).toBe("neutral");
@@ -58,9 +58,13 @@ describe("markets overview", () => {
     expect(nvda.find("[data-test=y1]").text()).toBe("↓ −10.00 %");
     expect(nvda.find("[data-test=y5]").text()).toBe("–");
     expect(nvda.find("[data-test=y5]").classes()).toContain("hidden");
-    // A phone (< sm) keeps name, last and 1d; the rest shows from its breakpoint, header and cells alike.
+    // A phone (< sm) keeps name, last, 1d and the narrow sparkline; the rest shows from its breakpoint, header and
+    // cells alike.
     const shown = wrapper.findAll("[data-test=group-cnb] th").filter((th) => !th.classes().includes("hidden"));
-    expect(shown.map((th) => th.attributes("data-col"))).toEqual(["name", "last", "d1"]);
+    expect(shown.map((th) => th.attributes("data-col"))).toEqual(["name", "last", "d1", "sparkNarrow"]);
+    const narrow = repo.find("[data-test=spark-narrow-cell]");
+    expect(narrow.classes()).toContain("md:hidden");
+    expect(narrow.find("[data-test=spark]").attributes("width")).toBe("60");
     expect(nvda.find("[data-test=m1]").classes()).toEqual(expect.arrayContaining(["hidden", "sm:table-cell"]));
     expect(nvda.find("[data-test=y1]").classes()).toEqual(expect.arrayContaining(["hidden", "sm:table-cell"]));
     expect(nvda.find("[data-test=spark-cell]").classes()).toEqual(expect.arrayContaining(["hidden", "md:table-cell"]));
@@ -154,7 +158,11 @@ describe("dashboard markets widget", () => {
     expect(row.find("a").attributes("href")).toBe("/series/eur");
     expect(row.find("[data-test=last]").text()).toBe("25 CZK");
     expect(row.findAll("[data-test=change]").map((c) => c.text())).toEqual(["↓ −0.50 %", "↑ +1.00 %"]);
-    expect(row.find("[data-test=spark]").exists()).toBe(true);
+    expect(row.find("[data-test=spark]").attributes("width")).toBe("60");
+    // One line on a phone: the name truncates, 1m only from sm.
+    expect(row.classes()).not.toContain("flex-wrap");
+    expect(row.find("[data-test=name]").classes()).toEqual(expect.arrayContaining(["min-w-0", "truncate"]));
+    expect(row.find("[data-test=m1]").classes()).toEqual(expect.arrayContaining(["hidden", "sm:flex"]));
     expect(wrapper.find("[data-test=overview-link]").attributes("href")).toBe("/markets");
   });
 

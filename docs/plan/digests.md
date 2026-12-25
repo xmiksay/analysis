@@ -159,7 +159,8 @@ PWA on Android or iOS and is out of scope (the widget JSON of B serves native wi
   (`no-cache`: a changed worker is picked up on the next visit).
 - **Today** `/today` (menu, the manifest's start page): phone first — today's date, the latest digest
   (`LatestDigest`: title linking the detail, run time, summary) and the pinned series (`MarketsWidget compact`:
-  name, last value, the 1d change colored by polarity; no 1m, no sparkline), then a link to the dashboard.
+  name, last value, the 1d change colored by polarity, a narrow sparkline — since 2026-12-25, see
+  [`series-connectors.md`](series-connectors.md); no 1m), then a link to the dashboard.
   The normal session (never a feed token), the existing stores and endpoints, cs + en, dark mode.
 
 ## Not in this phase

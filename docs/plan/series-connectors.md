@@ -158,6 +158,13 @@ which providers have a key. A key is never readable back; beside it, unencrypted
 the provider's `key_missing` / `key_unreadable` series due at once, as the CLI does; a series' such error links an
 admin to the tab. Reference: [`../api/series.md`](../api/series.md#connectors).
 
+Decided 2026-12-25 (after v0.7.2): **sparklines back on phones**. PR #46 hid the sparkline below `md` and the Today
+widget fetched none (`spark=false`), so a phone showed no trend at all. A phone's overview row is now name, last, 1d
+and a **narrow sparkline (60 px) right after 1d** (`COLUMNS` `sparkNarrow`, hidden from `md`, where the wide one at
+the end takes over); 1m / 1y stay hidden below `sm`. The dashboard and Today widgets fetch sparklines again and keep
+a row on one line (name truncated with an ellipsis, the full name in its `title`): name, last, 1d, the narrow
+sparkline; the dashboard adds 1m from `sm`, Today never shows it.
+
 Decided 2026-12-25 (after v0.7.2): **change windows anchored at the last point**. 1m / 1y / 5y counted from now
 showed a monthly series' 1m as `+0.00` (its last point was the base) and a stale one as no move. The change over a
 window is now the last value against the point at or before (**the last point's instant − the window**), `null`

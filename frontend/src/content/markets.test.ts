@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { SnapshotTopic } from "@/api/types";
 import { snapshotRow, topic } from "@/test/content";
-import { changeTone, columnClass, COLUMNS, formatChange, groupRows, sparkPath } from "./markets";
+import { changeTone, columnClass, COLUMNS, formatChange, groupRows, NARROW_SPARK, sparkPath } from "./markets";
 import { buildTree } from "./tree";
 
 const tp = (slug: string): SnapshotTopic => ({ slug, title: slug.toUpperCase() });
@@ -74,9 +74,14 @@ describe("markets formatting", () => {
     expect(sparkPath([], 10, 6)).toBeNull();
   });
 
-  it("keeps only name, last and 1d on a phone; 1m / 1y from sm, the sparkline from md, the rest from lg", () => {
+  it("keeps name, last, 1d and a narrow sparkline on a phone; 1m / 1y from sm, the wide sparkline from md, the rest from lg", () => {
     const always = COLUMNS.filter((c) => columnClass(c.key) === "").map((c) => c.key);
     expect(always).toEqual(["name", "last", "d1"]);
+    // The narrow sparkline follows 1d and gives way to the wide one at md.
+    const keys = COLUMNS.map((c) => c.key);
+    expect(keys.indexOf("sparkNarrow")).toBe(keys.indexOf("d1") + 1);
+    expect(columnClass("sparkNarrow")).toBe("md:hidden");
+    expect(NARROW_SPARK.width).toBe(60);
     const from = (bp: string) => COLUMNS.filter((c) => columnClass(c.key) === `hidden ${bp}:table-cell`).map((c) => c.key);
     expect(from("sm")).toEqual(["m1", "y1"]);
     expect(from("md")).toEqual(["spark"]);

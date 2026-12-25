@@ -23,7 +23,8 @@
     "range": "52w min – max",
     "volume": "Vol ×3m",
     "gap": "Max gap 1m",
-    "spark": "52 weeks"
+    "spark": "52 weeks",
+    "sparkNarrow": "52w"
   },
   "widget": "Markets",
   "fullOverview": "Full overview →",

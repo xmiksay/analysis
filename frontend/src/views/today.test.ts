@@ -3,16 +3,16 @@ import { mockApi, mountApp, pageCalls, spaceCtx } from "@/test/helpers";
 import { digestSummary, page, snapshotRow } from "@/test/content";
 
 const RUN = "2026-12-24T06:00:00Z";
-const PINNED = "GET /api/series/snapshot?pinned=true&spark=false";
+const PINNED = "GET /api/series/snapshot?pinned=true&spark=true";
 const snapshot = (rows: ReturnType<typeof snapshotRow>[]) => ({ body: { as_of: RUN, rows, total: rows.length, truncated: false } });
 
 describe("today", () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it("shows the latest digest and the pinned series with their 1d change only", async () => {
+  it("shows the latest digest and the pinned series with their 1d change and sparkline", async () => {
     const fn = mockApi({
       "GET /api/digests?limit=1": { body: page([digestSummary(RUN, { title: "Morning run", summary: "All **calm**" })]) },
-      [PINNED]: snapshot([snapshotRow("cnb", { name: "CNB rate", polarity: "up_bad", change_1d: 0.25, change_1m: -1 })]),
+      [PINNED]: snapshot([snapshotRow("cnb", { name: "CNB rate", polarity: "up_bad", change_1d: 0.25, change_1m: -1, spark: [1, 2, 3] })]),
     });
     const { wrapper } = await mountApp("/today", spaceCtx("viewer"));
     expect(pageCalls(fn)).toEqual(expect.arrayContaining(["GET /api/digests?limit=1", PINNED]));
@@ -31,7 +31,8 @@ describe("today", () => {
     const changes = row.findAll("[data-test=change]");
     expect(changes).toHaveLength(1);
     expect(changes[0]!.attributes("data-tone")).toBe("bad");
-    expect(row.find("svg").exists()).toBe(false);
+    expect(row.find("[data-test=spark]").attributes("width")).toBe("60");
+    expect(row.find("[data-test=m1]").exists()).toBe(false);
     expect(wrapper.find("[data-test=dashboard-link]").attributes("href")).toBe("/");
   });
 
@@ -51,7 +52,7 @@ describe("today", () => {
   });
 
   it("keeps the dashboard's markets widget in full", async () => {
-    mockApi({ "GET /api/series/snapshot?pinned=true&spark=true": snapshot([snapshotRow("cnb", { change_1d: 0.25, change_1m: -1, spark: [1, 2, 3] })]) });
+    mockApi({ [PINNED]: snapshot([snapshotRow("cnb", { change_1d: 0.25, change_1m: -1, spark: [1, 2, 3] })]) });
     const { wrapper } = await mountApp("/", spaceCtx("viewer"));
     expect(wrapper.findAll("[data-test=pinned-cnb] [data-test=change]")).toHaveLength(2);
   });
