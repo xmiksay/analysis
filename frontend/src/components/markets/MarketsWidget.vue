@@ -25,11 +25,12 @@ onMounted(() => void load.run(() => store.loadPinned()));
 </script>
 
 <template>
-  <section v-if="load.message.value" class="space-y-3" data-test="markets-widget">
+  <section v-if="load.message.value" class="min-w-0 space-y-3" data-test="markets-widget">
     <h2 class="text-lg font-semibold">{{ t("markets.widget") }}</h2>
     <p class="error" data-test="markets-error">{{ load.message.value }}</p>
   </section>
-  <section v-else-if="store.pinned?.rows.length" class="space-y-3" data-test="markets-widget">
+  <!-- `min-w-0`: a grid item (the dashboard) is otherwise as wide as its rows untruncated, wider than a phone. -->
+  <section v-else-if="store.pinned?.rows.length" class="min-w-0 space-y-3" data-test="markets-widget">
     <h2 class="text-lg font-semibold">{{ t("markets.widget") }}</h2>
     <ul class="divide-y divide-slate-200 text-sm dark:divide-slate-800">
       <li v-for="r in store.pinned.rows" :key="r.series" class="flex items-center gap-x-2 py-2 sm:gap-x-3" :data-test="`pinned-${r.series}`">

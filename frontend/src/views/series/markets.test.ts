@@ -163,6 +163,8 @@ describe("dashboard markets widget", () => {
     expect(row.classes()).not.toContain("flex-wrap");
     expect(row.find("[data-test=name]").classes()).toEqual(expect.arrayContaining(["min-w-0", "truncate"]));
     expect(row.find("[data-test=m1]").classes()).toEqual(expect.arrayContaining(["hidden", "sm:flex"]));
+    // A grid item of the dashboard: it may shrink below its untruncated rows, or a phone page widens.
+    expect(wrapper.find("[data-test=markets-widget]").classes()).toContain("min-w-0");
     expect(wrapper.find("[data-test=overview-link]").attributes("href")).toBe("/markets");
   });
 
