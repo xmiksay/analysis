@@ -90,9 +90,11 @@ pub async fn touch(db: &impl ConnectionTrait, id: Uuid) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The space's live shares: an expired one awaiting the purge does not count.
 pub async fn count(db: &impl ConnectionTrait, space_id: Uuid) -> Result<u64, DbErr> {
     share::Entity::find()
         .filter(Column::SpaceId.eq(space_id))
+        .filter(live())
         .count(db)
         .await
 }
