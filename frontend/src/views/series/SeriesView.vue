@@ -3,6 +3,7 @@ import { computed, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
 import ConfirmButton from "@/components/ConfirmButton.vue";
+import Backlinks from "@/components/content/Backlinks.vue";
 import DetailHeader from "@/components/content/DetailHeader.vue";
 import LoadState from "@/components/content/LoadState.vue";
 import Markdown from "@/components/content/Markdown.vue";
@@ -78,6 +79,7 @@ watch(() => props.slug, (slug) => void load.run(() => store.loadDetail(slug)), {
       <SeriesChart :slug="slug" :unit="s.unit" :ohlc="hasOhlc(s.last)" :volume="s.last?.volume != null" :revision="revision" />
       <PointsTable :slug="slug" :unit="s.unit" />
       <DeletePoints v-if="context.can('editor')" :slug="slug" />
+      <Backlinks :backlinks="s.backlinks" :total="s.backlinks_total" />
     </article>
   </LoadState>
 </template>

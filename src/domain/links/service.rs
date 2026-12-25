@@ -40,6 +40,29 @@ pub async fn replace(
     texts: &[(&str, &str)],
     changed: bool,
 ) -> Result<Vec<Warning>, AppError> {
+    replace_all(txn, space_id, from, texts, &[], changed).await
+}
+
+/// [`replace`] (always) with `extra` targets beside those of the texts: a
+/// digest's structured links, checked by its write (no warnings for them).
+pub async fn replace_with(
+    txn: &impl ConnectionTrait,
+    space_id: Uuid,
+    from: Source,
+    texts: &[(&str, &str)],
+    extra: &[Target],
+) -> Result<Vec<Warning>, AppError> {
+    replace_all(txn, space_id, from, texts, extra, true).await
+}
+
+async fn replace_all(
+    txn: &impl ConnectionTrait,
+    space_id: Uuid,
+    from: Source,
+    texts: &[(&str, &str)],
+    extra: &[Target],
+    changed: bool,
+) -> Result<Vec<Warning>, AppError> {
     let found: Vec<(&str, Extracted)> = texts.iter().map(|(f, md)| (*f, extract(md))).collect();
     let all = targets(found.iter().map(|(_, e)| e));
     let mut seen: HashSet<&CrossTarget> = HashSet::new();
@@ -53,7 +76,12 @@ pub async fn replace(
     if changed {
         let (own, other) = own_space(txn, space_id, &cross).await?;
         let mut stored = all.clone();
-        stored.extend(own.into_iter().filter(|t| !all.contains(t)));
+        let mut seen: HashSet<Target> = all.iter().cloned().collect();
+        for t in own.into_iter().chain(extra.iter().cloned()) {
+            if seen.insert(t.clone()) {
+                stored.push(t);
+            }
+        }
         repo::replace(txn, space_id, from, &stored, &other).await?;
     }
     let texts: Vec<&str> = texts.iter().map(|(_, md)| *md).collect();

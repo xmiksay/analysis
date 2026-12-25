@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use super::{Backlink, CrossTarget, Source, Target};
 use crate::domain::kinds::{LinkFrom, LinkTo};
-use crate::repo_util::Sql;
+use crate::repo_util::{Sql, run_key};
 
 /// Inserts `rows` (source, target space — `""` for the own one —, target) in
 /// one statement (arrays unnested: any number of rows).
@@ -124,6 +124,8 @@ pub async fn existing(
         q.bind(keys(LinkTo::Review)),
     );
     let attachments = q.bind(ids(LinkTo::Attachment));
+    let (series, digests) = (q.bind(keys(LinkTo::Series)), q.bind(keys(LinkTo::Digest)));
+    let run = run_key("run");
     q.push(&format!(
         "SELECT 'analysis' AS kind, slug AS key FROM analyses \
            WHERE space_id = {s} AND slug = ANY({analyses}::text[]) \
@@ -137,7 +139,10 @@ pub async fn existing(
            FROM pages p JOIN topics t ON t.space_id = p.space_id AND t.id = p.topic_id \
            WHERE p.space_id = {s} AND p.kind = 'review' AND t.slug = ANY({reviews}::text[]) \
          UNION ALL SELECT 'attachment', id::text FROM attachments \
-           WHERE space_id = {s} AND id = ANY({attachments}::uuid[])"
+           WHERE space_id = {s} AND id = ANY({attachments}::uuid[]) \
+         UNION ALL SELECT 'series', slug FROM series WHERE space_id = {s} AND slug = ANY({series}::text[]) \
+         UNION ALL SELECT 'digest', {run} FROM digests WHERE space_id = {s} \
+           AND run IN (SELECT k::timestamptz FROM unnest({digests}::text[]) AS k)"
     ));
     let found: Vec<Found> = q.all(db).await?;
     Ok(found
@@ -176,13 +181,14 @@ pub async fn backlinks(
         cond += &format!(" AND NOT (l.from_kind = {k} AND l.from_id = {id})");
     }
     // Every row has its source: the generated per-kind columns cascade from it.
+    let run = run_key("d.run");
     q.push(&format!(
         "SELECT l.from_kind AS kind, \
            CASE l.from_kind WHEN 'analysis' THEN a.slug WHEN 'news' THEN n.id::text \
-             WHEN 'attachment' THEN f.id::text \
+             WHEN 'attachment' THEN f.id::text WHEN 'digest' THEN {run} \
              WHEN 'overview_page' THEN t.slug || '/' || p.slug ELSE t.slug END AS key, \
            CASE l.from_kind WHEN 'analysis' THEN a.title WHEN 'news' THEN n.title \
-             WHEN 'attachment' THEN f.title \
+             WHEN 'attachment' THEN f.title WHEN 'digest' THEN d.title \
              WHEN 'overview_page' THEN p.title ELSE t.title END AS title, \
            count(*) OVER () AS total \
          FROM links l \
@@ -191,6 +197,7 @@ pub async fn backlinks(
          LEFT JOIN pages p ON p.space_id = l.space_id AND p.id = l.page_id \
          LEFT JOIN topics t ON t.space_id = p.space_id AND t.id = p.topic_id \
          LEFT JOIN attachments f ON f.space_id = l.space_id AND f.id = l.attachment_id \
+         LEFT JOIN digests d ON d.space_id = l.space_id AND d.id = l.digest_id \
          WHERE {cond} ORDER BY kind, title, key"
     ));
     q.paginate(limit, 0);

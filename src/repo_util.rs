@@ -73,6 +73,12 @@ pub fn subtree(space: &str, topic: &str) -> String {
     )
 }
 
+/// A digest's `run` column `col` as its key, `YYYY-MM-DDTHH:MM:SSZ`
+/// (`domain::digests::run_key`; runs are whole seconds).
+pub fn run_key(col: &str) -> String {
+    format!("to_char({col} AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,16 +1,19 @@
 //! The shared views: what a followed space (`/api/shared/{space}/…`, MCP
 //! with `space`) and the public pages show of a publisher. Only results —
-//! topics, overview pages, analyses that are not retracted —, never source
-//! material, reviews, tags, series or backlinks; texts made readable
-//! outside the publisher (`read::text`).
+//! topics, overview pages, analyses that are not retracted, digests —, never
+//! source material, reviews, tags, series (but a digest's frozen markets
+//! table) or backlinks; texts made readable outside the publisher
+//! (`read::text`).
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
 use super::SpaceRef;
+use crate::domain::digests::{DigestAnalysis, DigestPage};
 use crate::domain::kinds::{AnalysisRelevance, AnalysisStatus, Confidence, Impact};
 use crate::domain::links::CrossLink;
+use crate::domain::series::snapshot::SeriesSnapshot;
 
 /// A topic of a shared tree.
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -126,6 +129,36 @@ pub struct SharedAnalysisItem {
     pub keywords: Vec<String>,
     pub topics: Vec<String>,
     /// The summary's links to other spaces' records.
+    pub cross_links: Vec<CrossLink>,
+    pub updated_at: DateTime<Utc>,
+}
+
+/// A digest of a publisher (phase 14): its texts made readable, the links to
+/// shared records only, the frozen markets table.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SharedDigest {
+    pub space: SpaceRef,
+    pub run: DateTime<Utc>,
+    pub title: String,
+    pub summary: String,
+    pub body: String,
+    /// The overview pages it links that exist (no reviews: not shared).
+    pub pages: Vec<DigestPage>,
+    /// The analyses it links that exist and are not retracted.
+    pub analyses: Vec<DigestAnalysis>,
+    pub markets: SeriesSnapshot,
+    pub cross_links: Vec<CrossLink>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+/// A list item: no body, links or markets.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SharedDigestItem {
+    pub run: DateTime<Utc>,
+    pub title: String,
+    /// Its links made readable here.
+    pub summary: String,
     pub cross_links: Vec<CrossLink>,
     pub updated_at: DateTime<Utc>,
 }

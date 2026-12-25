@@ -23,6 +23,8 @@ use super::repo::{self, SeriesModel};
 use super::{
     MAX_SERIES, Series, SeriesInput, SeriesListQuery, SeriesRef, SeriesSummary, connector,
 };
+use crate::domain::kinds::LinkTo;
+use crate::domain::links::{self, Target};
 use crate::domain::paging::{Page, Paged};
 use crate::domain::{topics, validate};
 use crate::error::AppError;
@@ -141,12 +143,16 @@ pub async fn list(
     Ok(Paged { items, total })
 }
 
-/// The view of `s`: its topics and its first and last point.
+/// The view of `s`: its topics, its first and last point and the digests
+/// linking it.
 pub async fn view(db: &impl ConnectionTrait, s: SeriesModel) -> Result<Series, AppError> {
     let topics = topic_slugs(db, s.space_id, Some(vec![s.id]))
         .await?
         .remove(&s.id)
         .unwrap_or_default();
+    let target = Target::new(LinkTo::Series, s.slug.clone());
+    let (backlinks, backlinks_total) =
+        links::service::backlinks(db, s.space_id, &target, None).await?;
     let (first, last) = points::ends(db, &s).await?;
     let (connector, attribution, sync) = connector::view(&s, Utc::now());
     Ok(Series {
@@ -163,6 +169,8 @@ pub async fn view(db: &impl ConnectionTrait, s: SeriesModel) -> Result<Series, A
         sync,
         pinned: s.pinned,
         polarity: s.polarity,
+        backlinks,
+        backlinks_total,
         created_at: s.created_at,
         updated_at: s.updated_at,
     })

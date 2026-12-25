@@ -6,7 +6,7 @@ export const NEWS_SORTS = ["published_desc", "published_asc"] as const;
 export const ANALYSIS_STATUSES = ["active", "superseded", "retracted", "any"] as const;
 export const RELEVANCES: readonly AnalysisRelevance[] = ["low", "normal", "high", "critical"];
 export const IMPACTS: readonly Impact[] = ["positive", "negative", "neutral", "mixed"];
-export const SEARCH_KINDS: readonly SearchKind[] = ["analysis", "news", "overview", "attachment", "topic"];
+export const SEARCH_KINDS: readonly SearchKind[] = ["analysis", "news", "overview", "attachment", "topic", "digest"];
 
 type ToneMap = Record<string, "slate" | "blue" | "green" | "amber" | "red">;
 

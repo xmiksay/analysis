@@ -70,3 +70,52 @@ export function latestOnly() {
     if (mine === seq) apply(value);
   };
 }
+
+/** The run just before `run` (runs are whole seconds): the `to` bound of the next older page. */
+export function beforeRun(run: string): string {
+  return new Date(Date.parse(run) - 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
+}
+
+/**
+ * A "load older" list keyed by `run`, newest first (`/api/digests`): `more` asks for the runs before the oldest
+ * shown (`to`), a keyset cursor, so live inserts never shift a page. `total` is the first page's count of all
+ * runs; `hasMore` follows the last page (its `total` counts what is left up to `to`). Only the latest request lands.
+ */
+export function runList<T extends { run: string }>(fetch: (query: { to?: string; limit: number }) => Promise<Page<T>>, limit = 50) {
+  const items = ref([]) as Ref<T[]>;
+  const total = ref(0);
+  const hasMore = ref(false);
+  let seq = 0;
+  let pending = false;
+
+  async function fetchPage(to?: string): Promise<void> {
+    const mine = ++seq;
+    pending = true;
+    let page: Page<T>;
+    try {
+      page = await fetch(to ? { to, limit } : { limit });
+    } catch (e) {
+      if (mine !== seq) return;
+      throw e;
+    } finally {
+      if (mine === seq) pending = false;
+    }
+    if (mine !== seq) return;
+    if (to) {
+      items.value = [...items.value, ...page.items];
+    } else {
+      items.value = page.items;
+      total.value = page.total;
+    }
+    hasMore.value = page.total > page.items.length;
+  }
+
+  const load = () => fetchPage();
+  /** A no-op while a request is in flight or with nothing shown. */
+  function more(): Promise<void> {
+    const oldest = items.value[items.value.length - 1];
+    return pending || !oldest ? Promise.resolve() : fetchPage(beforeRun(oldest.run));
+  }
+
+  return { items, total, hasMore, load, more };
+}

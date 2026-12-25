@@ -1,8 +1,9 @@
 import { defineStore } from "pinia";
 import { computed, ref } from "vue";
 import { get } from "@/api/client";
-import type { SharedAnalysesQuery, SharedAnalysis, SharedPage, SharedTopicDetail, SharedTopics } from "@/api/types";
-import { latestOnly, pagedList } from "./paged";
+import type { SharedAnalysesQuery, SharedAnalysis, SharedDigest, SharedPage, SharedTopicDetail, SharedTopics } from "@/api/types";
+import { sameRun } from "@/content/digests";
+import { latestOnly, pagedList, runList } from "./paged";
 
 export const SHARED_ANALYSES_PAGE = 50;
 
@@ -46,7 +47,14 @@ export const useSharedStore = defineStore("shared", () => {
     await latestAnalysis(get("/api/shared/{space}/analyses/{slug}", { params: { space, slug } }), (d) => (analysis.value = d));
   }
 
-  return { tree, title, loadTree, topic, loadTopic, page, loadPage, analysis, loadAnalysis };
+  const digest = ref<SharedDigest | null>(null);
+  const latestDigest = latestOnly();
+  async function loadDigest(space: string, run: string): Promise<void> {
+    if (digest.value?.space.slug !== space || !sameRun(digest.value.run, run)) digest.value = null;
+    await latestDigest(get("/api/shared/{space}/digests/{run}", { params: { space, run } }), (d) => (digest.value = d));
+  }
+
+  return { tree, title, loadTree, topic, loadTopic, page, loadPage, analysis, loadAnalysis, digest, loadDigest };
 });
 
 /**
@@ -68,6 +76,24 @@ export const useSharedAnalysesStore = defineStore("sharedAnalyses", () => {
       list.total.value = 0;
     }
     return list.load(query);
+  }
+
+  return { ...list, load };
+});
+
+/** A followed space's digests, newest run first; another space's list is cleared at once (as the analyses). */
+export const useSharedDigestsStore = defineStore("sharedDigests", () => {
+  let space = "";
+  const list = runList((query) => get("/api/shared/{space}/digests", { params: { space }, query }));
+
+  function load(of: string): Promise<void> {
+    if (of !== space) {
+      space = of;
+      list.items.value = [];
+      list.total.value = 0;
+      list.hasMore.value = false;
+    }
+    return list.load();
   }
 
   return { ...list, load };

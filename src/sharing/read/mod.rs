@@ -1,10 +1,13 @@
 //! The shared views of a [`Publisher`]: its topic tree, a topic, an overview
-//! page, the analyses that are not retracted — for a reader space
+//! page, the analyses that are not retracted, the digests — for a reader space
 //! ([`Style::Reader`]) or the public web ([`Style::Web`]). Texts through
 //! [`text::shared`]; images and charts of the publisher: [`media`].
 
+mod digests;
 pub mod media;
 pub mod text;
+
+pub use digests::{digest, digests};
 
 use std::collections::HashMap;
 
@@ -117,7 +120,7 @@ pub async fn topic(
 }
 
 /// Texts made readable together: their cross links listed once.
-async fn texts<const N: usize>(
+pub(super) async fn texts<const N: usize>(
     db: &impl ConnectionTrait,
     p: &Publisher,
     style: &Style<'_>,

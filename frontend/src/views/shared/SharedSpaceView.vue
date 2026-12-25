@@ -36,6 +36,7 @@ watch(unavailable, (gone) => void (gone && follows.load(true).catch(() => undefi
       <nav v-if="tree" class="flex gap-3" data-test="shared-nav">
         <RouterLink :to="`/@${tree.space.slug}/`" class="link">{{ t("shared.topics") }}</RouterLink>
         <RouterLink :to="`/@${tree.space.slug}/analyses`" class="link">{{ t("shared.analyses") }}</RouterLink>
+        <RouterLink :to="`/@${tree.space.slug}/digests`" class="link">{{ t("shared.digests") }}</RouterLink>
       </nav>
       <RouterLink to="/" class="link ml-auto" data-test="shared-back">{{ t("shared.back", { name: context.space?.name ?? "" }) }}</RouterLink>
       <p class="w-full text-xs text-slate-500">{{ t("shared.readOnly") }}</p>

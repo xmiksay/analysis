@@ -8,7 +8,7 @@ use uuid::Uuid;
 use super::{SearchHit, Status};
 use crate::domain::analyses::repo::{RELEVANCE_RANK, relevance_rank};
 use crate::domain::kinds::{AnalysisRelevance, SearchKind};
-use crate::repo_util::{Sql, subtree};
+use crate::repo_util::{Sql, run_key, subtree};
 
 #[derive(Debug, FromQueryResult)]
 struct Row {
@@ -39,7 +39,7 @@ impl Row {
 }
 
 /// The spaces a search covers: the own one (all kinds), and followed ones
-/// (their topics, overview pages and analyses that are not retracted).
+/// (their topics, overview pages, analyses that are not retracted and digests).
 #[derive(Debug)]
 pub struct Spaces {
     pub own: Option<Uuid>,
@@ -169,6 +169,17 @@ pub async fn search(
                      WHERE p.space_id = {all} AND p.kind = 'page' AND p.tsv @@ {tsq}{c}"
                 )
             }
+            // No tags: a tag filter rules them out (a topic one in `kinds`).
+            SearchKind::Digest if tag.is_some() => continue,
+            SearchKind::Digest => {
+                let c = range(&mut q, "d.run");
+                let key = run_key("d.run");
+                format!(
+                    "SELECT d.space_id, 'digest' AS kind, {key} AS key, NULL::text AS topic, \
+                     d.title, ts_rank(d.tsv, {tsq}) AS rank, d.updated_at, d.id AS doc_id \
+                     FROM digests d WHERE d.space_id = {all} AND d.tsv @@ {tsq}{c}"
+                )
+            }
             SearchKind::Topic => {
                 let mut c = range(&mut q, "t.updated_at");
                 c += &tagged("t.tags");
@@ -204,6 +215,8 @@ pub async fn search(
             WHEN 'attachment' THEN (SELECT f.description || E'\\n\\n' \
                 || coalesce(left(f.markdown, 200000), '') FROM attachments f WHERE f.id = h.doc_id) \
             WHEN 'topic' THEN (SELECT t.description FROM topics t WHERE t.id = h.doc_id) \
+            WHEN 'digest' THEN (SELECT d.summary || E'\\n\\n' || d.body \
+                FROM digests d WHERE d.id = h.doc_id) \
             ELSE (SELECT p.summary || E'\\n\\n' || p.body FROM pages p WHERE p.id = h.doc_id) END, \
             {tsq}, 'MaxFragments=2, MaxWords=30, MinWords=10') AS snippet \
          FROM (SELECT u.*, count(*) OVER () AS total FROM ({}) u \

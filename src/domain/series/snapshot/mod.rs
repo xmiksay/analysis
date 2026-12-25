@@ -37,7 +37,7 @@ pub struct SeriesSnapshotQuery {
 }
 
 /// A topic a snapshot row is linked to.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct SnapshotTopic {
     pub slug: String,
     pub title: String,
@@ -53,8 +53,11 @@ pub enum ChangeUnit {
     Pp,
 }
 
-/// One series summed up; values rounded to 4 decimals, changes to 2.
-#[derive(Clone, Debug, PartialEq, Serialize, ToSchema)]
+/// One series summed up; values rounded to 4 decimals, changes to 2. Also
+/// read back: digests keep their frozen markets table as this JSON forever,
+/// so a field added later needs `#[serde(default)]` (or `Option`), or every
+/// older digest stops reading.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct SeriesSnapshotRow {
     pub series: String,
     pub name: String,
@@ -91,7 +94,7 @@ pub struct SeriesSnapshotRow {
     pub spark: Option<Vec<f64>>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, ToSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct SeriesSnapshot {
     /// The instant the periods count back from.
     pub as_of: DateTime<Utc>,

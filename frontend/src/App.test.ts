@@ -28,7 +28,7 @@ describe("App", () => {
   });
 
   it("limits the space nav to what the role allows", async () => {
-    const sections = ["Dashboard", "News", "Analyses", "Attachments", "Feeds", "Sources", "Series", "Markets", "Search", "Tags", "Skills"];
+    const sections = ["Dashboard", "News", "Analyses", "Digests", "Attachments", "Feeds", "Sources", "Series", "Markets", "Search", "Tags", "Skills"];
     expect(await navNames("viewer")).toEqual({ sections, space: ["Members", "Shares"] });
     expect(await navNames("editor")).toEqual({ sections, space: ["Members", "Shares"] });
     expect(await navNames("admin")).toEqual({ sections, space: ["Members", "Shares", "Invitations", "API tokens", "Settings"] });

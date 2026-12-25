@@ -1,9 +1,9 @@
 import { defineStore } from "pinia";
 import { ref } from "vue";
 import { get } from "@/api/client";
-import type { AnalysisSummary, NewsSummary, WorkQueue } from "@/api/types";
+import type { AnalysisSummary, DigestSummary, NewsSummary, WorkQueue } from "@/api/types";
 
-/** The home page's server state: work queue, untriaged news, recent analyses and news. */
+/** The home page's server state: work queue, untriaged news, recent analyses and news, the latest digest. */
 export const useDashboardStore = defineStore("dashboard", () => {
   const queue = ref<WorkQueue | null>(null);
   const untriaged = ref<NewsSummary[]>([]);
@@ -23,5 +23,11 @@ export const useDashboardStore = defineStore("dashboard", () => {
     news.value = n.items;
   }
 
-  return { queue, untriaged, analyses, news, load };
+  /** `null`: no digest yet (or not loaded). Read apart from `load`: its failure leaves the rest of the page. */
+  const latestDigest = ref<DigestSummary | null>(null);
+  async function loadLatestDigest(): Promise<void> {
+    latestDigest.value = (await get("/api/digests", { query: { limit: 1 } })).items[0] ?? null;
+  }
+
+  return { queue, untriaged, analyses, news, load, latestDigest, loadLatestDigest };
 });

@@ -103,7 +103,8 @@ fn slug(s: &str) -> Option<&str> {
 }
 
 /// What a link destination is. Record paths: `/analyses/{slug}`, `/news/{id}`,
-/// `/attachments/{id}`, `/topics/{slug}`, `/topics/{slug}/overview/{page}`, `/topics/{slug}/review`;
+/// `/attachments/{id}`, `/topics/{slug}`, `/topics/{slug}/overview/{page}`, `/topics/{slug}/review`,
+/// `/digests/{run}` (any RFC 3339 form: its key is the UTC whole second);
 /// a `#fragment` is ignored, a `?query` makes it a view ([`Href::Other`]).
 /// As the SPA router matches them: one trailing `/` and the case of the fixed
 /// segments (`/Analyses/…`, `…/Review`) do not matter.
@@ -137,7 +138,7 @@ pub fn classify(href: &str) -> Href {
     let seg: Vec<&str> = seg.iter().map(String::as_str).collect();
     let target = |kind, key: String| Href::Internal(Target { kind, key });
     let found = match seg.as_slice() {
-        ["analyses" | "news" | "topics" | "attachments"] => return Href::Other,
+        ["analyses" | "news" | "topics" | "attachments" | "digests"] => return Href::Other,
         ["analyses", s] => slug(s).map(|s| target(LinkTo::Analysis, s.into())),
         ["news", id] => Uuid::parse_str(id)
             .ok()
@@ -150,7 +151,12 @@ pub fn classify(href: &str) -> Href {
         ["topics", s, "overview", p] => slug(s)
             .zip(slug(p))
             .map(|(s, p)| target(LinkTo::OverviewPage, format!("{s}/{p}"))),
-        ["analyses" | "news" | "topics" | "attachments", ..] => None,
+        ["digests", r] => crate::domain::digests::parse_run(r)
+            .map(|r| target(LinkTo::Digest, crate::domain::digests::run_key(r))),
+        [
+            "analyses" | "news" | "topics" | "attachments" | "digests",
+            ..,
+        ] => None,
         _ => return Href::Other,
     };
     found.unwrap_or_else(|| Href::Malformed(format!("/{path}")))
@@ -222,6 +228,11 @@ mod tests {
                 &format!("/Attachments/{id}/#p"),
                 t(LinkTo::Attachment, "6f9619ff-8b86-d011-b42d-00c04fc964ff"),
             ),
+            // A run in any RFC 3339 form: its key is the UTC whole second.
+            (
+                "/Digests/2026-12-25T07:30:00.5+01:00/",
+                t(LinkTo::Digest, "2026-12-25T06:30:00Z"),
+            ),
         ] {
             assert_eq!(classify(href), Href::Internal(want), "{href}");
         }
@@ -240,6 +251,7 @@ mod tests {
             ("/topics/-a", "/topics/-a"),
             ("/attachments/1", "/attachments/1"),
             ("/attachments/a/file", "/attachments/a/file"),
+            ("/digests/2026-12-25", "/digests/2026-12-25"),
         ] {
             assert_eq!(classify(href), Href::Malformed(want.into()), "{href}");
         }
@@ -251,6 +263,7 @@ mod tests {
             "/api/media/0123456789abcdef.png",
             "/analyses",
             "/attachments",
+            "/digests",
             "/api/attachments/6f9619ff-8b86-d011-b42d-00c04fc964ff/file",
             "/news/",
             "/topics?tag=x",
@@ -291,6 +304,10 @@ mod tests {
         }
         for (href, want) in [
             ("/@acme/topics/t/review", "/@acme/topics/t/review"),
+            (
+                "/@acme/digests/2026-12-25T06:00:00Z",
+                "/@acme/digests/2026-12-25T06:00:00Z",
+            ),
             ("/@ab/analyses/a", "/@ab/analyses/a"),
             ("/@acme/analyses/Bad#x", "/@acme/analyses/Bad"),
             (

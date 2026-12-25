@@ -46,6 +46,10 @@ pub(super) const ATTACHMENT_ID: (&str, &str) = ("id", "Attachment id (UUID)");
 pub(super) const SERIES: (&str, &str) = ("slug", "Series slug");
 pub(super) const DOMAIN: (&str, &str) = ("domain", "Exact domain, e.g. `www.example.com`");
 pub(super) const FEED_URL: (&str, &str) = ("url", "Feed URL");
+pub(super) const RUN: (&str, &str) = (
+    "run",
+    "The run's start, RFC 3339 (e.g. `2026-12-25T06:00:00Z`)",
+);
 
 pub(super) const fn tool(
     name: &'static str,

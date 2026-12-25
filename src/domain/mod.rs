@@ -1,12 +1,13 @@
 //! The content of a space: tags, topics, sources, feeds, news, analyses,
 //! overview pages and reviews, the links between them, skills, time series,
-//! staleness and search. Each module has a `repo` (the only data access), a `service`
+//! run digests, staleness and search. Each module has a `repo` (the only data access), a `service`
 //! (rules, transactions, locks: functions over a connection and a space id, so
 //! the MCP tools of phase 5 call the same code) and thin `routes`. Reads need
 //! `viewer`, writes `editor`; API tokens act with their role.
 
 pub mod analyses;
 pub mod authors;
+pub mod digests;
 pub mod feeds;
 pub mod kinds;
 pub mod links;
@@ -138,6 +139,13 @@ pub fn router() -> Router<AppState> {
         .route(
             "/series/{slug}/topics/{topic}",
             put(series::routes::link_topic).delete(series::routes::unlink_topic),
+        )
+        .route("/digests", get(digests::routes::list))
+        .route(
+            "/digests/{run}",
+            get(digests::routes::get)
+                .put(digests::routes::put)
+                .delete(digests::routes::delete),
         )
         .route("/work-queue", get(staleness::routes::get_work_queue))
         .route("/search", get(search::routes::get_search))

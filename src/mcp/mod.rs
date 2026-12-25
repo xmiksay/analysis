@@ -41,14 +41,16 @@ are stored as skills: start with `list_skills` and load the relevant one with \
 `get_skill`. Writes merge: an omitted field keeps its value, `null` clears it. \
 Link records in markdown with these relative paths: `/analyses/{slug}`, `/news/{id}`, \
 `/topics/{slug}`, `/topics/{slug}/overview/{page}`, `/topics/{slug}/review`, \
-`/attachments/{id}` (checked on write, shown as backlinks). Numbers over time live in \
+`/attachments/{id}`, `/digests/{run}` (checked on write, shown as backlinks). After a \
+routine run, `upsert_digest` records what it changed (pages with the version written, \
+analyses, series; the pinned series' snapshot is frozen into it). Numbers over time live in \
 series (`list_series`, `series_snapshot` for a topic's numbers at a glance, `query_series` \
 to cite a value with its dates); draw them in markdown with a ```chart block (`series: a, \
 b.volume`, `from: -1y`, `to`, `bucket`, `fn`, `title`, `style: line|step|candle`, \
 `rebase: true`, `bars: b.volume`), \
 diagrams with ```mermaid. Spaces this one follows (`list_followed_spaces`) share their \
-topics, overview pages and analyses read-only: pass `space` to the topic, page and \
-analysis read tools, `spaces` to `search`; link them as `/@{space}/analyses/{slug}`, \
+topics, overview pages, analyses and digests read-only: pass `space` to the topic, page, \
+analysis and digest read tools, `spaces` to `search`; link them as `/@{space}/analyses/{slug}`, \
 `/@{space}/topics/{slug}`, `/@{space}/topics/{slug}/overview/{page}`. Writes never \
 reach another space.";
 

@@ -8,11 +8,13 @@ backend, Vue 3 SPA embedded in the binary. The system never calls an LLM.
 - Architecture and module layout: [`docs/architecture.md`](../docs/architecture.md); database + concurrency
   [`docs/architecture/data.md`](../docs/architecture/data.md), ingest workers + converter
   [`docs/architecture/ingest.md`](../docs/architecture/ingest.md), public and shared spaces (the `sharing` module, its tests)
-  [`docs/architecture/sharing.md`](../docs/architecture/sharing.md).
+  [`docs/architecture/sharing.md`](../docs/architecture/sharing.md), what the tests cover
+  [`docs/architecture/tests.md`](../docs/architecture/tests.md).
 - HTTP routes, access model, role rules: [`docs/api.md`](../docs/api.md); the content routes (tags, topics, news,
   analyses, overview, search): [`docs/api/domain.md`](../docs/api/domain.md); attachments (markdown-only documents,
   images, the extraction): [`docs/api/attachments.md`](../docs/api/attachments.md); feeds, article fetching, article images + the `/api/media/{key}` proxy, sources (relevance + fetch settings + images), triage:
-  [`docs/api/ingest.md`](../docs/api/ingest.md); the MCP server (`/api/mcp`, tools, connecting Claude Code):
+  [`docs/api/ingest.md`](../docs/api/ingest.md); run digests (one per routine run: links to pages with the
+  version written / analyses / series, the frozen markets table, sharing): [`docs/api/digests.md`](../docs/api/digests.md); the MCP server (`/api/mcp`, tools, connecting Claude Code):
   [`docs/api/mcp.md`](../docs/api/mcp.md); shares and export (snapshots, the public `/s/{token}` on the base
   host, PDFs through mdcast): [`docs/api/shares.md`](../docs/api/shares.md); time series and their connectors / sync, ```` ```chart ```` /
   ```` ```mermaid ```` blocks, `POST /api/render` and the SVG sanitizer: [`docs/api/series.md`](../docs/api/series.md);

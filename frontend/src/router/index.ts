@@ -54,6 +54,8 @@ const spaceRoutes: RouteRecordRaw[] = [
   { path: "/series", name: "series", component: () => import("@/views/series/SeriesListView.vue") },
   { path: "/markets", name: "markets", component: () => import("@/views/series/MarketsView.vue") },
   { path: "/series/:slug", name: "series-item", component: () => import("@/views/series/SeriesView.vue"), props: true },
+  { path: "/digests", name: "digests", component: () => import("@/views/digests/DigestsView.vue") },
+  { path: "/digests/:run", name: "digest", component: () => import("@/views/digests/DigestView.vue"), props: true },
   { path: "/search", name: "search", component: () => import("@/views/SearchView.vue") },
   { path: "/tags", name: "tags", component: () => import("@/views/tags/TagsView.vue") },
   { path: "/skills", name: "skills", component: () => import("@/views/skills/SkillsView.vue") },
@@ -124,6 +126,8 @@ const spaceRoutes: RouteRecordRaw[] = [
         component: () => import("@/views/shared/SharedAnalysisView.vue"),
         props: true,
       },
+      { path: "digests", name: "shared-digests", component: () => import("@/views/shared/SharedDigestsView.vue"), props: true },
+      { path: "digests/:run", name: "shared-digest", component: () => import("@/views/shared/SharedDigestView.vue"), props: true },
     ],
   },
   // Open to non-members too: accepting is how they become one.

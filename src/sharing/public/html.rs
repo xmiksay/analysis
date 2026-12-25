@@ -60,7 +60,7 @@ pub static CSP: LazyLock<String> = LazyLock::new(|| {
 });
 
 /// A label in the page's language.
-fn t(lang: Lang, key: &str) -> &'static str {
+pub(super) fn t(lang: Lang, key: &str) -> &'static str {
     let cs = lang == Lang::Cs;
     match key {
         "topics" if cs => "Témata",
@@ -79,6 +79,8 @@ fn t(lang: Lang, key: &str) -> &'static str {
         "analysis" => "Analysis",
         "overview" if cs => "Přehled",
         "overview" => "Overview",
+        "digests" if cs => "Souhrny běhů",
+        "digests" => "Run digests",
         "superseded" if cs => "Tuto analýzu nahradila novější:",
         "superseded" => "This analysis was superseded by:",
         "none" if cs => "Zatím nic.",
@@ -102,7 +104,7 @@ pub fn markdown(site: &Site, md: &str) -> String {
 }
 
 /// The whole page around `main` (`path` below `/p/{slug}`).
-fn shell(site: &Site, path: &str, title: &str, text: &str, main: &str) -> String {
+pub(super) fn shell(site: &Site, path: &str, title: &str, text: &str, main: &str) -> String {
     let title = escape(title);
     let desc = escape(&description(text));
     let robots = if site.indexable {
@@ -133,11 +135,11 @@ fn shell(site: &Site, path: &str, title: &str, text: &str, main: &str) -> String
     )
 }
 
-fn date(at: DateTime<Utc>) -> String {
+pub(super) fn date(at: DateTime<Utc>) -> String {
     at.format("%Y-%m-%d").to_string()
 }
 
-fn link(href: &str, text: &str) -> String {
+pub(super) fn link(href: &str, text: &str) -> String {
     format!("<a href=\"{}\">{}</a>", escape(href), escape(text))
 }
 
@@ -200,7 +202,8 @@ fn page_list(site: &Site, topic: &str, pages: &[SharedPageSummary]) -> String {
     out
 }
 
-/// `/p/{slug}/`: the description, the topic tree and the latest analyses.
+/// `/p/{slug}/`: the description, a link to the digests, the topic tree and
+/// the latest analyses.
 pub fn index(
     site: &Site,
     about: &str,
@@ -208,8 +211,10 @@ pub fn index(
     latest: &[SharedAnalysisItem],
 ) -> String {
     let main = format!(
-        "<header><h1>{name}</h1>{about}</header><h2>{th}</h2>{tree}<h2>{ah}</h2>{list}",
+        "<header><h1>{name}</h1>{about}<p>{digests}</p></header><h2>{th}</h2>{tree}\
+         <h2>{ah}</h2>{list}",
         name = escape(site.name),
+        digests = link(&site.path("/digests"), t(site.lang, "digests")),
         about = if about.is_empty() {
             String::new()
         } else {

@@ -4,6 +4,7 @@ import { useI18n } from "vue-i18n";
 import type { StaleItem } from "@/api/types";
 import AnalysisItem from "@/components/content/AnalysisItem.vue";
 import Badge from "@/components/content/Badge.vue";
+import LatestDigest from "@/components/digests/LatestDigest.vue";
 import MarketsWidget from "@/components/markets/MarketsWidget.vue";
 import NewsItem from "@/components/content/NewsItem.vue";
 import { useAction } from "@/composables/useAction";
@@ -32,7 +33,10 @@ onMounted(() => void run(() => Promise.all([store.load(), feeds.load(), topics.l
   <section class="space-y-8">
     <h1 class="text-2xl font-bold">{{ t("nav.dashboard") }}</h1>
     <p v-if="message" data-test="error" class="error">{{ message }}</p>
-    <MarketsWidget />
+    <div class="grid gap-8 lg:grid-cols-2">
+      <MarketsWidget />
+      <LatestDigest />
+    </div>
 
     <div class="grid gap-8 lg:grid-cols-2">
       <section class="space-y-3" data-test="work-queue">

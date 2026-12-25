@@ -10,6 +10,7 @@ use crate::{Cred, Ctx};
 const READ: &[&str] = &[
     "get_analysis",
     "get_attachment",
+    "get_digest",
     "get_news",
     "get_overview_page",
     "get_points",
@@ -18,6 +19,7 @@ const READ: &[&str] = &[
     "get_source",
     "get_topic",
     "list_analyses",
+    "list_digests",
     "list_feeds",
     "list_followed_spaces",
     "list_news",
@@ -38,6 +40,7 @@ const WRITE: &[&str] = &[
     "sync_series",
     "triage_news",
     "upsert_analysis",
+    "upsert_digest",
     "upsert_feed",
     "upsert_news",
     "upsert_overview_page",
