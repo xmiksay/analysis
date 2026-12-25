@@ -363,7 +363,7 @@ async fn a_space_has_at_most_1000_shares() {
         res.text()
     );
     assert_eq!(res.json()["code"], "too_many_shares");
-    // An expired share the purge has not deleted yet leaves room.
+    // An expired share the purge has not deleted yet makes room: deleted.
     c.sql("UPDATE shares SET expires_at = now() - interval '1 second' WHERE id = (SELECT min(id::text)::uuid FROM shares)")
         .await;
     let res = c
@@ -374,6 +374,12 @@ async fn a_space_has_at_most_1000_shares() {
         )
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.text());
+    assert_eq!(c.count("SELECT count(*) AS n FROM shares").await, 1000);
+    assert_eq!(
+        c.count("SELECT count(*) AS n FROM shares WHERE expires_at <= now()")
+            .await,
+        0
+    );
 }
 
 #[tokio::test]

@@ -90,11 +90,9 @@ pub async fn touch(db: &impl ConnectionTrait, id: Uuid) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The space's live shares: an expired one awaiting the purge does not count.
 pub async fn count(db: &impl ConnectionTrait, space_id: Uuid) -> Result<u64, DbErr> {
     share::Entity::find()
         .filter(Column::SpaceId.eq(space_id))
-        .filter(live())
         .count(db)
         .await
 }
@@ -310,13 +308,20 @@ struct Expired {
     n: i64,
 }
 
-/// Deletes every expired share (all spaces); how many.
-pub async fn delete_expired(db: &impl ConnectionTrait) -> anyhow::Result<u64> {
+/// Deletes the expired shares of `space` (`None`: of every space), their
+/// rows locked in id order (two purges take shared rows in one order); how
+/// many.
+pub async fn delete_expired(db: &impl ConnectionTrait, space: Option<Uuid>) -> anyhow::Result<u64> {
     let mut q = Sql::new("");
-    q.push(
-        "WITH gone AS (DELETE FROM shares WHERE expires_at <= now() RETURNING 1) \
-         SELECT count(*) AS n FROM gone",
-    );
+    let of_space = match space {
+        Some(id) => format!(" AND space_id = {}", q.bind(id)),
+        None => String::new(),
+    };
+    q.push(&format!(
+        "WITH gone AS (DELETE FROM shares WHERE id IN (SELECT id FROM shares \
+         WHERE expires_at <= now(){of_space} ORDER BY id FOR UPDATE) RETURNING 1) \
+         SELECT count(*) AS n FROM gone"
+    ));
     let rows: Vec<Expired> = q.all(db).await?;
     Ok(rows.first().map_or(0, |r| u64::try_from(r.n).unwrap_or(0)))
 }
