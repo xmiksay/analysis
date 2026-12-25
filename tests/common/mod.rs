@@ -46,6 +46,18 @@ pub fn space_origin(slug: &str) -> String {
     format!("http://{slug}.{BASE_HOST}")
 }
 
+/// `build` of `GET /api/context` as this test binary was built: the version, and the commit / date
+/// it was given at compile time, else `dev` (worked out here, not by `build_info`).
+pub fn expected_build() -> serde_json::Value {
+    let given =
+        |v: Option<&'static str>| v.map(str::trim).filter(|v| !v.is_empty()).unwrap_or("dev");
+    serde_json::json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "commit": given(option_env!("ANALYSIS_BUILD_COMMIT")),
+        "built_at": given(option_env!("ANALYSIS_BUILD_DATE")),
+    })
+}
+
 /// `ANALYSIS__SECRET_KEY` of the tests.
 pub fn key() -> SecretKey {
     SecretKey::new([7; 32])

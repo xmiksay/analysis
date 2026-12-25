@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises } from "@vue/test-utils";
-import { mockApi, mountApp, spaceCtx } from "@/test/helpers";
+import { baseCtx, mockApi, mountApp, spaceCtx } from "@/test/helpers";
 import { page, topic, topicDetail } from "@/test/content";
 
 const KEY = "analysis.topics.collapsed";
@@ -108,7 +108,7 @@ describe("topic tree sidebar", () => {
   });
 
   it("has no sidebar on the base host", async () => {
-    const { wrapper } = await mountApp("/", { kind: "base" });
+    const { wrapper } = await mountApp("/", baseCtx());
     expect(wrapper.find("[data-test=sidebar]").exists()).toBe(false);
   });
 });

@@ -6,7 +6,7 @@ use axum::http::{Method, StatusCode};
 use jsonwebtoken::{Algorithm, Header};
 
 use crate::common::request::req;
-use crate::common::{BASE_HOST, TestDb, space_host};
+use crate::common::{BASE_HOST, TestDb, expected_build, space_host};
 use crate::login::FAILED;
 use crate::{callback, login, set_session, space_with_mock, start_login};
 
@@ -35,13 +35,19 @@ async fn a_session_of_one_space_is_no_session_on_another() {
         .send(&app)
         .await
         .json();
-    assert_eq!(ctx, serde_json::json!({"kind": "space"}));
+    assert_eq!(
+        ctx,
+        serde_json::json!({"kind": "space", "build": expected_build()})
+    );
     let base = req(Method::GET, BASE_HOST, "/api/context")
         .session(&token)
         .send(&app)
         .await
         .json();
-    assert_eq!(base, serde_json::json!({"kind": "base"}));
+    assert_eq!(
+        base,
+        serde_json::json!({"kind": "base", "build": expected_build()})
+    );
 }
 
 #[tokio::test]

@@ -187,6 +187,8 @@ document first. It prints the space URL. The first login whose ID token carries 
   the gate the image `X.Y.Z` is published, Image Updater picks it, the Deployment is recreated and migrates.
 - **test**: merge to master; the green build publishes `master-<timestamp>`, Image Updater follows.
 
+Which build runs is in every page's footer (`v{version} · {commit} · {date}`, also `GET /api/context` → `build`): `docker.yml` passes the Docker build args `ANALYSIS_BUILD_COMMIT` (the commit SHA) and `ANALYSIS_BUILD_DATE` (UTC date of the run), compiled into the binary; an image built without them shows `dev` (`make docker-build` sets both).
+
 Migrations of a new version run inside one transaction before the server listens: if one fails, all of that
 run's migrations roll back and the new pod crash-loops (readiness never passes) on the untouched old schema;
 rolling the image back to the previous version restores service.

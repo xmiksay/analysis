@@ -154,7 +154,8 @@ test-db-clean: ## Drop every test_* schema left in the TEST_DATABASE_URL databas
 
 # ===== Docker / housekeeping =================================================
 docker-build: ## Build the Docker image (tag with IMAGE=...)
-	docker build -t $(IMAGE) .
+	docker build -t $(IMAGE) --build-arg ANALYSIS_BUILD_COMMIT=$$(git rev-parse HEAD)$$(git diff --quiet HEAD || echo -dirty) \
+		--build-arg ANALYSIS_BUILD_DATE=$$(date -u +%Y-%m-%d) .
 
 # Size cap of target/ in GiB for `make trim`: incremental caches and old test binaries pile up.
 TRIM_GIB ?= 15
