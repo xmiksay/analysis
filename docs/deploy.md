@@ -51,6 +51,7 @@ The Secret / ConfigMap keys ([`architecture.md`](architecture.md) → Configurat
 | `ANALYSIS__S3__ACCESS_KEY_ID` | Secret | the Garage key of the instance's bucket (as invoiceapp: one key per bucket, read + write) |
 | `ANALYSIS__S3__SECRET_ACCESS_KEY` | Secret | its secret |
 | `ANALYSIS__TEMP_DIR` | — | unset (= `/tmp`, the `emptyDir` below); set it only if the volume is mounted elsewhere |
+| `ANALYSIS__EXTRACT_SLOT_WAIT_SECS` | — | unset (= a document waits 10 s for one of the 2 extraction slots, then `503 busy`) |
 | `ANALYSIS__MDCAST_URL` | ConfigMap | `http://mdcast.services` (phase 9: share PDFs and exports; in-cluster — the egress rule does not apply to it; unset = PDFs answer `503 pdf_unavailable`) |
 | `ANALYSIS__MDCAST_TOKEN` | Secret | mdcast-server's Bearer token (as invoiceapp's) |
 | `ANALYSIS__MDCAST_CONCURRENCY` | — | unset (= 4 member renders at once per pod, + 2 for anonymous share downloads) |

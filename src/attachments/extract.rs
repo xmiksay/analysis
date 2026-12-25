@@ -2,9 +2,11 @@
 //! job) waits: a PDF through pdf2md ([`pdf::extract`]: 60 s, 300 pages, the
 //! figures), plain text / markdown and HTML through the converter (its
 //! markdown resp. HTML side). Either holds one of [`SLOTS`] process-wide
-//! extraction slots; none free within [`SLOT_WAIT`] → `503 busy`.
+//! extraction slots; none free within the slot wait ([`set_slot_wait`],
+//! default [`DEFAULT_SLOT_WAIT`]) → `503 busy`.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
@@ -23,8 +25,18 @@ use crate::ingest::{Slot, off_runtime};
 
 /// Extractions at once in this process (pdfium serializes its calls anyway).
 pub const SLOTS: usize = 2;
-/// How long a document waits for a slot.
-pub const SLOT_WAIT: Duration = Duration::from_secs(10);
+/// How long a document waits for a slot unless [`set_slot_wait`] says otherwise.
+pub const DEFAULT_SLOT_WAIT: Duration = Duration::from_secs(10);
+
+/// The slot wait in milliseconds: process-wide like the slots it waits for.
+static SLOT_WAIT_MS: AtomicU64 = AtomicU64::new(DEFAULT_SLOT_WAIT.as_millis() as u64);
+
+/// Sets how long a document waits for a slot (`ANALYSIS__EXTRACT_SLOT_WAIT_SECS`,
+/// set at start).
+pub fn set_slot_wait(wait: Duration) {
+    let ms = u64::try_from(wait.as_millis()).unwrap_or(u64::MAX);
+    SLOT_WAIT_MS.store(ms, Ordering::Relaxed);
+}
 
 /// Process-wide: a timed-out PDF extraction still running keeps its slot, so
 /// stuck jobs cannot pile up.
@@ -36,8 +48,13 @@ pub fn busy() -> usize {
 }
 
 async fn slot() -> Result<Slot, AppError> {
-    let wait = SLOTS_FREE.clone().acquire_owned();
-    match tokio::time::timeout(SLOT_WAIT, wait).await {
+    let wait = Duration::from_millis(SLOT_WAIT_MS.load(Ordering::Relaxed));
+    acquire(&SLOTS_FREE, wait).await
+}
+
+/// A permit of `free` within `wait`, else `503 busy`.
+async fn acquire(free: &Arc<Semaphore>, wait: Duration) -> Result<Slot, AppError> {
+    match tokio::time::timeout(wait, free.clone().acquire_owned()).await {
         Ok(Ok(p)) => Ok(Arc::new(p)),
         _ => Err(AppError::Busy(anyhow::anyhow!("no extraction slot free"))),
     }
@@ -133,6 +150,29 @@ mod tests {
         assert!(md.starts_with("# Notes"), "{md}");
         assert!(md.contains("- a"), "{md}");
         assert!(!md.contains("<script>") && !md.contains("!["), "{md}");
+    }
+
+    #[tokio::test]
+    async fn a_full_pool_is_busy_after_the_wait_and_a_freed_slot_is_taken() {
+        let free = Arc::new(Semaphore::new(SLOTS));
+        let wait = Duration::from_millis(50);
+        let mut held = Vec::new();
+        for _ in 0..SLOTS {
+            held.push(acquire(&free, wait).await.expect("a free slot"));
+        }
+        let started = std::time::Instant::now();
+        let busy = acquire(&free, wait).await;
+        assert!(matches!(busy, Err(AppError::Busy(_))), "the limit holds");
+        assert!(started.elapsed() >= wait);
+
+        // A waiter gets the slot freed while it waits.
+        let waiter = tokio::spawn({
+            let free = free.clone();
+            async move { acquire(&free, Duration::from_secs(10)).await.is_ok() }
+        });
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        held.pop();
+        assert!(waiter.await.expect("waiter"));
     }
 
     #[test]
