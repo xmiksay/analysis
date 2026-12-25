@@ -6,6 +6,7 @@ use serde::Deserialize;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use super::StoredPage;
 use super::repo::DigestModel;
 use super::{PAGES_MAX, SUMMARY_MAX};
 use crate::domain::validate;
@@ -140,8 +141,8 @@ pub struct PageRef {
     pub version_id: Option<Uuid>,
 }
 
-/// The pages as sent: well-formed slugs, each page once (a repeat naming
-/// another version: 422 `pages[i]` `invalid`), in order (`None`: omitted).
+/// The pages as sent, well-formed slugs, in order (`None`: omitted); the
+/// service resolves their versions, then [`distinct_pages`].
 pub fn pages(patch: &Patch<Vec<DigestPageInput>>) -> Result<Option<Vec<PageRef>>, AppError> {
     let raw = match patch {
         Patch::Missing => return Ok(None),
@@ -156,21 +157,31 @@ pub fn pages(patch: &Patch<Vec<DigestPageInput>>) -> Result<Option<Vec<PageRef>>
             Some(s) => Some(listed_slug("pages", i, s)?),
             None => None,
         };
-        match out.iter().find(|o| o.topic == topic && o.page == page) {
-            // One page names one version: two would leave the digest ambiguous.
+        out.push(PageRef {
+            index: i,
+            topic,
+            page,
+            version_id: p.version_id,
+        });
+    }
+    Ok(Some(out))
+}
+
+/// The pages with their versions resolved (`(index as sent, page)`), each
+/// page once: a repeat naming the same version is dropped, one naming
+/// another → 422 `pages[i]` `invalid` (a page names one version).
+pub fn distinct_pages(resolved: Vec<(usize, StoredPage)>) -> Result<Vec<StoredPage>, AppError> {
+    let mut out: Vec<StoredPage> = Vec::new();
+    for (i, p) in resolved {
+        match out.iter().find(|o| o.topic == p.topic && o.page == p.page) {
             Some(o) if o.version_id != p.version_id => {
                 return Err(AppError::field(&format!("pages[{i}]"), "invalid"));
             }
             Some(_) => {}
-            None => out.push(PageRef {
-                index: i,
-                topic,
-                page,
-                version_id: p.version_id,
-            }),
+            None => out.push(p),
         }
     }
-    Ok(Some(out))
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -192,6 +203,7 @@ mod tests {
             analyses: Vec::new(),
             series: Vec::new(),
             markets: serde_json::json!({}),
+            refs: Vec::new(),
             created_at: now,
             updated_at: now,
         }
@@ -241,18 +253,30 @@ mod tests {
                 {"topic": "t", "page": "p"}]}"#,
         );
         let refs = pages(&input.pages).expect("ok").expect("sent");
-        assert_eq!(refs.len(), 2, "a repeated page counts once");
+        assert_eq!(refs.len(), 3);
         assert_eq!(
             (refs[1].index, refs[1].page.as_deref()),
             (1, None),
             "the review"
         );
-        let other = parse(
-            r#"{"pages": [{"topic": "t"},
-                {"topic": "t", "version_id": "6f9619ff-8b86-d011-b42d-00c04fc964ff"}]}"#,
+        let page = |p: Option<&str>, v: u128| StoredPage {
+            topic: "t".into(),
+            page: p.map(Into::into),
+            version_id: Uuid::from_u128(v),
+        };
+        let resolved = vec![
+            (0, page(Some("p"), 1)),
+            (1, page(None, 2)),
+            (2, page(Some("p"), 1)),
+        ];
+        let kept = distinct_pages(resolved).expect("same version");
+        assert_eq!(
+            kept,
+            [page(Some("p"), 1), page(None, 2)],
+            "a repeat counts once"
         );
-        let e = pages(&other.pages).expect_err("two versions of one page");
-        assert!(format!("{e:?}").contains("pages[1]"), "{e:?}");
+        let e = distinct_pages(vec![(0, page(None, 1)), (3, page(None, 2))]).expect_err("two");
+        assert!(format!("{e:?}").contains("pages[3]"), "{e:?}");
         let bad = parse(r#"{"pages": [{"topic": "t"}, {"topic": "t", "page": "X"}]}"#);
         let e = pages(&bad.pages).expect_err("bad");
         assert!(format!("{e:?}").contains("pages[1]"), "{e:?}");

@@ -1,4 +1,4 @@
-//! `m20270105_000001_digests`: the table's checks and its link rows (which
+//! `m20270106_000001_digests`: the table's checks and its link rows (which
 //! cascade with a digest), rolled back and forth.
 
 #[path = "common/mod.rs"]
@@ -82,7 +82,7 @@ async fn digests_roll_back_and_forth() {
         0
     );
 
-    db.roll_back_through("m20270105_000001_digests").await;
+    db.roll_back_through("m20270106_000001_digests").await;
     assert_eq!(
         count(
             &db,

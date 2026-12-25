@@ -6,14 +6,16 @@
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use axum::response::Response;
+use chrono::{DateTime, Utc};
+use serde::Deserialize;
 
 use super::html::{self, Site, date, link, shell, t};
 use super::{draw, html_response, lang, or_gone, page_text, site, with_blocks};
 use crate::app::AppState;
 use crate::domain::digests::{DigestsQuery, run_key};
-use crate::domain::series::snapshot::{SeriesSnapshot, format_change, round_value};
+use crate::domain::series::snapshot::{ChangeUnit, format_change, round_value};
 use crate::error::AppError;
-use crate::shares::html::{Lang, escape};
+use crate::shares::html::escape;
 use crate::sharing::read::{self, Style};
 use crate::sharing::scope;
 use crate::sharing::views::{SharedDigest, SharedDigestItem};
@@ -21,29 +23,8 @@ use crate::sharing::views::{SharedDigest, SharedDigestItem};
 /// Digests on the list page.
 const LATEST: u64 = 50;
 
-/// A label of these pages in the page's language.
-fn label(lang: Lang, key: &str) -> &'static str {
-    let cs = lang == Lang::Cs;
-    match key {
-        "digest" if cs => "Souhrn běhu",
-        "digest" => "Run digest",
-        "pages" if cs => "Přehledy",
-        "pages" => "Overview pages",
-        "analyses" if cs => "Analýzy",
-        "analyses" => "Analyses",
-        "markets" if cs => "Trhy",
-        "markets" => "Markets",
-        "as_of" if cs => "stav k",
-        "as_of" => "as of",
-        "series" if cs => "Řada",
-        "series" => "Series",
-        "last" if cs => "Poslední",
-        _ => "Last",
-    }
-}
-
 /// `YYYY-MM-DD HH:MM` (UTC).
-fn when(at: chrono::DateTime<chrono::Utc>) -> String {
+fn when(at: DateTime<Utc>) -> String {
     at.format("%Y-%m-%d %H:%M UTC").to_string()
 }
 
@@ -75,20 +56,49 @@ pub fn list_html(site: &Site, items: &[SharedDigestItem]) -> String {
     shell(site, "/digests", t(site.lang, "digests"), "", &main)
 }
 
+/// A stored markets table as these pages read it: only the fields shown,
+/// each optional, so a table frozen in an older or newer shape still reads
+/// (one that does not is left out).
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct Frozen {
+    as_of: Option<DateTime<Utc>>,
+    rows: Vec<FrozenRow>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct FrozenRow {
+    name: String,
+    unit: String,
+    change_unit: Option<ChangeUnit>,
+    last: Option<FrozenPoint>,
+    change_1d: Option<f64>,
+    change_1m: Option<f64>,
+    change_1y: Option<f64>,
+}
+
+#[derive(Debug, Deserialize)]
+struct FrozenPoint {
+    ts: DateTime<Utc>,
+    value: f64,
+}
+
 /// The frozen markets table: series, last value with its unit and date, the
 /// 1d / 1m / 1y changes.
-fn markets(site: &Site, m: &SeriesSnapshot) -> String {
+fn markets(site: &Site, stored: &serde_json::Value) -> String {
+    let m: Frozen = serde_json::from_value(stored.clone()).unwrap_or_default();
     if m.rows.is_empty() {
         return String::new();
     }
+    let as_of = m.as_of.map(when).unwrap_or_default();
     let mut out = format!(
-        "<h2>{}</h2><p class=\"meta\">{} {}</p><table><thead><tr><th>{}</th><th>{}</th>\
+        "<h2>{}</h2><p class=\"meta\">{} {as_of}</p><table><thead><tr><th>{}</th><th>{}</th>\
          <th>1d</th><th>1m</th><th>1y</th></tr></thead><tbody>",
-        label(site.lang, "markets"),
-        label(site.lang, "as_of"),
-        when(m.as_of),
-        label(site.lang, "series"),
-        label(site.lang, "last"),
+        t(site.lang, "markets"),
+        t(site.lang, "as_of"),
+        t(site.lang, "series"),
+        t(site.lang, "last"),
     );
     for r in &m.rows {
         let last = match &r.last {
@@ -100,12 +110,13 @@ fn markets(site: &Site, m: &SeriesSnapshot) -> String {
             ),
             None => "—".into(),
         };
+        let unit = r.change_unit.unwrap_or(ChangeUnit::Pct);
         out.push_str(&format!(
             "<tr><td>{}</td><td>{last}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
             escape(&r.name),
-            format_change(r.change_1d, r.change_unit),
-            format_change(r.change_1m, r.change_unit),
-            format_change(r.change_1y, r.change_unit),
+            format_change(r.change_1d, unit),
+            format_change(r.change_1m, unit),
+            format_change(r.change_1y, unit),
         ));
     }
     out.push_str("</tbody></table>");
@@ -118,7 +129,7 @@ pub fn digest_html(site: &Site, d: &SharedDigest, body_html: &str) -> String {
     let mut main = format!(
         "<header><p class=\"meta\">{kind} · {when}</p><h1>{title}</h1></header>\
          <article>{body_html}</article>",
-        kind = link(&site.path("/digests"), label(site.lang, "digest")),
+        kind = link(&site.path("/digests"), t(site.lang, "digest")),
         when = when(d.run),
         title = escape(&d.title),
     );
@@ -139,11 +150,11 @@ pub fn digest_html(site: &Site, d: &SharedDigest, body_html: &str) -> String {
             link(&href, a.title.as_deref().unwrap_or(&a.slug))
         })
         .collect();
-    for (key, items) in [("pages", pages), ("analyses", analyses)] {
+    for (key, items) in [("pages", pages), ("topic_analyses", analyses)] {
         if !items.is_empty() {
             main.push_str(&format!(
                 "<h2>{}</h2><ul><li>{}</li></ul>",
-                label(site.lang, key),
+                t(site.lang, key),
                 items.join("</li><li>")
             ));
         }

@@ -5,8 +5,11 @@
 //!   `summary` (≤ 300 characters), `body` (markdown, ≤ 200 KiB), the structured
 //!   links — `pages` (`[{topic, page, version_id}]`, `page` `null` for a review),
 //!   `analyses` and `series` (slugs) — and `markets`, the snapshot of the pinned
-//!   series frozen at the write. A generated `tsv` (title A, summary B, body C)
-//!   with its GIN index; the list reads `UNIQUE (space_id, run)` backwards.
+//!   series frozen at the write, and `refs`: what its texts show of the space
+//!   (image paths, chart blocks), so a shared image or chart is checked by a
+//!   GIN lookup instead of a scan of every body. A generated `tsv` (title A,
+//!   summary B, body C) with its GIN index; the list reads
+//!   `UNIQUE (space_id, run)` backwards.
 //! - `links`: `digest` as a source (`from_kind`, the generated `digest_id`
 //!   cascading with it) and as a target, and `series` as a target (`to_kind`).
 
@@ -20,7 +23,7 @@ pub struct Migration;
 
 impl MigrationName for Migration {
     fn name(&self) -> &str {
-        "m20270105_000001_digests"
+        "m20270106_000001_digests"
     }
 }
 
@@ -37,6 +40,7 @@ enum Digests {
     Analyses,
     Series,
     Markets,
+    Refs,
     CreatedAt,
     UpdatedAt,
     Tsv,
@@ -85,6 +89,12 @@ fn digests() -> TableCreateStatement {
         .col(text_array(T::Analyses, ANALYSES_MAX))
         .col(text_array(T::Series, SERIES_MAX))
         .col(json(T::Markets, "object"))
+        .col(
+            ColumnDef::new(T::Refs)
+                .array(ColumnType::Text)
+                .not_null()
+                .default(Expr::cust("'{}'")),
+        )
         .col(stamp(T::CreatedAt))
         .col(stamp(T::UpdatedAt))
         .col(
@@ -128,6 +138,14 @@ impl MigrationTrait for Migration {
             .create_index(
                 index("digests_tsv", Digests::Table)
                     .col(Digests::Tsv)
+                    .full_text()
+                    .take(),
+            )
+            .await?;
+        manager
+            .create_index(
+                index("digests_refs", Digests::Table)
+                    .col(Digests::Refs)
                     .full_text()
                     .take(),
             )

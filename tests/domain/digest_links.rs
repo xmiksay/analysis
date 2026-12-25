@@ -169,8 +169,19 @@ async fn page_versions_are_checked() {
         let res = c.put(RUN, base(pages)).await;
         assert_eq!(field(&res, name), "unknown", "{name}");
     }
-    let twice = json!([{"topic": "t", "page": "p"}, {"topic": "t", "page": "p", "version_id": p["version_id"]}]);
+    // Two versions of one page: refused; the current one twice: one page.
+    let p2 = c
+        .ok("/api/topics/t/overview/p", json!({"body": "Two"}))
+        .await;
+    let twice = json!([{"topic": "t", "page": "p", "version_id": p["version_id"]}, {"topic": "t", "page": "p"}]);
     assert_eq!(field(&c.put(RUN, base(twice)).await, "pages[1]"), "invalid");
+    let same = json!([{"topic": "t", "page": "p"}, {"topic": "t", "page": "p", "version_id": p2["version_id"]}]);
+    assert_eq!(
+        c.ok(RUN, base(same)).await["pages"]
+            .as_array()
+            .map(Vec::len),
+        Some(1)
+    );
     let ok = c
         .ok(
             RUN,

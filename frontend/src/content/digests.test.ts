@@ -43,6 +43,9 @@ describe("sameRun", () => {
     expect(sameRun("2026-12-24T12:00:00Z", "2026-12-24T12:00:00.000Z")).toBe(true);
     expect(sameRun("2026-12-24T12:00:00Z", "2026-12-24T12:00:01Z")).toBe(false);
     expect(sameRun("2026-12-24T12:00:00Z", "2026-12-24T13:00:00.5+01:00")).toBe(true);
+    expect(sameRun("2026-12-24T12:00:00Z", "2026-12-24t12:00:00z")).toBe(true);
+    expect(sameRun("2026-12-24T12:00:00Z", "2026-12-24 13:00:00+01:00")).toBe(true);
+    expect(sameRun("2026-12-24T12:00:00Z", " 2026-12-24 12:00:00.9z ")).toBe(true);
     expect(sameRun("x", "y")).toBe(false);
   });
 });

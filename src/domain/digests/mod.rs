@@ -112,8 +112,10 @@ pub struct DigestView {
     pub pages: Vec<DigestPage>,
     pub analyses: Vec<DigestAnalysis>,
     pub series: Vec<DigestSeries>,
-    /// The pinned series as they stood at the last write; never recomputed.
-    pub markets: SeriesSnapshot,
+    /// The pinned series as they stood at the last write (the snapshot's
+    /// shape then); never recomputed, passed through as stored.
+    #[schema(value_type = SeriesSnapshot)]
+    pub markets: serde_json::Value,
     #[serde(flatten)]
     pub links: LinkInfo,
     pub created_at: DateTime<Utc>,
@@ -152,6 +154,7 @@ mod tests {
         assert_eq!(run_key(r), "2026-12-25T06:30:15Z");
         assert_eq!(parse_run(" 2026-12-25T06:30:15Z "), Some(r));
         assert_eq!(parse_run("2026-12-25t06:30:15z"), Some(r));
+        assert_eq!(parse_run("2026-12-25 07:30:15+01:00"), Some(r));
         for bad in ["", "2026-12-25", "now", "1969-12-31T23:59:59Z", "x/y"] {
             assert_eq!(parse_run(bad), None, "{bad}");
         }

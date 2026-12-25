@@ -17,7 +17,7 @@ deletes it. The server never decides whether a run deserves one (the skill does)
 | `title` | one line (line breaks become spaces), 1–200 chars; *required* for a new digest |
 | `summary` | ≤ 300 chars; `null` → empty |
 | `body` | markdown (record links, ```` ```chart ```` / ```` ```mermaid ```` blocks), ≤ 200 KiB, not blank; *required* for a new digest |
-| `pages` | ≤ 100 `[{topic, page?, version_id?}]`, in order: `page` omitted / `null` = the topic's **review**; `version_id` = the page version the run wrote (the `version_id` of the page write's answer), omitted = the page's **current version at this write**. A page listed twice with the same `version_id` counts once; with another one → `422 pages[i] invalid` |
+| `pages` | ≤ 100 `[{topic, page?, version_id?}]`, in order: `page` omitted / `null` = the topic's **review**; `version_id` = the page version the run wrote (the `version_id` of the page write's answer), omitted = the page's **current version at this write**. A page listed twice counts once when both entries name the same version after resolving (an omitted `version_id` is the current one); two different versions of one page → `422 pages[i] invalid` |
 | `analyses` | ≤ 200 analysis slugs (deduplicated, in order) |
 | `series` | ≤ 200 series slugs (deduplicated, in order) |
 | `markets` | read only: the snapshot of the space's **pinned** series (`GET /api/series/snapshot?pinned=true&spark=true`, [`series.md`](series.md#snapshot): rows with `polarity` and `spark`, `as_of`) frozen at the last write |
@@ -35,8 +35,13 @@ locked: a target deleted later stays listed with `title` / `name` / `status` `nu
 **The markets table** is frozen at **every** write, also a merge write of an existing run: the latest write of
 a run reflects the run's end, and a run usually writes its digest last. It never changes otherwise (series
 writes after it leave it alone). The snapshot is read through the snapshot cache (≤ 10 minutes old; every
-series write drops it), before the write's transaction; `as_of` says when it was computed. Without pinned
-series it has no rows.
+series write drops it), once, before the write's transaction (no lock held while it runs); `as_of` says when it
+was computed. Of two concurrent writes of one run, the one that commits last may so carry a table a few seconds
+older than the other's (accepted). Without pinned series it has no rows.
+
+The table is **stored and served as written**: opaque JSON in the snapshot's shape of that day (`GET` passes
+it through; the public page reads only the fields it shows, each optional). A later change of the snapshot
+type never breaks an older digest.
 
 ## Routes
 
@@ -81,6 +86,12 @@ links (series are not shared, but the frozen `markets` table is part of the dige
 pages `/p/{space}/digests` (the latest 50) and `/p/{space}/digests/{run}` (the text with its charts as
 `…/blocks/{n}`, the shared links, the markets table), digests in the sitemap, a link from `/p/{space}/`. A
 digest's chart blocks draw with the publisher's series (`POST /api/render?space=`, the public blocks).
+
+**What a digest shows** (its article images, attachment figures and chart blocks) is extracted at each write
+into `digests.refs` (GIN-indexed): the shared image routes and `POST /api/render?space=` check a digest by that
+lookup (`refs @> {reference}`), never by scanning digest bodies — digests are kept forever, so a scan would grow
+without end. (The analyses', pages' and topics' texts are still scanned, the known limit in
+[`spaces.md`](spaces.md#public-pages-base-host).)
 
 ## UI
 

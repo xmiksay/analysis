@@ -219,3 +219,53 @@ async fn concurrent_writes_of_one_run_make_one_digest() {
     let a = c.json("/api/analyses/a").await;
     assert_eq!(a["backlinks_total"], 6, "{a}");
 }
+
+#[tokio::test]
+async fn a_stored_markets_table_is_passed_through_as_written() {
+    use sea_orm::ConnectionTrait;
+    let c = Ctx::new("digest-old-markets").await;
+    c.ok(RUN, digest("T")).await;
+    // A table frozen in another shape (fields since dropped, none added yet)
+    // reads back unchanged: it is never parsed into the live snapshot type.
+    let old = json!({"as_of": "2026-01-01T00:00:00Z", "rows": [{"series": "x", "gone": 1}]});
+    c.db.conn
+        .execute_unprepared(&format!(
+            "UPDATE digests SET markets = '{old}'::jsonb WHERE space_id = '{}'",
+            c.f.space.id
+        ))
+        .await
+        .expect("an older table");
+    assert_eq!(c.json(RUN).await["markets"], old);
+}
+
+#[tokio::test]
+async fn a_digest_keeps_what_its_texts_show() {
+    use analysis::sharing::repo::content::digest_shows;
+    let c = Ctx::new("digest-refs").await;
+    let image = "/api/media/0123456789abcdef.png";
+    c.ok(
+        RUN,
+        json!({"title": "T", "summary": format!("![i]({image})"),
+               "body": "```chart\nseries: v\nfrom: -1y\n```\n"}),
+    )
+    .await;
+    let space = c.f.space.id;
+    let shows = |r: &'static str| digest_shows(&c.db.conn, space, r);
+    assert!(shows(image).await.expect("query"));
+    assert!(shows("chart:series: v\nfrom: -1y").await.expect("query"));
+    assert!(!shows("chart:series: v").await.expect("query"));
+    assert!(
+        !shows("/api/media/ffffffffffffffff.png")
+            .await
+            .expect("query")
+    );
+    // Another space's digest never shows it.
+    assert!(
+        !digest_shows(&c.db.conn, uuid::Uuid::new_v4(), image)
+            .await
+            .expect("query")
+    );
+    // A rewrite replaces them.
+    c.ok(RUN, json!({"summary": null, "body": "Plain."})).await;
+    assert!(!shows(image).await.expect("query"));
+}

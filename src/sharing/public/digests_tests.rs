@@ -4,7 +4,8 @@ use super::*;
 use crate::domain::digests::{DigestAnalysis, DigestPage};
 use crate::domain::kinds::{AnalysisStatus, PageKind, SeriesPolarity};
 use crate::domain::series::Point;
-use crate::domain::series::snapshot::{ChangeUnit, SeriesSnapshotRow};
+use crate::domain::series::snapshot::{ChangeUnit, SeriesSnapshot, SeriesSnapshotRow};
+use crate::shares::html::Lang;
 use crate::sharing::SpaceRef;
 
 fn site() -> Site<'static> {
@@ -71,12 +72,13 @@ fn digest() -> SharedDigest {
             title: Some("Analysis A".into()),
             status: Some(AnalysisStatus::Active),
         }],
-        markets: SeriesSnapshot {
+        markets: serde_json::to_value(SeriesSnapshot {
             as_of: at(),
             rows: vec![row()],
             total: 1,
             truncated: false,
-        },
+        })
+        .expect("json"),
         cross_links: Vec::new(),
         created_at: at(),
         updated_at: at(),
@@ -120,6 +122,26 @@ fn the_list_links_each_run() {
 #[test]
 fn an_empty_markets_table_is_left_out() {
     let mut d = digest();
-    d.markets.rows.clear();
+    d.markets["rows"] = serde_json::json!([]);
     assert!(!digest_html(&site(), &d, "").contains("<table>"));
+    d.markets = serde_json::json!("not a table");
+    assert!(!digest_html(&site(), &d, "").contains("<table>"));
+}
+
+#[test]
+fn an_older_table_shape_still_reads() {
+    // Frozen before fields like `polarity` or `change_unit` existed, with one
+    // since dropped: only what the page shows is read.
+    let mut d = digest();
+    d.markets = serde_json::json!({
+        "as_of": "2026-12-25T06:30:00Z",
+        "rows": [{"series": "eur", "name": "EUR", "unit": "CZK", "gone": 1,
+                  "last": {"ts": "2026-12-24T00:00:00Z", "value": 25.0}, "change_1d": 0.5}]
+    });
+    let html = digest_html(&site(), &d, "");
+    assert!(html.contains("<td>EUR</td>"), "{html}");
+    assert!(
+        html.contains("<td>+0.50 %</td><td>—</td><td>—</td>"),
+        "{html}"
+    );
 }

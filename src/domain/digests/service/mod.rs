@@ -18,7 +18,6 @@ use super::{
 use crate::domain::kinds::{LinkFrom, LinkTo};
 use crate::domain::links::{self, Source, Target};
 use crate::domain::paging::{Page, Paged};
-use crate::domain::series::snapshot::SeriesSnapshot;
 use crate::error::AppError;
 
 /// The digest of a path's run (one that cannot be a run: 404), or 404.
@@ -49,9 +48,10 @@ pub fn stored_pages(d: &DigestModel) -> Result<Vec<StoredPage>, AppError> {
     serde_json::from_value(d.pages.clone()).map_err(|e| AppError::Internal(e.into()))
 }
 
-/// The frozen markets table of `d`.
-pub fn markets(d: &DigestModel) -> Result<SeriesSnapshot, AppError> {
-    serde_json::from_value(d.markets.clone()).map_err(|e| AppError::Internal(e.into()))
+/// The frozen markets table of `d`, as stored: opaque JSON, never read back
+/// into the live snapshot type (which may change; a digest is kept forever).
+pub fn markets(d: &DigestModel) -> serde_json::Value {
+    d.markets.clone()
 }
 
 /// The link target of a digest (`/digests/{run}`).
@@ -123,34 +123,29 @@ pub async fn resolve(
             }
         })
         .collect();
-    let mut found: HashMap<String, repo::AnalysisRow> =
-        repo::analyses(db, space_id, analyses.to_vec())
+    let mut names: HashMap<(LinkTo, String), repo::NameRow> =
+        repo::names(db, space_id, analyses, series)
             .await?
             .into_iter()
-            .map(|a| (a.slug.clone(), a))
+            .map(|n| ((n.kind, n.slug.clone()), n))
             .collect();
+    let mut take = |kind: LinkTo, slug: &String| names.remove(&(kind, slug.clone()));
     let analyses = analyses
         .iter()
         .map(|slug| {
-            let a = found.remove(slug);
+            let a = take(LinkTo::Analysis, slug);
             DigestAnalysis {
                 slug: slug.clone(),
-                title: a.as_ref().map(|a| a.title.clone()),
-                status: a.map(|a| a.status),
+                title: a.as_ref().map(|a| a.name.clone()),
+                status: a.and_then(|a| a.status),
             }
         })
         .collect();
-    let mut names: HashMap<String, String> =
-        crate::domain::series::service::by_slugs(db, space_id, series)
-            .await?
-            .into_iter()
-            .map(|s| (s.slug, s.name))
-            .collect();
     let series = series
         .iter()
         .map(|slug| DigestSeries {
             slug: slug.clone(),
-            name: names.remove(slug),
+            name: take(LinkTo::Series, slug).map(|s| s.name),
         })
         .collect();
     Ok((pages, analyses, series))
@@ -168,7 +163,7 @@ pub async fn view(db: &impl ConnectionTrait, d: DigestModel) -> Result<DigestVie
     let texts = [d.summary.as_str(), &d.body];
     let links = links::service::info(db, space_id, &target(&d), me, &texts).await?;
     Ok(DigestView {
-        markets: markets(&d)?,
+        markets: markets(&d),
         run: d.run,
         title: d.title,
         summary: d.summary,

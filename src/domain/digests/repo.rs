@@ -10,7 +10,7 @@ use sea_orm::{
 use uuid::Uuid;
 
 use super::DigestSummary;
-use crate::domain::kinds::AnalysisStatus;
+use crate::domain::kinds::{AnalysisStatus, LinkTo};
 use crate::entity::digest::{self, Column};
 use crate::repo_util::Sql;
 
@@ -60,6 +60,7 @@ pub async fn insert_new(
         analyses: Set(d.analyses),
         series: Set(d.series),
         markets: Set(d.markets),
+        refs: Set(d.refs),
         created_at: Set(d.created_at),
         updated_at: Set(d.updated_at),
     };
@@ -89,6 +90,7 @@ pub async fn update(
     am.analyses = Set(next.analyses);
     am.series = Set(next.series);
     am.markets = Set(next.markets);
+    am.refs = Set(next.refs);
     am.updated_at = Set(next.updated_at);
     am.update(db).await
 }
@@ -206,28 +208,36 @@ pub async fn versions(
     q.all(db).await
 }
 
-/// An analysis found by slug.
+/// The display name of a linked analysis (its title, status) or series (its
+/// name), found by slug.
 #[derive(Debug, FromQueryResult)]
-pub struct AnalysisRow {
+pub struct NameRow {
+    pub kind: LinkTo,
     pub slug: String,
-    pub title: String,
-    pub status: AnalysisStatus,
+    pub name: String,
+    /// An analysis' status (`None` for a series).
+    pub status: Option<AnalysisStatus>,
 }
 
-/// The analyses of the space among `slugs`.
-pub async fn analyses(
+/// The names of the space's analyses among `analyses` and series among
+/// `series`, in one statement (none when both are empty).
+pub async fn names(
     db: &impl ConnectionTrait,
     space_id: Uuid,
-    slugs: Vec<String>,
-) -> anyhow::Result<Vec<AnalysisRow>> {
-    if slugs.is_empty() {
+    analyses: &[String],
+    series: &[String],
+) -> anyhow::Result<Vec<NameRow>> {
+    if analyses.is_empty() && series.is_empty() {
         return Ok(Vec::new());
     }
     let mut q = Sql::new("");
-    let (s, slugs) = (q.bind(space_id), q.bind(slugs));
+    let s = q.bind(space_id);
+    let (a, v) = (q.bind(analyses.to_vec()), q.bind(series.to_vec()));
     q.push(&format!(
-        "SELECT slug, title, status FROM analyses \
-         WHERE space_id = {s} AND slug = ANY({slugs}::text[])"
+        "SELECT 'analysis' AS kind, slug, title AS name, status FROM analyses \
+           WHERE space_id = {s} AND slug = ANY({a}::text[]) \
+         UNION ALL SELECT 'series', slug, name, NULL::text FROM series \
+           WHERE space_id = {s} AND slug = ANY({v}::text[])"
     ));
     q.all(db).await
 }

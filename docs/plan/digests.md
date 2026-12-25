@@ -48,8 +48,14 @@ Phase 14 = **A** the digest record (REST, MCP, UI), **B** feed tokens, the Atom 
   analysis link; not a cross-space path.
 - **Markets**: every write — a merge of an existing run too — freezes the pinned snapshot anew (the latest
   write of a run reflects its end; the routine writes the digest last). The snapshot includes the sparklines,
-  is read through the snapshot cache before the transaction (`as_of` tells its time), and stays as written
-  when series change later.
+  is read once through the snapshot cache, before the transaction (`as_of` tells its time; a concurrent write
+  of the same run may so store a table a few seconds older — accepted), and stays as written when series
+  change later. It is stored and served as opaque JSON (the snapshot's shape at the write), never parsed back
+  into the live type, so changing that type never breaks an older digest.
+- **Shared images and charts of a digest**: checked against `digests.refs` (image paths and chart blocks
+  extracted at the write, GIN-indexed), not by scanning bodies that grow forever.
+- **Duplicate pages**: entries are de-duplicated after their versions are resolved (an omitted version and the
+  current one are the same entry); two different versions of one page → `422 pages[i] invalid`.
 - **Concurrency**: the digest row by `(space_id, run)` — `FOR NO KEY UPDATE`, a new one `INSERT … ON CONFLICT DO
   NOTHING` then updated (as tags / news); then its link rows. Concurrent writes of one run make one digest (one
   `201`).

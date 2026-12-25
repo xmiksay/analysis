@@ -129,7 +129,8 @@ Phase 11 tests (`tests/sharing/`, `tests/mcp/shared.rs`, `tests/migration_sharin
 tests): [`architecture/sharing.md`](sharing.md#tests).
 Phase 14 A tests: `tests/domain/digests.rs` (the merge upsert by run in any RFC 3339 form, validation, the
 list newest first with `from` / `to` / `limit`, delete, the markets table frozen at each write and kept
-otherwise, concurrent writes of one run → one `201`, one digest, one link row per target),
+otherwise, an older stored table passed through as written, the `refs` a digest keeps of its images and charts,
+concurrent writes of one run → one `201`, one digest, one link row per target),
 `tests/domain/digest_links.rs` (pages with the version written — a version of another page refused, the current
 one by default, `current: false` after a page write —, analyses, series, the body's links: resolved, backlinks
 of every target incl. series, kept / emptied by a merge, gone targets without titles, the links gone with the
@@ -138,7 +139,8 @@ with shared links only, search and charts of a followed space; the public pages,
 `tests/mcp/digests.rs` (the three tools equal REST, `space`, no remove tool), `tests/migration_digests.rs` (the
 checks, the cascade of link rows, rolled back and forth), the role rows `roles_digests.rs`. Unit tests: `run`
 parsing and keys, the merge and the link lists (`digests/input.rs`), `/digests/{run}` links
-(`links/extract.rs`), the public digest pages (`sharing/public/digests_tests.rs`).
+(`links/extract.rs`), the public digest pages incl. an older table shape (`sharing/public/digests_tests.rs`), a text's references
+(`sharing/read/media.rs`).
 Phase 5 MCP tests are the binary `tests/mcp/` (`Ctx`, `Client`: JSON-RPC `POST /api/mcp` with a token or
 session; `ok` checks every result against the tool's output schema with `jsonschema`): `access.rs`
 (initialize, `tools/list` per role / credential and with the remove switch, hidden tools = unknown tools, 401

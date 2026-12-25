@@ -61,8 +61,10 @@ pub async fn visible(
 }
 
 /// The shared texts (summary and body of the analyses that are not
-/// retracted, of the overview pages and of the digests, topic descriptions)
-/// that contain every one of `needles`, at most `limit`, in a fixed order.
+/// retracted and of the overview pages, topic descriptions) that contain
+/// every one of `needles`, at most `limit`, in a fixed order. Digests are
+/// checked by their stored references instead ([`digest_shows`]): kept
+/// forever, their bodies would make this scan grow without end.
 pub async fn texts_containing(
     db: &impl ConnectionTrait,
     space_id: Uuid,
@@ -83,8 +85,6 @@ pub async fn texts_containing(
            UNION ALL SELECT 1, p.id, p.summary || E'\\n\\n' || p.body FROM pages p \
              WHERE p.space_id = {s} AND p.kind = 'page' \
            UNION ALL SELECT 2, t.id, t.description FROM topics t WHERE t.space_id = {s} \
-           UNION ALL SELECT 3, d.id, d.summary || E'\\n\\n' || d.body FROM digests d \
-             WHERE d.space_id = {s} \
          ) x WHERE NOT EXISTS ( \
            SELECT 1 FROM unnest({n}::text[]) AS n(v) WHERE strpos(x.text, n.v) = 0) \
          ORDER BY x.k, x.id"
@@ -92,6 +92,22 @@ pub async fn texts_containing(
     q.paginate(limit, 0);
     let rows: Vec<Row> = q.all(db).await?;
     Ok(rows.into_iter().map(|r| r.text).collect())
+}
+
+/// A digest of the space shows `reference` (an image path, `chart:` + a chart
+/// block's body: `digests.refs`, a GIN lookup).
+pub async fn digest_shows(
+    db: &impl ConnectionTrait,
+    space_id: Uuid,
+    reference: &str,
+) -> anyhow::Result<bool> {
+    let mut q = Sql::new("");
+    let (s, r) = (q.bind(space_id), q.bind(vec![reference.to_string()]));
+    q.push(&format!(
+        "SELECT count(*) FROM (SELECT 1 FROM digests \
+         WHERE space_id = {s} AND refs @> {r}::text[] LIMIT 1) x"
+    ));
+    Ok(q.count(db).await? > 0)
 }
 
 /// The original URLs of the space's news items `ids`.

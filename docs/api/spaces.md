@@ -177,5 +177,6 @@ English by `Accept-Language`; OG `title`, `description`, `site_name`.
 - **Rate limit**: the ingress limits `/p/` per client IP like `/s/` (60/min, burst 30;
   [`../deploy.md`](../deploy.md)).
 - **Known limit**: an anonymous `/p/{space}/figures/…` or `/media/…` request scans the publisher's shared
-  texts (`strpos`) to check the image is shown, and an image not stored is fetched through the publisher's
+  texts (`strpos`) to check the image is shown (digests excepted: their stored, GIN-indexed `refs`,
+  [`digests.md`](digests.md#sharing)), and an image not stored is fetched through the publisher's
   image proxy slots; left to the ingress rate limit for now.

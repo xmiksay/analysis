@@ -1,8 +1,12 @@
 import type { DigestPage, DigestView, SharedDigest } from "@/api/types";
 import { groupByDay } from "@/format";
 
-/** A run's instant in whole seconds, as the server keys it (a fraction is cut). */
-const runSecond = (run: string) => Math.floor(Date.parse(run) / 1000);
+/**
+ * A run's instant in whole seconds, as the server keys it (a fraction is cut). The server takes any RFC 3339 form:
+ * a lowercase `t` / `z` and a space for the `T` too, which `Date.parse` refuses, so the run is normalised first.
+ */
+const runSecond = (run: string) =>
+  Math.floor(Date.parse(run.trim().replace(/^(\d{4}-\d{2}-\d{2})[ tT]/, "$1T").toUpperCase()) / 1000);
 
 /** One run however it is spelled (`Z` or `+00:00`, fractions): a typed URL need not match the server's key. */
 export const sameRun = (a: string, b: string) => a === b || runSecond(a) === runSecond(b);

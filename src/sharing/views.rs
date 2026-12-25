@@ -146,7 +146,9 @@ pub struct SharedDigest {
     pub pages: Vec<DigestPage>,
     /// The analyses it links that exist and are not retracted.
     pub analyses: Vec<DigestAnalysis>,
-    pub markets: SeriesSnapshot,
+    /// As stored (the snapshot's shape at the write).
+    #[schema(value_type = SeriesSnapshot)]
+    pub markets: serde_json::Value,
     pub cross_links: Vec<CrossLink>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,

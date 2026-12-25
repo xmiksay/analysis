@@ -1956,7 +1956,10 @@ export interface components {
             body: string;
             /** Format: date-time */
             created_at: string;
-            /** @description The pinned series as they stood at the last write; never recomputed. */
+            /**
+             * @description The pinned series as they stood at the last write (the snapshot's
+             *     shape then); never recomputed, passed through as stored.
+             */
             markets: components["schemas"]["SeriesSnapshot"];
             /** @description In the order written. */
             pages: components["schemas"]["DigestPage"][];
@@ -3132,7 +3135,10 @@ export interface components {
             body: string;
             /** Format: date-time */
             created_at: string;
-            /** @description The pinned series as they stood at the last write; never recomputed. */
+            /**
+             * @description The pinned series as they stood at the last write (the snapshot's
+             *     shape then); never recomputed, passed through as stored.
+             */
             markets: components["schemas"]["SeriesSnapshot"];
             /** @description In the order written. */
             pages: components["schemas"]["DigestPage"][];
@@ -3384,12 +3390,7 @@ export interface components {
             /** @description More than 200 series matched. */
             truncated: boolean;
         };
-        /**
-         * @description One series summed up; values rounded to 4 decimals, changes to 2. Also
-         *     read back: digests keep their frozen markets table as this JSON forever,
-         *     so a field added later needs `#[serde(default)]` (or `Option`), or every
-         *     older digest stops reading.
-         */
+        /** @description One series summed up; values rounded to 4 decimals, changes to 2. */
         SeriesSnapshotRow: {
             /**
              * Format: double
@@ -3602,6 +3603,7 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             cross_links: components["schemas"]["CrossLink"][];
+            /** @description As stored (the snapshot's shape at the write). */
             markets: components["schemas"]["SeriesSnapshot"];
             /** @description The overview pages it links that exist (no reviews: not shared). */
             pages: components["schemas"]["DigestPage"][];

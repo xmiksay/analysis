@@ -3,10 +3,10 @@
 //! Locks: the digest row by key — an existing one `FOR NO KEY UPDATE`, a new
 //! one inserted `ON CONFLICT DO NOTHING` (a concurrent create of the same run
 //! waits for it, then updates the row it made) — then its link rows. The
-//! markets snapshot is read after the row lock, so the last commit of a run
-//! holds the newest table. The link
-//! targets are keys, not foreign keys: they are checked at the write and not
-//! locked (a target deleted later stays listed without its title).
+//! markets snapshot is read once before the transaction (no lock held while
+//! it runs). The link targets are keys, not foreign keys: they are checked
+//! at the write and not locked (a target deleted later stays listed without
+//! its title).
 
 use std::collections::{HashMap, HashSet};
 
@@ -19,19 +19,19 @@ use crate::domain::UPSERT_ATTEMPTS;
 use crate::domain::digests::input::{self, PageRef};
 use crate::domain::digests::repo::{self, DigestModel};
 use crate::domain::digests::{ANALYSES_MAX, DigestInput, SERIES_MAX, StoredPage, parse_run};
-use crate::domain::kinds::LinkFrom;
+use crate::domain::kinds::{LinkFrom, LinkTo};
 use crate::domain::links::{self, Source};
-use crate::domain::series;
 use crate::domain::series::service::snapshot as snapshots;
 use crate::domain::series::snapshot::SeriesSnapshotQuery;
 use crate::domain::series::snapshot_cache::SnapshotCache;
 use crate::domain::tags::Warning;
 use crate::error::AppError;
 use crate::patch::Patch;
+use crate::sharing::read::media;
 
 /// The pages sent, each found in the space with the version it names (the
-/// current one when omitted); else 422 `pages[i]` / `pages[i].version_id`
-/// `unknown`.
+/// current one when omitted), each page once; else 422 `pages[i]` /
+/// `pages[i].version_id` `unknown`, `pages[i]` `invalid` (two versions).
 async fn check_pages(
     db: &impl ConnectionTrait,
     space_id: Uuid,
@@ -48,7 +48,8 @@ async fn check_pages(
         .into_iter()
         .map(|v| (v.id, v.page_id))
         .collect();
-    refs.into_iter()
+    let resolved = refs
+        .into_iter()
         .map(|r| {
             let i = r.index;
             let row = page_row(&rows, &r.topic, r.page.as_deref())
@@ -63,13 +64,15 @@ async fn check_pages(
                     ));
                 }
             };
-            Ok(StoredPage {
+            let page = StoredPage {
                 topic: r.topic,
                 page: r.page,
                 version_id,
-            })
+            };
+            Ok((i, page))
         })
-        .collect()
+        .collect::<Result<Vec<_>, AppError>>()?;
+    input::distinct_pages(resolved)
 }
 
 /// `slugs` all among `found`; else 422 `{field}[i]` `unknown` (`i` as sent).
@@ -109,22 +112,44 @@ async fn check(
         None => None,
     };
     let analyses = input::slugs("analyses", ANALYSES_MAX, &input.analyses)?;
-    if let Some(a) = &analyses {
-        let found = repo::analyses(db, space_id, a.clone()).await?;
-        let found = found.into_iter().map(|r| r.slug).collect();
-        check_slugs("analyses", &input.analyses, a, &found)?;
-    }
     let series = input::slugs("series", SERIES_MAX, &input.series)?;
+    let targets = link_targets(
+        &[],
+        analyses.as_deref().unwrap_or_default(),
+        series.as_deref().unwrap_or_default(),
+    );
+    // One statement for both lists (none when both are empty or omitted).
+    let found = links::repo::existing(db, space_id, &targets).await?;
+    let keys = |kind: LinkTo| -> HashSet<String> {
+        found
+            .iter()
+            .filter(|t| t.kind == kind)
+            .map(|t| t.key.clone())
+            .collect()
+    };
+    if let Some(a) = &analyses {
+        check_slugs("analyses", &input.analyses, a, &keys(LinkTo::Analysis))?;
+    }
     if let Some(s) = &series {
-        let found = series::service::by_slugs(db, space_id, s).await?;
-        let found = found.into_iter().map(|r| r.slug).collect();
-        check_slugs("series", &input.series, s, &found)?;
+        check_slugs("series", &input.series, s, &keys(LinkTo::Series))?;
     }
     Ok(Sent {
         pages,
         analyses,
         series,
     })
+}
+
+/// What the texts show of the space (`digests.refs`: the shared image and
+/// chart checks look it up instead of scanning bodies).
+fn refs(summary: &str, body: &str) -> Vec<String> {
+    let mut out = media::references(summary);
+    for r in media::references(body) {
+        if !out.contains(&r) {
+            out.push(r);
+        }
+    }
+    out
 }
 
 fn json(v: &impl serde::Serialize) -> Result<serde_json::Value, AppError> {
@@ -148,15 +173,15 @@ pub async fn upsert(
         spark: Some(true),
         ..SeriesSnapshotQuery::default()
     };
+    // Once, before the transaction: no lock or second connection is held
+    // while it runs. A concurrent write of the same run may so store a table
+    // a few seconds older than the one before it (accepted).
+    let markets = json(&*snapshots::snapshot(db, cache, space_id, &pinned).await?)?;
     let txn = db.begin().await?;
     let sent = check(&txn, space_id, &input).await?;
     for _ in 0..UPSERT_ATTEMPTS {
         let current = repo::find_for_update(&txn, space_id, run).await?;
         let fields = input.merge(current.as_ref())?;
-        // Read once the input is valid and the row is held (or a create is
-        // about to decide the key): the write that commits last of a run
-        // froze the newest table. Cached, on the pool: no lock of its own.
-        let markets = json(&*snapshots::snapshot(db, cache, space_id, &pinned).await?)?;
         let pages = match (&sent.pages, &current) {
             (Some(p), _) => p.clone(),
             (None, Some(c)) => stored_pages(c)?,
@@ -172,13 +197,14 @@ pub async fn upsert(
             id: current.as_ref().map_or_else(Uuid::new_v4, |c| c.id),
             space_id,
             run,
+            refs: refs(&fields.summary, &fields.body),
             title: fields.title,
             summary: fields.summary,
             body: fields.body,
             pages: json(&pages)?,
             analyses,
             series,
-            markets,
+            markets: markets.clone(),
             created_at: now,
             updated_at: now,
         };

@@ -54,7 +54,7 @@ pub async fn digest(
     let ([summary, body], cross_links) = texts(db, p, style, [&d.summary, &d.body]).await?;
     Ok(SharedDigest {
         space: space_ref(p),
-        markets: digests::service::markets(&d)?,
+        markets: digests::service::markets(&d),
         run: d.run,
         title: d.title,
         summary,

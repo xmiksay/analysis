@@ -21,6 +21,9 @@ pub struct Model {
     pub series: Vec<String>,
     /// The pinned series' snapshot frozen at the last write.
     pub markets: Json,
+    /// What its texts show of the space: image paths, `chart:` + a chart
+    /// block's body (the shared image / chart checks, GIN-indexed).
+    pub refs: Vec<String>,
     pub created_at: DateTimeUtc,
     pub updated_at: DateTimeUtc,
 }

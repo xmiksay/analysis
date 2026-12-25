@@ -33,7 +33,8 @@ rows of [`../architecture.md`](../architecture.md#frontend-frontend)).
   attachments / reviews → text, records → `/@{space}/…` or `/p/{space}/…` —, and `cross_links`: the
   `/@{space}/…` links of any text resolved with a space's `ReadScope` (also the own views'
   `LinkInfo.cross_links`, the topic view's and the writes' `link_unknown`); `media`: a publisher's
-  figures, article images and chart blocks only as a shared text shows them.
+  figures, article images and chart blocks only as a shared text shows them (a digest by its stored `refs`:
+  `references` extracts them at the write, `content::digest_shows` looks them up).
 - `views`: the shared DTOs; `SharedAnalysesQuery` refuses unknown fields.
 - `routes/` — `mod`: `/api/sharing…` (`UserOwner`, but `GET /api/sharing/follows` viewer + tokens),
   `GET /api/directory` on the base host; `reader`: `/api/shared/{space}/…`.
