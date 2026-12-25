@@ -188,9 +188,9 @@ pub async fn fail_interrupted_articles(
     Ok(db.execute(q.stmt()).await?.rows_affected())
 }
 
-/// Claims up to `limit` `pending` articles that no live lease holds and that
-/// were claimed fewer than `attempts` times (fairly across spaces, oldest
-/// first within one) for `lease`, counting the attempt.
+/// Claims up to `limit` `pending` articles of items not ignored that no live
+/// lease holds and that were claimed fewer than `attempts` times (fairly
+/// across spaces, oldest first within one) for `lease`, counting the attempt.
 pub async fn claim_articles(
     db: &impl ConnectionTrait,
     lease: chrono::Duration,
@@ -200,7 +200,7 @@ pub async fn claim_articles(
     let mut q = Sql::new("");
     let (lease, limit) = (lease_sql(&mut q, lease), limit_sql(&mut q, limit));
     let free = format!(
-        "n.article_status = 'pending' AND n.article_attempts < {} \
+        "n.article_status = 'pending' AND n.status <> 'ignored' AND n.article_attempts < {} \
          AND (n.article_lease_until IS NULL OR n.article_lease_until <= now())",
         q.bind(attempts)
     );

@@ -13,7 +13,7 @@ type ToneMap = Record<string, "slate" | "blue" | "green" | "amber" | "red">;
 /** Badge colors per enum value. */
 export const TONES = {
   newsStatus: { new: "blue", triaged: "slate", ignored: "slate", analyzed: "green" },
-  articleStatus: { pending: "amber", ok: "green", failed: "red", none: "slate" },
+  articleStatus: { pending: "amber", ok: "green", failed: "red", none: "slate", skipped: "slate" },
   extractStatus: { ok: "green", failed: "red", none: "slate" },
   analysisStatus: { active: "green", superseded: "amber", retracted: "red" },
   relevance: { low: "slate", normal: "slate", high: "amber", critical: "red" },

@@ -284,6 +284,24 @@ describe("news item actions", () => {
     expect(wrapper.find("[data-test=polling]").exists()).toBe(true);
   });
 
+  it("restores an ignored item from its page, then polls its article", async () => {
+    const fn = mockApi({
+      ...TREE,
+      "GET /api/news/n1": { body: newsView("n1", { status: "ignored", article_status: "skipped", article_markdown: null }) },
+      "PUT /api/news/n1/topics": { body: { ...newsView("n1", { status: "new", article_status: "pending", article_markdown: null }), warnings: [] } },
+    });
+    const { wrapper } = await mountApp("/news/n1", spaceCtx("editor"));
+    expect(wrapper.find("[data-test=polling]").exists()).toBe(false);
+    await wrapper.find("[data-test=actions] [data-test=triage]").trigger("click");
+    await flushPromises();
+    await wrapper.find("[data-test=triage-ignored]").setValue(false);
+    await wrapper.find("[data-test=triage-form]").trigger("submit");
+    await flushPromises();
+    expect(sentBodies(fn)).toEqual({ "/api/news/n1/topics": { status: "new" } });
+    expect(wrapper.find("[data-test=article-status]").text()).toBe("article pending");
+    expect(wrapper.find("[data-test=polling]").exists()).toBe(true);
+  });
+
   it.each([
     ["news_ignored", "An ignored item is not fetched: restore it first."],
     ["fetch_disabled", "Fetching articles is disabled for this source."],

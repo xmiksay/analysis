@@ -165,16 +165,23 @@ pub async fn update(
     am.update(db).await
 }
 
-/// Sets the status and the tags of `n`.
+/// Sets the status and the tags of `n`, and its article status when given
+/// (no lease: a `pending` one is claimable at once; the attempts stay, so an
+/// ignore / restore cycle never resets the cap of a page that kills the worker).
 pub async fn set_status_and_tags(
     db: &impl ConnectionTrait,
     n: NewsModel,
     status: NewsStatus,
+    article: Option<ArticleStatus>,
     tags: Vec<String>,
     now: DateTime<Utc>,
 ) -> Result<NewsModel, DbErr> {
     let mut am: news::ActiveModel = n.into();
     am.status = Set(status);
+    if let Some(a) = article {
+        am.article_status = Set(a);
+        am.article_lease_until = Set(None);
+    }
     am.tags = Set(tags);
     am.updated_at = Set(now);
     am.update(db).await
@@ -197,9 +204,11 @@ pub async fn set_article_pending(
     am.update(db).await
 }
 
-/// Sets `analyzed` on the items `ids` of the space not analyzed yet, their
-/// rows locked in id order first (as `sources::repo::queue_refetch`): two
-/// multi-row news updates never deadlock.
+/// Sets `analyzed` on the items `ids` of the space not analyzed yet (a
+/// `skipped` article of an ignored one: `pending` again, as on a restore:
+/// `news::article_after`; a skipped article holds no lease),
+/// their rows locked in id order first (as `sources::repo::queue_refetch`):
+/// two multi-row news updates never deadlock.
 pub async fn mark_analyzed(
     db: &impl ConnectionTrait,
     space_id: Uuid,
@@ -212,7 +221,9 @@ pub async fn mark_analyzed(
         "WITH locked AS (SELECT id FROM news \
            WHERE space_id = {space} AND id = ANY({ids}) AND status <> 'analyzed' \
            ORDER BY id FOR NO KEY UPDATE) \
-         UPDATE news SET status = 'analyzed', updated_at = {now} \
+         UPDATE news SET status = 'analyzed', updated_at = {now}, \
+           article_status = CASE article_status WHEN 'skipped' THEN 'pending' \
+             ELSE article_status END \
          WHERE id IN (SELECT id FROM locked)"
     ));
     db.execute(q.stmt()).await?;

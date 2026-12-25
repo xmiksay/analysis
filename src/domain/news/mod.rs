@@ -197,6 +197,17 @@ pub fn next_status(
     }
 }
 
+/// The article status after the item's status became `status`: an ignored
+/// item's `pending` article is `skipped` (never fetched), a restored item's
+/// `skipped` one `pending` again; `None` when it stays.
+pub fn article_after(status: NewsStatus, article: ArticleStatus) -> Option<ArticleStatus> {
+    match (status == NewsStatus::Ignored, article) {
+        (true, ArticleStatus::Pending) => Some(ArticleStatus::Skipped),
+        (false, ArticleStatus::Skipped) => Some(ArticleStatus::Pending),
+        _ => None,
+    }
+}
+
 /// List order by `published_at` (else `created_at`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -335,5 +346,20 @@ mod tests {
             next_status(S::New, S::Analyzed, false),
             Err(AppError::Validation(_))
         ));
+    }
+
+    #[test]
+    fn an_ignored_items_article_is_skipped() {
+        use ArticleStatus as A;
+        assert_eq!(article_after(S::Ignored, A::Pending), Some(A::Skipped));
+        assert_eq!(article_after(S::Ignored, A::Skipped), None);
+        for kept in [A::Ok, A::Failed, A::None] {
+            assert_eq!(article_after(S::Ignored, kept), None);
+            assert_eq!(article_after(S::New, kept), None);
+        }
+        for restored in [S::New, S::Triaged, S::Analyzed] {
+            assert_eq!(article_after(restored, A::Skipped), Some(A::Pending));
+            assert_eq!(article_after(restored, A::Pending), None);
+        }
     }
 }

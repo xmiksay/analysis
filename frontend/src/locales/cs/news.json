@@ -5,6 +5,7 @@
   "article": "Článek",
   "polling": "Článek se stahuje…",
   "noArticle": "Bez článku.",
+  "skippedArticle": "Článek se nestahuje, dokud je zpráva ignorovaná.",
   "new": "Nová zpráva",
   "edit": "Úprava: {title}",
   "url": "URL",

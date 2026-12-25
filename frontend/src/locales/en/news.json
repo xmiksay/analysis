@@ -5,6 +5,7 @@
   "article": "Article",
   "polling": "Fetching the article…",
   "noArticle": "No article.",
+  "skippedArticle": "The article is not fetched while the item is ignored.",
   "new": "New news item",
   "edit": "Edit: {title}",
   "url": "URL",

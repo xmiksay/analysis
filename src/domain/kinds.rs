@@ -62,8 +62,10 @@ text_enum! {
 }
 
 text_enum! {
-    /// State of a news item's full article (`none`: never fetched, e.g. manual news).
-    ArticleStatus { Pending, Ok, Failed, None }
+    /// State of a news item's full article (`none`: never fetched, e.g. manual
+    /// news; `skipped`: not fetched because the item is `ignored`, `pending`
+    /// again once it is restored).
+    ArticleStatus { Pending, Ok, Failed, None, Skipped }
 }
 
 text_enum! {

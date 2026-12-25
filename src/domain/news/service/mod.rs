@@ -13,7 +13,7 @@ use uuid::Uuid;
 use super::repo::{self, Filter, NewsModel, NewsUpdate};
 use super::{
     ARTICLE_MAX_BYTES, NewsInput, NewsQuery, NewsSort, NewsSummary, NewsView, TriageInput,
-    next_status,
+    article_after, next_status,
 };
 use crate::domain::kinds::{ArticleStatus, LinkFrom, LinkTo, NewsStatus, SourceRelevance};
 use crate::domain::links::{self, Source, Target};
@@ -209,7 +209,8 @@ async fn find_for_update(
 /// its tags (when sent) and applies an explicit `status` (`ignored`, or `new`
 /// = restore, by [`next_status`]: `409 news_analyzed` / `news_not_ignored`).
 /// Without a `status`, a `new` item linked to topics by this write becomes
-/// `triaged` (other statuses stay).
+/// `triaged` (other statuses stay). The article follows ([`article_after`]):
+/// ignoring skips a `pending` one, restoring queues a `skipped` one again.
 pub async fn triage(
     db: &DatabaseConnection,
     space_id: Uuid,
@@ -246,7 +247,8 @@ pub async fn triage(
         }
         None => n.status,
     };
-    let saved = repo::set_status_and_tags(&txn, n, status, tags, Utc::now()).await?;
+    let article = article_after(status, n.article_status);
+    let saved = repo::set_status_and_tags(&txn, n, status, article, tags, Utc::now()).await?;
     txn.commit().await?;
     Ok((saved, warnings))
 }

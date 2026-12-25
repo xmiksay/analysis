@@ -164,7 +164,8 @@ A news item: `url` (as given, trimmed), `canonical_url` (scheme / host lowercase
 `www.` — `www.x.cz/a` and `x.cz/a` are one item —, no fragment, no `utm_*` / `fbclid` / `gclid`
 parameters, the other parameters untouched), `domain` (normalized, of the canonical
 host), `title`, `summary`, `published_at`, `status` (`new → triaged | ignored → analyzed`), `article_markdown`
-+ `article_status` (`pending | ok | failed | none`) + `article_error` + `article_source` (`html | markdown |
++ `article_status` (`pending | ok | failed | none | skipped`; `skipped`: the article of an `ignored` item,
+never fetched, [`ingest.md`](ingest.md#ignored-items)) + `article_error` + `article_source` (`html | markdown |
 feed | pdf`; `null` without an article or for one written here, [`ingest.md`](ingest.md)) + `article_attachment`
 (the attachment a fetched PDF became, [`ingest.md`](ingest.md#pdf-articles)), `feed_id` / `guid` (filled by the feed
 poller, [`ingest.md`](ingest.md); `feed_id` `null` for manual items and after the feed was deleted). Unique per
@@ -177,8 +178,8 @@ space by canonical URL, a feed's items also by `(feed, guid)`.
 | `GET /api/news/{id}` | viewer | everything, + `tags` (objects), `topics` and `analyses` (slugs), `backlinks`, `backlinks_total`, `linked_news` ([Links](#links)) |
 | `DELETE /api/news/{id}` | editor | `204`, with its links |
 | `PUT /api/news/{id}/topics` | editor | the **triage**: `{topics?: [slug], tags?: [slug], status?}` in one transaction — `topics` (≤ 100) replaces the links, `tags` the tags (each only when sent), `status` (`ignored`, or `new` = restore) is applied by the rules of `…/status` below (`409 news_analyzed` / `news_not_ignored`, `422 status invalid`) against the links after this write (a restore with topics lands on `triaged`). Without `status`, sent non-empty `topics` make a `new` item `triaged` (other statuses stay, also one an analysis linked meanwhile). A refused status changes nothing. Answers `NewsView` + `warnings` |
-| `POST /api/news/{id}/refetch` | editor | article `pending` again (fetched by the article worker); `ignored` item → `409 news_ignored`; its source disables fetching (`fetch_articles: false` or `ignore`) → `409 fetch_disabled` ([`ingest.md`](ingest.md)) |
-| `PUT /api/news/{id}/status` | editor | `{status: ignored}` from `new` / `triaged` (`analyzed` → `409 news_analyzed`); `{status: new}` restores an `ignored` item — to `triaged` when it has topics — (else `409 news_not_ignored`); other values `422 status invalid`. The triage with only `status` |
+| `POST /api/news/{id}/refetch` | editor | article `pending` again (fetched by the article worker); `ignored` item → `409 news_ignored` (an ignored item's article is never fetched: restore it, which fetches a `skipped` one); its source disables fetching (`fetch_articles: false` or `ignore`) → `409 fetch_disabled` ([`ingest.md`](ingest.md)) |
+| `PUT /api/news/{id}/status` | editor | `{status: ignored}` from `new` / `triaged` (`analyzed` → `409 news_analyzed`); `{status: new}` restores an `ignored` item — to `triaged` when it has topics — (else `409 news_not_ignored`); other values `422 status invalid`. The triage with only `status`. The article follows: ignoring makes a `pending` one `skipped`, a restore (or an analysis linking the item) makes a `skipped` one `pending` ([`ingest.md`](ingest.md#ignored-items)) |
 
 ## Analyses
 

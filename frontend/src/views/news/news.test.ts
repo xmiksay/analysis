@@ -152,6 +152,17 @@ describe("news item", () => {
     expect(wrapper.find("[data-test=polling]").exists()).toBe(true);
   });
 
+  it("shows a skipped article as final: its label and why, no polling", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const fn = mockApi({ "GET /api/news/n1": { body: newsView("n1", { status: "ignored", article_status: "skipped", article_markdown: null }) } });
+    const { wrapper } = await mountApp("/news/n1", spaceCtx("viewer"));
+    expect(wrapper.find("[data-test=article-status]").text()).toBe("article skipped");
+    expect(wrapper.find("[data-test=skipped]").text()).toContain("not fetched while the item is ignored");
+    expect(wrapper.find("[data-test=polling]").exists()).toBe(false);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(calls(fn).filter((c) => c === "GET /api/news/n1")).toHaveLength(1);
+  });
+
   it("stops polling when leaving the item", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     const fn = mockApi({ "GET /api/news/n1": { body: newsView("n1", { article_status: "pending" }) } });
