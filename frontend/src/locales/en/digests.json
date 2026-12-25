@@ -1,0 +1,17 @@
+{
+  "none": "No digests yet.",
+  "older": "Load older",
+  "run": "run {at}",
+  "latest": "Latest digest",
+  "all": "All digests →",
+  "pages": "Overview pages and reviews",
+  "analyses": "Analyses",
+  "series": "Series",
+  "unavailable": "unavailable",
+  "pageState": {
+    "gone": "unavailable",
+    "versionGone": "version no longer kept",
+    "outdated": "updated since"
+  },
+  "confirmDelete": "Delete the digest {title}?"
+}

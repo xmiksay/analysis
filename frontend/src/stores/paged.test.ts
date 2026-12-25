@@ -4,7 +4,7 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { ApiError } from "@/api/client";
 import { useAction } from "@/composables/useAction";
 import { i18n } from "@/i18n";
-import { latestOnly, pagedList } from "./paged";
+import { beforeRun, latestOnly, pagedList, runList } from "./paged";
 
 /** A promise settled from outside, to order answers. */
 function deferred<T>() {
@@ -123,5 +123,47 @@ describe("useAction", () => {
     newer.resolve();
     await flushPromises();
     expect(action.busy.value).toBe(false);
+  });
+});
+
+describe("runList", () => {
+  const runs = (...r: string[]) => r.map((run) => ({ run }));
+
+  it("pages older runs by `to` = the oldest shown run minus a second", async () => {
+    const queries: { to?: string; limit: number }[] = [];
+    const pages = [
+      { items: runs("2026-12-25T06:00:00Z", "2026-12-24T06:00:00Z"), total: 3 },
+      { items: runs("2026-12-23T06:00:00Z"), total: 1 },
+    ];
+    const list = runList((q) => {
+      queries.push(q);
+      return Promise.resolve(pages[queries.length - 1]!);
+    }, 2);
+    await list.load();
+    expect(list.total.value).toBe(3);
+    expect(list.hasMore.value).toBe(true);
+    await list.more();
+    expect(queries).toEqual([{ limit: 2 }, { to: "2026-12-24T05:59:59Z", limit: 2 }]);
+    expect(list.items.value.map((i) => i.run)).toEqual(["2026-12-25T06:00:00Z", "2026-12-24T06:00:00Z", "2026-12-23T06:00:00Z"]);
+    expect(list.total.value).toBe(3);
+    expect(list.hasMore.value).toBe(false);
+  });
+
+  it("does not page while a load is in flight", async () => {
+    const reply = deferred<{ items: { run: string }[]; total: number }>();
+    let n = 0;
+    const list = runList(() => {
+      n++;
+      return reply.promise;
+    });
+    const loading = list.load();
+    await list.more();
+    reply.resolve({ items: [], total: 0 });
+    await loading;
+    expect(n).toBe(1);
+  });
+
+  it("computes the previous second across a day", () => {
+    expect(beforeRun("2027-01-01T00:00:00Z")).toBe("2026-12-31T23:59:59Z");
   });
 });

@@ -6,6 +6,7 @@ mod common;
 
 mod access;
 mod attachments;
+mod digests;
 mod links;
 mod series;
 mod shared;

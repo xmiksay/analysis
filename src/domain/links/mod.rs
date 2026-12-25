@@ -23,8 +23,9 @@ pub const LINKS_MAX: usize = 1000;
 /// Distinct external URLs of one record looked up as news.
 pub const LINKED_URLS_MAX: usize = 200;
 
-/// A link target: its kind and normalized key (an analysis / topic slug, a
-/// news or attachment id, `{topic}/{page}`, a review's topic slug).
+/// A link target: its kind and normalized key (an analysis / topic / series
+/// slug, a news or attachment id, `{topic}/{page}`, a review's topic slug, a
+/// digest's run as `YYYY-MM-DDTHH:MM:SSZ`).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Target {
     pub kind: LinkTo,
@@ -46,6 +47,8 @@ impl Target {
             LinkTo::News => format!("/news/{}", self.key),
             LinkTo::Attachment => format!("/attachments/{}", self.key),
             LinkTo::Topic => format!("/topics/{}", self.key),
+            LinkTo::Series => format!("/series/{}", self.key),
+            LinkTo::Digest => format!("/digests/{}", self.key),
             LinkTo::Review => format!("/topics/{}/review", self.key),
             LinkTo::OverviewPage => match self.key.split_once('/') {
                 Some((t, p)) => format!("/topics/{t}/overview/{p}"),
@@ -97,7 +100,7 @@ pub struct Source {
 pub struct Backlink {
     pub kind: LinkFrom,
     /// Analysis slug, news / attachment id, `{topic}/{page}` of an overview
-    /// page, the topic slug of a review.
+    /// page, the topic slug of a review, a digest's run.
     pub key: String,
     /// The record's title (a review: its topic's title).
     pub title: String,
@@ -143,6 +146,7 @@ mod tests {
             (LinkTo::Review, "t"),
             (LinkTo::OverviewPage, "t/p"),
             (LinkTo::Attachment, "6f9619ff-8b86-d011-b42d-00c04fc964ff"),
+            (LinkTo::Digest, "2026-12-25T06:00:00Z"),
         ] {
             let t = Target::new(kind, key);
             assert_eq!(classify(&t.path()), Href::Internal(t.clone()), "{t:?}");

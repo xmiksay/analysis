@@ -104,13 +104,15 @@ text_enum! {
 }
 
 text_enum! {
-    /// The record whose markdown holds an internal link (`links.from_kind`).
-    LinkFrom { Analysis, OverviewPage, Review, News, Attachment }
+    /// The record whose markdown (or a digest's structured links) holds an
+    /// internal link (`links.from_kind`).
+    LinkFrom { Analysis, OverviewPage, Review, News, Attachment, Digest }
 }
 
 text_enum! {
-    /// What an internal link points at (`links.to_kind`).
-    LinkTo { Analysis, News, Topic, OverviewPage, Review, Attachment }
+    /// What an internal link points at (`links.to_kind`); a series only from
+    /// a digest's `series` (no markdown path links one).
+    LinkTo { Analysis, News, Topic, OverviewPage, Review, Attachment, Series, Digest }
 }
 
 text_enum! {
@@ -123,7 +125,7 @@ text_enum! {
 
 text_enum! {
     /// What a search hit is.
-    SearchKind { Analysis, News, Overview, Attachment, Topic }
+    SearchKind { Analysis, News, Overview, Attachment, Topic, Digest }
 }
 
 #[cfg(test)]

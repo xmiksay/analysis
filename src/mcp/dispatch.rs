@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use crate::app::AppState;
 use crate::attachments;
 use crate::domain::{
-    analyses, feeds, news, pages, search, series, skills, sources, staleness, tags, topics,
+    analyses, digests, feeds, news, pages, search, series, skills, sources, staleness, tags, topics,
 };
 use crate::error::AppError;
 use crate::extract::{self, Body, Params, Rejected};
@@ -181,6 +181,17 @@ pub async fn call(state: &AppState, scope: &SpaceScope, name: &str, mut a: Args)
                 None => out(analyses::routes::get(st(), need(s)?, Path(slug)).await),
             }
         }
+        "list_digests" => match a.optional("space")? {
+            Some(sp) => out(reader::digests(st(), need(s)?, Path(sp), Params(a.rest()?)).await),
+            None => out(digests::routes::list(st(), need(s)?, Params(a.rest()?)).await),
+        },
+        "get_digest" => {
+            let run = a.key("run")?;
+            match a.optional("space")? {
+                Some(sp) => out(reader::digest(st(), need(s)?, Path((sp, run))).await),
+                None => out(digests::routes::get(st(), need(s)?, Path(run)).await),
+            }
+        }
         "list_followed_spaces" => out(sharing::routes::list_follows(st(), need(s)?).await),
         "search" => out(search::routes::get_search(st(), need(s)?, Params(a.rest()?)).await),
         "work_queue" => out(staleness::routes::get_work_queue(st(), need(s)?).await),
@@ -228,6 +239,10 @@ pub async fn call(state: &AppState, scope: &SpaceScope, name: &str, mut a: Args)
         "upsert_analysis" => {
             let slug = Path(a.key("slug")?);
             out(analyses::routes::put(st(), need(s)?, slug, Body(a.rest()?)).await)
+        }
+        "upsert_digest" => {
+            let run = Path(a.key("run")?);
+            out(digests::routes::put(st(), need(s)?, run, Body(a.rest()?)).await)
         }
         "upsert_overview_page" => {
             let path = Path((a.key("topic")?, a.key("slug")?));

@@ -3,5 +3,6 @@
   "news": "news",
   "overview": "overview page",
   "attachment": "attachment",
-  "topic": "topic"
+  "topic": "topic",
+  "digest": "digest"
 }

@@ -2,7 +2,8 @@
 
 use super::Access::{Read, Remove, Write};
 use super::{
-    ATTACHMENT_ID, DOMAIN, FEED_URL, NEWS_ID, PAGE, SERIES, SLUG, TOPIC, ToolDef, tool, with_space,
+    ATTACHMENT_ID, DOMAIN, FEED_URL, NEWS_ID, PAGE, RUN, SERIES, SLUG, TOPIC, ToolDef, tool,
+    with_space,
 };
 
 /// Writes merge: omitted fields keep their value, `null` clears (or resets to
@@ -101,10 +102,30 @@ pub static TOOLS: &[ToolDef] = &[
         ),
         "get_shared_analysis",
     ),
+    with_space(
+        tool(
+            "list_digests",
+            Read,
+            "Run digests, newest run first, without bodies (`from` / `to`: run bounds, RFC 3339; limit 1–200, default 50); `space`: a followed space's.",
+            &[],
+            Some("list_digests"),
+        ),
+        "list_shared_digests",
+    ),
+    with_space(
+        tool(
+            "get_digest",
+            Read,
+            "A run digest: body, linked pages (with the version written), analyses, series, the frozen markets table; `space`: a followed space's.",
+            &[RUN],
+            Some("get_digest"),
+        ),
+        "get_shared_digest",
+    ),
     tool(
         "search",
         Read,
-        "Full-text search over analyses, news, overview pages, attachments, topics; `spaces`: followed ones too (limit 1–50, default 20).",
+        "Full-text search over analyses, news, overview pages, attachments, topics, digests; `spaces`: followed ones too (limit 1–50, default 20).",
         &[],
         Some("search"),
     ),
@@ -227,6 +248,13 @@ pub static TOOLS: &[ToolDef] = &[
         "Create or update an analysis (merge, link sets included). A new one needs title, body, relevance, impact, confidence, topics.",
         &[SLUG],
         Some("upsert_analysis"),
+    ),
+    tool(
+        "upsert_digest",
+        Write,
+        "Create or update the digest of a run (merge). A new one needs title, body; `pages` [{topic, page?, version_id?}], `analyses`, `series` replace the links; freezes the pinned series.",
+        &[RUN],
+        Some("upsert_digest"),
     ),
     tool(
         "upsert_overview_page",

@@ -9,6 +9,10 @@ export function dayKey(iso: string): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
+export function formatTime(iso: string, locale: string): string {
+  return new Date(iso).toLocaleTimeString(locale, { timeStyle: "short" });
+}
+
 export function formatDay(iso: string, locale: string): string {
   return new Date(iso).toLocaleDateString(locale, { dateStyle: "full" });
 }

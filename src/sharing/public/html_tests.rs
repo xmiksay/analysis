@@ -103,6 +103,10 @@ fn the_index_nests_the_tree() {
         "{html}"
     );
     assert!(html.contains("Nothing yet."));
+    assert!(
+        html.contains("<a href=\"/p/pub/digests\">Run digests</a>"),
+        "{html}"
+    );
 }
 
 #[test]

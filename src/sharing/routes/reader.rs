@@ -1,7 +1,7 @@
-//! `/api/shared/{space}/…`: a followed space's topics, overview pages and
-//! analyses, read-only, for any member of the reader space (viewer+, API
-//! tokens too). The space comes only from the caller's [`ReadScope`]: one it
-//! does not follow (or unknown, or its own) is a 404.
+//! `/api/shared/{space}/…`: a followed space's topics, overview pages,
+//! analyses and digests, read-only, for any member of the reader space
+//! (viewer+, API tokens too). The space comes only from the caller's
+//! [`ReadScope`]: one it does not follow (or unknown, or its own) is a 404.
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -10,6 +10,7 @@ use axum::response::{IntoResponse, Response};
 use uuid::Uuid;
 
 use crate::app::AppState;
+use crate::domain::digests::DigestsQuery;
 use crate::domain::paging::Paged;
 use crate::error::{AppError, ErrorBody};
 use crate::extract::Params;
@@ -17,8 +18,8 @@ use crate::sharing::read::{self, Style, media};
 use crate::sharing::scope::{Publisher, ReadScope};
 use crate::sharing::service::path_slug;
 use crate::sharing::views::{
-    SharedAnalysesQuery, SharedAnalysis, SharedAnalysisItem, SharedPage, SharedTopicDetail,
-    SharedTopics,
+    SharedAnalysesQuery, SharedAnalysis, SharedAnalysisItem, SharedDigest, SharedDigestItem,
+    SharedPage, SharedTopicDetail, SharedTopics,
 };
 use crate::space::scope::Viewer;
 
@@ -137,6 +138,48 @@ pub async fn analysis(
     let (rs, p) = scoped(&state, &scope, &space).await?;
     let style = Style::Reader(&rs);
     Ok(Json(read::analysis(&state.db, &p, &style, &slug).await?))
+}
+
+#[utoipa::path(
+    operation_id = "list_shared_digests",
+    get, path = "/api/shared/{space}/digests", tag = "shared",
+    params(("space" = String, Path), DigestsQuery),
+    responses(
+        (status = 200, description = "A followed space's digests, newest run first, without \
+            bodies (viewer+)", body = Paged<SharedDigestItem>),
+        (status = 404, description = "Not a followed space", body = ErrorBody),
+        (status = 422, description = "`validation` (`limit`)", body = ErrorBody),
+    )
+)]
+pub async fn digests(
+    State(state): State<AppState>,
+    scope: Viewer,
+    Path(space): Path<String>,
+    Params(q): Params<DigestsQuery>,
+) -> Result<Json<Paged<SharedDigestItem>>, AppError> {
+    let (rs, p) = scoped(&state, &scope, &space).await?;
+    let style = Style::Reader(&rs);
+    Ok(Json(read::digests(&state.db, &p, &style, &q).await?))
+}
+
+#[utoipa::path(
+    operation_id = "get_shared_digest",
+    get, path = "/api/shared/{space}/digests/{run}", tag = "shared",
+    params(("space" = String, Path), ("run" = String, Path)),
+    responses(
+        (status = 200, description = "A digest of a followed space: its links to shared records, \
+            the frozen markets table (viewer+)", body = SharedDigest),
+        (status = 404, description = "Not a followed space, or no such digest", body = ErrorBody),
+    )
+)]
+pub async fn digest(
+    State(state): State<AppState>,
+    scope: Viewer,
+    Path((space, run)): Path<(String, String)>,
+) -> Result<Json<SharedDigest>, AppError> {
+    let (rs, p) = scoped(&state, &scope, &space).await?;
+    let style = Style::Reader(&rs);
+    Ok(Json(read::digest(&state.db, &p, &style, &run).await?))
 }
 
 fn image(content_type: &'static str, bytes: bytes::Bytes) -> Response {

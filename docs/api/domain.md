@@ -1,7 +1,7 @@
-# Analysis — domain API (phases 3–5, 8, 13)
+# Analysis — domain API (phases 3–5, 8, 13, 14)
 
 The content of a space: tags, topics, sources (relevance), news, analyses, overview pages, reviews, skills,
-attachments (phase 8: [`attachments.md`](attachments.md)), time series (phase 10: [`series.md`](series.md)), staleness and search. Feeds, polling, article fetching and the triage workflow: [`ingest.md`](ingest.md). Hosts,
+attachments (phase 8: [`attachments.md`](attachments.md)), time series (phase 10: [`series.md`](series.md)), run digests (phase 14: [`digests.md`](digests.md)), staleness and search. Feeds, polling, article fetching and the triage workflow: [`ingest.md`](ingest.md). Hosts,
 authentication, the error format and the access model are in [`../api.md`](../api.md); the OpenAPI document
 has every request / response shape.
 
@@ -58,8 +58,8 @@ download_failed`. New `validation` reasons: `invalid_chars`, `too_short`, `edge_
 
 ## Merge writes
 
-Every upsert — `PUT` of tags, topics, news, triage, analyses, overview pages, reviews, skills, feeds
-([`ingest.md`](ingest.md)), sources and the space itself ([`../api.md`](../api.md)) — and the MCP tools over
+Every upsert — `PUT` of tags, topics, news, triage, analyses, overview pages, reviews, skills, digests,
+feeds ([`ingest.md`](ingest.md)), sources and the space itself ([`../api.md`](../api.md)) — and the MCP tools over
 the same handlers ([`mcp.md`](mcp.md)) change only what the body sends:
 
 | Sent | Effect |
@@ -86,6 +86,7 @@ nothing but `updated_at`. A body field the input does not have → `422 validati
 | overview page | `title`, `body` *required*; `summary` → empty; `position` → last (the topic's other pages' highest + 1); `tags` → none |
 | review | `body` *required*; `summary` → empty; `tags` → none |
 | skill | `name`, `description`, `body` *required* |
+| digest (`PUT /api/digests/{run}`, phase 14: [`digests.md`](digests.md)) | `title`, `body` *required*; `summary` → empty; `pages`, `analyses`, `series` → none (the markets table is frozen anew at every write) |
 | series (`PUT /api/series/{slug}`, phase 10: [`series.md`](series.md)) | `name` *required*; `unit`, `description` → empty; `topics` → none |
 | attachment (`PUT /api/attachments/{id}`, update only) | `title` *required*; `description` → empty; `tags` → none |
 | feed (keyed by `url`) | `title` → empty (filled from the feed at the next poll); `poll_interval_minutes` → 60; `enabled` → `true`; `articles` → `auto` |
@@ -260,6 +261,7 @@ routes are exactly these):
 | `/topics/{slug}` | topic | `slug` |
 | `/topics/{slug}/overview/{page}` | overview page | `{slug}/{page}` |
 | `/topics/{slug}/review` | review | the topic `slug` |
+| `/digests/{run}` | digest (phase 14) | the run as `YYYY-MM-DDTHH:MM:SSZ` (any RFC 3339 form of it links) |
 
 - A `#fragment` is allowed and ignored, so are one trailing `/` and the case of the fixed segments
   (`/Analyses/a/`, `/topics/t/Review`), as the SPA router matches them; slugs and ids are as in the table.
@@ -267,7 +269,8 @@ routes are exactly these):
   not images, code spans / blocks, raw HTML or bare URLs. A `?query` makes the path a view, not a record
   link; any other path (`/api/media/…`, `/analyses`) and relative paths without the leading `/` are not
   checked. Absolute URLs to the app's own host are external URLs.
-- **Sources**: the `summary` and `body` of analyses, overview pages and reviews, the `summary` and
+- **Sources**: the `summary` and `body` of analyses, overview pages, reviews and digests (with a digest's
+  structured links, every write), the `summary` and
   `article_markdown` of news (manual and fetched articles; feed content and fetched articles never link a
   record — the converter makes every link absolute —, but a fetched article replaces the links of the text
   it replaces), the `description` of attachments (not their extracted `markdown`: the converter drops its
@@ -275,7 +278,7 @@ routes are exactly these):
   of its current texts (in the write's transaction); only the current version counts. Deleting the record
   deletes its links. At most the first **1000** distinct record links (and 1000 external URLs, 1000
   malformed paths) of each text count; later ones are ignored.
-- **Warnings**: analysis, overview page, review and news upserts (`PUT`) — and attachment writes (upload,
+- **Warnings**: analysis, overview page, review, news and digest upserts (`PUT`) — and attachment writes (upload,
   `from-url`, `PUT`) for their `description` — answer `{"field": "body" |
   "summary" | "article_markdown", "code": "link_unknown", "value": "<path>"}` for each distinct link of a
   text whose target does not exist in the space at write time (the canonical path), and for each record path
@@ -284,12 +287,13 @@ routes are exactly these):
   without warnings.
 - **Targets are keys, not foreign keys**: a link to a record that does not exist yet (or was deleted) is
   kept and resolves once a record of that key exists; keys never change (slugs are immutable).
-- **`backlinks`** (`GET` of an analysis, news item, topic, overview page, review, attachment — and the
-  upsert answers of those that have them): `[{kind: analysis | overview_page | review | news | attachment,
-  key, title}]`, the records
-  of the space whose current text links here (the record itself excluded), by kind, then title, then key, at
-  most 100; `backlinks_total` counts them all. `key` as in the table above (an overview page
-  `{topic}/{page}`, a review its topic slug); a review's `title` is its topic's. A topic's backlinks are
+- **`backlinks`** (`GET` of an analysis, news item, topic, overview page, review, attachment, digest, series —
+  and the upsert answers of those that have them): `[{kind: analysis | overview_page | review | news |
+  attachment | digest, key, title}]`, the records
+  of the space whose current text links here (the record itself excluded) — and the digests whose structured
+  links name it ([`digests.md`](digests.md#links-and-backlinks); a series has only those) —, by kind, then title,
+  then key, at most 100; `backlinks_total` counts them all. `key` as in the table above (an overview page
+  `{topic}/{page}`, a review its topic slug, a digest its run); a review's `title` is its topic's. A topic's backlinks are
   links to `/topics/{slug}` only, not to its pages or review.
 - **Cross-space links** (phase 11): `/@{space}/analyses/{slug}`, `/@{space}/topics/{slug}`,
   `/@{space}/topics/{slug}/overview/{page}` link another space's shared records. They are stored with
@@ -348,11 +352,12 @@ number of news items in status `new`.
 `GET /api/search?q=&kind=&topic=&status=&tag=&relevance=&since=&until=&spaces=&limit=&offset=` (viewer) → ranked
 `{items: [{space, kind, key, topic, title, snippet, rank, updated_at}], total}` over analyses (title, summary,
 keywords, body), news (title, summary, article), overview pages (title, summary, body of the current version;
-reviews are not searched), attachments (title, description, extracted markdown) and topics (phase 11:
-title A, description B, matched on the fly). `key`: the analysis or topic slug,
-the news or attachment id, or `{topic}/{page}`; `topic` only for pages; `space`: the hit's space slug.
-`spaces` (phase 11): followed spaces too — their topics, overview pages and analyses that are not
-retracted — as a comma-separated list of slugs (the own one included or not) or `*`; default the own
+reviews are not searched), attachments (title, description, extracted markdown), topics (phase 11:
+title A, description B, matched on the fly) and digests (phase 14: title A, summary B, body C;
+[`digests.md`](digests.md#search)). `key`: the analysis or topic slug,
+the news or attachment id, `{topic}/{page}`, or a digest's run; `topic` only for pages; `space`: the hit's space slug.
+`spaces` (phase 11): followed spaces too — their topics, overview pages, analyses that are not
+retracted and digests (phase 14) — as a comma-separated list of slugs (the own one included or not) or `*`; default the own
 space only; another slug → `422 spaces unknown` ([`spaces.md`](spaces.md#search)). `topic` and `tag` are
 the own space's: with either, followed spaces drop out.
 Weights: titles A, summaries, attachment descriptions and analysis keywords B, bodies / articles / extracted
@@ -360,16 +365,16 @@ markdown C (tags are not indexed); ordered by `ts_rank`, then newest. `snippet`
 is a `ts_headline` of the summary + body (an attachment: description + markdown), for an analysis its keywords first (so a keyword-only hit is highlighted too) (matches in `<b>…</b>`, original diacritics kept; the text is
 markdown, not HTML-escaped: escape it before rendering).
 
-- `q` required (`422 q required`); `kind`: `analysis | news | overview | attachment`; `limit` 1–50 (default 20; else
+- `q` required (`422 q required`); `kind`: `analysis | news | overview | attachment | topic | digest`; `limit` 1–50 (default 20; else
   `422 limit out_of_range`).
-- `topic`: incl. descendants (analyses and news by link, pages by their topic; attachments have no topic
-  and drop out); unknown — also a topic of another space — → `422 topic unknown`.
+- `topic`: incl. descendants (analyses and news by link, pages by their topic; attachments and digests have
+  no topic and drop out); unknown — also a topic of another space — → `422 topic unknown`.
 - `status`: an analysis status matches analyses only, a news status news only (other kinds drop out);
   `any` or no `status` searches every status (attachments drop out of any other); any other value is
   `400 bad_request`.
-- `tag`: every kind (analyses, news, overview pages, attachments by their own `tags`); unknown → `422 tag
-  unknown`.
+- `tag`: every kind (analyses, news, overview pages, attachments by their own `tags`; digests have none and
+  drop out); unknown → `422 tag unknown`.
 - `relevance` (minimum): analyses only — other kinds drop out.
 - `since` / `until`: analyses and attachments `updated_at`, news `published_at` (else `created_at`), pages
-  `version_at`.
+  `version_at`, digests `run`.
 - `total` counts every hit; with an `offset` past the end it is `0`.

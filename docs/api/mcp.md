@@ -55,7 +55,9 @@ the OpenAPI document; its output schema is the REST operation's `200` (`sync_ser
 | `get_attachment` | viewer | `id` | an attachment's metadata, backlinks and a document's extracted markdown (`GET /api/attachments/{id}`; documents keep only markdown, #13) in windows: `offset` / `limit` in characters (`limit` default **40 000**, max 100 000; REST without `limit`: the whole text), with `markdown_total` and `next_offset` (`null` at the end); never the file — the only attachment tool |
 | `list_analyses` | viewer | | filters `topic`, `status`, `tag`, `relevance`, `impact`, `since`, `until`, `q`; `space`: a followed space's, then only `topic` (its slug), `q`, `limit`, `offset` — any other filter is refused (`validation`, `unknown`), never dropped |
 | `get_analysis` | viewer | `slug` | with topics, sources, news, supersede links, backlinks, linked news; `space`: a followed space's |
-| `search` | viewer | | full-text over analyses, news, overview pages, attachments, topics; `spaces`: followed spaces too (comma-separated slugs or `*`; default the own space only) |
+| `list_digests` | viewer | | run digests newest first, without bodies (`GET /api/digests`: `from`, `to`, `limit`; [`digests.md`](digests.md)); `space`: a followed space's |
+| `get_digest` | viewer | `run` | a digest with its links resolved, the frozen markets table, backlinks (`GET /api/digests/{run}`); `space`: a followed space's |
+| `search` | viewer | | full-text over analyses, news, overview pages, attachments, topics, digests; `spaces`: followed spaces too (comma-separated slugs or `*`; default the own space only) |
 | `list_followed_spaces` | viewer | | the spaces this one follows (`GET /api/sharing/follows`): the `space` / `spaces` values |
 | `work_queue` | viewer | | untriaged news, stale pages / reviews, series whose last sync failed (`failed_series`) |
 | `list_feeds` | viewer | | every feed with its poll state |
@@ -73,6 +75,7 @@ the OpenAPI document; its output schema is the REST operation's `200` (`sync_ser
 | `upsert_news` | editor | (`url` in the body) | `PUT /api/news` |
 | `refetch_article` | editor | `id` | `POST /api/news/{id}/refetch` |
 | `upsert_analysis` | editor | `slug` | `PUT /api/analyses/{slug}` |
+| `upsert_digest` | editor | `run` | `PUT /api/digests/{run}` (phase 14: `title` and `body` required for a new run; `pages` `[{topic, page?, version_id?}]`, `analyses`, `series` replace the links; the pinned series' snapshot is frozen at every write; no MCP delete) |
 | `upsert_overview_page` | editor | `topic`, `slug` | `PUT /api/topics/{topic}/overview/{slug}` |
 | `upsert_review` | editor | `topic` | `PUT /api/topics/{topic}/review` |
 | `upsert_feed` | editor | (`url` in the body) | `PUT /api/feeds` |
@@ -116,15 +119,17 @@ written by editors over REST / UI and, with an editor token, by the agent itself
 e.g. a corrected procedure; each changed text is a [version](domain.md#skills) authored by the token, which
 a person can restore in the UI). Deleting a skill and restoring a version stay UI / REST only. The server's `instructions` (in `initialize`) say what the system is,
 that it never runs an LLM, that writes merge, to start with `list_skills` and load the relevant one
-with `get_skill`, to link records in markdown by their relative paths, `/attachments/{id}` included
-([`domain.md`](domain.md#links)), and records of followed spaces by `/@{space}/…` (read with `space` /
+with `get_skill`, to link records in markdown by their relative paths, `/attachments/{id}` and
+`/digests/{run}` included ([`domain.md`](domain.md#links)), to record a routine run's changes with
+`upsert_digest` ([`digests.md`](digests.md)), and records of followed spaces by `/@{space}/…` (read with `space` /
 `spaces`, writes never reach another space), and that numbers over time live in series (`series_snapshot` for a
 topic's numbers at a glance, `query_series` to cite a value with its dates), drawn in markdown with ```` ```chart ```` blocks, diagrams with ```` ```mermaid ````
 ([`series.md`](series.md)).
 
 ### Followed spaces
 
-With `space` (phase 11, [`spaces.md`](spaces.md)) the five read tools above answer the reader routes
+With `space` (phase 11, [`spaces.md`](spaces.md)) the five read tools above — and `list_digests` /
+`get_digest` (phase 14) — answer the reader routes
 `/api/shared/{space}/…` — the publisher's shared records, their texts rewritten for the reader — and a
 space this one does not follow is `not_found`, like an unknown one. The output schema of these tools is
 `anyOf` the own and the shared answer. No tool manages trust (grants, follows, visibility), and no write

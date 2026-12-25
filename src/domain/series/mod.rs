@@ -27,6 +27,7 @@ use utoipa::{IntoParams, ToSchema};
 
 use crate::connectors::{Attribution, Connector};
 use crate::domain::kinds::SeriesPolarity;
+use crate::domain::links::Backlink;
 use crate::domain::validate;
 
 pub use field::{FieldPath, PointField};
@@ -102,6 +103,10 @@ pub struct Series {
     pub pinned: bool,
     /// Whether a rise is good (`up_good`), bad (`up_bad`) or neither.
     pub polarity: SeriesPolarity,
+    /// The digests linking it (phase 14; no markdown path links a series): by
+    /// title, at most 100.
+    pub backlinks: Vec<Backlink>,
+    pub backlinks_total: u64,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }

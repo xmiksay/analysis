@@ -1,0 +1,17 @@
+{
+  "none": "Zatím žádné souhrny běhů.",
+  "older": "Načíst starší",
+  "run": "běh {at}",
+  "latest": "Poslední souhrn běhu",
+  "all": "Všechny souhrny běhů →",
+  "pages": "Přehledové stránky a shrnutí témat",
+  "analyses": "Analýzy",
+  "series": "Řady",
+  "unavailable": "nedostupné",
+  "pageState": {
+    "gone": "nedostupné",
+    "versionGone": "verze už není uložena",
+    "outdated": "od té doby aktualizováno"
+  },
+  "confirmDelete": "Smazat souhrn běhu {title}?"
+}

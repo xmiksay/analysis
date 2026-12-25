@@ -2,12 +2,14 @@
 //! JSON 404, never the SPA), server-rendered like the shares (`/s/`):
 //! `/p/{space}/` (topic tree, latest analyses), `/p/{space}/topics/{slug}`,
 //! `…/overview/{page}`, `/p/{space}/analyses/{slug}` (active and superseded;
-//! retracted: 404), `/p/{space}/sitemap.xml` (indexable spaces only). Charts
+//! retracted: 404), `/p/{space}/digests…` ([`digests`]),
+//! `/p/{space}/sitemap.xml` (indexable spaces only). Charts
 //! and diagrams are images drawn on request (`…/blocks/{n}`, through the
 //! renderer's cache), attachment figures and article images only those a
 //! shared text shows. A private or unknown space: 404. Traefik rate-limits
 //! `/p/` like `/s/`.
 
+mod digests;
 pub mod html;
 
 use axum::Router;
@@ -53,6 +55,9 @@ pub fn router(state: AppState) -> Router<AppState> {
         )
         .route("/{space}/analyses/{slug}", get(analysis))
         .route("/{space}/analyses/{slug}/blocks/{n}", get(analysis_block))
+        .route("/{space}/digests", get(digests::list))
+        .route("/{space}/digests/{run}", get(digests::digest))
+        .route("/{space}/digests/{run}/blocks/{n}", get(digests::block))
         .route("/{space}/figures/{id}/{sha256}", get(figure))
         .route("/{space}/media/{key}", get(image))
         .fallback(not_found);

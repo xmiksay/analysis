@@ -27,6 +27,45 @@ Phase 14 = **A** the digest record (REST, MCP, UI), **B** feed tokens, the Atom 
 - UI: `/digests` (a timeline by day) and the detail (the frozen table, the links as a list with the
   backlinks); the dashboard shows the latest digest beside the markets widget.
 
+### Decided in the implementation (A)
+
+- **`run`**: RFC 3339 with any offset, stored in UTC and cut to whole seconds (years 1970–9999); its key
+  `YYYY-MM-DDTHH:MM:SSZ` is the path the API answers, the search key and the link key. A run that does not
+  parse: `422 run invalid` on a write, `404` on a read or delete.
+- **Required**: `title` (one line, ≤ 200) and `body` (≤ 200 KiB, not blank) for a new digest; `summary` ≤ 300.
+- **A page reference** is `{topic, page?, version_id?}`: the natural key of the page (no `page` = the topic's
+  review) plus the id of a page version, the same id the page write answers (`version_id`) and the version
+  routes use. Omitted, it is the page's current version at the digest's write (the routine usually writes the
+  page first). A version of another page → `422 pages[i].version_id unknown`. The reference is stored with the
+  digest (`jsonb`, no foreign key: a page deleted later takes its versions, the digest keeps the key and shows
+  it as gone); on read each page says whether its version is still `current`.
+- **Unknown targets** → `422` on the element (`pages[i]`, `analyses[i]`, `series[i]`, `i` as sent); targets are
+  not locked (keys, as markdown links): one deleted after the write stays listed without a title.
+- **Backlinks**: the structured links are stored with the body's links in `links` (`from_kind = digest`), so the
+  backlink machinery serves them unchanged; series gained backlinks (`GET /api/series/{slug}`) and `series` became
+  a link target kind (only a digest links a series — no markdown path). A digest is itself a link target,
+  `/digests/{run}` in any markdown (so the detail's backlinks mean something), rewritten for readers like an
+  analysis link; not a cross-space path.
+- **Markets**: every write — a merge of an existing run too — freezes the pinned snapshot anew (the latest
+  write of a run reflects its end; the routine writes the digest last). The snapshot includes the sparklines,
+  is read once through the snapshot cache, before the transaction (`as_of` tells its time; a concurrent write
+  of the same run may so store a table a few seconds older — accepted), and stays as written when series
+  change later. It is stored and served as opaque JSON (the snapshot's shape at the write), never parsed back
+  into the live type, so changing that type never breaks an older digest.
+- **Shared images and charts of a digest**: checked against `digests.refs` (image paths and chart blocks
+  extracted at the write, GIN-indexed), not by scanning bodies that grow forever.
+- **Duplicate pages**: entries are de-duplicated after their versions are resolved (an omitted version and the
+  current one are the same entry); two different versions of one page → `422 pages[i] invalid`.
+- **Concurrency**: the digest row by `(space_id, run)` — `FOR NO KEY UPDATE`, a new one `INSERT … ON CONFLICT DO
+  NOTHING` then updated (as tags / news); then its link rows. Concurrent writes of one run make one digest (one
+  `201`).
+- **Sharing**: a follower / the web sees the texts rewritten, only the linked overview pages that exist (no
+  reviews) and analyses not retracted, no series links, but the frozen markets table (part of the digest).
+  Followed spaces' digests are searched with `spaces`. Public pages `/p/{space}/digests` (50 latest, linked from
+  the index), `…/digests/{run}`, digests in the sitemap.
+- **MCP**: `upsert_digest`, `get_digest`, `list_digests` (the reads take `space`); no remove tool (deleting is
+  the UI's). Search: `kind: digest`; a `topic` / `tag` / `status` / `relevance` filter rules digests out.
+
 ## B — feed tokens, Atom, widget
 
 - **Feed tokens**: every member creates their own named read-only tokens for the space's digests (list with

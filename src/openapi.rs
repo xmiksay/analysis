@@ -74,6 +74,10 @@ use utoipa::OpenApi;
         crate::domain::tags::routes::list,
         crate::domain::tags::routes::put,
         crate::domain::tags::routes::delete,
+        crate::domain::digests::routes::put,
+        crate::domain::digests::routes::get,
+        crate::domain::digests::routes::list,
+        crate::domain::digests::routes::delete,
         crate::domain::skills::routes::list,
         crate::domain::skills::routes::get,
         crate::domain::skills::routes::put,
@@ -129,6 +133,8 @@ use utoipa::OpenApi;
         crate::sharing::routes::reader::page,
         crate::sharing::routes::reader::analyses,
         crate::sharing::routes::reader::analysis,
+        crate::sharing::routes::reader::digests,
+        crate::sharing::routes::reader::digest,
         crate::sharing::routes::reader::figure,
         crate::sharing::routes::reader::media,
     ),
@@ -196,6 +202,7 @@ mod tests {
             ("ShareInput", &[]),
             ("SeriesInput", &[]),
             ("SharingInput", &[]),
+            ("DigestInput", &[]),
         ];
         let null = serde_json::json!("null");
         for (name, keys) in inputs {

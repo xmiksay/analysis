@@ -7,8 +7,11 @@ import { formatPointTime, formatValue, seriesPath } from "@/content/series";
 import Change from "./Change.vue";
 import Sparkline from "./Sparkline.vue";
 
-/** One group of the markets overview: a row per series with its snapshot; optional columns hide on narrow screens. */
-defineProps<{ rows: readonly SeriesSnapshotRow[] }>();
+/**
+ * One group of the markets overview: a row per series with its snapshot; optional columns hide on narrow screens.
+ * `plain`: names and topics as text, not links (another space's frozen table: its series are not readable here).
+ */
+defineProps<{ rows: readonly SeriesSnapshotRow[]; plain?: boolean }>();
 const { t, locale } = useI18n();
 
 const value = (v: number, unit = "") => formatValue(v, locale.value, unit);
@@ -28,12 +31,14 @@ const gap = (v: number) => formatChange(v, "pct", locale.value, t("markets.pp"))
     <tbody class="divide-y divide-slate-200 dark:divide-slate-800">
       <tr v-for="r in rows" :key="r.series" class="align-top" :data-test="`row-${r.series}`">
         <td class="py-2 pr-3">
-          <RouterLink :to="seriesPath(r.series)" class="font-medium hover:underline" data-test="name">{{ r.name }}</RouterLink>
+          <span v-if="plain" class="font-medium" data-test="name">{{ r.name }}</span>
+          <RouterLink v-else :to="seriesPath(r.series)" class="font-medium hover:underline" data-test="name">{{ r.name }}</RouterLink>
         </td>
         <td class="py-2 pr-3" :class="columnClass('topic')">
           <template v-for="(tp, i) in r.topics" :key="tp.slug">
             <template v-if="i">, </template>
-            <RouterLink :to="topicPath(tp.slug)" class="hover:underline">{{ tp.title }}</RouterLink>
+            <template v-if="plain">{{ tp.title }}</template>
+            <RouterLink v-else :to="topicPath(tp.slug)" class="hover:underline">{{ tp.title }}</RouterLink>
           </template>
         </td>
         <td class="py-2 pr-3 tabular-nums" data-test="last">

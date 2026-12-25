@@ -180,6 +180,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/digests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_digests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/digests/{run}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_digest"];
+        put: operations["upsert_digest"];
+        post?: never;
+        delete: operations["remove_digest"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/directory": {
         parameters: {
             query?: never;
@@ -652,6 +684,38 @@ export interface paths {
             cookie?: never;
         };
         get: operations["get_shared_analysis"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/shared/{space}/digests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_shared_digests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/shared/{space}/digests/{run}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_shared_digest"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1647,7 +1711,7 @@ export interface components {
         Backlink: {
             /**
              * @description Analysis slug, news / attachment id, `{topic}/{page}` of an overview
-             *     page, the topic slug of a review.
+             *     page, the topic slug of a review, a digest's run.
              */
             key: string;
             kind: components["schemas"]["LinkFrom"];
@@ -1790,6 +1854,125 @@ export interface components {
         DeleteSpace: {
             /** @description Must repeat the space's slug. */
             slug: string;
+        };
+        /** @description An analysis the digest links. */
+        DigestAnalysis: {
+            slug: string;
+            status?: null | components["schemas"]["AnalysisStatus"];
+            /** @description `null` when the analysis is gone. */
+            title?: string | null;
+        };
+        /** @description A partial write: an omitted field or link list is kept (see [`Patch`]). */
+        DigestInput: {
+            /**
+             * @description ≤ 200 analysis slugs, deduplicated; replaces the list (`null` / `[]`:
+             *     none). Unknown → 422 `analyses[i]`.
+             */
+            analyses?: string[] | null;
+            /**
+             * @description Markdown (record links, ```` ```chart ```` blocks), ≤ 200 KiB, not
+             *     blank; required for a new digest (`null`: 422 `required`).
+             */
+            body?: string | null;
+            /**
+             * @description ≤ 100 overview pages / reviews, in order (a page repeated with the same version counts once, with another
+             *     one: 422 `pages[i]` `invalid`);
+             *     replaces the list (`null` / `[]`: none). Unknown → 422 `pages[i]`.
+             */
+            pages?: components["schemas"]["DigestPageInput"][] | null;
+            /**
+             * @description ≤ 200 series slugs, deduplicated; replaces the list (`null` / `[]`:
+             *     none). Unknown → 422 `series[i]`.
+             */
+            series?: string[] | null;
+            /** @description ≤ 300 characters; `null`: empty. */
+            summary?: string | null;
+            /**
+             * @description One line (line breaks become spaces), ≤ 200 characters; required for a
+             *     new digest (`null`: 422 `required`).
+             */
+            title?: string | null;
+        };
+        /** @description An overview page or review the digest links, with the version it names. */
+        DigestPage: {
+            /** @description It is still the page's current version. */
+            current: boolean;
+            kind: components["schemas"]["PageKind"];
+            /** @description The overview page's slug (`null`: the topic's review). */
+            page?: string | null;
+            /** @description The page's title (a review: its topic's); `null` when the page is gone. */
+            title?: string | null;
+            /** @description The topic's slug. */
+            topic: string;
+            /**
+             * Format: date-time
+             * @description When that version was written; `null` when it is gone (with its page).
+             */
+            version_at?: string | null;
+            /**
+             * Format: uuid
+             * @description The version written in the run.
+             */
+            version_id: string;
+        };
+        /**
+         * @description An overview page or a review the run refreshed. (Named apart from the
+         *     pages' own inputs: OpenAPI schemas are keyed by the type name alone.)
+         */
+        DigestPageInput: {
+            /** @description Overview page slug; omitted or `null`: the topic's review. */
+            page?: string | null;
+            /** @description Topic slug. */
+            topic: string;
+            /**
+             * Format: uuid
+             * @description The version the run wrote (`version_id` of the page's write); omitted:
+             *     the page's current version at this write. A version of another page →
+             *     422 `pages[i].version_id` `unknown`.
+             */
+            version_id?: string | null;
+        };
+        /** @description A series the digest links. */
+        DigestSeries: {
+            /** @description `null` when the series is gone. */
+            name?: string | null;
+            slug: string;
+        };
+        /** @description A list item: no body, links or markets. */
+        DigestSummary: {
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            run: string;
+            summary: string;
+            title: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        /** @description A digest with its links resolved now and its frozen markets table. */
+        DigestView: components["schemas"]["LinkInfo"] & {
+            analyses: components["schemas"]["DigestAnalysis"][];
+            /** @description Markdown (record links, ```` ```chart ```` blocks). */
+            body: string;
+            /** Format: date-time */
+            created_at: string;
+            /**
+             * @description The pinned series as they stood at the last write (the snapshot's
+             *     shape then); never recomputed, passed through as stored.
+             */
+            markets: components["schemas"]["SeriesSnapshot"];
+            /** @description In the order written. */
+            pages: components["schemas"]["DigestPage"][];
+            /**
+             * Format: date-time
+             * @description The run's start (whole seconds, UTC): the key.
+             */
+            run: string;
+            series: components["schemas"]["DigestSeries"][];
+            summary: string;
+            title: string;
+            /** Format: date-time */
+            updated_at: string;
         };
         /** @description A public space of the directory (an owner's view: whether it follows it). */
         DirectoryEntry: {
@@ -1960,10 +2143,11 @@ export interface components {
             role: components["schemas"]["Role"];
         };
         /**
-         * @description The record whose markdown holds an internal link (`links.from_kind`).
+         * @description The record whose markdown (or a digest's structured links) holds an
+         *     internal link (`links.from_kind`).
          * @enum {string}
          */
-        LinkFrom: "analysis" | "overview_page" | "review" | "news" | "attachment";
+        LinkFrom: "analysis" | "overview_page" | "review" | "news" | "attachment" | "digest";
         /** @description The link fields of a record's detail view. */
         LinkInfo: {
             /**
@@ -1988,10 +2172,11 @@ export interface components {
             linked_news: components["schemas"]["LinkedNews"][];
         };
         /**
-         * @description What an internal link points at (`links.to_kind`).
+         * @description What an internal link points at (`links.to_kind`); a series only from
+         *     a digest's `series` (no markdown path links one).
          * @enum {string}
          */
-        LinkTo: "analysis" | "news" | "topic" | "overview_page" | "review" | "attachment";
+        LinkTo: "analysis" | "news" | "topic" | "overview_page" | "review" | "attachment" | "series" | "digest";
         /**
          * @description An external URL of the record's texts that is a stored news item (by
          *     canonical URL).
@@ -2247,6 +2432,21 @@ export interface components {
             total: number;
         };
         /** @description One page of a list and the number of all matching items. */
+        Paged_DigestSummary: {
+            items: {
+                /** Format: date-time */
+                created_at: string;
+                /** Format: date-time */
+                run: string;
+                summary: string;
+                title: string;
+                /** Format: date-time */
+                updated_at: string;
+            }[];
+            /** Format: int64 */
+            total: number;
+        };
+        /** @description One page of a list and the number of all matching items. */
         Paged_DirectoryEntry: {
             items: {
                 description: string;
@@ -2384,7 +2584,10 @@ export interface components {
         /** @description One page of a list and the number of all matching items. */
         Paged_SearchHit: {
             items: {
-                /** @description Analysis / topic slug, news / attachment id, or `{topic}/{page}` of an overview page. */
+                /**
+                 * @description Analysis / topic slug, news / attachment id, `{topic}/{page}` of an
+                 *     overview page, or a digest's run (`YYYY-MM-DDTHH:MM:SSZ`).
+                 */
                 key: string;
                 kind: components["schemas"]["SearchKind"];
                 /** Format: float */
@@ -2475,6 +2678,21 @@ export interface components {
                 summary: string;
                 title: string;
                 topics: string[];
+                /** Format: date-time */
+                updated_at: string;
+            }[];
+            /** Format: int64 */
+            total: number;
+        };
+        /** @description One page of a list and the number of all matching items. */
+        Paged_SharedDigestItem: {
+            items: {
+                cross_links: components["schemas"]["CrossLink"][];
+                /** Format: date-time */
+                run: string;
+                /** @description Its links made readable here. */
+                summary: string;
+                title: string;
                 /** Format: date-time */
                 updated_at: string;
             }[];
@@ -2911,6 +3129,37 @@ export interface components {
          * @description The response of a write carrying tags or links: the record, what was
          *     dropped and the links that do not resolve.
          */
+        Saved_DigestView: (components["schemas"]["LinkInfo"] & {
+            analyses: components["schemas"]["DigestAnalysis"][];
+            /** @description Markdown (record links, ```` ```chart ```` blocks). */
+            body: string;
+            /** Format: date-time */
+            created_at: string;
+            /**
+             * @description The pinned series as they stood at the last write (the snapshot's
+             *     shape then); never recomputed, passed through as stored.
+             */
+            markets: components["schemas"]["SeriesSnapshot"];
+            /** @description In the order written. */
+            pages: components["schemas"]["DigestPage"][];
+            /**
+             * Format: date-time
+             * @description The run's start (whole seconds, UTC): the key.
+             */
+            run: string;
+            series: components["schemas"]["DigestSeries"][];
+            summary: string;
+            title: string;
+            /** Format: date-time */
+            updated_at: string;
+        }) & {
+            /** @description Empty when nothing was dropped and every internal link resolves. */
+            warnings: components["schemas"]["Warning"][];
+        };
+        /**
+         * @description The response of a write carrying tags or links: the record, what was
+         *     dropped and the links that do not resolve.
+         */
         Saved_NewsView: (components["schemas"]["LinkInfo"] & {
             /** @description Slugs of the analyses that link it. */
             analyses: string[];
@@ -3007,7 +3256,10 @@ export interface components {
             warnings: components["schemas"]["Warning"][];
         };
         SearchHit: {
-            /** @description Analysis / topic slug, news / attachment id, or `{topic}/{page}` of an overview page. */
+            /**
+             * @description Analysis / topic slug, news / attachment id, `{topic}/{page}` of an
+             *     overview page, or a digest's run (`YYYY-MM-DDTHH:MM:SSZ`).
+             */
             key: string;
             kind: components["schemas"]["SearchKind"];
             /** Format: float */
@@ -3029,10 +3281,17 @@ export interface components {
          * @description What a search hit is.
          * @enum {string}
          */
-        SearchKind: "analysis" | "news" | "overview" | "attachment" | "topic";
+        SearchKind: "analysis" | "news" | "overview" | "attachment" | "topic" | "digest";
         /** @description A series as read. */
         Series: {
             attribution?: null | components["schemas"]["Attribution"];
+            /**
+             * @description The digests linking it (phase 14; no markdown path links a series): by
+             *     title, at most 100.
+             */
+            backlinks: components["schemas"]["Backlink"][];
+            /** Format: int64 */
+            backlinks_total: number;
             connector?: null | components["schemas"]["Connector"];
             /** Format: date-time */
             created_at: string;
@@ -3330,6 +3589,40 @@ export interface components {
             summary: string;
             title: string;
             topics: string[];
+            /** Format: date-time */
+            updated_at: string;
+        };
+        /**
+         * @description A digest of a publisher (phase 14): its texts made readable, the links to
+         *     shared records only, the frozen markets table.
+         */
+        SharedDigest: {
+            /** @description The analyses it links that exist and are not retracted. */
+            analyses: components["schemas"]["DigestAnalysis"][];
+            body: string;
+            /** Format: date-time */
+            created_at: string;
+            cross_links: components["schemas"]["CrossLink"][];
+            /** @description As stored (the snapshot's shape at the write). */
+            markets: components["schemas"]["SeriesSnapshot"];
+            /** @description The overview pages it links that exist (no reviews: not shared). */
+            pages: components["schemas"]["DigestPage"][];
+            /** Format: date-time */
+            run: string;
+            space: components["schemas"]["SpaceRef"];
+            summary: string;
+            title: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        /** @description A list item: no body, links or markets. */
+        SharedDigestItem: {
+            cross_links: components["schemas"]["CrossLink"][];
+            /** Format: date-time */
+            run: string;
+            /** @description Its links made readable here. */
+            summary: string;
+            title: string;
             /** Format: date-time */
             updated_at: string;
         };
@@ -4521,6 +4814,147 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Context"];
+                };
+            };
+        };
+    };
+    list_digests: {
+        parameters: {
+            query?: {
+                /** @description `run` ≥ from (RFC 3339). */
+                from?: string;
+                /** @description `run` ≤ to (RFC 3339). */
+                to?: string;
+                /** @description 1–200, default 50. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Newest run first, without bodies (viewer+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Paged_DigestSummary"];
+                };
+            };
+            /** @description `validation` (`limit`) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_digest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description With its links resolved now, the frozen markets table, backlinks and linked news (viewer+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DigestView"];
+                };
+            };
+            /** @description No digest of that run */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    upsert_digest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The run's start, RFC 3339 (any offset; stored in UTC, whole seconds) */
+                run: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DigestInput"];
+            };
+        };
+        responses: {
+            /** @description Updated the fields and link lists sent (omitted: kept, `null`: cleared); the markets table frozen anew from the pinned series; `created_at` kept; `warnings` names each internal link of the texts that does not resolve (`link_unknown`) (editor+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Saved_DigestView"];
+                };
+            };
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Saved_DigestView"];
+                };
+            };
+            /** @description `validation` (`run` = `invalid`; `title` / `body` = `required` (a new digest, or `null`) / `too_long`; `summary` = `too_long` (> 300); `pages` / `analyses` / `series` = `too_many` (> 100 / 200 / 200); `pages[i]` (`invalid`: one page with two versions), `pages[i].version_id`, `analyses[i]`, `series[i]` = `unknown`) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    remove_digest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted with its links (editor+) */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No digest of that run */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
         };
@@ -6013,6 +6447,85 @@ export interface operations {
                 };
             };
             /** @description Not a followed space, or no such shared analysis */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_shared_digests: {
+        parameters: {
+            query?: {
+                /** @description `run` ≥ from (RFC 3339). */
+                from?: string;
+                /** @description `run` ≤ to (RFC 3339). */
+                to?: string;
+                /** @description 1–200, default 50. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                space: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A followed space's digests, newest run first, without bodies (viewer+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Paged_SharedDigestItem"];
+                };
+            };
+            /** @description Not a followed space */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `validation` (`limit`) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_shared_digest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                space: string;
+                run: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A digest of a followed space: its links to shared records, the frozen markets table (viewer+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SharedDigest"];
+                };
+            };
+            /** @description Not a followed space, or no such digest */
             404: {
                 headers: {
                     [name: string]: unknown;

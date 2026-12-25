@@ -27,17 +27,20 @@ rows of [`../architecture.md`](../architecture.md#frontend-frontend)).
   `<…>`; a `!` that would turn a rewritten link into an image is escaped.
 - `read/` — `mod`: the shared views of a `Publisher` for a reader (`Style::Reader`) or the web
   (`Style::Web`): tree, topic (with its page summaries), page, analysis (not retracted), list (with its
-  summaries), sitemap; `text`: the rewrite of a publisher's texts (`shared_all`: a page of texts with one
+  summaries), sitemap; `digests` (phase 14): the digest list (summaries rewritten) and a digest (texts
+  rewritten, links only to overview pages that exist and analyses not retracted, the frozen markets table); `text`: the rewrite of a publisher's texts (`shared_all`: a page of texts with one
   news lookup and one cross-link resolution, each text with its own `cross_links`) — news → their URLs,
   attachments / reviews → text, records → `/@{space}/…` or `/p/{space}/…` —, and `cross_links`: the
   `/@{space}/…` links of any text resolved with a space's `ReadScope` (also the own views'
   `LinkInfo.cross_links`, the topic view's and the writes' `link_unknown`); `media`: a publisher's
-  figures, article images and chart blocks only as a shared text shows them.
+  figures, article images and chart blocks only as a shared text shows them (a digest by its stored `refs`:
+  `references` extracts them at the write, `content::digest_shows` looks them up).
 - `views`: the shared DTOs; `SharedAnalysesQuery` refuses unknown fields.
 - `routes/` — `mod`: `/api/sharing…` (`UserOwner`, but `GET /api/sharing/follows` viewer + tokens),
   `GET /api/directory` on the base host; `reader`: `/api/shared/{space}/…`.
 - `public/` — `mod`: `/p/{space}/…`, base host only, blocks drawn on request, `Vary: Accept-Language`
-  on the pages; `html`: the pages, pure — the share page's renderer `shares::html::body_with`, its own
+  on the pages; `digests` (phase 14): `/p/{space}/digests`, `…/digests/{run}` (its links, the markets
+  table) and its blocks, the pages' HTML pure (`digests_tests.rs`); `html`: the pages, pure — the share page's renderer `shares::html::body_with`, its own
   CSS hash in a strict CSP, robots / canonical, the sitemap.
 
 A `/@{own slug}/…` link is stored as an own link (`links.to_space = ''`, `links::service::replace`), so
@@ -59,6 +62,9 @@ The binary `tests/sharing/` (`Ctx`: a schema, the router, a reader and a publish
   backlinks, text in a share; a topic description's `cross_links`; `/@{own slug}/…` stored as an own link.
 - `public`: private / unknown 404, base host only, `Vary`, the pages' links / images / blocks / sources,
   superseded banner, retracted hidden, `noindex` vs canonical + sitemap.
+- `digests` (phase 14): a follower's digest list and detail (rewritten texts, only shared links, the markets
+  table), not followed → 404, the merged search, a digest's chart drawn with the publisher's series; the
+  public digest pages, their blocks and the sitemap.
 
 Also `tests/mcp/shared.rs` (the read tools with `space` = the reader routes, not followed = `not_found`,
 own-space filters with `space` refused, `search` with `spaces`, no write takes a space),

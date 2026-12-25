@@ -24,5 +24,6 @@
   "via": {
     "grant": "granted",
     "public": "public"
-  }
+  },
+  "digests": "Digests"
 }

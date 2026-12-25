@@ -1,6 +1,6 @@
 //! A publisher's text made readable outside its space: its links to news
 //! become the items' original URLs, to attachments and reviews plain text,
-//! to its topics / pages / analyses the reader's `/@{space}/…` or the web's
+//! to its topics / pages / analyses / digests the reader's `/@{space}/…` or the web's
 //! `/p/{space}/…` form; links to other spaces (`/@{space}/…`) resolve with
 //! the reader's permission. Images of its attachments and media point to
 //! the routes that serve them for this context only.
@@ -180,7 +180,7 @@ pub async fn shared_all(
     let reader = matches!(style, Style::Reader(_));
     let link = |dest: &str| match classify(dest) {
         Href::Internal(t) => match t.kind {
-            LinkTo::Analysis | LinkTo::Topic | LinkTo::OverviewPage => {
+            LinkTo::Analysis | LinkTo::Topic | LinkTo::OverviewPage | LinkTo::Digest => {
                 Action::Dest(format!("{links}{}", t.path()))
             }
             LinkTo::News => Uuid::parse_str(&t.key)
@@ -188,7 +188,7 @@ pub async fn shared_all(
                 .and_then(|id| urls.get(&id))
                 .and_then(|u| safe_url(u))
                 .map_or(Action::Text, Action::Dest),
-            LinkTo::Review | LinkTo::Attachment => Action::Text,
+            LinkTo::Review | LinkTo::Attachment | LinkTo::Series => Action::Text,
         },
         Href::Cross(c) => match resolved.get(&c) {
             Some(Some(d)) => Action::Dest(d.clone()),

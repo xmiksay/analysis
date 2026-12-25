@@ -1,8 +1,9 @@
-//! Full-text search over analyses, news, overview pages, attachments (stored `tsv`
-//! columns, `simple` config over unaccented text) and topics (title and
-//! description, indexed on the fly), ranked by `ts_rank`, with `ts_headline`
-//! snippets that keep the original diacritics. `spaces` adds the topics,
-//! overview pages and analyses (not retracted) of followed spaces.
+//! Full-text search over analyses, news, overview pages, attachments, digests
+//! (stored `tsv` columns, `simple` config over unaccented text) and topics
+//! (title and description, indexed on the fly), ranked by `ts_rank`, with
+//! `ts_headline` snippets that keep the original diacritics. `spaces` adds the
+//! topics, overview pages, analyses (not retracted) and digests of followed
+//! spaces.
 
 pub mod repo;
 pub mod routes;
@@ -68,7 +69,8 @@ pub struct SearchHit {
     /// `/@{space}/…`).
     pub space: String,
     pub kind: SearchKind,
-    /// Analysis / topic slug, news / attachment id, or `{topic}/{page}` of an overview page.
+    /// Analysis / topic slug, news / attachment id, `{topic}/{page}` of an
+    /// overview page, or a digest's run (`YYYY-MM-DDTHH:MM:SSZ`).
     pub key: String,
     /// The overview page's topic slug.
     pub topic: Option<String>,
@@ -102,7 +104,8 @@ pub fn status(s: SearchStatus) -> Option<Status> {
 }
 
 /// The kinds a query can match: a filter that exists for one kind only
-/// (relevance, a status) rules out the others; attachments have no topic.
+/// (relevance, a status) rules out the others; attachments and digests have
+/// no topic.
 /// Topics match their title and description.
 pub fn kinds(
     kind: Option<SearchKind>,
@@ -116,11 +119,12 @@ pub fn kinds(
         SearchKind::Overview,
         SearchKind::Attachment,
         SearchKind::Topic,
+        SearchKind::Digest,
     ];
     all.into_iter()
         .filter(|k| kind.is_none_or(|want| want == *k))
         .filter(|k| !analysis_only || *k == SearchKind::Analysis)
-        .filter(|k| !topic || *k != SearchKind::Attachment)
+        .filter(|k| !topic || !matches!(k, SearchKind::Attachment | SearchKind::Digest))
         .filter(|k| match status {
             None => true,
             Some(Status::Analysis(_)) => *k == SearchKind::Analysis,
@@ -136,9 +140,17 @@ mod tests {
 
     #[test]
     fn filters_narrow_the_kinds() {
-        let all = [K::Analysis, K::News, K::Overview, K::Attachment, K::Topic];
+        let all = [
+            K::Analysis,
+            K::News,
+            K::Overview,
+            K::Attachment,
+            K::Topic,
+            K::Digest,
+        ];
         assert_eq!(kinds(None, None, false, false), all);
         assert_eq!(kinds(Some(K::News), None, false, false), [K::News]);
+        assert_eq!(kinds(Some(K::Digest), None, false, true), []);
         assert_eq!(kinds(None, None, true, false), [K::Analysis]);
         assert_eq!(kinds(Some(K::News), None, true, false), []);
         let ignored = status(SearchStatus::Ignored);

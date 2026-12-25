@@ -66,6 +66,10 @@ mod series;
 #[path = "roles_sharing.rs"]
 mod sharing;
 
+/// The digest routes of phase 14.
+#[path = "roles_digests.rs"]
+mod digests;
+
 /// Ids a route's path or body refers to, created per cell.
 struct Targets {
     member: String,
@@ -113,6 +117,7 @@ fn routes() -> Vec<Route> {
     table.extend(attachments::routes());
     table.extend(shares::routes());
     table.extend(sharing::routes());
+    table.extend(digests::routes());
     table
 }
 
@@ -138,7 +143,7 @@ async fn targets(
         .await
         .expect("query")
         .expect("token");
-    Targets {
+    let targets = Targets {
         member: extra.id.to_string(),
         invitation: inv.id.to_string(),
         token: t.id.to_string(),
@@ -146,7 +151,9 @@ async fn targets(
         attachments: attachments::targets(db, storage, f).await,
         shares: shares::targets(db, f).await,
         sharing: sharing::targets(db, f).await,
-    }
+    };
+    digests::seed(db, f).await;
+    targets
 }
 
 fn as_caller(r: Req, f: &Fixture, caller: Caller) -> Req {

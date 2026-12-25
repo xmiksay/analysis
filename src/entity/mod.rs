@@ -9,6 +9,7 @@ pub mod attachment;
 pub mod attachment_figure;
 pub mod blob;
 pub mod connector_key;
+pub mod digest;
 pub mod feed;
 pub mod invitation;
 pub mod job;

@@ -4,6 +4,7 @@
 //! here lists them.
 
 use bytes::Bytes;
+use pulldown_cmark::{Event, Parser, Tag};
 use sea_orm::ConnectionTrait;
 use uuid::Uuid;
 
@@ -12,7 +13,7 @@ use crate::ingest::Fetcher;
 use crate::media::slots::Slots;
 use crate::render::fences::{self, Fence};
 use crate::render::{RenderKind, Rendered, Renderer};
-use crate::shares::snapshot::options;
+use crate::shares::snapshot::{ImageRef, options, record_image};
 use crate::sharing::repo::content;
 use crate::sharing::scope::Publisher;
 use crate::storage::Storage;
@@ -21,11 +22,45 @@ use crate::{attachments, media};
 /// Shared texts read to find a chart block.
 const CANDIDATES: u64 = 20;
 
+/// A chart block as a digest's reference.
+fn chart_ref(body: &str) -> String {
+    format!("chart:{}", body.trim_end())
+}
+
+/// What `md` shows of its space, as a digest stores it (`digests.refs`):
+/// each article image and attachment figure path, and each chart block
+/// (`chart:` + its body), once each.
+pub fn references(md: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut push = |r: String| {
+        if !out.contains(&r) {
+            out.push(r);
+        }
+    };
+    for event in Parser::new_ext(md, options()) {
+        if let Event::Start(Tag::Image { dest_url, .. }) = event {
+            match record_image(&dest_url) {
+                Some(ImageRef::Media(key)) => push(format!("{}{key}", media::PATH)),
+                Some(ImageRef::Figure { attachment, sha256 }) => {
+                    push(format!("/api/attachments/{attachment}/figures/{sha256}"));
+                }
+                _ => {}
+            }
+        }
+    }
+    for f in fences::find(md, options()) {
+        if f.kind == RenderKind::Chart {
+            push(chart_ref(&f.body));
+        }
+    }
+    out
+}
+
+/// A shared text shows `needle`: one of the analyses', pages' or topics'
+/// texts (a scan), or a digest's stored references.
 async fn shown(db: &impl ConnectionTrait, p: &Publisher, needle: &str) -> Result<(), AppError> {
-    if content::texts_containing(db, p.id(), &[needle], 1)
-        .await?
-        .is_empty()
-    {
+    let texts = content::texts_containing(db, p.id(), &[needle], 1).await?;
+    if texts.is_empty() && !content::digest_shows(db, p.id(), needle).await? {
         return Err(AppError::NotFound);
     }
     Ok(())
@@ -82,11 +117,12 @@ pub async fn chart_shared(
         return Ok(false);
     }
     let texts = content::texts_containing(db, p.id(), &needles, CANDIDATES).await?;
-    Ok(texts.iter().any(|t| {
+    let in_text = texts.iter().any(|t| {
         fences::find(t, options())
             .iter()
             .any(|f| f.kind == RenderKind::Chart && f.body.trim_end() == source.trim_end())
-    }))
+    });
+    Ok(in_text || content::digest_shows(db, p.id(), &chart_ref(source)).await?)
 }
 
 /// The chart / mermaid blocks of a shared text (the public pages draw them
@@ -105,4 +141,28 @@ pub async fn block(
 ) -> Result<Rendered, AppError> {
     let f = blocks(md).into_iter().nth(i).ok_or(AppError::NotFound)?;
     Ok(renderer.render(db, p.id(), f.kind, &f.body).await)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn references_are_images_and_charts() {
+        let md = "![a](/api/media/0123456789abcdef.png) [link](/api/media/ffffffffffffffff.png)\n\
+                  ![f](/api/attachments/6f9619ff-8b86-d011-b42d-00c04fc964ff/figures/\
+                  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)\n\
+                  ![x](https://x.cz/i.png)\n\n```chart\nseries: v\n```\n\n\
+                  ```mermaid\npie\n```\n\n```chart\nseries: v\n```\n";
+        assert_eq!(
+            references(md),
+            [
+                "/api/media/0123456789abcdef.png".to_string(),
+                "/api/attachments/6f9619ff-8b86-d011-b42d-00c04fc964ff/figures/\
+                 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                    .to_string(),
+                "chart:series: v".to_string(),
+            ]
+        );
+    }
 }

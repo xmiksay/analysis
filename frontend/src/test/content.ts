@@ -3,6 +3,8 @@ import type {
   AnalysisView,
   AttachmentSummary,
   AttachmentView,
+  DigestSummary,
+  DigestView,
   FeedView,
   NewsSummary,
   NewsView,
@@ -242,6 +244,8 @@ export const series = (slug: string, o: Partial<Series> = {}): Series => ({
   description: "",
   first: null,
   last: null,
+  backlinks: [],
+  backlinks_total: 0,
   created_at: AT,
   ...o,
 });
@@ -255,5 +259,25 @@ export const snapshotRow = (series: string, o: Partial<SeriesSnapshotRow> = {}):
   pinned: false,
   polarity: "neutral",
   topics: [],
+  ...o,
+});
+
+export const digestSummary = (run: string, o: Partial<DigestSummary> = {}): DigestSummary => ({
+  run,
+  title: `Digest ${run}`,
+  summary: "",
+  created_at: run,
+  updated_at: run,
+  ...o,
+});
+
+export const digestView = (run: string, o: Partial<DigestView> = {}): DigestView => ({
+  ...digestSummary(run),
+  ...links,
+  body: "",
+  pages: [],
+  analyses: [],
+  series: [],
+  markets: { as_of: run, rows: [], total: 0, truncated: false },
   ...o,
 });
