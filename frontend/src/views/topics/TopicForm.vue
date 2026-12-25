@@ -55,10 +55,10 @@ async function init(): Promise<void> {
   if (slug) {
     // Filled from a fresh read, not the cached tree: another writer (the agent, a member) may have changed the
     // topic since, and a save would write the stale fields back.
-    await Promise.all([store.load(), store.loadDetail(slug)]);
-    const detail = store.detail;
+    // Its own read, not the store's `loadDetail`: another view's detail load would drop this answer.
+    const [, detail] = await Promise.all([store.load(), get("/api/topics/{slug}", { params: { slug } })]);
     // Another record was opened meanwhile: its own init fills the form.
-    if (slug !== props.slug || detail?.topic.slug !== slug) return;
+    if (slug !== props.slug) return;
     f.start(toModel(detail.topic));
   } else {
     await store.load();
