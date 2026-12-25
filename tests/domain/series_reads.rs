@@ -167,3 +167,23 @@ async fn concurrent_writes_keep_the_count_exact() {
     let p = c.json("/api/series/s/points?limit=10000").await;
     assert_eq!(p["points"].as_array().expect("points").len(), 450);
 }
+
+#[tokio::test]
+async fn sub_microsecond_times_are_one_point() {
+    let c = Ctx::new("series-nanos").await;
+    c.ok("/api/series/n", json!({"name": "N"})).await;
+    // Both truncate to the stored microsecond: one point, the last one wins.
+    write(
+        &c,
+        "n",
+        json!([
+            {"ts": "2026-01-02T10:00:00.0000001Z", "value": 1.0},
+            {"ts": "2026-01-02T10:00:00.0000009Z", "value": 2.0}
+        ]),
+    )
+    .await;
+    let p = c.json("/api/series/n/points").await;
+    assert_eq!(values(&p), [2.0]);
+    assert_eq!(times(&p), ["2026-01-02T10:00:00Z"]);
+    assert_eq!(c.json("/api/series/n").await["point_count"], 1);
+}
