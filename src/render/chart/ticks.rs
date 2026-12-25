@@ -157,9 +157,12 @@ impl Step {
         }
     }
 
-    fn format(self) -> &'static str {
+    /// The label format; `short` drops a day's year for a narrow axis (an
+    /// hour keeps its date: `00:00` alone would repeat).
+    fn format(self, short: bool) -> &'static str {
         match self {
             Self::Hours(_) => "%m-%d %H:%M",
+            Self::Days(_) if short => "%m-%d",
             Self::Days(_) => "%Y-%m-%d",
             Self::Months(m) if m % 12 == 0 => "%Y",
             Self::Months(_) => "%Y-%m",
@@ -167,11 +170,13 @@ impl Step {
     }
 }
 
-/// Labelled time ticks within `from..=to`, at most `max` of them.
+/// Labelled time ticks within `from..=to`, at most `max` of them (`short`
+/// labels: [`Step::format`]).
 pub fn time_ticks(
     from: DateTime<Utc>,
     to: DateTime<Utc>,
     max: u32,
+    short: bool,
 ) -> Vec<(DateTime<Utc>, String)> {
     let span = (to - from).num_seconds().max(1);
     let step = STEPS
@@ -185,7 +190,7 @@ pub fn time_ticks(
         if at > to || out.len() >= max as usize {
             break;
         }
-        out.push((at, at.format(step.format()).to_string()));
+        out.push((at, at.format(step.format(short)).to_string()));
         t = step.next(at);
     }
     out
@@ -266,7 +271,7 @@ mod tests {
     #[test]
     fn time_ticks_follow_the_span() {
         let labels = |f, t| -> Vec<String> {
-            time_ticks(at(f), at(t), 7)
+            time_ticks(at(f), at(t), 7, false)
                 .into_iter()
                 .map(|(_, l)| l)
                 .collect()
@@ -308,13 +313,49 @@ mod tests {
             ]
         );
         // Weeks start on Mondays.
-        let weeks = time_ticks(at("2026-01-01T00:00:00Z"), at("2026-02-20T00:00:00Z"), 8);
+        let weeks = time_ticks(
+            at("2026-01-01T00:00:00Z"),
+            at("2026-02-20T00:00:00Z"),
+            8,
+            false,
+        );
         assert!(
             weeks
                 .iter()
                 .all(|(t, _)| t.weekday() == chrono::Weekday::Mon),
             "{weeks:?}"
         );
-        assert!(time_ticks(at("2026-01-01T00:00:00Z"), at("2026-01-01T00:00:00Z"), 7).len() <= 1);
+        assert!(
+            time_ticks(
+                at("2026-01-01T00:00:00Z"),
+                at("2026-01-01T00:00:00Z"),
+                7,
+                false
+            )
+            .len()
+                <= 1
+        );
+    }
+
+    #[test]
+    fn narrow_time_ticks_are_fewer_and_shorter() {
+        let labels = |f, t| -> Vec<String> {
+            time_ticks(at(f), at(t), 4, true)
+                .into_iter()
+                .map(|(_, l)| l)
+                .collect()
+        };
+        assert_eq!(
+            labels("2026-01-01T00:00:00Z", "2027-01-01T00:00:00Z"),
+            ["2026-01", "2026-04", "2026-07", "2026-10"]
+        );
+        assert_eq!(
+            labels("2026-03-01T00:00:00Z", "2026-03-07T00:00:00Z"),
+            ["03-02", "03-04", "03-06"]
+        );
+        assert_eq!(
+            labels("2026-03-01T00:00:00Z", "2026-03-02T00:00:00Z"),
+            ["03-01 00:00", "03-01 12:00", "03-02 00:00"]
+        );
     }
 }

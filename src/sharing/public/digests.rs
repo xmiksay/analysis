@@ -9,12 +9,14 @@ use axum::response::Response;
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 
+use super::blocks::{BlockQuery, draw};
 use super::html::{self, Site, date, link, shell, t};
-use super::{draw, html_response, lang, or_gone, page_text, site, with_blocks};
+use super::{html_response, lang, or_gone, page_text, site, with_blocks};
 use crate::app::AppState;
 use crate::domain::digests::{DigestsQuery, run_key};
 use crate::domain::series::snapshot::{ChangeUnit, format_change, round_value};
 use crate::error::AppError;
+use crate::extract::Params;
 use crate::shares::html::{Lang, escape};
 use crate::sharing::read::{self, Style};
 use crate::sharing::scope;
@@ -207,10 +209,11 @@ pub async fn digest(
 pub async fn block(
     State(state): State<AppState>,
     Path((space, run, n)): Path<(String, String, String)>,
+    Params(q): Params<BlockQuery>,
 ) -> Result<Response, AppError> {
     let p = scope::public(&state.db, &space).await?;
     let d = read::digest(&state.db, &p, &Style::Web, &run).await?;
-    draw(&state, &p, &page_text(&d.summary, &d.body), &n).await
+    draw(&state, &p, &page_text(&d.summary, &d.body), &n, q).await
 }
 
 #[cfg(test)]

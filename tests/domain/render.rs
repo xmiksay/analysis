@@ -10,9 +10,13 @@ use crate::common::TestResponse;
 use crate::common::request::req;
 
 async fn render(c: &Ctx, kind: &str, source: &str) -> TestResponse {
+    render_body(c, json!({"kind": kind, "source": source})).await
+}
+
+async fn render_body(c: &Ctx, body: serde_json::Value) -> TestResponse {
     let res = req(Method::POST, &c.f.host(), "/api/render")
         .session(&c.f.viewer.session)
-        .json(json!({"kind": kind, "source": source}))
+        .json(body)
         .send(&c.app)
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.text());
@@ -64,6 +68,17 @@ async fn charts_draw_the_space_series() {
         assert!(svg.contains(l), "{l}: {svg}");
     }
     assert_eq!(svg.matches("<path d=\"M").count(), 3);
+    assert!(svg.contains("viewBox=\"0 0 800 400\""), "{svg}");
+
+    // The narrow drawing for phones: half as wide, larger labels; cached
+    // apart from the wide one (the same source answers both).
+    let body = json!({"kind": "chart", "source": src, "layout": "narrow"});
+    let narrow = render_body(&c, body).await.text();
+    assert!(narrow.contains("viewBox=\"0 0 400 340\""), "{narrow}");
+    assert!(narrow.contains("font-size=\"14\""), "{narrow}");
+    assert_eq!(narrow.matches("<path d=\"M").count(), 3);
+    let body = json!({"kind": "chart", "source": src, "layout": "wide"});
+    assert_eq!(render_body(&c, body).await.text(), svg);
 
     // Errors are boxes, not statuses.
     for (source, msg) in [

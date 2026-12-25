@@ -160,7 +160,7 @@ English by `Accept-Language`; OG `title`, `description`, `site_name`.
 | `GET /p/{space}/digests` | phase 14: the 50 latest digests (run, title, summary); linked from the index |
 | `GET /p/{space}/digests/{run}` | a digest: its text (charts as `…/blocks/{n}`), its links to shared overview pages and analyses, the frozen markets table (series, last value, 1d / 1m / 1y) |
 | `GET /p/{space}/sitemap.xml` | indexable spaces only (else `404`): the index, every topic, overview page, shared analysis and digest with `lastmod` |
-| `GET /p/{space}/…/blocks/{n}` | block `n` (0-based, text order) of that page's text: a ```` ```chart ```` drawn with the space's series or a ```` ```mermaid ```` diagram, sanitized SVG (an error box when it cannot be drawn), the sandbox CSP |
+| `GET /p/{space}/…/blocks/{n}?layout=` | block `n` (0-based, text order) of that page's text: a ```` ```chart ```` drawn with the space's series (`layout=narrow`: the phone drawing; the page holds a chart as both images and its CSS shows the narrow one below 640 px) or a ```` ```mermaid ```` diagram, sanitized SVG (an error box when it cannot be drawn), the sandbox CSP |
 | `GET /p/{space}/figures/{id}/{sha256}`, `/p/{space}/media/{key}` | as the reader's routes: only an image a shared text shows |
 | `GET /api/directory` | the landing page's directory: `{items: [{slug, name, description, url}], total}` of the public spaces by name; base host only (`404` elsewhere), no login |
 

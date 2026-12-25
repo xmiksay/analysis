@@ -165,6 +165,18 @@ the end takes over); 1m / 1y stay hidden below `sm`. The dashboard and Today wid
 a row on one line (name truncated with an ellipsis, the full name in its `title`): name, last, 1d, the narrow
 sparkline; the dashboard adds 1m from `sm`, Today never shows it.
 
+Decided 2026-12-25 (after v0.7.2): **charts readable on phones**. A chart was one 800 × 400 SVG, scaled on a phone
+to ~45 % (axis labels ~5 px). Each chart is now drawn in two layouts — **wide** (unchanged, byte for byte) and
+**narrow** (400 × 340, 14 px labels, ≤ 4 time ticks, ~4 value steps, a day's tick without its year, legend and
+credits cut with `…`) —; `POST /api/render` takes `layout` (default `wide`; part of the render cache's key) and
+the SPA fetches both, each in its own wrapper, the narrow one shown below 640 px by CSS (no script, nothing in the
+sanitized SVG changes; switching on rotation needs no request). Considered and left: one request answering both
+(a new response type for one saved request; the two share the series reads' warm database cache), picking one by
+`matchMedia` (a rotation would redraw). The public pages `/p/…` hold a chart as two images
+(`…/blocks/{n}` and `?layout=narrow`) and their inline CSS (allowed by its hash) shows one. The Atom feed, PDF
+export and share snapshots (`/s/`: frozen images, counted against the share's limits) keep the wide one. Mermaid
+unchanged: its layout is the renderer's own.
+
 Decided 2026-12-25 (after v0.7.2): **change windows anchored at the last point**. 1m / 1y / 5y counted from now
 showed a monthly series' 1m as `+0.00` (its last point was the base) and a stale one as no move. The change over a
 window is now the last value against the point at or before (**the last point's instant − the window**), `null`

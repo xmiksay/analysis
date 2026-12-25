@@ -248,6 +248,12 @@ bars: nvda.volume  # optional: these series as bars
 - Our own SVG renderer (no JS chart library): lines, steps (optionally filled), bars, candles, "nice" value ticks (1, 2, 5 ×
   10ⁿ; k / M / G / T suffixes from 10 000), calendar time ticks (hours … decades), a legend with the units,
   the title, "No data" when empty. Deterministic output.
+- Two **layouts** (`render::chart::layout`): **wide** 800 × 400 (12 px labels, ≤ 7 time ticks, about 5 value
+  steps) and **narrow** 400 × 340 for phones — drawn at half the width, so on a phone (scaled to ~330 px) its
+  14 px labels read at ~11.5 px instead of ~5 px —: ≤ 4 time ticks, about 4 value steps, a day's tick without its
+  year (`03-02`), legend labels cut to 40 and credits to 50 characters with `…`. The SPA draws a chart in both
+  and shows the narrow one below 640 px (CSS); the public pages `/p/…` likewise (two images, their CSS picks).
+  Shares, PDF exports and the Atom feed keep the wide one (no viewport reaches them).
 - An unknown series, bad syntax, more than 8 series or 2 units, the style / rebase / bars errors above: an **error box** (an SVG with the
   message), never an error status.
 
@@ -273,18 +279,19 @@ without a process when sent again. The child needs no shell, no writable file sy
 
 ## Render endpoint
 
-`POST /api/render` `{kind: "chart" | "mermaid", source}` (viewer+, API tokens allowed) → `200
+`POST /api/render` `{kind: "chart" | "mermaid", source, layout?}` (viewer+, API tokens allowed; `layout`: a
+chart's `wide` — the default — or `narrow` drawing, ignored by a diagram) → `200
 image/svg+xml`, the block's **sanitized** SVG (`source` is the block's body without the fences, ≤ 64 KiB).
 A block that cannot be drawn is an error box SVG with `X-Render-Status: error` (else `ok`); a body that is
 not the expected JSON is `400`. `Cache-Control: no-store`, the image CSP (`sandbox; default-src 'none'`).
 Results are cached in memory per process (1024 entries / 32 MiB, the oldest first): diagrams a day, charts
-60 s per space and source — and every write of a series of the space (series create / upsert / delete,
+60 s per space, source and layout — and every write of a series of the space (series create / upsert / delete,
 points write / delete) drops that space's charts at once, so a chart redraws immediately. A temporary
 failure (renderer busy or timed out, the database down) is not cached. The SPA inlines the SVG
 (reader and editor preview). Phase 11: `?space={slug}` (a followed space) draws a chart with **that**
 space's series, but only a chart block one of its shared texts holds (another is an error box, so its
 series stay unlisted); a space not followed → `404` ([`spaces.md`](spaces.md)). The public pages
-`/p/{space}/…` draw their blocks as images on request (`…/blocks/{n}`).
+`/p/{space}/…` draw their blocks as images on request (`…/blocks/{n}`, a chart also `?layout=narrow`).
 
 ### The SVG sanitizer
 
@@ -316,7 +323,7 @@ The SPA's default CSP backs it: `script-src 'self'; object-src 'none'; base-uri 
 
 ## Shares and PDFs
 
-A share snapshot and a direct PDF export draw the text's chart and mermaid blocks, freeze each sanitized SVG
+A share snapshot and a direct PDF export draw the text's chart (the wide layout) and mermaid blocks, freeze each sanitized SVG
 as an image of the share (`img/{sha256}.svg`, counted against the snapshot's 100 images / 50 MiB) and
 replace the block by that image; a block that cannot be drawn for good (bad syntax, unknown series, too
 complex) becomes its message as text (`[Chart unavailable: …]`) with a `render_failed` warning. A block that

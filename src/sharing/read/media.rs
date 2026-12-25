@@ -12,7 +12,7 @@ use crate::error::AppError;
 use crate::ingest::Fetcher;
 use crate::media::slots::Slots;
 use crate::render::fences::{self, Fence};
-use crate::render::{RenderKind, Rendered, Renderer};
+use crate::render::{ChartLayout, RenderKind, Rendered, Renderer};
 use crate::shares::snapshot::{ImageRef, options, record_image};
 use crate::sharing::repo::content;
 use crate::sharing::scope::Publisher;
@@ -131,16 +131,17 @@ pub fn blocks(md: &str) -> Vec<Fence> {
     fences::find(md, options())
 }
 
-/// Block `i` of a shared text drawn with the publisher's series.
+/// Block `i` of a shared text drawn with the publisher's series (a chart in `layout`).
 pub async fn block(
     db: &impl ConnectionTrait,
     renderer: &Renderer,
     p: &Publisher,
     md: &str,
     i: usize,
+    layout: ChartLayout,
 ) -> Result<Rendered, AppError> {
     let f = blocks(md).into_iter().nth(i).ok_or(AppError::NotFound)?;
-    Ok(renderer.render(db, p.id(), f.kind, &f.body).await)
+    Ok(renderer.render(db, p.id(), f.kind, &f.body, layout).await)
 }
 
 #[cfg(test)]

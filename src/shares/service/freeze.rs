@@ -16,7 +16,7 @@ use crate::attachments;
 use crate::error::AppError;
 use crate::ingest::Fetcher;
 use crate::media::{self, service::Served, slots::Slots};
-use crate::render::{RenderKind, Renderer, fences};
+use crate::render::{ChartLayout, RenderKind, Renderer, fences};
 use crate::shares::snapshot::{self, ImageRef};
 use crate::shares::{MAX_IMAGE_BYTES, MAX_IMAGES, ShareWarning, ShareWarningCode};
 use crate::storage::{self, Storage};
@@ -169,7 +169,11 @@ async fn blocks(
     let found = fences::find(md, snapshot::options());
     let mut drawn = Vec::with_capacity(found.len());
     for f in &found {
-        let r = src.render.render(src.db, space_id, f.kind, &f.body).await;
+        // A frozen image is the wide drawing: PDFs and shares are not phone-sized.
+        let r = src
+            .render
+            .render(src.db, space_id, f.kind, &f.body, ChartLayout::Wide)
+            .await;
         if r.temporary {
             let why = r.error.as_deref().unwrap_or_default().to_string();
             return Err(AppError::ServiceDown(

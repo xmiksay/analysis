@@ -99,6 +99,7 @@ export type Points = Schemas["Points"];
 export type PointsDeleted = Schemas["PointsDeleted"];
 export type PointsWritten = Schemas["PointsWritten"];
 export type RenderKind = Schemas["RenderKind"];
+export type ChartLayout = Schemas["ChartLayout"];
 export type Series = Schemas["Series"];
 export type SeriesCreate = Schemas["SeriesCreate"];
 export type SeriesInput = Schemas["SeriesInput"];
