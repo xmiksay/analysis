@@ -4,7 +4,8 @@ import { calls, mockApi, mountApp, spaceCtx } from "@/test/helpers";
 import { page, pageView, tag, topic, topicDetail, version } from "@/test/content";
 import { arrive, confirmIn, fieldError, setMarkdown, submit } from "@/test/forms";
 
-const TOPICS = page([topic("t", { description: "Old **text**", tags: [{ slug: "x", name: "X", color: "#112233" }] }), topic("u")]);
+const T = topic("t", { description: "Old **text**", tags: [{ slug: "x", name: "X", color: "#112233" }] });
+const TOPICS = page([T, topic("u")]);
 const TAGS = page([tag("x"), tag("y")]);
 
 describe("topic form", () => {
@@ -53,7 +54,7 @@ describe("topic form", () => {
       "GET /api/topics": { body: TOPICS },
       "GET /api/tags": { body: TAGS },
       "PUT /api/topics/t": put,
-      "GET /api/topics/t": { body: topicDetail("t") },
+      "GET /api/topics/t": { body: topicDetail("t", { topic: T }) },
     });
     const { wrapper, router } = await mountApp("/topics/t/edit", spaceCtx("editor"));
     expect(wrapper.find("[data-test=slug]").exists()).toBe(false);
@@ -72,6 +73,7 @@ describe("topic form", () => {
     mockApi({
       "GET /api/topics": { body: TOPICS },
       "GET /api/tags": { body: TAGS },
+      "GET /api/topics/t": { body: topicDetail("t", { topic: T }) },
       "PUT /api/topics/t": { status: 422, body: { code: "validation", fields: { title: "required", parent: "too_deep" } } },
     });
     const { wrapper, router } = await mountApp("/topics/t/edit", spaceCtx("editor"));
@@ -84,7 +86,7 @@ describe("topic form", () => {
   });
 
   it("asks before leaving unsaved changes", async () => {
-    mockApi({ "GET /api/topics": { body: TOPICS }, "GET /api/tags": { body: TAGS }, "GET /api/topics/t": { body: topicDetail("t") } });
+    mockApi({ "GET /api/topics": { body: TOPICS }, "GET /api/tags": { body: TAGS }, "GET /api/topics/t": { body: topicDetail("t", { topic: T }) } });
     const { wrapper, router } = await mountApp("/topics/t/edit", spaceCtx("editor"));
     await router.push("/search");
     expect(router.currentRoute.value.path).toBe("/search");
@@ -102,11 +104,28 @@ describe("topic form", () => {
     expect(router.currentRoute.value.path).toBe("/search");
   });
 
+  it("fills an edit from the topic read fresh, not the cached tree, so a save keeps another writer's change", async () => {
+    const fresh = topic("t", { description: "Newer text", tags: [{ slug: "y", name: "Y", color: "#112233" }] });
+    const put = vi.fn(() => ({ body: { ...fresh, title: "Renamed", warnings: [] } }));
+    mockApi({
+      "GET /api/topics": { body: TOPICS },
+      "GET /api/tags": { body: TAGS },
+      "GET /api/topics/t": { body: topicDetail("t", { topic: fresh }) },
+      "PUT /api/topics/t": put,
+    });
+    const { wrapper, router } = await mountApp("/topics/t/edit", spaceCtx("editor"));
+    await vi.waitFor(() => expect(wrapper.find("[data-test=field-description] .ProseMirror").text()).toBe("Newer text"));
+    await wrapper.find("[data-test=tag-x]").trigger("click");
+    await submit(wrapper, "topic-form");
+    expect(put).toHaveBeenCalledWith({ tags: ["y", "x"] });
+    await arrive(router, "/topics/t");
+  });
+
   it("asks before switching the same form to another record", async () => {
     mockApi({
       "GET /api/topics": { body: TOPICS },
       "GET /api/tags": { body: TAGS },
-      "GET /api/topics/t": { body: topicDetail("t") },
+      "GET /api/topics/t": { body: topicDetail("t", { topic: T }) },
       "GET /api/topics/u": { body: topicDetail("u") },
     });
     const { wrapper, router } = await mountApp("/topics/t/edit", spaceCtx("editor"));
@@ -133,7 +152,7 @@ describe("topic actions", () => {
   it("explains why a topic with subtopics cannot be deleted", async () => {
     mockApi({
       "GET /api/topics": { body: TOPICS },
-      "GET /api/topics/t": { body: topicDetail("t") },
+      "GET /api/topics/t": { body: topicDetail("t", { topic: T }) },
       "DELETE /api/topics/t": { status: 409, body: { code: "topic_has_children" } },
     });
     const { wrapper, router } = await mountApp("/topics/t", spaceCtx("editor"));
@@ -176,7 +195,7 @@ describe("overview page and review forms", () => {
     mockApi({
       "GET /api/topics": { body: TOPICS },
       "GET /api/tags": { body: TAGS },
-      "GET /api/topics/t": { body: topicDetail("t") },
+      "GET /api/topics/t": { body: topicDetail("t", { topic: T }) },
       "PUT /api/topics/t/overview/outlook": put,
       "GET /api/topics/t/overview/outlook/versions": { body: page([version("v1", true)]) },
     });
@@ -197,7 +216,7 @@ describe("overview page and review forms", () => {
     mockApi({
       "GET /api/topics": { body: TOPICS },
       "GET /api/tags": { body: TAGS },
-      "GET /api/topics/t": { body: topicDetail("t") },
+      "GET /api/topics/t": { body: topicDetail("t", { topic: T }) },
       "GET /api/topics/t/review": () =>
         written ? { body: pageView("t", null, { body: "Digest." }) } : { status: 404, body: { code: "not_found" } },
       "PUT /api/topics/t/review": put,
@@ -236,7 +255,7 @@ describe("overview page and review forms", () => {
   it("deletes an overview page after confirming", async () => {
     const fn = mockApi({
       "GET /api/topics": { body: TOPICS },
-      "GET /api/topics/t": { body: topicDetail("t") },
+      "GET /api/topics/t": { body: topicDetail("t", { topic: T }) },
       "GET /api/topics/t/overview/p": { body: pageView("t", "p") },
       "GET /api/topics/t/overview/p/versions": { body: page([version("v1", true)]) },
       "DELETE /api/topics/t/overview/p": { status: 204 },

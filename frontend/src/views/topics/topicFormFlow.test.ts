@@ -6,7 +6,8 @@ import { arrive, setMarkdown, submit } from "@/test/forms";
 
 // The edit forms' save / leave flow: no-op saves, the unsaved guard, merged creates, reorder failures.
 
-const TOPICS = page([topic("t", { description: "Old **text**" }), topic("u"), topic("v")]);
+const T = topic("t", { description: "Old **text**" });
+const TOPICS = page([T, topic("u"), topic("v")]);
 const TAGS = page([tag("x")]);
 
 function stubConfirm(answer: boolean) {
@@ -19,7 +20,7 @@ describe("edit form flow", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it("opens in WYSIWYG without marking the form changed", async () => {
-    mockApi({ "GET /api/topics": { body: TOPICS }, "GET /api/tags": { body: TAGS }, "GET /api/topics/t": { body: topicDetail("t") } });
+    mockApi({ "GET /api/topics": { body: TOPICS }, "GET /api/tags": { body: TAGS }, "GET /api/topics/t": { body: topicDetail("t", { topic: T }) } });
     const { wrapper, router } = await mountApp("/topics/t/edit", spaceCtx("editor"));
     await vi.waitFor(() => expect(wrapper.find("[data-test=field-description] .ProseMirror strong").text()).toBe("text"));
     expect(wrapper.find("[data-test=dirty]").exists()).toBe(false);
@@ -30,7 +31,7 @@ describe("edit form flow", () => {
   });
 
   it("saves nothing when nothing changed, and just goes back", async () => {
-    const fn = mockApi({ "GET /api/topics": { body: TOPICS }, "GET /api/tags": { body: TAGS }, "GET /api/topics/t": { body: topicDetail("t") } });
+    const fn = mockApi({ "GET /api/topics": { body: TOPICS }, "GET /api/tags": { body: TAGS }, "GET /api/topics/t": { body: topicDetail("t", { topic: T }) } });
     const { wrapper, router } = await mountApp("/topics/t/edit", spaceCtx("editor"));
     await submit(wrapper, "topic-form");
     await arrive(router, "/topics/t");
@@ -41,7 +42,7 @@ describe("edit form flow", () => {
     mockApi({
       "GET /api/topics": { body: TOPICS },
       "GET /api/tags": { body: TAGS },
-      "GET /api/topics/t": { body: topicDetail("t") },
+      "GET /api/topics/t": { body: topicDetail("t", { topic: T }) },
       "PUT /api/topics/t": { body: { ...topic("t"), warnings: [] } },
     });
     const { wrapper, router } = await mountApp("/topics/t/edit", spaceCtx("editor"));

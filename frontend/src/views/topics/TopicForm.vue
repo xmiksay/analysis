@@ -2,7 +2,7 @@
 import { computed, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
-import { ApiError, get } from "@/api/client";
+import { get } from "@/api/client";
 import type { Topic, TopicInput } from "@/api/types";
 import LoadState from "@/components/content/LoadState.vue";
 import MarkdownEditor from "@/components/editor/MarkdownEditor.vue";
@@ -52,14 +52,17 @@ watch(
 
 async function init(): Promise<void> {
   const slug = props.slug;
-  await store.load();
-  // Another record was opened meanwhile: its own init fills the form.
-  if (slug !== props.slug) return;
   if (slug) {
-    const topic = store.bySlug.get(slug);
-    if (!topic) throw new ApiError(404, "not_found");
-    f.start(toModel(topic));
+    // Filled from a fresh read, not the cached tree: another writer (the agent, a member) may have changed the
+    // topic since, and a save would write the stale fields back.
+    await Promise.all([store.load(), store.loadDetail(slug)]);
+    const detail = store.detail;
+    // Another record was opened meanwhile: its own init fills the form.
+    if (slug !== props.slug || detail?.topic.slug !== slug) return;
+    f.start(toModel(detail.topic));
   } else {
+    await store.load();
+    if (props.slug) return;
     const parent = typeof route.query.parent === "string" && store.bySlug.has(route.query.parent) ? route.query.parent : "";
     f.start({ slug: "", title: "", description: "", parent, tags: [] });
   }
