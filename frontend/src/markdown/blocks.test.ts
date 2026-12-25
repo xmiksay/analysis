@@ -47,8 +47,10 @@ describe("chart and mermaid fences", () => {
     expect(wrapper.find("[data-render=chart]").attributes("aria-busy")).toBe("true");
     expect(wrapper.find("[data-render=chart] [data-test=render-status]").text()).toBe("Drawing…");
     await flushPromises();
+    // A chart in two drawings (wide, and narrow for phones), a diagram once.
     expect(renders(fn).map(([, init]) => JSON.parse(String(init?.body)))).toEqual([
       { kind: "chart", source: "series: eur\n" },
+      { kind: "chart", source: "series: eur\n", layout: "narrow" },
       { kind: "mermaid", source: "graph TD\n" },
     ]);
     const [, init] = renders(fn)[0]!;
@@ -58,7 +60,17 @@ describe("chart and mermaid fences", () => {
     expect(chart.attributes("data-render-status")).toBe("ok");
     expect(chart.find("svg").attributes()).toMatchObject({ role: "img", "aria-label": "EUR rates" });
     expect(chart.find("[data-test=render-status]").exists()).toBe(false);
-    expect(wrapper.find("[data-render=mermaid] svg").attributes("aria-label")).toBe("Diagram");
+    // The viewport picks one: the narrow drawing below sm (640 px), the wide one from it on.
+    const boxes = chart.findAll("[data-layout]");
+    expect(boxes.map((b) => [b.attributes("data-layout"), b.classes().join(" ")])).toEqual([
+      ["wide", "hidden sm:block"],
+      ["narrow", "sm:hidden"],
+    ]);
+    expect(boxes.every((b) => b.find("svg[role=img]").exists())).toBe(true);
+    const diagram = wrapper.find("[data-render=mermaid]");
+    expect(diagram.find("[data-layout]").exists()).toBe(false);
+    expect(diagram.findAll("svg")).toHaveLength(1);
+    expect(diagram.find("svg").attributes("aria-label")).toBe("Diagram");
   });
 
   it("show the server's error box, marked as an error", async () => {
@@ -68,6 +80,19 @@ describe("chart and mermaid fences", () => {
     const block = wrapper.find("[data-render=chart]");
     expect(block.attributes("data-render-status")).toBe("error");
     expect(block.find("svg").attributes("aria-label")).toBe("Unknown series: x");
+  });
+
+  it("show a chart's one drawing at every width when the other fails", async () => {
+    mockApi({
+      "POST /api/render": (body) => ((body as { layout?: string }).layout === "narrow" ? { status: 503, body: { code: "busy" } } : { text: SVG("Wide") }),
+    });
+    const wrapper = mount(Markdown, { props: { source: "```chart\nseries: x\n```" }, global: setup().global });
+    await flushPromises();
+    const block = wrapper.find("[data-render=chart]");
+    expect(block.attributes("data-render-status")).toBe("ok");
+    expect(block.findAll("svg")).toHaveLength(1);
+    expect(block.find("[data-layout]").exists()).toBe(false);
+    expect(block.find("svg").attributes("aria-label")).toBe("Wide");
   });
 
   it("fall back to their source when the request fails", async () => {
@@ -88,9 +113,10 @@ describe("chart and mermaid fences", () => {
     const a = mount(Markdown, { props: { source }, global });
     const b = mount(Markdown, { props: { source }, global });
     await flushPromises();
-    expect(renders(fn)).toHaveLength(1);
-    expect(a.findAll("svg")).toHaveLength(2);
-    expect(b.findAll("svg")).toHaveLength(2);
+    // One request per drawing.
+    expect(renders(fn)).toHaveLength(2);
+    expect(a.findAll("svg")).toHaveLength(4);
+    expect(b.findAll("svg")).toHaveLength(4);
   });
 
   it("abort a request nobody waits for after unmount", async () => {
@@ -113,7 +139,7 @@ describe("chart and mermaid fences", () => {
     await flushPromises();
     await wrapper.setProps({ source: "```chart\nseries: b\n```" });
     await flushPromises();
-    expect(renders(fn)).toHaveLength(2);
+    expect(renders(fn)).toHaveLength(4);
     expect(wrapper.find("svg").attributes("aria-label")).toBe("series: b");
   });
 
@@ -124,8 +150,8 @@ describe("chart and mermaid fences", () => {
     expect(wrapper.find("svg").attributes("role")).toBe("img");
     await wrapper.setProps({ source: "series: b\n" });
     await flushPromises();
-    expect(renders(fn)).toHaveLength(2);
-    expect(wrapper.findAll("svg")).toHaveLength(1);
+    expect(renders(fn)).toHaveLength(4);
+    expect(wrapper.findAll("svg")).toHaveLength(2);
   });
 });
 
@@ -205,14 +231,13 @@ describe("RenderedBlock", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it("keeps a request another block shares when its source changes", async () => {
-    let signal: AbortSignal | null | undefined;
-    let answer: (r: Response) => void = () => {};
+    // The pending requests of `series: a`, its wide and its narrow drawing.
+    const pending: { signal?: AbortSignal | null; answer: (r: Response) => void }[] = [];
     const fn = mockApi({});
     fn.mockImplementation((_url: string, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body)) as { source: string };
       if (body.source === "series: b\n") return Promise.resolve(new Response(SVG("b"), { headers: { "Content-Type": "image/svg+xml" } }));
-      signal = init?.signal;
-      return new Promise<Response>((resolve) => (answer = resolve));
+      return new Promise<Response>((answer) => pending.push({ signal: init?.signal, answer }));
     });
     const global = setup().global;
     const one = mount(RenderedBlock, { props: { kind: "chart", source: "series: a\n" }, global });
@@ -220,12 +245,12 @@ describe("RenderedBlock", () => {
     await flushPromises();
     await one.setProps({ source: "series: b\n" });
     await flushPromises();
-    expect(signal?.aborted).toBe(false);
-    answer(new Response(SVG("a"), { headers: { "Content-Type": "image/svg+xml" } }));
+    expect(pending.map((p) => p.signal?.aborted)).toEqual([false, false]);
+    pending.forEach((p) => p.answer(new Response(SVG("a"), { headers: { "Content-Type": "image/svg+xml" } })));
     await flushPromises();
     expect(one.find("svg").attributes("aria-label")).toBe("b");
     expect(two.find("svg").attributes("aria-label")).toBe("a");
-    expect(renders(fn)).toHaveLength(2);
+    expect(renders(fn)).toHaveLength(4);
   });
 
   it("draws again on a new revision, its status cleared while it loads", async () => {
@@ -239,8 +264,9 @@ describe("RenderedBlock", () => {
     expect(wrapper.attributes("data-render-status")).toBeUndefined();
     expect(wrapper.attributes("aria-busy")).toBe("true");
     await flushPromises();
-    expect(renders(fn)).toHaveLength(2);
-    expect(wrapper.find("svg").attributes("aria-label")).toBe("v2");
+    // Wide and narrow each time: v1 / v2, then v3 / v4.
+    expect(renders(fn)).toHaveLength(4);
+    expect(wrapper.find("svg").attributes("aria-label")).toBe("v3");
   });
 
   it("routes an app link of the drawing through the router", async () => {

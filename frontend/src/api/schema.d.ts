@@ -1785,6 +1785,11 @@ export interface components {
          * @enum {string}
          */
         ChangeUnit: "pct" | "pp";
+        /**
+         * @description Which drawing of a chart: the SPA shows `narrow` below 640 px.
+         * @enum {string}
+         */
+        ChartLayout: "wide" | "narrow";
         /** @description A source an analysis cites, with its domain's relevance. */
         CitedSource: {
             domain: string;
@@ -3103,6 +3108,11 @@ export interface components {
         /** @description `POST /api/render`. */
         RenderInput: {
             kind: components["schemas"]["RenderKind"];
+            /**
+             * @description A chart's drawing: `wide` (default, 800 px) or `narrow` (400 px with
+             *     larger labels, for phones). A diagram ignores it.
+             */
+            layout?: components["schemas"]["ChartLayout"];
             /** @description The block's body (without the fences), ≤ 64 KiB. */
             source: string;
         };
@@ -3502,7 +3512,8 @@ export interface components {
             change_1d?: number | null;
             /**
              * Format: double
-             * @description Against the last point at or before now − 1 month / 1 year / 5 years.
+             * @description Against the last point at or before the last one's date − 1 month /
+             *     1 year / 5 years (a month-end date: the earlier month's end).
              */
             change_1m?: number | null;
             /** Format: double */

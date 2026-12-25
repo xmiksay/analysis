@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises } from "@vue/test-utils";
 import { clearRenderCache } from "@/markdown/blocks";
-import { mockApi, mountApp, pageCalls, spaceCtx } from "@/test/helpers";
+import { chartSources, mockApi, mountApp, pageCalls, spaceCtx } from "@/test/helpers";
 import { page, series, seriesSummary, topic } from "@/test/content";
 import { arrive, confirmIn, submit } from "@/test/forms";
 
@@ -13,9 +13,7 @@ const POINTS = (ts: string[], truncated = false) => ({
 /** The list's requests (its filter bar loads the tags too). */
 const listCalls = (fn: ReturnType<typeof mockApi>) => pageCalls(fn).filter((c) => c !== "GET /api/tags");
 
-/** The chart sources sent to `POST /api/render`. */
-const charts = (fn: ReturnType<typeof mockApi>) =>
-  fn.mock.calls.filter(([url]) => url === "/api/render").map(([, init]) => (JSON.parse(String(init?.body)) as { source: string }).source);
+const charts = chartSources;
 
 describe("series list", () => {
   beforeEach(() => clearRenderCache());

@@ -12,7 +12,9 @@ use super::period::{Edge, parse_bound};
 use crate::domain::kinds::SeriesPolarity;
 
 mod markdown;
+mod windows;
 pub use markdown::{format_change, markdown};
+pub use windows::window_starts;
 
 /// Rows of one snapshot.
 pub const MAX_ROWS: u64 = 200;
@@ -65,7 +67,8 @@ pub struct SeriesSnapshotRow {
     /// Against the previous point when it lies at most 5 days before the
     /// last one (`null` otherwise: a sparse series).
     pub change_1d: Option<f64>,
-    /// Against the last point at or before now − 1 month / 1 year / 5 years.
+    /// Against the last point at or before the last one's date − 1 month /
+    /// 1 year / 5 years (a month-end date: the earlier month's end).
     pub change_1m: Option<f64>,
     pub change_1y: Option<f64>,
     pub change_5y: Option<f64>,
@@ -103,12 +106,11 @@ pub struct SeriesSnapshot {
     pub truncated: bool,
 }
 
-/// The instants a snapshot reads against.
+/// The instants a snapshot reads against (the ranges; the changes count
+/// back from each series' last point, [`window_starts`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Horizons {
     pub month: DateTime<Utc>,
-    pub year: DateTime<Utc>,
-    pub five_years: DateTime<Utc>,
     pub weeks_52: DateTime<Utc>,
     pub months_3: DateTime<Utc>,
 }
@@ -118,8 +120,6 @@ impl Horizons {
         let back = |raw| parse_bound(raw, Edge::From, now).unwrap_or(DateTime::<Utc>::MIN_UTC);
         Self {
             month: back("-1m"),
-            year: back("-1y"),
-            five_years: back("-5y"),
             weeks_52: back("-52w"),
             months_3: back("-3m"),
         }

@@ -4,7 +4,7 @@ import type { Series } from "@/api/types";
 import { SYNC_REFRESH_MS } from "@/content/connectors";
 import { clearRenderCache } from "@/markdown/blocks";
 import { useSeriesStore } from "@/stores/series";
-import { mockApi, mountApp, pageCalls, spaceCtx, type Reply } from "@/test/helpers";
+import { chartSources, mockApi, mountApp, pageCalls, spaceCtx, type Reply } from "@/test/helpers";
 import { page, series, seriesSummary, topic } from "@/test/content";
 import { arrive, confirmIn, fieldError, submit } from "@/test/forms";
 
@@ -29,8 +29,7 @@ function seriesPage(s: Series, more: Record<string, Reply | ((body: unknown) => 
   });
 }
 
-const charts = (fn: ReturnType<typeof mockApi>) =>
-  fn.mock.calls.filter(([url]) => url === "/api/render").map(([, init]) => (JSON.parse(String(init?.body)) as { source: string }).source);
+const charts = chartSources;
 
 const text = (w: VueWrapper, sel: string) => w.find(sel).text();
 

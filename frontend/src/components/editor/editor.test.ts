@@ -224,7 +224,9 @@ describe("chart and diagram blocks", () => {
 
     await wrapper.find("[data-test=tab-preview]").trigger("click");
     await flushPromises();
-    expect(wrapper.findAll("[data-test=preview] [data-render] svg[role=img]")).toHaveLength(2);
+    // The chart in both drawings (wide and narrow), the diagram once.
+    expect(wrapper.findAll("[data-test=preview] [data-render] svg[role=img]")).toHaveLength(3);
+    expect(wrapper.findAll("[data-test=preview] [data-render-status=ok]")).toHaveLength(2);
   });
 });
 

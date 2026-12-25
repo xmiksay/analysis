@@ -4,6 +4,7 @@
 use chrono::{DateTime, Duration, Utc};
 
 use super::*;
+use crate::render::chart::layout::ChartLayout;
 use crate::render::sanitize::sanitize;
 
 pub(super) fn at(s: &str) -> DateTime<Utc> {
@@ -165,7 +166,7 @@ fn units_and_legend() {
         area: false,
         ..Chart::default()
     };
-    let (_, rows) = super::super::legend::layout(&many.lines);
+    let (_, rows) = super::super::legend::layout(&many.lines, ChartLayout::Wide.dims());
     assert!(rows > 1, "{rows}");
     assert!(draw(&many).contains(PALETTE[7]));
 }
@@ -176,4 +177,100 @@ fn numbers_are_compact() {
     assert_eq!(n(1.256), "1.26");
     assert_eq!(n(-0.001), "0");
     assert_eq!(n(10.10), "10.1");
+}
+
+/// The contents of `svg`'s `<text>` elements whose attributes contain `attr`.
+fn texts<'a>(svg: &'a str, attr: &str) -> Vec<&'a str> {
+    svg.split("<text ")
+        .skip(1)
+        .filter(|t| t.split('>').next().is_some_and(|a| a.contains(attr)))
+        .filter_map(|t| t.split('>').nth(1)?.split('<').next())
+        .collect()
+}
+
+#[test]
+fn the_narrow_layout_is_legible_on_a_phone() {
+    let wide = draw(&two_axes());
+    let narrow = draw(&Chart {
+        layout: ChartLayout::Narrow,
+        ..two_axes()
+    });
+    snapshot("two_axes_narrow", &narrow);
+    assert!(
+        narrow.contains("viewBox=\"0 0 400 340\"") && narrow.contains("font-size=\"14\">"),
+        "{narrow}"
+    );
+    assert!(narrow.contains("font-size=\"16\" font-weight=\"bold\""));
+    assert_eq!(sanitize(&narrow).expect("sanitized"), narrow);
+    // Fewer time ticks (4 at most, dates without the year where a day is
+    // the step), no more value steps.
+    let time = |svg| texts(svg, &format!("text-anchor=\"middle\" fill=\"{TEXT}\"")).len();
+    let (tw, tn) = (time(&wide), time(&narrow));
+    assert!(tn <= 4 && tn < tw, "{tn} / {tw}");
+    let values = |svg| texts(svg, &format!("text-anchor=\"end\" fill=\"{TEXT}\"")).len();
+    assert!(values(&narrow) <= values(&wide), "{narrow}");
+    // A legend label too long for 400 px is cut.
+    let name = "A very long series name that would not fit a phone";
+    let long = Chart {
+        lines: vec![line(
+            name,
+            "USD",
+            Axis::Left,
+            series("2026-01-01T00:00:00Z", 3, |i| i as f64),
+        )],
+        layout: ChartLayout::Narrow,
+        ..Chart::default()
+    };
+    let svg = draw(&long);
+    let legend = texts(&svg, "dy=\"4\" fill");
+    assert!(
+        legend
+            .iter()
+            .any(|l| l.ends_with('…') && l.chars().count() == 40),
+        "{legend:?}"
+    );
+    assert!(!svg.contains(name), "{svg}");
+    assert!(
+        draw(&Chart {
+            layout: ChartLayout::Wide,
+            ..long
+        })
+        .contains(name)
+    );
+}
+
+#[test]
+fn a_tall_legend_makes_the_drawing_taller_not_the_plot_negative() {
+    let many = Chart {
+        title: Some("Eight".into()),
+        lines: (0..8)
+            .map(|i| {
+                line(
+                    &format!("A long enough series name {i}"),
+                    "CZK",
+                    Axis::Left,
+                    series("2026-01-01T00:00:00Z", 3, |d| d as f64),
+                )
+            })
+            .collect(),
+        layout: ChartLayout::Narrow,
+        ..Chart::default()
+    };
+    let svg = draw(&many);
+    let height: f64 = svg
+        .split("viewBox=\"0 0 400 ")
+        .nth(1)
+        .and_then(|r| r.split('"').next())
+        .and_then(|h| h.parse().ok())
+        .expect("viewBox");
+    assert!(height > 340.0, "{height}");
+    // The axis line sits at least 120 px under the plot's top (20 + the title's 30).
+    let axis_y: f64 = svg
+        .split(&format!("stroke=\"{AXIS}\"/>"))
+        .next()
+        .and_then(|s| s.rsplit("y1=\"").next())
+        .and_then(|r| r.split('"').next())
+        .and_then(|y| y.parse().ok())
+        .expect("axis");
+    assert!(axis_y >= 170.0, "{axis_y}");
 }

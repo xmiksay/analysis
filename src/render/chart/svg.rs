@@ -8,6 +8,7 @@ use std::fmt::Write as _;
 
 use chrono::{DateTime, Duration, Utc};
 
+use super::layout::{ChartLayout, Dims};
 use super::legend;
 use super::marks;
 use super::ticks::{Scale, time_ticks};
@@ -15,8 +16,6 @@ use crate::connectors::Attribution;
 use crate::domain::series::Point;
 use crate::render::xml_escape as esc;
 
-pub(super) const W: f64 = 800.0;
-pub(super) const H: f64 = 400.0;
 pub(super) const PALETTE: [&str; 8] = [
     "#2563eb", "#dc2626", "#16a34a", "#d97706", "#7c3aed", "#0891b2", "#db2777", "#4b5563",
 ];
@@ -26,7 +25,8 @@ pub(super) const DOWN: &str = "#dc2626";
 pub(super) const TEXT: &str = "#374151";
 pub(super) const GRID: &str = "#e5e7eb";
 pub(super) const AXIS: &str = "#9ca3af";
-const FONT: &str = "font-family=\"sans-serif\" font-size=\"12\"";
+/// The plot's least height (px); a taller legend makes the drawing taller.
+const MIN_PLOT: f64 = 120.0;
 /// The slot of a lone bar or candle.
 const DAY_MS: i64 = 86_400_000;
 
@@ -68,6 +68,7 @@ pub struct Chart {
     pub area: bool,
     /// The credits of the series' sources, distinct, in series order.
     pub attribution: Vec<Attribution>,
+    pub layout: ChartLayout,
 }
 
 /// The plot rectangle.
@@ -192,7 +193,7 @@ fn domain(lines: &[Line], slot: Option<i64>) -> Option<(DateTime<Utc>, DateTime<
 
 /// The scale of an axis over what it draws: candles' highs and lows, bars
 /// from 0.
-fn scale_of(lines: &[Line], axis: Axis) -> Option<Scale> {
+fn scale_of(lines: &[Line], axis: Axis, steps: u32) -> Option<Scale> {
     let mut vals = Vec::new();
     for l in lines.iter().filter(|l| l.axis == axis) {
         for p in drawn(l) {
@@ -209,42 +210,57 @@ fn scale_of(lines: &[Line], axis: Axis) -> Option<Scale> {
     let (lo, hi) = rest
         .iter()
         .fold((first, first), |(a, b), v| (a.min(*v), b.max(*v)));
-    Some(Scale::nice(lo, hi, 5))
+    Some(Scale::nice(lo, hi, steps))
 }
 
 /// The chart's SVG document.
 pub fn draw(c: &Chart) -> String {
+    let d = c.layout.dims();
     let colors = colors(&c.lines);
-    let (legend, rows) = legend::layout(&c.lines);
-    let (credits, credit_rows) = legend::credit_layout(&c.attribution);
-    let title_h = if c.title.is_some() { 28.0 } else { 0.0 };
+    let (legend, rows) = legend::layout(&c.lines, d);
+    let (credits, credit_rows) = legend::credit_layout(&c.attribution, d);
+    let title_h = if c.title.is_some() { d.title_h } else { 0.0 };
     let has_right = c.lines.iter().any(|l| l.axis == Axis::Right);
+    let top = 20.0 + title_h;
+    let under = d.time_band + d.legend_row * rows as f64 + d.credit_row * credit_rows as f64;
+    // Many legend / credit rows (8 long names, the narrow layout) would leave no plot: the drawing grows instead.
+    let bottom = (d.h - under).max(top + MIN_PLOT);
+    let h = bottom + under;
     let f = Frame {
-        left: 64.0,
-        right: W - if has_right { 64.0 } else { 20.0 },
-        top: 20.0 + title_h,
-        bottom: H - 32.0 - 20.0 * rows as f64 - 16.0 * credit_rows as f64,
+        left: d.axis_margin,
+        right: d.w
+            - if has_right {
+                d.axis_margin
+            } else {
+                d.edge_margin
+            },
+        top,
+        bottom,
     };
     let mut s = String::new();
     let aria = c.title.as_deref().unwrap_or("Chart");
     let _ = write!(
         s,
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {W} {H}\" width=\"100%\" \
-         role=\"img\" aria-label=\"{}\" {FONT}>",
-        esc(aria)
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {} {}\" width=\"100%\" \
+         role=\"img\" aria-label=\"{}\" font-family=\"sans-serif\" font-size=\"{}\">",
+        n(d.w),
+        n(h),
+        esc(aria),
+        n(d.font)
     );
     if let Some(t) = &c.title {
         let _ = write!(
             s,
             "<title>{0}</title><text x=\"{1}\" y=\"22\" text-anchor=\"middle\" fill=\"{TEXT}\" \
-             font-size=\"15\" font-weight=\"bold\">{0}</text>",
+             font-size=\"{2}\" font-weight=\"bold\">{0}</text>",
             esc(t),
-            n(W / 2.0)
+            n(d.w / 2.0),
+            n(d.title_font)
         );
     }
     let slot = slot_ms(&c.lines);
-    let (Some((t0, t1)), Some(ly)) = (domain(&c.lines, slot), scale_of(&c.lines, Axis::Left))
-    else {
+    let ly = scale_of(&c.lines, Axis::Left, d.value_ticks);
+    let (Some((t0, t1)), Some(ly)) = (domain(&c.lines, slot), ly) else {
         let _ = write!(
             s,
             "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"none\" stroke=\"{GRID}\"/>\
@@ -256,12 +272,12 @@ pub fn draw(c: &Chart) -> String {
             n((f.left + f.right) / 2.0),
             n((f.top + f.bottom) / 2.0)
         );
-        legend::items(&mut s, &c.lines, &colors, &legend, f.bottom);
-        legend::credits(&mut s, &c.attribution, &credits, f.bottom, rows);
+        legend::items(&mut s, &c.lines, &colors, &legend, f.bottom, d);
+        legend::credits(&mut s, &c.attribution, &credits, f.bottom, rows, d);
         s.push_str("</svg>");
         return s;
     };
-    let ry = scale_of(&c.lines, Axis::Right);
+    let ry = scale_of(&c.lines, Axis::Right, d.value_ticks);
     let span_ms = (t1 - t0).num_milliseconds().max(1) as f64;
     let slot_px = slot.unwrap_or(DAY_MS) as f64 / span_ms * (f.right - f.left);
     let p = Plot {
@@ -270,7 +286,7 @@ pub fn draw(c: &Chart) -> String {
         span_ms,
         slot: slot_px,
     };
-    axes(&mut s, c, &p, &ly, ry.as_ref(), t1);
+    axes(&mut s, c, d, &p, (&ly, ry.as_ref()), t1);
     let scale = |axis| match axis {
         Axis::Left => &ly,
         Axis::Right => ry.as_ref().unwrap_or(&ly),
@@ -284,14 +300,21 @@ pub fn draw(c: &Chart) -> String {
             Mark::Bar => {}
         }
     }
-    legend::items(&mut s, &c.lines, &colors, &legend, p.f.bottom);
-    legend::credits(&mut s, &c.attribution, &credits, p.f.bottom, rows);
+    legend::items(&mut s, &c.lines, &colors, &legend, p.f.bottom, d);
+    legend::credits(&mut s, &c.attribution, &credits, p.f.bottom, rows, d);
     s.push_str("</svg>");
     s
 }
 
 /// The grid, both value axes with their units and the time axis.
-fn axes(s: &mut String, c: &Chart, p: &Plot, ly: &Scale, ry: Option<&Scale>, t1: DateTime<Utc>) {
+fn axes(
+    s: &mut String,
+    c: &Chart,
+    d: &Dims,
+    p: &Plot,
+    (ly, ry): (&Scale, Option<&Scale>),
+    t1: DateTime<Utc>,
+) {
     let f = &p.f;
     for v in ly.ticks() {
         let yy = n(f.y(ly, v));
@@ -337,7 +360,7 @@ fn axes(s: &mut String, c: &Chart, p: &Plot, ly: &Scale, ry: Option<&Scale>, t1:
         let _ = write!(
             s,
             "<text x=\"{}\" y=\"{}\" text-anchor=\"end\" fill=\"{AXIS}\">{}</text>",
-            n(W - 8.0),
+            n(d.w - 8.0),
             n(f.top - 8.0),
             esc(&ru)
         );
@@ -349,7 +372,7 @@ fn axes(s: &mut String, c: &Chart, p: &Plot, ly: &Scale, ry: Option<&Scale>, t1:
         n(f.bottom),
         n(f.right)
     );
-    for (t, l) in time_ticks(p.t0, t1, 7) {
+    for (t, l) in time_ticks(p.t0, t1, d.time_ticks, d.short_dates) {
         let xx = n(p.x(t));
         let _ = write!(
             s,
@@ -357,7 +380,7 @@ fn axes(s: &mut String, c: &Chart, p: &Plot, ly: &Scale, ry: Option<&Scale>, t1:
              <text x=\"{xx}\" y=\"{2}\" text-anchor=\"middle\" fill=\"{TEXT}\">{3}</text>",
             n(f.bottom),
             n(f.bottom + 4.0),
-            n(f.bottom + 18.0),
+            n(f.bottom + d.time_band - 14.0),
             esc(&l)
         );
     }

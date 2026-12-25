@@ -2,8 +2,9 @@
 //! it (≤ 8 series or field paths `slug.field`, ≤ 2 axes — left and right —,
 //! `auto` buckets keeping ≤ 1000 points per series, ≤ 250 candles) and our
 //! own SVG chart ([`svg`]: lines, steps, bars, candles, the sources'
-//! credits).
+//! credits) in a wide or a narrow [`layout`].
 
+pub mod layout;
 mod legend;
 mod marks;
 mod rebase;
@@ -16,6 +17,7 @@ use futures_util::{StreamExt as _, TryStreamExt as _, stream};
 use sea_orm::ConnectionTrait;
 use uuid::Uuid;
 
+pub use self::layout::ChartLayout;
 use self::spec::{ChartBucket, ChartSpec, Style};
 use self::svg::{Axis, Chart, Line, Mark};
 use crate::connectors::Attribution;
@@ -158,11 +160,12 @@ fn attribution(series: &[Wanted<'_>]) -> Vec<Attribution> {
     out
 }
 
-/// The chart of a block's body as SVG (not sanitized yet).
+/// The chart of a block's body as SVG in `layout` (not sanitized yet).
 pub async fn render(
     db: &impl ConnectionTrait,
     space_id: Uuid,
     body: &str,
+    layout: ChartLayout,
 ) -> Result<String, Failed> {
     let spec = spec::parse(body).map_err(Failed::Spec)?;
     let wanted = marks(&spec);
@@ -267,6 +270,7 @@ pub async fn render(
         lines,
         area: spec.area,
         attribution: attribution(&ordered),
+        layout,
     }))
 }
 

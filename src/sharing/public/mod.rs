@@ -4,11 +4,12 @@
 //! `…/overview/{page}`, `/p/{space}/analyses/{slug}` (active and superseded;
 //! retracted: 404), `/p/{space}/digests…` ([`digests`]),
 //! `/p/{space}/sitemap.xml` (indexable spaces only). Charts
-//! and diagrams are images drawn on request (`…/blocks/{n}`, through the
-//! renderer's cache), attachment figures and article images only those a
+//! and diagrams are images drawn on request ([`blocks`]: `…/blocks/{n}`, a
+//! chart wide or `?layout=narrow`, through the renderer's cache), attachment figures and article images only those a
 //! shared text shows. A private or unknown space: 404. Traefik rate-limits
 //! `/p/` like `/s/`.
 
+mod blocks;
 pub(crate) mod digests;
 pub mod html;
 
@@ -38,6 +39,8 @@ const CACHE_PAGE: &str = "public, max-age=60";
 const CACHE_IMAGE: &str = "public, max-age=300";
 /// Analyses on the index page.
 const LATEST: u64 = 20;
+/// The query of a block's narrow drawing (the pages' CSS keys on it).
+pub(crate) const NARROW_QUERY: &str = "layout=narrow";
 /// Analyses on a topic page.
 const TOPIC_ANALYSES: u64 = 50;
 
@@ -47,14 +50,14 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route("/{space}/", get(index))
         .route("/{space}/sitemap.xml", get(sitemap))
         .route("/{space}/topics/{slug}", get(topic))
-        .route("/{space}/topics/{slug}/blocks/{n}", get(topic_block))
+        .route("/{space}/topics/{slug}/blocks/{n}", get(blocks::topic))
         .route("/{space}/topics/{slug}/overview/{page}", get(page))
         .route(
             "/{space}/topics/{slug}/overview/{page}/blocks/{n}",
-            get(page_block),
+            get(blocks::page),
         )
         .route("/{space}/analyses/{slug}", get(analysis))
-        .route("/{space}/analyses/{slug}/blocks/{n}", get(analysis_block))
+        .route("/{space}/analyses/{slug}/blocks/{n}", get(blocks::analysis))
         .route("/{space}/digests", get(digests::list))
         .route("/{space}/digests/{run}", get(digests::digest))
         .route("/{space}/digests/{run}/blocks/{n}", get(digests::block))
@@ -151,15 +154,16 @@ fn site<'a>(base: &'a str, p: &'a Publisher, lang: Lang) -> Site<'a> {
     }
 }
 
-/// `md` with its chart / mermaid blocks as images of `{at}/blocks/{n}`.
+/// `md` with its chart / mermaid blocks as images of `{at}/blocks/{n}`; a
+/// chart twice, wide and narrow — the page's CSS shows one by the viewport
+/// ([`html`]).
 fn with_blocks(md: &str, at: &str) -> String {
     let found = media::blocks(md);
-    fences::replace(md, &found, |i, f| {
-        let what = match f.kind {
-            RenderKind::Chart => "Chart",
-            RenderKind::Mermaid => "Diagram",
-        };
-        format!("![{what}]({at}/blocks/{i})")
+    fences::replace(md, &found, |i, f| match f.kind {
+        RenderKind::Chart => {
+            format!("![Chart]({at}/blocks/{i})![Chart]({at}/blocks/{i}?{NARROW_QUERY})")
+        }
+        RenderKind::Mermaid => format!("![Diagram]({at}/blocks/{i})"),
     })
 }
 
@@ -302,50 +306,6 @@ async fn sitemap(
         Ok((headers, xml).into_response())
     };
     or_gone(r.await, lang)
-}
-
-fn svg(rendered: crate::render::Rendered) -> Response {
-    let headers = [
-        (header::CONTENT_TYPE, "image/svg+xml"),
-        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-        (header::CONTENT_SECURITY_POLICY, crate::media::routes::CSP),
-        (header::CACHE_CONTROL, CACHE_PAGE),
-    ];
-    (headers, rendered.svg.to_string()).into_response()
-}
-
-/// Block `n` (`{n}` as written) of `md`, drawn with the publisher's series.
-async fn draw(state: &AppState, p: &Publisher, md: &str, n: &str) -> Result<Response, AppError> {
-    let n: usize = n.parse().map_err(|_| AppError::NotFound)?;
-    let r = media::block(&state.db, &state.render, p, md, n).await?;
-    Ok(svg(r))
-}
-
-async fn topic_block(
-    State(state): State<AppState>,
-    Path((space, slug, n)): Path<(String, String, String)>,
-) -> Result<Response, AppError> {
-    let p = scope::public(&state.db, &space).await?;
-    let d = read::topic(&state.db, &p, &Style::Web, &slug).await?;
-    draw(&state, &p, &d.description, &n).await
-}
-
-async fn page_block(
-    State(state): State<AppState>,
-    Path((space, slug, page, n)): Path<(String, String, String, String)>,
-) -> Result<Response, AppError> {
-    let p = scope::public(&state.db, &space).await?;
-    let pg = read::page(&state.db, &p, &Style::Web, &slug, &page).await?;
-    draw(&state, &p, &page_text(&pg.summary, &pg.body), &n).await
-}
-
-async fn analysis_block(
-    State(state): State<AppState>,
-    Path((space, slug, n)): Path<(String, String, String)>,
-) -> Result<Response, AppError> {
-    let p = scope::public(&state.db, &space).await?;
-    let a = read::analysis(&state.db, &p, &Style::Web, &slug).await?;
-    draw(&state, &p, &analysis_markdown(&a), &n).await
 }
 
 fn raster(content_type: &'static str, bytes: bytes::Bytes) -> Response {

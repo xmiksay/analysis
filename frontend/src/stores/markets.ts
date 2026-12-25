@@ -15,9 +15,8 @@ export const useMarketsStore = defineStore("markets", () => {
     overview.value = await get("/api/series/snapshot", { query: { spark: true } });
   }
 
-  /** `spark` false: without sparklines (the Today view's compact widget). */
-  async function loadPinned(spark = true): Promise<void> {
-    pinned.value = await get("/api/series/snapshot", { query: { pinned: true, spark } });
+  async function loadPinned(): Promise<void> {
+    pinned.value = await get("/api/series/snapshot", { query: { pinned: true, spark: true } });
   }
 
   return { overview, pinned, loadOverview, loadPinned };

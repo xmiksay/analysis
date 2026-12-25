@@ -10,7 +10,7 @@ use uuid::Uuid;
 use crate::domain::digests::repo::DigestModel;
 use crate::domain::digests::service::stored_pages;
 use crate::error::AppError;
-use crate::render::{Renderer, fences};
+use crate::render::{ChartLayout, Renderer, fences};
 use crate::shares::html::{Lang, body_with_links, escape};
 use crate::shares::snapshot::public_link;
 use crate::sharing::public::digests::markets;
@@ -103,7 +103,8 @@ pub async fn html(
     for f in media::blocks(&md) {
         drawn.push(
             renderer
-                .render(db, space_id, f.kind, &f.body)
+                // Feed readers get the wide drawing: no media query reaches them.
+                .render(db, space_id, f.kind, &f.body, ChartLayout::Wide)
                 .await
                 .svg
                 .to_string(),

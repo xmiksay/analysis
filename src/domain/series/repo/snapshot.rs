@@ -1,8 +1,10 @@
 //! The agent's summary of up to [`MAX_ROWS`] series in one statement: per
 //! series a bounded set of primary-key probes (the last point, the one
-//! before it within [`DAY_CHANGE_MAX_DAYS`], the last at or before each horizon) and short range scans (52
+//! before it within [`DAY_CHANGE_MAX_DAYS`]) and short range scans (52
 //! weeks for min / max, 3 months of volume, the last month's gaps; a `%`
-//! series also scans back over its current run of equal values).
+//! series also scans back over its current run of equal values). A second
+//! statement probes the bases of the changes, whose windows count back from
+//! each series' last point ([`bases`]).
 
 use std::collections::HashMap;
 
@@ -29,9 +31,6 @@ struct Row {
     last_low: Option<f64>,
     last_volume: Option<f64>,
     prev_value: Option<f64>,
-    base_1m: Option<f64>,
-    base_1y: Option<f64>,
-    base_5y: Option<f64>,
     min_ts: Option<DateTime<Utc>>,
     min_value: Option<f64>,
     max_ts: Option<DateTime<Utc>>,
@@ -66,9 +65,9 @@ impl From<Row> for Facts {
             unit: r.unit,
             last,
             prev: r.prev_value,
-            base_1m: r.base_1m,
-            base_1y: r.base_1y,
-            base_5y: r.base_5y,
+            base_1m: None,
+            base_1y: None,
+            base_5y: None,
             min_52w: point(r.min_ts, r.min_value),
             max_52w: point(r.max_ts, r.max_value),
             avg_volume_3m: r.avg_volume,
@@ -109,17 +108,8 @@ pub async fn facts(
         filter.push_str(" AND pinned");
     }
     let lim = q.bind(i64::try_from(MAX_ROWS).unwrap_or(i64::MAX));
-    let (m1, y1, y5, w52, m3) = (
-        q.bind(h.month),
-        q.bind(h.year),
-        q.bind(h.five_years),
-        q.bind(h.weeks_52),
-        q.bind(h.months_3),
-    );
+    let (m1, w52, m3) = (q.bind(h.month), q.bind(h.weeks_52), q.bind(h.months_3));
     let of = format!("FROM series_points p WHERE p.space_id = {s} AND p.series_id = s.id");
-    let before =
-        |bound: &str| format!("(SELECT value {of} AND p.ts <= {bound} ORDER BY p.ts DESC LIMIT 1)");
-    let (base_1m, base_1y, base_5y) = (before(&m1), before(&y1), before(&y5));
     let month_gaps = gaps::rows_of(&s, "s.id", Some(&m1), None);
     q.push(&format!(
         "WITH s AS (SELECT id, slug, name, unit, pinned, polarity, count(*) OVER () AS total FROM series WHERE space_id = {s}{filter} \
@@ -130,7 +120,6 @@ pub async fn facts(
            (SELECT value {of} AND p.ts < l.ts \
               AND p.ts >= l.ts - interval '{DAY_CHANGE_MAX_DAYS} days' \
               ORDER BY p.ts DESC LIMIT 1) AS prev_value, \
-           {base_1m} AS base_1m, {base_1y} AS base_1y, {base_5y} AS base_5y, \
            mn.ts AS min_ts, mn.value AS min_value, mx.ts AS max_ts, mx.value AS max_value, \
            (SELECT sum(volume) / count(volume) {of} AND p.ts >= {m3} \
               AND p.volume IS NOT NULL) AS avg_volume, \
@@ -156,6 +145,50 @@ pub async fn facts(
         .first()
         .map_or(0, |r| u64::try_from(r.total).unwrap_or(0));
     Ok((rows.into_iter().map(Facts::from).collect(), total))
+}
+
+#[derive(Debug, FromQueryResult)]
+struct BaseRow {
+    id: Uuid,
+    base_1m: Option<f64>,
+    base_1y: Option<f64>,
+    base_5y: Option<f64>,
+}
+
+/// Per series of `starts` the value of its last point at or before each of
+/// the three window starts (a primary-key probe each; `None`: no point that old).
+pub async fn bases(
+    db: &impl ConnectionTrait,
+    space_id: Uuid,
+    starts: Vec<(Uuid, [DateTime<Utc>; 3])>,
+) -> anyhow::Result<HashMap<Uuid, [Option<f64>; 3]>> {
+    if starts.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let mut q = Sql::new("");
+    let s = q.bind(space_id);
+    let ids: Vec<Uuid> = starts.iter().map(|(id, _)| *id).collect();
+    let col = |i: usize| starts.iter().map(|(_, w)| w[i]).collect::<Vec<_>>();
+    let (ids, m1, y1, y5) = (q.bind(ids), q.bind(col(0)), q.bind(col(1)), q.bind(col(2)));
+    let before = |bound: &str| {
+        format!(
+            "(SELECT value FROM series_points p WHERE p.space_id = {s} AND p.series_id = w.id \
+               AND p.ts <= w.{bound} ORDER BY p.ts DESC LIMIT 1)"
+        )
+    };
+    q.push(&format!(
+        "SELECT w.id, {} AS base_1m, {} AS base_1y, {} AS base_5y \
+         FROM unnest({ids}::uuid[], {m1}::timestamptz[], {y1}::timestamptz[], {y5}::timestamptz[]) \
+           AS w(id, m1, y1, y5)",
+        before("m1"),
+        before("y1"),
+        before("y5"),
+    ));
+    let rows = q.all::<BaseRow>(db).await?;
+    Ok(rows
+        .into_iter()
+        .map(|r| (r.id, [r.base_1m, r.base_1y, r.base_5y]))
+        .collect())
 }
 
 #[derive(Debug, FromQueryResult)]

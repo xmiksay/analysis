@@ -4,27 +4,27 @@
 
 use std::fmt::Write as _;
 
-use super::svg::{AXIS, DOWN, Line, Mark, PALETTE, TEXT, UP, W, n};
+use super::layout::{Dims, clip};
+use super::svg::{AXIS, DOWN, Line, Mark, PALETTE, TEXT, UP, n};
 use crate::connectors::Attribution;
 use crate::render::sanitize::absolute_http;
 use crate::render::xml_escape as esc;
 
-const CREDIT_SIZE: f64 = 11.0;
-
-fn label(line: &Line) -> String {
-    if line.unit.is_empty() {
+fn label(line: &Line, d: &Dims) -> String {
+    let full = if line.unit.is_empty() {
         line.name.clone()
     } else {
         format!("{} ({})", line.name, line.unit)
-    }
+    };
+    clip(&full, d.max_label)
 }
 
-/// Items of rough widths placed in rows: `(x, row)` each, and the number of
-/// rows.
-fn rows(widths: impl Iterator<Item = f64>) -> (Vec<(f64, usize)>, usize) {
+/// Items of rough widths placed in rows `width` wide: `(x, row)` each, and
+/// the number of rows.
+fn rows(widths: impl Iterator<Item = f64>, width: f64) -> (Vec<(f64, usize)>, usize) {
     let (mut x, mut row, mut out) = (16.0, 0, Vec::new());
     for w in widths {
-        if x + w > W - 16.0 && x > 16.0 {
+        if x + w > width - 16.0 && x > 16.0 {
             x = 16.0;
             row += 1;
         }
@@ -35,23 +35,21 @@ fn rows(widths: impl Iterator<Item = f64>) -> (Vec<(f64, usize)>, usize) {
     (out, n)
 }
 
-/// Legend entries placed in rows (a rough width of the label at 12 px: no
-/// font metrics here).
-pub(super) fn layout(lines: &[Line]) -> (Vec<(f64, usize)>, usize) {
-    rows(
-        lines
-            .iter()
-            .map(|l| 28.0 + 7.0 * label(l).chars().count().min(60) as f64),
-    )
+/// Legend entries placed in rows (a rough width of the label: no font
+/// metrics here).
+pub(super) fn layout(lines: &[Line], d: &Dims) -> (Vec<(f64, usize)>, usize) {
+    let width = |l| 28.0 + d.legend_char * label(l, d).chars().count().min(60) as f64;
+    rows(lines.iter().map(width), d.w)
 }
 
-/// Credits placed in rows, as the legend (at 11 px).
-pub(super) fn credit_layout(credits: &[Attribution]) -> (Vec<(f64, usize)>, usize) {
-    rows(
-        credits
-            .iter()
-            .map(|a| 6.5 * a.text.chars().count().min(110) as f64),
-    )
+/// Credits placed in rows, as the legend.
+pub(super) fn credit_layout(credits: &[Attribution], d: &Dims) -> (Vec<(f64, usize)>, usize) {
+    let width = |a: &Attribution| d.credit_char * credit(a, d).chars().count().min(110) as f64;
+    rows(credits.iter().map(width), d.w)
+}
+
+fn credit(a: &Attribution, d: &Dims) -> String {
+    clip(&a.text, d.max_credit)
 }
 
 pub(super) fn items(
@@ -60,9 +58,10 @@ pub(super) fn items(
     colors: &[&str],
     at: &[(f64, usize)],
     bottom: f64,
+    d: &Dims,
 ) {
     for ((l, color), (lx, row)) in lines.iter().zip(colors).zip(at) {
-        let ly = bottom + 40.0 + 20.0 * *row as f64;
+        let ly = bottom + d.time_band + 8.0 + d.legend_row * *row as f64;
         let (x0, x1, tx, yy) = (n(*lx), n(lx + 20.0), n(lx + 26.0), n(ly));
         match l.mark {
             Mark::Line | Mark::Step => {
@@ -91,7 +90,7 @@ pub(super) fn items(
         let _ = write!(
             s,
             "<text x=\"{tx}\" y=\"{yy}\" dy=\"4\" fill=\"{TEXT}\">{}</text>",
-            esc(&label(l))
+            esc(&label(l, d))
         );
     }
 }
@@ -103,16 +102,19 @@ pub(super) fn credits(
     at: &[(f64, usize)],
     bottom: f64,
     legend_rows: usize,
+    d: &Dims,
 ) {
+    let size = n(d.credit_font);
     for (a, (x, row)) in credits.iter().zip(at) {
-        let y = n(bottom + 36.0 + 20.0 * legend_rows as f64 + 16.0 * *row as f64);
-        let text = esc(&a.text);
+        let y = bottom + d.time_band + 4.0;
+        let y = n(y + d.legend_row * legend_rows as f64 + d.credit_row * *row as f64);
+        let text = esc(&credit(a, d));
         let x = n(*x);
         match a.url.as_deref().and_then(absolute_http) {
             Some(href) => {
                 let _ = write!(
                     s,
-                    "<a href=\"{}\"><text x=\"{x}\" y=\"{y}\" font-size=\"{CREDIT_SIZE}\" fill=\"{}\" \
+                    "<a href=\"{}\"><text x=\"{x}\" y=\"{y}\" font-size=\"{size}\" fill=\"{}\" \
                      text-decoration=\"underline\">{text}</text></a>",
                     esc(&href),
                     PALETTE[0]
@@ -121,7 +123,7 @@ pub(super) fn credits(
             None => {
                 let _ = write!(
                     s,
-                    "<text x=\"{x}\" y=\"{y}\" font-size=\"{CREDIT_SIZE}\" fill=\"{AXIS}\">{text}</text>"
+                    "<text x=\"{x}\" y=\"{y}\" font-size=\"{size}\" fill=\"{AXIS}\">{text}</text>"
                 );
             }
         }
@@ -155,8 +157,10 @@ mod tests {
 
     #[test]
     fn rows_wrap() {
-        let (at, n) = rows([760.0, 50.0, 50.0].into_iter());
+        let (at, n) = rows([760.0, 50.0, 50.0].into_iter(), 800.0);
         assert_eq!((at, n), (vec![(16.0, 0), (16.0, 1), (78.0, 1)], 2));
-        assert_eq!(rows(std::iter::empty()), (vec![], 0));
+        assert_eq!(rows(std::iter::empty(), 800.0), (vec![], 0));
+        // Half as wide, rows wrap sooner.
+        assert_eq!(rows([300.0, 50.0, 300.0].into_iter(), 400.0).1, 2);
     }
 }

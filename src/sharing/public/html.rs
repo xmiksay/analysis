@@ -36,6 +36,8 @@ impl Site<'_> {
     }
 }
 
+/// A chart block is two images ([`super::with_blocks`]): the wide one, and
+/// below 640 px the narrow one (`?layout=narrow`) instead.
 const CSS: &str = "body{margin:0;font:16px/1.6 system-ui,sans-serif;color:#1f2328;background:#fff}\
 main{max-width:46rem;margin:0 auto;padding:1.5rem 1rem 3rem}\
 nav{border-bottom:1px solid #d0d7de;padding:.5rem 1rem;font-size:.875rem}\
@@ -43,6 +45,9 @@ header{border-bottom:1px solid #d0d7de;margin-bottom:1.5rem}\
 .meta{color:#59636e;font-size:.875rem;margin:0}h1{line-height:1.25}\
 .banner{border:1px solid #d4a72c;background:#fff8c5;padding:.5rem .75rem;margin:1rem 0}\
 a{color:#0969da}img,svg{max-width:100%;height:auto}main{overflow-wrap:break-word}\
+img[src$=\"?layout=narrow\"]{display:none}\
+@media(max-width:639px){img[alt=Chart][src*=\"/blocks/\"]{display:none}\
+img[alt=Chart][src$=\"?layout=narrow\"]{display:block}}\
 pre{overflow:auto;background:#f6f8fa;padding:.75rem}code{font-size:.875em}\
 table{border-collapse:collapse;display:block;overflow-x:auto}td,th{border:1px solid #d0d7de;padding:.25rem .5rem}\
 blockquote{margin:0;padding-left:1rem;border-left:3px solid #d0d7de;color:#59636e}\

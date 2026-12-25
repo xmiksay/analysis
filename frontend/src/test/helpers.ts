@@ -86,6 +86,15 @@ export function pageCalls(fn: ReturnType<typeof mockApi>): string[] {
   return calls(fn).filter((c) => !LAYOUT_CALLS.includes(c));
 }
 
+/** The chart sources sent to `POST /api/render`, once each: the wide drawings (every chart is also drawn narrow). */
+export function chartSources(fn: ReturnType<typeof mockApi>): string[] {
+  return fn.mock.calls
+    .filter(([url]) => url === "/api/render")
+    .map(([, init]) => JSON.parse(String(init?.body)) as { source: string; layout?: string })
+    .filter((b) => b.layout === undefined)
+    .map((b) => b.source);
+}
+
 /** Mounts the whole app at `path` with the given boot context (English); `attach` for focus tests (unmount after). */
 export async function mountApp(path: string, ctx: Context, { attach = false } = {}) {
   setLocale("en");

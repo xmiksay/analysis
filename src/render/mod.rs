@@ -7,7 +7,10 @@
 //! the SPA; shares and PDF exports freeze the blocks as images ([`fences`]).
 //! Results are cached in memory ([`cache`]): diagrams for a day, charts for
 //! 60 s or until a series of their space is written
-//! ([`Renderer::forget_charts`]); a temporary failure is not cached.
+//! ([`Renderer::forget_charts`]); a temporary failure is not cached. A chart
+//! is drawn wide or narrow ([`ChartLayout`], part of the cache key).
+
+pub use self::chart::ChartLayout;
 
 pub mod cache;
 pub mod chart;
@@ -61,6 +64,10 @@ pub struct RenderInput {
     pub kind: RenderKind,
     /// The block's body (without the fences), ≤ 64 KiB.
     pub source: String,
+    /// A chart's drawing: `wide` (default, 800 px) or `narrow` (400 px with
+    /// larger labels, for phones). A diagram ignores it.
+    #[serde(default)]
+    pub layout: ChartLayout,
 }
 
 /// A rendered block: sanitized SVG.
@@ -130,9 +137,9 @@ pub fn error_box(kind: RenderKind, message: &str) -> String {
     )
 }
 
-fn key(kind: RenderKind, space_id: Option<Uuid>, source: &str) -> Key {
+fn key(kind: RenderKind, layout: ChartLayout, space_id: Option<Uuid>, source: &str) -> Key {
     let mut h = Sha256::new();
-    h.update([kind as u8]);
+    h.update([kind as u8, layout as u8]);
     h.update(space_id.map(|s| *s.as_bytes()).unwrap_or_default());
     h.update(source.as_bytes());
     h.finalize().into()
@@ -170,16 +177,23 @@ impl Renderer {
     }
 
     /// The block's sanitized SVG (an error box when it cannot be drawn); a
-    /// chart reads the series of `space_id`.
+    /// chart reads the series of `space_id` and is drawn in `layout`.
     pub async fn render(
         &self,
         db: &impl ConnectionTrait,
         space_id: Uuid,
         kind: RenderKind,
         source: &str,
+        layout: ChartLayout,
     ) -> Rendered {
         let space = (kind == RenderKind::Chart).then_some(space_id);
-        let k = key(kind, space, source);
+        // A diagram has one drawing: both layouts share it.
+        let layout = if space.is_some() {
+            layout
+        } else {
+            ChartLayout::Wide
+        };
+        let k = key(kind, layout, space, source);
         if let Some((svg, error)) = self.cache.get(&k, Instant::now()) {
             return Rendered {
                 svg,
@@ -187,7 +201,7 @@ impl Renderer {
                 temporary: false,
             };
         }
-        let drawn = self.draw(db, space_id, kind, source).await;
+        let drawn = self.draw(db, space_id, kind, source, layout).await;
         let (svg, failure) = match drawn.map(|svg| sanitize::sanitize(&svg)) {
             Ok(Ok(svg)) => (svg, None),
             Ok(Err(refused)) => {
@@ -222,13 +236,14 @@ impl Renderer {
         space_id: Uuid,
         kind: RenderKind,
         source: &str,
+        layout: ChartLayout,
     ) -> Result<String, Failure> {
         if source.len() > MAX_SOURCE {
             return Err(Failure::permanent("source over 64 KiB"));
         }
         match kind {
             RenderKind::Mermaid => self.mermaid.render(source).await,
-            RenderKind::Chart => match chart::render(db, space_id, source).await {
+            RenderKind::Chart => match chart::render(db, space_id, source, layout).await {
                 Ok(svg) => Ok(svg),
                 Err(chart::Failed::Spec(msg)) => Err(Failure::permanent(msg)),
                 Err(chart::Failed::Internal(e)) => {
@@ -262,15 +277,20 @@ mod tests {
     }
 
     #[test]
-    fn keys_separate_kinds_and_spaces() {
+    fn keys_separate_kinds_layouts_and_spaces() {
         let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+        let (wide, narrow) = (ChartLayout::Wide, ChartLayout::Narrow);
         assert_ne!(
-            key(RenderKind::Chart, Some(a), "x"),
-            key(RenderKind::Chart, Some(b), "x")
+            key(RenderKind::Chart, wide, Some(a), "x"),
+            key(RenderKind::Chart, wide, Some(b), "x")
         );
         assert_ne!(
-            key(RenderKind::Chart, None, "x"),
-            key(RenderKind::Mermaid, None, "x")
+            key(RenderKind::Chart, wide, None, "x"),
+            key(RenderKind::Mermaid, wide, None, "x")
+        );
+        assert_ne!(
+            key(RenderKind::Chart, wide, Some(a), "x"),
+            key(RenderKind::Chart, narrow, Some(a), "x")
         );
         assert_eq!(
             RenderKind::of_info("mermaid  {theme}"),

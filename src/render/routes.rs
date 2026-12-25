@@ -63,7 +63,7 @@ pub async fn render(
     };
     let r = state
         .render
-        .render(&state.db, space_id, input.kind, &input.source)
+        .render(&state.db, space_id, input.kind, &input.source, input.layout)
         .await;
     Ok(svg_response(r.svg.to_string(), r.error.is_none()))
 }

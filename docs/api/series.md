@@ -146,7 +146,7 @@ A point write holds the series row (`FOR NO KEY UPDATE`): the writes of one seri
 series (all filters apply together); **the first 200 by slug** → `{as_of, rows, total, truncated}` (`total`: the
 series that matched, counted in the same statement; `truncated: true` when more than the rows). The MCP output
 grows with the rows (a 200-row table is large but bounded); filter by `topic` / `series` to keep it short. A row, computed in **one statement** (per
-series a few primary-key probes and short range scans: 52 weeks, 3 months, the last month). Rounded for
+series a few primary-key probes and short range scans: 52 weeks, 3 months, the last month; a second one probes the bases of 1m / 1y / 5y). Rounded for
 reading: values (`last` and `min_52w` / `max_52w`, their value and OHLC; not the volume) to at most **4
 decimals** (an FX quote like 22.915 stays exact; the MCP table drops trailing zeros: `4`, `2.3928`), derived
 numbers to **2 decimals** — the changes are computed from the unrounded values:
@@ -156,7 +156,7 @@ numbers to **2 decimals** — the changes are computed from the unrounded values
 | `series`, `name`, `unit` | the series |
 | `last` | the latest point (with its OHLCV), `null` without points |
 | `change_1d` | against the **previous point, only when it lies at most 5 days before the last one** (a weekend or a holiday of a daily series); otherwise `null` (`—` in the table): a monthly or a rarely changing series (the repo rate) has no 1d change |
-| `change_1m`, `change_1y`, `change_5y` | against the last point **at or before now − 1 month / 1 year / 5 years** (`null` without one; counted from now, not from the last point) |
+| `change_1m`, `change_1y`, `change_5y` | against the last point **on or before the last point's UTC date − 1 month / 1 year / 5 years** (the whole day, whatever the time of day) — anchored at the last point, not at now, so a monthly series' 1m compares with the previous month and a stale series still shows its moves (calendar months, the day clamped to the month's end; a last point on a month's **last day** counts back to the earlier month's last day: Nov 30 → Oct 31, so a series dated at month ends compares with its previous point, not the one before). `null` without a point that old |
 | `change_unit` | `pct` (% of \|base\|; `null` from 0) or, for a series of unit `%`, `pp` (percentage points: the difference) |
 | `min_52w`, `max_52w` | the lowest / highest point of the last 52 weeks (the earliest of equal ones) |
 | `last_change` | `%` series only: when its value last changed — the first point of the current run of equal values |
@@ -167,7 +167,7 @@ numbers to **2 decimals** — the changes are computed from the unrounded values
 | `topics` | the linked topics `{slug, title}`, by slug (the SPA groups the overview along its topic tree) |
 | `spark` | only with `spark=true`: the **last value of each ISO week** (UTC) of the last 52 weeks that has points, oldest first (≤ 53; `[]` without any) — one extra statement for all rows, a bounded scan of the period |
 
-**Cache**: a snapshot is kept per process for **10 minutes** (its changes count back from now), keyed by the
+**Cache**: a snapshot is kept per process for **10 minutes** (its 52-week, 3-month and 1-month ranges count back from now), keyed by the
 space and the normalized query (`topic`, the `series` slugs as a set, `pinned`, `spark`), ≤ 256 entries (the oldest
 insert goes first); every series write of the space (create, upsert, delete, points write / delete, a sync run that
 wrote points, topic link / unlink) and every topic write (upsert, delete) drops the space's snapshots, as the chart
@@ -248,6 +248,12 @@ bars: nvda.volume  # optional: these series as bars
 - Our own SVG renderer (no JS chart library): lines, steps (optionally filled), bars, candles, "nice" value ticks (1, 2, 5 ×
   10ⁿ; k / M / G / T suffixes from 10 000), calendar time ticks (hours … decades), a legend with the units,
   the title, "No data" when empty. Deterministic output.
+- Two **layouts** (`render::chart::layout`): **wide** 800 × 400 (12 px labels, ≤ 7 time ticks, about 5 value
+  steps) and **narrow** 400 × 340 for phones (taller when the legend needs it: a plot keeps ≥ 120 px) — drawn at half the width, so on a phone (scaled to ~330 px) its
+  14 px labels read at ~11.5 px instead of ~5 px —: ≤ 4 time ticks, about 4 value steps, a day's tick without its
+  year (`03-02`), an hour's without its month (`01 12:00`), legend labels cut to 40 and credits to 50 characters with `…`. The SPA draws a chart in both
+  and shows the narrow one below 640 px (CSS); the public pages `/p/…` likewise (two images, their CSS picks).
+  Shares, PDF exports and the Atom feed keep the wide one (no viewport reaches them).
 - An unknown series, bad syntax, more than 8 series or 2 units, the style / rebase / bars errors above: an **error box** (an SVG with the
   message), never an error status.
 
@@ -273,18 +279,19 @@ without a process when sent again. The child needs no shell, no writable file sy
 
 ## Render endpoint
 
-`POST /api/render` `{kind: "chart" | "mermaid", source}` (viewer+, API tokens allowed) → `200
+`POST /api/render` `{kind: "chart" | "mermaid", source, layout?}` (viewer+, API tokens allowed; `layout`: a
+chart's `wide` — the default — or `narrow` drawing, ignored by a diagram) → `200
 image/svg+xml`, the block's **sanitized** SVG (`source` is the block's body without the fences, ≤ 64 KiB).
 A block that cannot be drawn is an error box SVG with `X-Render-Status: error` (else `ok`); a body that is
 not the expected JSON is `400`. `Cache-Control: no-store`, the image CSP (`sandbox; default-src 'none'`).
 Results are cached in memory per process (1024 entries / 32 MiB, the oldest first): diagrams a day, charts
-60 s per space and source — and every write of a series of the space (series create / upsert / delete,
+60 s per space, source and layout — and every write of a series of the space (series create / upsert / delete,
 points write / delete) drops that space's charts at once, so a chart redraws immediately. A temporary
 failure (renderer busy or timed out, the database down) is not cached. The SPA inlines the SVG
 (reader and editor preview). Phase 11: `?space={slug}` (a followed space) draws a chart with **that**
 space's series, but only a chart block one of its shared texts holds (another is an error box, so its
 series stay unlisted); a space not followed → `404` ([`spaces.md`](spaces.md)). The public pages
-`/p/{space}/…` draw their blocks as images on request (`…/blocks/{n}`).
+`/p/{space}/…` draw their blocks as images on request (`…/blocks/{n}`, a chart also `?layout=narrow`).
 
 ### The SVG sanitizer
 
@@ -316,7 +323,7 @@ The SPA's default CSP backs it: `script-src 'self'; object-src 'none'; base-uri 
 
 ## Shares and PDFs
 
-A share snapshot and a direct PDF export draw the text's chart and mermaid blocks, freeze each sanitized SVG
+A share snapshot and a direct PDF export draw the text's chart (the wide layout) and mermaid blocks, freeze each sanitized SVG
 as an image of the share (`img/{sha256}.svg`, counted against the snapshot's 100 images / 50 MiB) and
 replace the block by that image; a block that cannot be drawn for good (bad syntax, unknown series, too
 complex) becomes its message as text (`[Chart unavailable: …]`) with a `render_failed` warning. A block that

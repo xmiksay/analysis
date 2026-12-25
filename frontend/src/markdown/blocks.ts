@@ -1,5 +1,5 @@
 import { postText } from "@/api/client";
-import type { RenderKind } from "@/api/types";
+import type { ChartLayout, RenderKind } from "@/api/types";
 import { svgElement } from "./svg";
 
 /** A drawn block: the server's sanitized SVG; `ok: false` = its error box (`X-Render-Status: error`). */
@@ -57,10 +57,10 @@ function prune(): void {
 /**
  * The SVG of one block through `POST /api/render`: identical blocks share one request (and its answer for a
  * while). `release` when the block goes away: a request nobody waits for any more is aborted. A failed request
- * (network, 4xx / 5xx) is not kept, so the next mount asks again.
+ * (network, 4xx / 5xx) is not kept, so the next mount asks again. `layout`: a chart's drawing (`narrow` for phones).
  */
-export function acquire(kind: RenderKind, source: string, space?: string): { promise: Promise<Rendered>; release: () => void } {
-  const key = `${space ?? ""}\n${kind}\n${source}`;
+export function acquire(kind: RenderKind, source: string, space?: string, layout: ChartLayout = "wide"): { promise: Promise<Rendered>; release: () => void } {
+  const key = `${space ?? ""}\n${kind}\n${layout}\n${source}`;
   let entry = cache.get(key);
   if (entry?.settled && Date.now() - entry.at > TTL[kind]) {
     drop(key, entry);
@@ -73,7 +73,8 @@ export function acquire(kind: RenderKind, source: string, space?: string): { pro
     const controller = new AbortController();
     const e: Entry = { kind, controller, refs: 0, settled: false, at: Date.now(), bytes: 0, promise: Promise.resolve({ svg: "", ok: false }) };
     const query = space ? { space } : undefined;
-    e.promise = postText("/api/render", { kind, source }, { accept: "image/svg+xml", signal: controller.signal, query }).then(
+    const body = layout === "wide" ? { kind, source } : { kind, source, layout };
+    e.promise = postText("/api/render", body, { accept: "image/svg+xml", signal: controller.signal, query }).then(
       ({ text, headers }) => {
         e.settled = true;
         e.at = Date.now();
@@ -114,10 +115,20 @@ export function acquire(kind: RenderKind, source: string, space?: string): { pro
 export type BlockLabels = Record<RenderKind, string> & { loading: string; failed: string };
 
 /**
+ * A chart's two drawings and the viewport each shows at: the narrow one (larger labels, fewer ticks) below Tailwind's
+ * `sm` (640 px), the wide one from it on. Whole class names: Tailwind only generates the ones spelled out here.
+ */
+export const CHART_LAYOUTS: readonly { layout: ChartLayout; className: string }[] = [
+  { layout: "wide", className: "hidden sm:block" },
+  { layout: "narrow", className: "sm:hidden" },
+];
+
+/**
  * Draws one block into `el`: a loading line, then the SVG (the server's error box too, marked
- * `data-render-status="error"`); a failed request shows `failed` and unhides the block's source (`pre`), if `el`
- * holds one. Returns the cleanup: the answer is then ignored and an unshared request aborted. `space`: a followed
- * space whose shared text holds the block (its charts read that space's series).
+ * `data-render-status="error"`) — for a chart both drawings of `CHART_LAYOUTS`, each in a wrapper shown at its
+ * viewport width; a failed request shows `failed` and unhides the block's source (`pre`), if `el` holds one. Returns
+ * the cleanup: the answers are then ignored and unshared requests aborted. `space`: a followed space whose shared text
+ * holds the block (its charts read that space's series).
  */
 export function mountBlock(el: HTMLElement, kind: RenderKind, source: string, labels: BlockLabels, space?: string): () => void {
   const status = document.createElement("p");
@@ -127,7 +138,8 @@ export function mountBlock(el: HTMLElement, kind: RenderKind, source: string, la
   el.append(status);
   el.removeAttribute("data-render-status");
   el.setAttribute("aria-busy", "true");
-  const { promise, release } = acquire(kind, source, space);
+  const drawings = kind === "chart" ? CHART_LAYOUTS : null;
+  const acquired = (drawings ?? [{ layout: "wide" as const }]).map((d) => acquire(kind, source, space, d.layout));
   let gone = false;
   const done = (state: string) => {
     el.removeAttribute("aria-busy");
@@ -140,22 +152,31 @@ export function mountBlock(el: HTMLElement, kind: RenderKind, source: string, la
     el.querySelector("pre")?.removeAttribute("hidden");
     done("failed");
   };
-  promise.then(
-    (r) => {
-      if (gone) return;
-      const svg = svgElement(r.svg, labels[kind]);
-      if (!svg) return fail();
-      status.remove();
-      el.append(svg);
-      done(r.ok ? "ok" : "error");
-    },
-    () => {
-      if (!gone) fail();
-    },
-  );
+  void Promise.allSettled(acquired.map((a) => a.promise)).then((settled) => {
+    if (gone) return;
+    const drawn = settled.flatMap((s, i) => {
+      const svg = s.status === "fulfilled" ? svgElement(s.value.svg, labels[kind]) : null;
+      return s.status === "fulfilled" && svg ? [{ svg, ok: s.value.ok, layout: drawings?.[i] }] : [];
+    });
+    if (!drawn.length) return fail();
+    status.remove();
+    for (const { svg, layout } of drawn) {
+      // A chart missing one drawing shows the other at every width, rather than failing as a whole.
+      if (!layout || drawn.length < acquired.length) {
+        el.append(svg);
+        continue;
+      }
+      const box = document.createElement("div");
+      box.className = layout.className;
+      box.setAttribute("data-layout", layout.layout);
+      box.append(svg);
+      el.append(box);
+    }
+    done(drawn.every((d) => d.ok) ? "ok" : "error");
+  });
   return () => {
     gone = true;
-    release();
+    acquired.forEach((a) => a.release());
   };
 }
 

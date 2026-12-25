@@ -105,6 +105,11 @@ async fn pages_show_shared_records_with_public_links() {
         html.contains("<img src=\"/p/wr-p/analyses/a/blocks/0\" alt=\"Chart\""),
         "{html}"
     );
+    // A chart is also drawn narrow; the page's CSS shows one by the viewport.
+    assert!(
+        html.contains("<img src=\"/p/wr-p/analyses/a/blocks/0?layout=narrow\" alt=\"Chart\""),
+        "{html}"
+    );
     assert!(
         html.contains("href=\"https://src.example/s\""),
         "sources keep their URLs: {html}"
@@ -118,6 +123,13 @@ async fn pages_show_shared_records_with_public_links() {
     assert_eq!(block.status, StatusCode::OK);
     assert_eq!(block.header("content-type"), "image/svg+xml");
     assert!(block.text().contains("unknown series"), "{}", block.text());
+    let narrow = c.web("/p/wr-p/analyses/a/blocks/0?layout=narrow").await;
+    assert_eq!(narrow.status, StatusCode::OK);
+    assert!(
+        narrow.text().contains("unknown series"),
+        "{}",
+        narrow.text()
+    );
     assert_eq!(
         c.web("/p/wr-p/analyses/a/blocks/1").await.status,
         StatusCode::NOT_FOUND

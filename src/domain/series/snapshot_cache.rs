@@ -1,5 +1,5 @@
 //! The snapshots read lately, in memory per process: keyed by space and the
-//! normalized query, each for [`TTL`] (its changes count back from now), at
+//! normalized query, each for [`TTL`] (its ranges count back from now), at
 //! most [`MAX_ENTRIES`] (the oldest insert evicted first; a snapshot is
 //! bounded: ≤ 200 rows of ≤ 53 spark values). A series write of a space drops
 //! all of its entries ([`SnapshotCache::forget_space`]) and moves the space's

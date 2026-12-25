@@ -158,6 +158,43 @@ which providers have a key. A key is never readable back; beside it, unencrypted
 the provider's `key_missing` / `key_unreadable` series due at once, as the CLI does; a series' such error links an
 admin to the tab. Reference: [`../api/series.md`](../api/series.md#connectors).
 
+Decided 2026-12-25 (after v0.7.2): **sparklines back on phones**. PR #46 hid the sparkline below `md` and the Today
+widget fetched none (`spark=false`), so a phone showed no trend at all. A phone's overview row is now name, last, 1d
+and a **narrow sparkline (60 px) right after 1d** (`COLUMNS` `sparkNarrow`, hidden from `md`, where the wide one at
+the end takes over); 1m / 1y stay hidden below `sm`. The dashboard and Today widgets fetch sparklines again and keep
+a row on one line (name truncated with an ellipsis, the full name in its `title`): name, last, 1d, the narrow
+sparkline; the dashboard adds 1m from `sm`, Today never shows it.
+
+Decided 2026-12-25 (after v0.7.2): **charts readable on phones**. A chart was one 800 × 400 SVG, scaled on a phone
+to ~45 % (axis labels ~5 px). Each chart is now drawn in two layouts — **wide** (unchanged, byte for byte) and
+**narrow** (400 × 340, 14 px labels, ≤ 4 time ticks, ~4 value steps, a day's tick without its year, legend and
+credits cut with `…`) —; `POST /api/render` takes `layout` (default `wide`; part of the render cache's key) and
+the SPA fetches both, each in its own wrapper, the narrow one shown below 640 px by CSS (no script, nothing in the
+sanitized SVG changes; switching on rotation needs no request). Considered and left: one request answering both
+(a new response type for one saved request; the two share the series reads' warm database cache), picking one by
+`matchMedia` (a rotation would redraw). The public pages `/p/…` hold a chart as two images
+(`…/blocks/{n}` and `?layout=narrow`) and their inline CSS (allowed by its hash) shows one. The Atom feed, PDF
+export and share snapshots (`/s/`: frozen images, counted against the share's limits) keep the wide one. Mermaid
+unchanged: its layout is the renderer's own. Review: both drawings are fetched (twice the render requests, each cached
+per layout; a failed one leaves the other shown at every width, not a failed block); a public page's hidden image
+still loads — `<picture>` would load one, but the pages' markdown renderer escapes raw HTML, so it waits for a
+post-processing step.
+
+Decided 2026-12-25 (after v0.7.2): **change windows anchored at the last point**. 1m / 1y / 5y counted from now
+showed a monthly series' 1m as `+0.00` (its last point was the base) and a stale one as no move. The change over a
+window is now the last value against the last point on or before (**the last point's UTC date − the window**, the
+whole day: a time of day — a month-start series stored at local midnight, 22:00 / 23:00 UTC the day before across
+DST — never pushes the base a month further), `null` without one; a last point on a month's last day counts back to the earlier month's last day (Nov 30 → Oct 31, not
+Oct 30, which would pick Sep 30 for a series dated at month ends). A series dated on varying days (a release on the
+10th, then the 13th) may still reach two months back — the rule as agreed. The window starts are computed in Rust
+(`snapshot::windows`, unit-tested), their bases read by a second bounded statement (one primary-key probe per
+window and series). 1d keeps its rule (the previous point ≤ 5 days before the last — already anchored at the last
+point, no conflict); the ranges (52w, volume 3m, max gap 1m) still count from now (review: a stale series' 1m and
+"max gap 1m" then cover different months — accepted, as the brief named only the changes; the extra statement
+over computing the starts in SQL — accepted for the rule being pure, tested Rust). Everywhere the snapshot is used
+(REST, MCP, `/markets`, dashboard and Today widgets, `widget.json`, the Atom feed, newly frozen digest tables;
+stored digests stay as written); rounding unchanged.
+
 ## D — starter series and the routine
 
 - The 26 starter series, created over MCP with connectors and topic links (after A–C are deployed):
