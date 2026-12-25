@@ -89,7 +89,7 @@ Dockerfile) in `/usr/local/lib` for the PDF extraction: nothing to configure.
 `ANALYSIS__TEMP_DIR` (default: the system temp directory, `TMPDIR` or `/tmp`). The root filesystem is
 read-only, so the chart must mount an `emptyDir` at **`/tmp`** with **`sizeLimit: 256Mi`** (disk-backed:
 no `medium: Memory`, which would count against the memory limit): 2 extractions × 50 MiB in use (a
-timed-out one keeps its file until it ends, but also its slot, so never more than 2), the rest for copies a
+timed-out one's child is killed and its file removed at once), the rest for copies a
 killed process left behind — the start removes ours (`analysis-{uuid}.pdf`) older than 1 h. The start also
 probe-writes the directory and logs an ERROR if it cannot (the server still starts); each PDF upload then
 answers `503 unavailable` (nothing stored) and a fetched PDF article is retried after its lease.
@@ -101,23 +101,19 @@ case of one replica, all at once:
 |---|---|---|---|
 | uploads and `from-url` downloads (one slot pool) | 3 | ≤ 64 MiB | 192 MiB |
 | article fetches of PDFs (the article slots) | 4 | ≤ 64 MiB | 256 MiB |
-| PDF extractions: the file (≤ 50 MiB), pdfium's document, one page rendered at 2.5× (RGBA + its copy, ≤ ~105 MB at the 2.1 M pt² page cap), pdf2md's figures and text before our caps | 2 | ~200 MiB | 400 MiB |
+| PDF extractions: child processes in the pod's cgroup (`analysis extract-pdf`), each capped by `RLIMIT_AS` at 1 GiB (the binary and libpdfium, the file and pdfium's document, one page rendered at 2.5× — ≤ ~105 MB at the 2.1 M pt² page cap —, pdf2md's figures — all it emits, before our caps — and text; normal documents far less, a hostile one aborts at the cap); the server keeps the answer (normally a few MiB, at the figure caps ~500 MiB, held once: the figures are views of the read buffer) | 2 | ≤ 1 GiB | 2 GiB |
 | mermaid diagrams: child processes in the pod's cgroup, each capped by `RLIMIT_AS` (`ANALYSIS__MERMAID_MEMORY_MB`, default 512; normal diagrams ~20 MB, a hostile one is killed at the cap) | 2 | ≤ 512 MiB | 1 GiB |
 | the rest: runtime, DB pool, HTML article conversions (4 × ≤ 5 MiB input), the image store / proxy | | | ~100 MiB |
-| **total** | | | **≈ 2 GiB** |
+| **total** | | | **≈ 3.5 GiB** |
 
-So the pod's memory limit should be **2Gi** (request 256Mi), or **1.5Gi** with
+So the pod's memory limit should be **3.5Gi** (request 256Mi), or **3Gi** with
 `ANALYSIS__MERMAID_MEMORY_MB=256` (the mermaid share halves; still ample for real diagrams): the chart's
-current 512Mi limit is too low for the worst case — raise it in Sourcelab/deploy. A hostile PDF can still exceed the extraction's share
-(huge embedded images, many rendered regions: pdf2md has no limits of its own,
-[xmiksay/pdfparser#1](https://github.com/xmiksay/pdfparser/issues/1)). An OOM kill restarts the pod; an
-upload that caused it is lost (nothing was stored; the client sees the connection fail), and every other
-request or job in flight with it. A fetched PDF article that caused it is claimed again after its 10-minute
-lease, at most 3 times in all; then it fails with `processing interrupted` and stays failed until someone
-refetches it (or its domain) — so one such PDF restarts the pod at most 3 times per refetch. If restarts
-recur, look for news items `failed` with `processing interrupted` and disable fetching for their source.
-A timed-out extraction cannot be cancelled either: it keeps its slot (WARN `a PDF extraction outlived its
-timeout`, every minute, with the stuck and busy slot counts) until pdfium returns; a restart frees it.
+current 512Mi limit is too low for the worst case — raise it in Sourcelab/deploy. Both child kinds are hard
+caps, not estimates: a hostile PDF or diagram ends as a failed extraction / render, not an OOM kill of the
+server. A timed-out extraction's child is killed at 60 s (WARN `PDF extraction timed out: child killed`) and
+its slot frees at once. If the pod is OOM-killed anyway (a limit below this table), a fetched PDF article in
+flight is claimed again after its 10-minute lease, at most 3 times in all; then it fails with `processing
+interrupted` until someone refetches it (or its domain).
 
 ## First deploy
 

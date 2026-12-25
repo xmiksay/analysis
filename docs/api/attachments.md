@@ -98,7 +98,8 @@ record, no blob.
   styles, event handlers and raw HTML dropped; http(s) / mailto links only, relative links resolved against
   the download's final URL (after redirects) or dropped for an upload): the first 4 MiB read, ≤ 1 MiB written (`*[Article
   truncated]*`), images turned into links; 60 s.
-- **A PDF** goes through pdf2md (pdfium) on a temporary copy (`ANALYSIS__TEMP_DIR`): at most 300 pages, none
+- **A PDF** goes through pdf2md (pdfium) on a temporary copy (`ANALYSIS__TEMP_DIR`), in a child process of the
+  server (`analysis extract-pdf`, at most 1 GiB of address space, killed at 60 s): at most 300 pages, none
   larger than 2.1 million pt² (width × height: A2 fits), both read from the page tree first; 60 s in all.
   Its text becomes markdown through the converter's markdown side (the same allow-list as fetched articles),
   capped at 1 MiB (`*[Article truncated]*`). Its figures — embedded images and rasterized vector regions, at
@@ -114,21 +115,26 @@ The fixed texts (`fields.file` of the `422`; `extract_error` of a legacy `failed
 | `more than 300 pages` | the page count, before any extraction |
 | `page too large` | a page over 2.1 million pt², before any extraction |
 | `no readable content` | no text (and no figure) came out — e.g. a scan without a text layer, an empty text |
-| `processing timed out` | the extraction took more than 60 s. pdfium cannot be stopped: the job runs on in the background holding its slot (and its temporary file) until pdfium returns — logged as a WARN every minute until it ends |
-| `processing failed` | the job ended abnormally (a panic in it, an I/O error inside pdf2md) |
-| `PDF support unavailable` | `libpdfium.so` could not be loaded (logged at ERROR) |
+| `processing timed out` | the extraction took more than 60 s (wall clock or CPU): its child process is killed, its slot and temporary file freed at once (logged as a WARN) |
+| `processing failed` | the child ended abnormally: past its 1 GiB memory cap (a huge embedded image, many rendered regions), a crash or panic in it, an I/O error inside pdf2md, an answer over the caps |
+| `PDF support unavailable` | `libpdfium.so` could not be loaded by the child (logged at ERROR) |
 | `processing interrupted` | legacy only: an extraction of the former background worker that never recorded a result, or that was still `pending` at the upgrade (the migration failed it, with the news items awaiting it). Also a news item's `article_error` when the article fetcher claimed it 3 times without recording a result ([`ingest.md`](ingest.md#pdf-articles)) |
 | `file missing in the storage` | legacy only (the former worker) |
 
 A temporary copy that cannot be written (the temp directory) is a transient `503 unavailable`.
 
-**Residual risk.** pdf2md runs in the server process and has no limits or cancellation of its own
-([xmiksay/pdfparser#1](https://github.com/xmiksay/pdfparser/issues/1): limits, cancellation, a bytes API,
-the binding). The checks above bound pages and page size only. A hostile PDF can still use a lot of memory
-with a huge embedded image (pdf2md decodes every image XObject at full resolution) or many rendered vector
-regions, or keep a slot busy past the timeout. A process killed by it (OOM) loses every request and job in
-flight, not only that one: the pod restarts. An upload that caused it is lost (nothing was stored), so a
-client retrying it kills the pod again. A fetched PDF article that caused it is claimed again after its
-10-minute lease, at most **3 times** in all; then it fails with `processing interrupted` and is not claimed
-again until refetched — so one hostile PDF costs at most 3 restarts per refetch. Size the memory limit as in
-[`../deploy.md`](../deploy.md#blob-storage-phase-8).
+**Containment.** pdf2md has no limits or cancellation of its own
+([xmiksay/pdfparser#1](https://github.com/xmiksay/pdfparser/issues/1)), so the server never runs it: each
+extraction is a child process of the same binary (`analysis extract-pdf`, hidden) that binds pdfium, then
+sets `RLIMIT_AS` (1 GiB), `RLIMIT_CPU` (60 s) and no core dumps before it opens the PDF, and answers the
+markdown and figures on stdout (length-prefixed; the server re-derives each figure's SHA-256 and type and
+re-checks the caps). The server kills it at 60 s or past the largest possible answer; the slot frees when it
+is reaped, and a request dropped meanwhile kills it too. A hostile PDF (a huge embedded image — pdf2md
+decodes every image XObject at full resolution —, many rendered regions, a pdfium crash) costs its own
+child: `processing failed` or `processing timed out`, never the server. What stays: two such PDFs at once
+hold both slots for up to 60 s each (`503 busy` meanwhile), and the children's memory counts against the
+pod's limit — size it as in [`../deploy.md`](../deploy.md#blob-storage-phase-8). The child is a resource
+sandbox, not a privilege one: it runs as the server's user with an empty environment, so a pdfium
+memory-safety bug turned into code execution could still read what that user can (the server's
+`/proc/{pid}/environ`, its secrets) or answer markdown with other links or images than `finish` writes —
+only the caps, the figures' hashes and types and the control characters are re-checked.

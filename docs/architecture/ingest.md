@@ -54,17 +54,18 @@ stack (workers and blocking threads) as a backstop for the parsers (feed XML, ma
 - **Document extraction** (phase 8, #13: not a worker — `attachments::extract::document`, called by the
   upload / `from-url` request and by the article fetcher's job for a fetched PDF, which wait for it): 2
   extractions per process (`extract::SLOTS`, process-wide; none free within the slot wait, `ANALYSIS__EXTRACT_SLOT_WAIT_SECS`, default 10 s →
-  `503 busy`, the fetcher's item claimed again after its lease). A timed-out PDF extraction still running
-  keeps its slot; it is logged as a WARN every minute, with the stuck and busy slot counts, until pdfium
-  returns: pdf2md cannot be cancelled ([xmiksay/pdfparser#1](https://github.com/xmiksay/pdfparser/issues/1)).
+  `503 busy`, the fetcher's item claimed again after its lease). pdf2md cannot be limited or cancelled
+  ([xmiksay/pdfparser#1](https://github.com/xmiksay/pdfparser/issues/1)), so a PDF is extracted in a child
+  process (`analysis extract-pdf`: `RLIMIT_AS` 1 GiB, `RLIMIT_CPU` 60 s, killed at 60 s); the caller holds
+  the slot until the child is reaped, so a timed-out or runaway PDF frees it at once.
   Text / markdown and HTML go through the converter off the runtime (`ingest::off_runtime`, 60 s). A PDF is
   written to a temporary file (pdf2md reads paths; `ANALYSIS__TEMP_DIR`, removed when the job ends; at start
-  the directory is probed and our copies older than 1 h removed) and runs `attachments::pdf::extract`:
-  pdfium bound once through pdf2md, the page count and the page sizes first from the page tree (> 300:
+  the directory is probed and our copies older than 1 h removed) and runs `attachments::pdf::extract`: in
+  the child, pdfium bound through pdf2md before the limits, the page count and the page sizes first from the page tree (> 300:
   `more than 300 pages`, a page over 2.1 M pt²: `page too large`), pdf2md's markdown with figure
   placeholders, the figures kept (≤ 100 raster, ≤ 5 MiB each), the text through the converter's markdown
-  side, ≤ 1 MiB — all within 60 s (`processing timed out`; the blocking job runs on holding its slot and its
-  file). On success `attachments::service::save` writes the figures' objects (`blobs::service::put`), then
+  side, ≤ 1 MiB — all within 60 s (`processing timed out`: the child killed, its file removed); the answer
+  comes back length-prefixed on stdout and is re-checked by the server (`pdf::wire`). On success `attachments::service::save` writes the figures' objects (`blobs::service::put`), then
   one transaction inserts the attachment (no file), its figure rows and their blob rows; on failure nothing
   is written. The former asynchronous extraction worker and its queue are gone (the migration
   `m20261230_000001_markdown_only` failed the rows still `pending`).

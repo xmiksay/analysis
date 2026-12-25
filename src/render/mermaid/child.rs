@@ -7,9 +7,8 @@
 
 use std::io::{Read, Write};
 
-use rlimit::Resource;
-
 use crate::render::MAX_SOURCE;
+use crate::sandbox::limit;
 
 /// The diagram has an error: stdout is its message.
 pub const EXIT_DIAGRAM_ERROR: i32 = 3;
@@ -20,15 +19,6 @@ pub const EXIT_LIMITS: i32 = 5;
 /// The output could not be written (the server stopped reading, or no
 /// memory left for it).
 pub const EXIT_OUTPUT: i32 = 6;
-
-const MIB: u64 = 1024 * 1024;
-
-fn limit(memory_mb: u64, cpu_secs: u64) -> std::io::Result<()> {
-    rlimit::setrlimit(Resource::CORE, 0, 0)?;
-    let bytes = memory_mb.saturating_mul(MIB);
-    rlimit::setrlimit(Resource::AS, bytes, bytes)?;
-    rlimit::setrlimit(Resource::CPU, cpu_secs, cpu_secs.saturating_add(1))
-}
 
 /// Exit code and stdout of one source (pure but for the renderer itself).
 pub fn outcome(source: &[u8]) -> (i32, String) {

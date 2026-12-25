@@ -96,7 +96,9 @@ download headers, a document's `410`, the metadata merge, delete + GC, the remov
 `text/html` answer without an HTML start, a failed extraction and the egress rule), `attachments_legacy.rs` (a legacy
 `failed` PDF extracted in place by an upload or a fetched article of its bytes; a failing retry leaves it), `attachments_pdf.rs` (pdfium from `make pdfium`, the fixture `tests/fixtures/report.pdf`: markdown +
 figures served, no blob of the PDF, dedup; a corrupt PDF, 301 pages, a page over the area cap, empty pages refused
-with nothing created; an unwritable temp dir → `503`), `attachments_limits.rs` (the stale temp file sweep, equal bytes
+with nothing created; an unwritable temp dir → `503`), `pdf_child.rs` (the extraction's child process: a
+16 MP image past a 64 MiB cap is `processing failed`, a 500 ms timeout kills and reaps the child and removes
+its file), `attachments_limits.rs` (the stale temp file sweep, equal bytes
 and the cap under concurrent uploads), `pdf_articles.rs` (the article fetcher's PDFs against `pdf_pages.rs`: extracted
 at once, one attachment shared by two articles, a failed one failing its article with nothing created, the 50 MiB / 5
 MiB caps, without a storage, refetch, delete), `blob_gc.rs` (object ages through file modification times:

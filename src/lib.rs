@@ -28,6 +28,7 @@ pub mod openapi;
 pub mod patch;
 pub mod render;
 pub mod repo_util;
+pub mod sandbox;
 pub mod shares;
 pub mod sharing;
 pub mod shutdown;

@@ -189,6 +189,8 @@ impl TestDb {
         // Tests queue for a slot instead (the limit itself: a unit test of
         // `attachments::extract`).
         analysis::attachments::extract::set_slot_wait(EXTRACT_SLOT_WAIT);
+        // PDFs are extracted by the app binary (`extract-pdf`), as in production.
+        analysis::attachments::pdf::process::set_program(env!("CARGO_BIN_EXE_analysis").into());
         let base_url = test_database_url();
         let schema = unique_schema();
 
