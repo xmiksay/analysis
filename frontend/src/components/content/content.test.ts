@@ -5,6 +5,7 @@ import { createMemoryHistory, createRouter } from "vue-router";
 import { i18n, setLocale } from "@/i18n";
 import { mockApi } from "@/test/helpers";
 import { tag } from "@/test/content";
+import DetailHeader from "./DetailHeader.vue";
 import DiffView from "./DiffView.vue";
 import Backlinks from "./Backlinks.vue";
 import Markdown from "./Markdown.vue";
@@ -117,5 +118,22 @@ describe("DiffView", () => {
       ["del", "- b"],
       ["add", "+ c"],
     ]);
+  });
+});
+
+describe("DetailHeader", () => {
+  it("gives the title a line of its own when the buttons leave it no room, never a letter's width", () => {
+    const wrapper = mount(DetailHeader, {
+      props: { title: "Hypoteční trh 2027: proč se sazby nevrátí pod čtyři procenta" },
+      slots: { share: "<button>Share</button><button>Export PDF</button>", actions: "<button>Edit</button><button>Delete</button>" },
+    });
+    const h1 = wrapper.find("[data-test=heading]");
+    // A basis of 16rem in a wrapping row: the buttons wrap below a long title. `flex-1` (basis 0) kept them on the
+    // title's line and squeezed it to a letter on a phone (no layout engine here: the classes are the contract).
+    expect(h1.element.parentElement!.classList).toContain("flex-wrap");
+    expect(h1.classes()).toEqual(expect.arrayContaining(["grow", "basis-64", "min-w-0", "break-words"]));
+    expect(h1.classes()).not.toContain("flex-1");
+    // Words wrap; only a word longer than the line breaks (not `break-all` / `wrap-anywhere`).
+    expect(h1.classes().some((c) => /break-all|anywhere/.test(c))).toBe(false);
   });
 });
