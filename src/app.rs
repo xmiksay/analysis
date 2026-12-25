@@ -21,7 +21,8 @@ use crate::host::Hosts;
 use crate::ingest::Fetcher;
 use crate::mail::Mailer;
 use crate::space::routes::{
-    self as space_routes, connector_keys, feed_tokens, invitations, members, settings, tokens,
+    self as space_routes, connector_keys, feed_tokens, invitations, manifest, members, settings,
+    tokens,
 };
 use crate::storage::Storage;
 use crate::{
@@ -127,6 +128,7 @@ pub fn router(state: AppState) -> Router {
             "/space",
             put(space_routes::update).delete(space_routes::delete),
         )
+        .route("/space/manifest", get(manifest::get))
         .route("/space/settings", get(settings::get))
         .route("/space/settings/oidc", put(settings::set_oidc))
         .route(
@@ -298,6 +300,11 @@ mod tests {
         }
         assert!(!CSP.contains("unsafe"), "{CSP}");
         assert!(!CSP.contains("style-src"), "{CSP}");
+        // The installable app (phase 14 E): its service worker falls back to `script-src 'self'`,
+        // its manifest (`/api/space/manifest`) to no rule at all — a `default-src` would block it.
+        for d in ["default-src", "worker-src", "manifest-src"] {
+            assert!(!CSP.contains(d), "{d}: {CSP}");
+        }
     }
 
     #[test]

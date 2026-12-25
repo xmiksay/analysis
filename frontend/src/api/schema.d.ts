@@ -1188,6 +1188,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/space/manifest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_web_app_manifest"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/space/settings": {
         parameters: {
             query?: never;
@@ -2256,6 +2272,12 @@ export interface components {
             title: string;
             /** @description The URL as written in the text. */
             url: string;
+        };
+        ManifestIcon: {
+            purpose: string;
+            sizes: string;
+            src: string;
+            type: string;
         };
         MemberInfo: {
             email?: string | null;
@@ -4196,6 +4218,19 @@ export interface components {
         };
         /** @enum {string} */
         WarningCode: "unknown_tag" | "link_unknown";
+        /** @description A W3C web app manifest (the fields the SPA's install needs). */
+        WebAppManifest: {
+            background_color: string;
+            display: string;
+            icons: components["schemas"]["ManifestIcon"][];
+            /** @description Stable across `start_url` changes: an installed app stays the same app. */
+            id: string;
+            name: string;
+            scope: string;
+            short_name: string;
+            start_url: string;
+            theme_color: string;
+        };
         WorkQueue: {
             /** @description Series whose last connector sync failed, by slug. */
             failed_series: components["schemas"]["FailedSeries"][];
@@ -7934,6 +7969,44 @@ export interface operations {
                 };
             };
             /** @description `not_found`: not a keyed provider, or no key stored */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_web_app_manifest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The web app manifest of this space's SPA: its name, `start_url` `/today`, standalone, icons (any member, API tokens too) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/manifest+json": components["schemas"]["WebAppManifest"];
+                };
+            };
+            /** @description `unauthenticated` */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `not_found`: the base host, no such space or not a member (the space's name is told to members only) */
             404: {
                 headers: {
                     [name: string]: unknown;

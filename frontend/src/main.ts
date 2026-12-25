@@ -3,6 +3,7 @@ import { createPinia } from "pinia";
 import { createWebHistory } from "vue-router";
 import App from "./App.vue";
 import { i18n } from "./i18n";
+import { setupPwa } from "./pwa";
 import { createAppRouter } from "./router";
 import { useContextStore } from "./stores/context";
 import "./style.css";
@@ -14,6 +15,7 @@ async function boot() {
   // The route set depends on the host kind, so the context loads before the router exists.
   const context = useContextStore(pinia);
   await context.load();
+  setupPwa(context.space);
   app.use(createAppRouter(createWebHistory(), context.kind)).mount("#app");
 }
 

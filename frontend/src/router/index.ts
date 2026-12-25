@@ -23,6 +23,8 @@ const baseRoutes: RouteRecordRaw[] = [
 
 const spaceRoutes: RouteRecordRaw[] = [
   { path: "/", name: "dashboard", component: () => import("@/views/DashboardView.vue") },
+  // The installed app's start page (the manifest's `start_url`, src/space/routes/manifest.rs).
+  { path: "/today", name: "today", component: () => import("@/views/TodayView.vue") },
   // Reading routes: exactly the record link paths of docs/api/domain.md → Links.
   { path: "/news", name: "news", component: () => import("@/views/news/NewsListView.vue") },
   { path: "/news/:id", name: "news-item", component: () => import("@/views/news/NewsView.vue"), props: true },

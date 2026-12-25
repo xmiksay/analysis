@@ -79,6 +79,15 @@ frontend-install: ## Install frontend dependencies (npm ci)
 frontend-build: ## Build the SPA into frontend/dist
 	npm --prefix frontend run build
 
+# The installable app's PNG icons (committed; needs rsvg-convert from librsvg): `any` from the favicon,
+# `maskable` and the apple-touch-icon from the full-bleed variant (the mark inside the maskable safe zone).
+pwa-icons: ## Regenerate frontend/public/icons/*.png from the favicon (needs rsvg-convert)
+	@mkdir -p frontend/public/icons
+	rsvg-convert -w 192 -h 192 frontend/public/favicon.svg -o frontend/public/icons/icon-192.png
+	rsvg-convert -w 512 -h 512 frontend/public/favicon.svg -o frontend/public/icons/icon-512.png
+	rsvg-convert -w 512 -h 512 frontend/icons/full-bleed.svg -o frontend/public/icons/maskable-512.png
+	rsvg-convert -w 180 -h 180 frontend/icons/full-bleed.svg -o frontend/public/icons/apple-touch-icon.png
+
 # The SPA's wire types are generated from the backend's OpenAPI document (`analysis openapi`).
 API_SCHEMA := frontend/src/api/schema.d.ts
 # openapi-typescript resolves paths from frontend/; flags go after the input.
@@ -159,6 +168,6 @@ clean: ## Remove build artifacts
 	cargo clean
 	rm -rf frontend/dist frontend/.tsbuild-node frontend/tsconfig.tsbuildinfo
 
-.PHONY: help build dev-server dev-frontend migrate db-reset space pdfium frontend-install frontend-build \
+.PHONY: help build dev-server dev-frontend migrate db-reset space pdfium frontend-install frontend-build pwa-icons \
 	frontend-api-types api-types-check fmt fmt-check clippy lint-backend lint-frontend pins-check lint \
 	test-unit test-integration test-frontend test test-db-clean docker-build trim clean
