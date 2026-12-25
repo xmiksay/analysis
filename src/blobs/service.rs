@@ -50,16 +50,19 @@ pub async fn keep(
 /// A blob row to [`keep`]: its SHA-256, size and type.
 pub type Kept<'a> = (&'a str, usize, &'a str);
 
-/// [`keep`] of several rows, in the global lock order (by SHA-256, each
-/// once): two writes holding shared blobs in their own text order deadlock.
+/// [`keep`] of several rows in one statement, in the global lock order (by
+/// SHA-256, each once): two writes holding shared blobs in their own text
+/// order would deadlock.
 pub async fn keep_all(
     db: &impl ConnectionTrait,
     space_id: Uuid,
     blobs: Vec<Kept<'_>>,
 ) -> Result<(), AppError> {
-    for (sha256, size, content_type) in in_lock_order(blobs) {
-        keep(db, space_id, sha256, size, content_type).await?;
-    }
+    let rows: Vec<(&str, i64, &str)> = in_lock_order(blobs)
+        .into_iter()
+        .map(|(sha, size, ct)| (sha, i64::try_from(size).unwrap_or(i64::MAX), ct))
+        .collect();
+    repo::keep_all(db, space_id, &rows).await?;
     Ok(())
 }
 

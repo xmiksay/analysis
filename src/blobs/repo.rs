@@ -62,6 +62,35 @@ pub async fn keep(
     upsert(db, space_id, sha256, size, content_type, "").await
 }
 
+/// [`keep`] of several rows in one statement, taken in SHA-256 order; `rows`
+/// `(sha256, size, content_type)` with distinct SHA-256s (a key twice fails
+/// the upsert).
+pub async fn keep_all(
+    db: &impl ConnectionTrait,
+    space_id: Uuid,
+    rows: &[(&str, i64, &str)],
+) -> anyhow::Result<()> {
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let mut q = Sql::new("");
+    let shas: Vec<String> = rows.iter().map(|r| r.0.to_string()).collect();
+    let sizes: Vec<i64> = rows.iter().map(|r| r.1).collect();
+    let types: Vec<String> = rows.iter().map(|r| r.2.to_string()).collect();
+    let (space, shas, sizes, types) =
+        (q.bind(space_id), q.bind(shas), q.bind(sizes), q.bind(types));
+    q.push(&format!(
+        "INSERT INTO blobs (space_id, sha256, size, content_type) \
+         SELECT {space}, r.sha, r.size, r.ct \
+         FROM unnest({shas}::text[], {sizes}::bigint[], {types}::text[]) AS r(sha, size, ct) \
+         ORDER BY r.sha \
+         ON CONFLICT (space_id, sha256) DO UPDATE \
+         SET size = EXCLUDED.size, content_type = EXCLUDED.content_type"
+    ));
+    db.execute(q.stmt()).await?;
+    Ok(())
+}
+
 async fn upsert(
     db: &impl ConnectionTrait,
     space_id: Uuid,
