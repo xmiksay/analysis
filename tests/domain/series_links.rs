@@ -99,6 +99,27 @@ async fn topics_link_and_unlink_one_at_a_time() {
 }
 
 #[tokio::test]
+async fn relinking_at_the_topic_cap_is_unchanged() {
+    let c = Ctx::new("series-link-cap").await;
+    let slugs: Vec<String> = (0..=100).map(|i| format!("t{i}")).collect();
+    for s in &slugs {
+        c.topic(s, None).await;
+    }
+    c.ok(
+        "/api/series/eur",
+        json!({"name": "EUR", "topics": &slugs[..100]}),
+    )
+    .await;
+    let link = |t: &str| format!("/api/series/eur/topics/{t}");
+    let res = c.call(Method::PUT, &link("t5"), None).await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.text());
+    let res = c.call(Method::PUT, &link("t100"), None).await;
+    assert_eq!(field(&res, "topics"), "too_many");
+    let topics = c.json("/api/series/eur").await["topics"].clone();
+    assert_eq!(topics.as_array().expect("topics").len(), 100);
+}
+
+#[tokio::test]
 async fn lists_and_topics_carry_the_last_point() {
     let c = Ctx::new("series-last").await;
     c.topic("rates", None).await;

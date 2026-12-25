@@ -282,7 +282,8 @@ pub async fn link(
         return Err(AppError::NotFound);
     };
     if linked {
-        let links = repo::topic_count(&txn, space_id, s.id).await?;
+        // Its own link left out: re-linking a linked topic at the cap is a no-op, not a 422.
+        let links = repo::topic_count(&txn, space_id, s.id, t.id).await?;
         if links >= validate::TOPICS_MAX as u64 {
             return Err(AppError::field("topics", "too_many"));
         }

@@ -172,16 +172,18 @@ pub async fn replace_topics(
     Ok(())
 }
 
-/// Topics linked to the series.
+/// Topics linked to the series, but `except`.
 pub async fn topic_count(
     db: &impl ConnectionTrait,
     space_id: Uuid,
     series_id: Uuid,
+    except: Uuid,
 ) -> anyhow::Result<u64> {
     let mut q = Sql::new("");
-    let (s, id) = (q.bind(space_id), q.bind(series_id));
+    let (s, id, ex) = (q.bind(space_id), q.bind(series_id), q.bind(except));
     q.push(&format!(
-        "SELECT count(*) FROM series_topics WHERE space_id = {s} AND series_id = {id}"
+        "SELECT count(*) FROM series_topics \
+         WHERE space_id = {s} AND series_id = {id} AND topic_id <> {ex}"
     ));
     q.count(db).await
 }
