@@ -76,7 +76,8 @@ const NARROW: Dims = Dims {
     title_font: 16.0,
     credit_font: 12.0,
     title_h: 30.0,
-    axis_margin: 52.0,
+    // A 7-character tick label (`25.1250`) at 14 px, and its 6 px gap.
+    axis_margin: 62.0,
     edge_margin: 14.0,
     time_band: 36.0,
     legend_row: 22.0,

@@ -238,3 +238,39 @@ fn the_narrow_layout_is_legible_on_a_phone() {
         .contains(name)
     );
 }
+
+#[test]
+fn a_tall_legend_makes_the_drawing_taller_not_the_plot_negative() {
+    let many = Chart {
+        title: Some("Eight".into()),
+        lines: (0..8)
+            .map(|i| {
+                line(
+                    &format!("A long enough series name {i}"),
+                    "CZK",
+                    Axis::Left,
+                    series("2026-01-01T00:00:00Z", 3, |d| d as f64),
+                )
+            })
+            .collect(),
+        layout: ChartLayout::Narrow,
+        ..Chart::default()
+    };
+    let svg = draw(&many);
+    let height: f64 = svg
+        .split("viewBox=\"0 0 400 ")
+        .nth(1)
+        .and_then(|r| r.split('"').next())
+        .and_then(|h| h.parse().ok())
+        .expect("viewBox");
+    assert!(height > 340.0, "{height}");
+    // The axis line sits at least 120 px under the plot's top (20 + the title's 30).
+    let axis_y: f64 = svg
+        .split(&format!("stroke=\"{AXIS}\"/>"))
+        .next()
+        .and_then(|s| s.rsplit("y1=\"").next())
+        .and_then(|r| r.split('"').next())
+        .and_then(|y| y.parse().ok())
+        .expect("axis");
+    assert!(axis_y >= 170.0, "{axis_y}");
+}

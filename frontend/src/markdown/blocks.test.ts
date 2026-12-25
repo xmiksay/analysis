@@ -82,6 +82,19 @@ describe("chart and mermaid fences", () => {
     expect(block.find("svg").attributes("aria-label")).toBe("Unknown series: x");
   });
 
+  it("show a chart's one drawing at every width when the other fails", async () => {
+    mockApi({
+      "POST /api/render": (body) => ((body as { layout?: string }).layout === "narrow" ? { status: 503, body: { code: "busy" } } : { text: SVG("Wide") }),
+    });
+    const wrapper = mount(Markdown, { props: { source: "```chart\nseries: x\n```" }, global: setup().global });
+    await flushPromises();
+    const block = wrapper.find("[data-render=chart]");
+    expect(block.attributes("data-render-status")).toBe("ok");
+    expect(block.findAll("svg")).toHaveLength(1);
+    expect(block.find("[data-layout]").exists()).toBe(false);
+    expect(block.find("svg").attributes("aria-label")).toBe("Wide");
+  });
+
   it("fall back to their source when the request fails", async () => {
     renderApi(() => ({ status: 400, body: { code: "bad_request" } }));
     const wrapper = mount(Markdown, { props: { source: "```mermaid\ngraph TD\n```" }, global: setup().global });

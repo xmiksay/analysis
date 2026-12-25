@@ -25,6 +25,8 @@ pub(super) const DOWN: &str = "#dc2626";
 pub(super) const TEXT: &str = "#374151";
 pub(super) const GRID: &str = "#e5e7eb";
 pub(super) const AXIS: &str = "#9ca3af";
+/// The plot's least height (px); a taller legend makes the drawing taller.
+const MIN_PLOT: f64 = 120.0;
 /// The slot of a lone bar or candle.
 const DAY_MS: i64 = 86_400_000;
 
@@ -219,6 +221,11 @@ pub fn draw(c: &Chart) -> String {
     let (credits, credit_rows) = legend::credit_layout(&c.attribution, d);
     let title_h = if c.title.is_some() { d.title_h } else { 0.0 };
     let has_right = c.lines.iter().any(|l| l.axis == Axis::Right);
+    let top = 20.0 + title_h;
+    let under = d.time_band + d.legend_row * rows as f64 + d.credit_row * credit_rows as f64;
+    // Many legend / credit rows (8 long names, the narrow layout) would leave no plot: the drawing grows instead.
+    let bottom = (d.h - under).max(top + MIN_PLOT);
+    let h = bottom + under;
     let f = Frame {
         left: d.axis_margin,
         right: d.w
@@ -227,8 +234,8 @@ pub fn draw(c: &Chart) -> String {
             } else {
                 d.edge_margin
             },
-        top: 20.0 + title_h,
-        bottom: d.h - d.time_band - d.legend_row * rows as f64 - d.credit_row * credit_rows as f64,
+        top,
+        bottom,
     };
     let mut s = String::new();
     let aria = c.title.as_deref().unwrap_or("Chart");
@@ -237,7 +244,7 @@ pub fn draw(c: &Chart) -> String {
         "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {} {}\" width=\"100%\" \
          role=\"img\" aria-label=\"{}\" font-family=\"sans-serif\" font-size=\"{}\">",
         n(d.w),
-        n(d.h),
+        n(h),
         esc(aria),
         n(d.font)
     );

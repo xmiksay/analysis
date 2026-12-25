@@ -152,27 +152,28 @@ export function mountBlock(el: HTMLElement, kind: RenderKind, source: string, la
     el.querySelector("pre")?.removeAttribute("hidden");
     done("failed");
   };
-  Promise.all(acquired.map((a) => a.promise)).then(
-    (answers) => {
-      if (gone) return;
-      const svgs = answers.map((r) => svgElement(r.svg, labels[kind]));
-      if (svgs.some((s) => !s)) return fail();
-      status.remove();
-      svgs.forEach((svg, i) => {
-        const d = drawings?.[i];
-        if (!d) return el.append(svg!);
-        const box = document.createElement("div");
-        box.className = d.className;
-        box.setAttribute("data-layout", d.layout);
-        box.append(svg!);
-        el.append(box);
-      });
-      done(answers.every((r) => r.ok) ? "ok" : "error");
-    },
-    () => {
-      if (!gone) fail();
-    },
-  );
+  void Promise.allSettled(acquired.map((a) => a.promise)).then((settled) => {
+    if (gone) return;
+    const drawn = settled.flatMap((s, i) => {
+      const svg = s.status === "fulfilled" ? svgElement(s.value.svg, labels[kind]) : null;
+      return s.status === "fulfilled" && svg ? [{ svg, ok: s.value.ok, layout: drawings?.[i] }] : [];
+    });
+    if (!drawn.length) return fail();
+    status.remove();
+    for (const { svg, layout } of drawn) {
+      // A chart missing one drawing shows the other at every width, rather than failing as a whole.
+      if (!layout || drawn.length < acquired.length) {
+        el.append(svg);
+        continue;
+      }
+      const box = document.createElement("div");
+      box.className = layout.className;
+      box.setAttribute("data-layout", layout.layout);
+      box.append(svg);
+      el.append(box);
+    }
+    done(drawn.every((d) => d.ok) ? "ok" : "error");
+  });
   return () => {
     gone = true;
     acquired.forEach((a) => a.release());

@@ -175,17 +175,23 @@ sanitized SVG changes; switching on rotation needs no request). Considered and l
 `matchMedia` (a rotation would redraw). The public pages `/p/…` hold a chart as two images
 (`…/blocks/{n}` and `?layout=narrow`) and their inline CSS (allowed by its hash) shows one. The Atom feed, PDF
 export and share snapshots (`/s/`: frozen images, counted against the share's limits) keep the wide one. Mermaid
-unchanged: its layout is the renderer's own.
+unchanged: its layout is the renderer's own. Review: both drawings are fetched (twice the render requests, each cached
+per layout; a failed one leaves the other shown at every width, not a failed block); a public page's hidden image
+still loads — `<picture>` would load one, but the pages' markdown renderer escapes raw HTML, so it waits for a
+post-processing step.
 
 Decided 2026-12-25 (after v0.7.2): **change windows anchored at the last point**. 1m / 1y / 5y counted from now
 showed a monthly series' 1m as `+0.00` (its last point was the base) and a stale one as no move. The change over a
-window is now the last value against the point at or before (**the last point's instant − the window**), `null`
-without one; a last point on a month's last day counts back to the earlier month's last day (Nov 30 → Oct 31, not
+window is now the last value against the last point on or before (**the last point's UTC date − the window**, the
+whole day: a time of day — a month-start series stored at local midnight, 22:00 / 23:00 UTC the day before across
+DST — never pushes the base a month further), `null` without one; a last point on a month's last day counts back to the earlier month's last day (Nov 30 → Oct 31, not
 Oct 30, which would pick Sep 30 for a series dated at month ends). A series dated on varying days (a release on the
 10th, then the 13th) may still reach two months back — the rule as agreed. The window starts are computed in Rust
 (`snapshot::windows`, unit-tested), their bases read by a second bounded statement (one primary-key probe per
 window and series). 1d keeps its rule (the previous point ≤ 5 days before the last — already anchored at the last
-point, no conflict); the ranges (52w, volume 3m, max gap 1m) still count from now. Everywhere the snapshot is used
+point, no conflict); the ranges (52w, volume 3m, max gap 1m) still count from now (review: a stale series' 1m and
+"max gap 1m" then cover different months — accepted, as the brief named only the changes; the extra statement
+over computing the starts in SQL — accepted for the rule being pure, tested Rust). Everywhere the snapshot is used
 (REST, MCP, `/markets`, dashboard and Today widgets, `widget.json`, the Atom feed, newly frozen digest tables;
 stored digests stay as written); rounding unchanged.
 

@@ -157,10 +157,11 @@ impl Step {
         }
     }
 
-    /// The label format; `short` drops a day's year for a narrow axis (an
-    /// hour keeps its date: `00:00` alone would repeat).
+    /// The label format; `short` drops a day's year and an hour's month for
+    /// a narrow axis (an hour keeps its day: `00:00` alone would repeat).
     fn format(self, short: bool) -> &'static str {
         match self {
+            Self::Hours(_) if short => "%d %H:%M",
             Self::Hours(_) => "%m-%d %H:%M",
             Self::Days(_) if short => "%m-%d",
             Self::Days(_) => "%Y-%m-%d",
@@ -355,7 +356,7 @@ mod tests {
         );
         assert_eq!(
             labels("2026-03-01T00:00:00Z", "2026-03-02T00:00:00Z"),
-            ["03-01 00:00", "03-01 12:00", "03-02 00:00"]
+            ["01 00:00", "01 12:00", "02 00:00"]
         );
     }
 }

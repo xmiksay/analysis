@@ -156,7 +156,7 @@ numbers to **2 decimals** — the changes are computed from the unrounded values
 | `series`, `name`, `unit` | the series |
 | `last` | the latest point (with its OHLCV), `null` without points |
 | `change_1d` | against the **previous point, only when it lies at most 5 days before the last one** (a weekend or a holiday of a daily series); otherwise `null` (`—` in the table): a monthly or a rarely changing series (the repo rate) has no 1d change |
-| `change_1m`, `change_1y`, `change_5y` | against the last point **at or before the last point's instant − 1 month / 1 year / 5 years** — anchored at the last point, not at now, so a monthly series' 1m compares with the previous month and a stale series still shows its moves (calendar months, the day clamped to the month's end; a last point on a month's **last day** counts back to the earlier month's last day: Nov 30 → Oct 31, so a series dated at month ends compares with its previous point, not the one before). `null` without a point that old |
+| `change_1m`, `change_1y`, `change_5y` | against the last point **on or before the last point's UTC date − 1 month / 1 year / 5 years** (the whole day, whatever the time of day) — anchored at the last point, not at now, so a monthly series' 1m compares with the previous month and a stale series still shows its moves (calendar months, the day clamped to the month's end; a last point on a month's **last day** counts back to the earlier month's last day: Nov 30 → Oct 31, so a series dated at month ends compares with its previous point, not the one before). `null` without a point that old |
 | `change_unit` | `pct` (% of \|base\|; `null` from 0) or, for a series of unit `%`, `pp` (percentage points: the difference) |
 | `min_52w`, `max_52w` | the lowest / highest point of the last 52 weeks (the earliest of equal ones) |
 | `last_change` | `%` series only: when its value last changed — the first point of the current run of equal values |
@@ -249,9 +249,9 @@ bars: nvda.volume  # optional: these series as bars
   10ⁿ; k / M / G / T suffixes from 10 000), calendar time ticks (hours … decades), a legend with the units,
   the title, "No data" when empty. Deterministic output.
 - Two **layouts** (`render::chart::layout`): **wide** 800 × 400 (12 px labels, ≤ 7 time ticks, about 5 value
-  steps) and **narrow** 400 × 340 for phones — drawn at half the width, so on a phone (scaled to ~330 px) its
+  steps) and **narrow** 400 × 340 for phones (taller when the legend needs it: a plot keeps ≥ 120 px) — drawn at half the width, so on a phone (scaled to ~330 px) its
   14 px labels read at ~11.5 px instead of ~5 px —: ≤ 4 time ticks, about 4 value steps, a day's tick without its
-  year (`03-02`), legend labels cut to 40 and credits to 50 characters with `…`. The SPA draws a chart in both
+  year (`03-02`), an hour's without its month (`01 12:00`), legend labels cut to 40 and credits to 50 characters with `…`. The SPA draws a chart in both
   and shows the narrow one below 640 px (CSS); the public pages `/p/…` likewise (two images, their CSS picks).
   Shares, PDF exports and the Atom feed keep the wide one (no viewport reaches them).
 - An unknown series, bad syntax, more than 8 series or 2 units, the style / rebase / bars errors above: an **error box** (an SVG with the
