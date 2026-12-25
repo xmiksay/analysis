@@ -5,6 +5,7 @@ mod common;
 
 mod cli;
 mod cli_keys;
+mod connector_keys;
 mod grants;
 mod hardening;
 mod hosts;

@@ -178,6 +178,9 @@ on the others they get 403 (after the 401 / 404 checks).
 | `DELETE /api/space/settings/smtp` | space | owner, no token | `204`; links are only shown from then on |
 | `POST /api/space/settings/smtp/test` | space | owner, no token | `204`: a test mail to the caller's e-mail (only a verified one, else `422 no_email`), sent synchronously |
 | `PUT /api/space/settings/access` | space | owner, no token | `{mode: invite_only\|open\|idp, default_role: viewer\|editor, allowed_email_domains: [..]}` (≤ 50 DNS names, lowercased, deduplicated) → settings; applies from each user's next login |
+| `GET /api/space/connector-keys` | space | editor, token ok | which keyed series providers have a key; admins also `last4`, `set_at`, `set_by` — never the key ([`api/series.md`](api/series.md#connectors)) |
+| `PUT /api/space/connector-keys/{provider}` | space | admin, no token | `{key}` → stored encrypted; the series failed for the key are due at once |
+| `DELETE /api/space/connector-keys/{provider}` | space | admin, no token | `204`; none stored → 404 |
 | `GET /api/members` | space | viewer, token ok | `[{user_id, email, email_verified, name, role, joined_at}]` (users with a role) |
 | `PUT /api/members/{user_id}` | space | admin, no token | `{role}`; see rules; `idp` mode → 409 `managed_by_idp` |
 | `DELETE /api/members/{user_id}` | space | viewer, no token | own id = leave; others need admin; deletes the user (and their sessions); `idp` mode → 409 |

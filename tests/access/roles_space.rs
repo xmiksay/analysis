@@ -162,5 +162,33 @@ pub fn routes() -> Vec<Route> {
             Role::Owner,
             S::OK,
         ),
+        Route {
+            tokens: true,
+            ..r(
+                M::GET,
+                "/api/space/connector-keys",
+                |_| "/api/space/connector-keys".into(),
+                None,
+                Role::Editor,
+                S::OK,
+            )
+        },
+        r(
+            M::PUT,
+            "/api/space/connector-keys/{provider}",
+            |_| "/api/space/connector-keys/fred".into(),
+            Some(json!({"key": "abcd1234"})),
+            Role::Admin,
+            S::OK,
+        ),
+        // No key stored: allowed callers get past the role check to the 404.
+        r(
+            M::DELETE,
+            "/api/space/connector-keys/{provider}",
+            |_| "/api/space/connector-keys/fred".into(),
+            None,
+            Role::Admin,
+            S::NOT_FOUND,
+        ),
     ]
 }

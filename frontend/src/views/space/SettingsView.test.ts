@@ -28,11 +28,11 @@ describe("settings", () => {
     const fn = mockApi({});
     const { wrapper } = await mountApp("/settings", spaceCtx("admin"));
     expect(wrapper.find("[data-test=delete-form]").exists()).toBe(false);
-    expect(wrapper.find("[data-test=tabs]").exists()).toBe(false);
+    expect(wrapper.findAll("[data-test=tabs] button").map((b) => b.text())).toEqual(["General", "Connector keys"]);
     expect(pageCalls(fn)).toEqual([]);
   });
 
-  it("gives owners the general, authentication, e-mail, access and sharing tabs", async () => {
+  it("gives owners the general, authentication, e-mail, access, sharing and connector key tabs", async () => {
     mockApi({ "GET /api/space/settings": { body: SETTINGS } });
     const { wrapper } = await mountApp("/settings", spaceCtx("owner"));
     expect(wrapper.findAll("[data-test=tabs] button").map((b) => b.text())).toEqual([
@@ -41,6 +41,7 @@ describe("settings", () => {
       "E-mail",
       "Access",
       "Sharing",
+      "Connector keys",
     ]);
     expect(wrapper.find("[data-test=rename-form]").exists()).toBe(true);
   });

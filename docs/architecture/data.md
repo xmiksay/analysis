@@ -96,6 +96,10 @@ concurrent writers are ordered.
 - `m20270104_000001_series_polarity` (phase 13, [`../api/series.md`](../api/series.md)): `series.polarity`
   `text NOT NULL DEFAULT 'neutral'`, one of `up_good` / `up_bad` / `neutral` (a column check); existing
   series become `neutral`. `down()` drops the column.
+- `m20270105_000001_connector_key_meta` ([`../api/series.md`](../api/series.md#connectors)): the unencrypted
+  metadata of `connector_keys` the UI shows — `last4` (exactly 4 characters, a column check), `set_by_user_id`,
+  `set_by_token_id`, `set_by_label` (no foreign keys: the label stays when the user / token is gone), all
+  nullable: an existing key has none of them. `down()` drops the columns.
 - `m20261218_000001_auth_spaces` (uuid keys, `timestamptz`):
 
 | Table | Holds |
@@ -143,7 +147,7 @@ concurrent writers are ordered.
 | `share_images` | phase 9: a share's frozen images, `(space_id, share_id, sha256)` key, cascading with the share, each → `blobs` |
 | `share_documents` | phase 9: a share's generated documents, `(space_id, share_id, format)` key (`format` `^[a-z0-9]{1,16}$`: `pdf` now, another format needs no migration), `sha256` → `blobs`, `created_at`; cascading with the share |
 | `series` | phase 10: a time series, `id`, `(space_id, id)` and `(space_id, slug)` unique (the topic slug shape), `name` (1–200), `unit` (0–40 chars, one line), `description` (≤ 2000 chars), `point_count` (≥ 0: kept by the point writes under the series row's lock, so the 1 000 000 cap needs no count), `created_at` / `updated_at`; ≤ 1000 per space (an app rule). Phase 12: `connector_kind` (one of the 9 kinds), `connector_params` (`jsonb` object), `connector_transform` (`none` / `yoy_pct`), all or none; `connector_version` (moved by every connector change: a run writes and records only for its own); `sync_due_at` (`NULL` without a connector), `sync_backfill`, `sync_lease_until` (the sync's lease), the last run's `synced_at`, `sync_error` (1–500 chars, `NULL` = success), `synced_points` (≥ 0). Phase 12 C: `pinned`. Phase 13: `polarity` (`up_good` / `up_bad` / `neutral`, default `neutral`) |
-| `connector_keys` | phase 12: `(space_id, provider)` key (`fred`, `arad`, `tiingo`, `twelvedata`), `secret` (AES-256-GCM like the OIDC secret, the provider in the associated data), `created_at` / `updated_at`; cascading with the space; written by the CLI only |
+| `connector_keys` | phase 12: `(space_id, provider)` key (`fred`, `arad`, `tiingo`, `twelvedata`), `secret` (AES-256-GCM like the OIDC secret, the provider in the associated data), `created_at` / `updated_at` (= when it was last set), `last4` (the key's last 4 characters in the clear, only of a key of ≥ 16), `set_by_user_id` / `set_by_token_id` / `set_by_label` (the CLI: `null` ids, label `CLI`); cascading with the space; written by a space admin (`PUT /api/space/connector-keys/{provider}`) or the CLI |
 | `series_topics` | phase 10: `(space_id, series_id, topic_id)` key, cascading from both the series and the topic |
 | `series_points` | phase 10: `(space_id, series_id, ts)` key (`timestamptz`), `value` `double precision` with a check `BETWEEN -f64::MAX AND f64::MAX` (NaN and ±infinity outside it; the app takes \|value\| ≤ 1e300), cascading with the series; phase 12: nullable `open`, `high`, `low` (all three or none), `volume` (≥ 0), finite like `value` (which is then the close); `gap_pct` is derived at read (window `lag`), never stored |
 | `jobs` | phase 8: the lease row of an instance-wide job, `name` key (`gc`), `lease_until`, `last_run_at` (the last completed run): one replica runs the daily GC |

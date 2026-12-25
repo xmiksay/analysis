@@ -53,6 +53,7 @@
   "syncedAt": "Poslední běh",
   "pointsWritten": "Zapsané body",
   "error": "Chyba",
+  "keyLink": "Nastavit API klíč v nastavení",
   "dueAt": "Příští běh",
   "sync": "Synchronizovat",
   "backfill": "Stáhnout historii",

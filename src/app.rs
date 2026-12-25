@@ -20,7 +20,9 @@ use crate::error::AppError;
 use crate::host::Hosts;
 use crate::ingest::Fetcher;
 use crate::mail::Mailer;
-use crate::space::routes::{self as space_routes, invitations, members, settings, tokens};
+use crate::space::routes::{
+    self as space_routes, connector_keys, invitations, members, settings, tokens,
+};
 use crate::storage::Storage;
 use crate::{attachments, auth, domain, health, mcp, media, openapi, render, shares, sharing, spa};
 
@@ -128,6 +130,11 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/space/settings/smtp/test", post(settings::test_smtp))
         .route("/space/settings/access", put(settings::set_access))
+        .route("/space/connector-keys", get(connector_keys::list))
+        .route(
+            "/space/connector-keys/{provider}",
+            put(connector_keys::set).delete(connector_keys::delete),
+        )
         .route("/members", get(members::list))
         .route(
             "/members/{user_id}",

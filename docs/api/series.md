@@ -50,9 +50,20 @@ values without such a base are not written.
 | `twelvedata` | `symbol` | Twelve Data `time_series` 1day `adjust=all` | OHLCV per day | `twelvedata` |
 
 Params are normalized (codes upper-case) and validated per kind. **Keys** are per space, encrypted like the
-OIDC secret, set by the instance admin over the CLI only (`analysis space connector-key set <slug>
-<provider> --stdin`, `unset`, `list` — names only); a keyed connector without its key fails with
-`key_missing`. **`attribution`** `{text, url}` per kind (drawn under charts — [Chart blocks](#chart-blocks) — and on the series page):
+OIDC secret, write-only (never returned, never logged, never in an error), set by a space **admin** in the
+UI (settings → Connector keys) or by the instance admin over the CLI (`analysis space connector-key set
+<slug> <provider> --stdin`, `unset`, `list` — names only; the key rule of the `PUT` below); a keyed connector without its key fails with
+`key_missing`. Not over MCP. Kept in the clear beside a key: its **last 4 characters** (only of a key of
+≥ 16 characters), when and by whom it was set (an [author](domain.md) — the label at the time; `CLI` for the
+CLI); a key stored before they were kept has none of them.
+
+| Route | Role | |
+|---|---|---|
+| `GET /api/space/connector-keys` | editor, token ok | every keyed provider (`fred`, `arad`, `tiingo`, `twelvedata`, in that order) `[{provider, set, last4, set_at, set_by}]`; `last4`, `set_at` and `set_by` only for an admin person, else `null` — editors and tokens see only which providers have a key |
+| `PUT /api/space/connector-keys/{provider}` | admin, no token | `{key}`: trimmed, 8–500 printable ASCII characters without spaces (`422 validation` `key`: `required`, `too_short`, `too_long`, `invalid`) → `{key: {provider, set, last4, set_at, set_by}, series_due}`; replaces a stored key; another provider → `404`. The provider's series that failed with `key_missing` / `key_unreadable` are due at once (`series_due`: how many), in one transaction with the write |
+| `DELETE /api/space/connector-keys/{provider}` | admin, no token | `204`; none stored or another provider → `404`; the provider's series then fail with `key_missing` |
+
+**`attribution`** `{text, url}` per kind (drawn under charts — [Chart blocks](#chart-blocks) — and on the series page):
 `Zdroj: ČNB` (`cnb_*`), `Zdroj: ČNB ARAD` (url `https://www.cnb.cz/arad/`), `Zdroj: ČSÚ`, `Source: ECB
 statistics`, `Source: FRED, Federal Reserve Bank of St. Louis` (`; Freddie Mac` for `MORTGAGE30US`),
 `Source: Tiingo`, `Source: Twelve Data`.

@@ -1,38 +1,58 @@
-//! `connector_keys`: a space's encrypted API key per connector provider.
+//! `connector_keys`: a space's encrypted API key per connector provider, with
+//! its unencrypted metadata (last 4 characters, who set it).
 
 use chrono::{DateTime, Utc};
 use sea_orm::sea_query::OnConflict;
 use sea_orm::{ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder, Set};
 use uuid::Uuid;
 
+use crate::domain::authors::Author;
 use crate::entity::connector_key::{self, Column, Entity};
 
 /// A `connector_keys` row.
 pub type KeyModel = connector_key::Model;
 
-/// Inserts the key, or replaces the stored one.
+/// A key as stored: the sealed secret and its metadata.
+pub struct KeyWrite<'a> {
+    pub provider: &'a str,
+    pub secret: Vec<u8>,
+    pub last4: Option<String>,
+    pub set_by: Author,
+}
+
+/// Inserts the key, or replaces the stored one (with its metadata); the row
+/// as this statement left it.
 pub async fn upsert(
     db: &impl ConnectionTrait,
     space_id: Uuid,
-    provider: &str,
-    secret: Vec<u8>,
+    key: KeyWrite<'_>,
     now: DateTime<Utc>,
-) -> Result<(), DbErr> {
+) -> Result<KeyModel, DbErr> {
     Entity::insert(connector_key::ActiveModel {
         space_id: Set(space_id),
-        provider: Set(provider.to_string()),
-        secret: Set(secret),
+        provider: Set(key.provider.to_string()),
+        secret: Set(key.secret),
         created_at: Set(now),
         updated_at: Set(now),
+        last4: Set(key.last4),
+        set_by_user_id: Set(key.set_by.user_id),
+        set_by_token_id: Set(key.set_by.token_id),
+        set_by_label: Set(Some(key.set_by.label)),
     })
     .on_conflict(
         OnConflict::columns([Column::SpaceId, Column::Provider])
-            .update_columns([Column::Secret, Column::UpdatedAt])
+            .update_columns([
+                Column::Secret,
+                Column::UpdatedAt,
+                Column::Last4,
+                Column::SetByUserId,
+                Column::SetByTokenId,
+                Column::SetByLabel,
+            ])
             .to_owned(),
     )
-    .exec(db)
+    .exec_with_returning(db)
     .await
-    .map(drop)
 }
 
 /// The key of one provider.

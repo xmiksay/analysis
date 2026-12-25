@@ -25,6 +25,8 @@ const refresh = useAction();
 
 const c = computed(() => props.series.connector ?? null);
 const sync = computed(() => props.series.sync ?? null);
+// The key is set in the space settings (admins): the error links there.
+const keyFailed = computed(() => sync.value?.error === "key_missing" || sync.value?.error === "key_unreadable");
 const at = (iso: string | null | undefined) => (iso ? formatDate(iso, locale.value) : "–");
 
 async function onRemove() {
@@ -91,6 +93,12 @@ const onRefresh = () => void refresh.run(() => store.reloadSynced(props.series.s
           <template v-if="sync.error">
             <dt class="text-slate-500">{{ t("connector.error") }}</dt>
             <dd class="error font-mono" data-test="sync-error-text">{{ sync.error }}</dd>
+            <template v-if="keyFailed && context.can('admin')">
+              <dt class="sr-only">{{ t("connector.keyLink") }}</dt>
+              <dd class="col-start-2">
+                <RouterLink to="/settings?tab=connectors" class="underline" data-test="key-link">{{ t("connector.keyLink") }}</RouterLink>
+              </dd>
+            </template>
           </template>
           <dt class="text-slate-500">{{ t("connector.dueAt") }}</dt>
           <dd data-test="due-at">{{ at(sync.due_at) }}</dd>
