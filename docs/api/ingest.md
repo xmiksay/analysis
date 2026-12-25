@@ -200,7 +200,20 @@ against it), as the feed worker does with feeds.
 
 | Route | Min | Notes |
 |---|---|---|
-| `POST /api/news/{id}/refetch` | editor | the article becomes `pending` again (error cleared; the old text stays until the new fetch) and is fetched within seconds: any non-ignored item, manual ones too → `NewsView`. An `ignored` item → `409 news_ignored` (restore it first); one whose source disables fetching (`fetch_articles: false` or relevance `ignore`) → `409 fetch_disabled` |
+| `POST /api/news/{id}/refetch` | editor | the article becomes `pending` again (error cleared; the old text stays until the new fetch) and is fetched within seconds: any non-ignored item, manual ones too → `NewsView`. An `ignored` item → `409 news_ignored` (restore it first: [ignored items](#ignored-items)); one whose source disables fetching (`fetch_articles: false` or relevance `ignore`) → `409 fetch_disabled` |
+
+### Ignored items
+
+The article of an `ignored` item is never fetched. Ignoring an item (`PUT /api/news/{id}/status`, the
+triage) whose article is `pending` makes it **`skipped`** (lease cleared, attempts kept): a terminal status,
+nothing polls or claims it; a fetch already running is discarded (its result is stored only while the
+article is still `pending`). An article in any other status stays as it is. Restoring the item (`new`, or
+`triaged` with topics) — or an analysis linking it, which makes it `analyzed` — makes a `skipped` article
+`pending` again, fetched within seconds (unless its source disables fetching by then: `none`). A refetch of
+an ignored item is refused (`409 news_ignored`): no new fetch starts while it is ignored. The database holds the rule (`news_ignored_not_pending`:
+an ignored item's article is never `pending`) and the claim skips ignored items too. Items stored `ignored`
+by their source's relevance `ignore` get `none`, as before (their source disables fetching): restoring one
+queues nothing, a refetch does once the source allows it.
 
 ### PDF articles
 

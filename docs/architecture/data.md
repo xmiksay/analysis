@@ -110,6 +110,11 @@ concurrent writers are ordered.
   `created_at`, `last_used_at`; `(space_id, user_id) → users (space_id, id) ON DELETE CASCADE` (a token is a
   member's of the same space and dies with the user row), index `feed_tokens_user (space_id, user_id)`; ≤ 20 per
   member (an app rule, under the space lock). `down()` drops the table.
+- `m20270108_000001_article_skipped` ([`../api/ingest.md`](../api/ingest.md#ignored-items)): `news.article_status`
+  gains `skipped` (raw SQL: the builder cannot replace a column's check); the `pending` articles of items already
+  `ignored` become `skipped` (lease cleared); the check `news_ignored_not_pending` (`status <>
+  'ignored' OR article_status <> 'pending'`). `down()` drops the check, makes `skipped` articles `pending` and
+  restores the old value list.
 - `m20261218_000001_auth_spaces` (uuid keys, `timestamptz`):
 
 | Table | Holds |

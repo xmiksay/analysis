@@ -2,5 +2,6 @@
   "pending": "article pending",
   "ok": "article",
   "failed": "article failed",
-  "none": "no article"
+  "none": "no article",
+  "skipped": "article skipped"
 }

@@ -1654,10 +1654,12 @@ export interface components {
          */
         ArticleSource: "html" | "markdown" | "feed" | "pdf";
         /**
-         * @description State of a news item's full article (`none`: never fetched, e.g. manual news).
+         * @description State of a news item's full article (`none`: never fetched, e.g. manual
+         *     news; `skipped`: not fetched because the item is `ignored`, `pending`
+         *     again once it is restored).
          * @enum {string}
          */
-        ArticleStatus: "pending" | "ok" | "failed" | "none";
+        ArticleStatus: "pending" | "ok" | "failed" | "none" | "skipped";
         /** @description A partial write of an attachment's metadata (the file never changes). */
         AttachmentInput: {
             /** @description Markdown, ≤ 20 000 characters (`null`: empty). Its record links count. */

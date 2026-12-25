@@ -126,7 +126,7 @@ calls an LLM. Automatic jobs beyond feed polling (and possibly an in-system agen
   always, never fetched), else **fetched** at ingest (`Accept: text/markdown, text/html`). The whole page
   (`<body>`, no readability; reduced only by the source record's selectors) is converted to safe markdown by a streaming converter
   (html5ever's tokenizer, no tree builder: linear, hard limits; `ingest::convert`, a crate candidate); a
-  markdown answer is re-emitted through the same converter. Article state: `pending | ok | failed | none` + error
+  markdown answer is re-emitted through the same converter. Article state: `pending | ok | failed | none | skipped` (`skipped`: an ignored item's, never fetched) + error
   + source (`html | markdown | feed`); failures do not block the news item and can be retried (UI / MCP
   `refetch_article`). Fetching refuses private / loopback / link-local addresses and unusual ports (SSRF), has
   a timeout (15 s), a size cap (5 MiB), a processing timeout (10 s) and bounded concurrency.

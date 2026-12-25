@@ -56,6 +56,12 @@ async function onRefetch(): Promise<void> {
   }
 }
 
+/** A restored item's skipped article turns `pending`: polled like on opening. */
+function onTriaged(): void {
+  triaging.value = false;
+  if (pending.value && !poll.active.value) poll.start();
+}
+
 async function onDelete(): Promise<void> {
   if (await remove.run(() => store.remove(props.id))) await router.push("/news");
 }
@@ -109,7 +115,7 @@ onMounted(() => feeds.load().catch(() => undefined));
         </RouterLink>
       </DetailHeader>
 
-      <TriagePanel v-if="triaging && triageItem" :item="triageItem" @done="triaging = false" @cancel="triaging = false" />
+      <TriagePanel v-if="triaging && triageItem" :item="triageItem" @done="onTriaged" @cancel="triaging = false" />
       <div class="flex flex-wrap items-center gap-3">
         <TopicLinks :slugs="item.topics" />
         <TagChips :tags="item.tags" />
@@ -145,6 +151,9 @@ onMounted(() => feeds.load().catch(() => undefined));
           :figures="item.article_attachment"
         />
         <p v-else-if="item.article_status === 'none'" class="text-sm text-slate-500">{{ t("news.noArticle") }}</p>
+        <p v-else-if="item.article_status === 'skipped'" class="text-sm text-slate-500" data-test="skipped">
+          {{ t("news.skippedArticle") }}
+        </p>
       </section>
 
       <section v-if="item.analyses.length" class="space-y-2" data-test="analyses">

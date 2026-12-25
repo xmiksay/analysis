@@ -76,7 +76,10 @@ a heavy page, a feed with full content and an entry bomb — `pages.rs`): `feeds
 news / the egress rule and ports with the flag off / isolation / 200 per space), `poll.rs` (formats,
 conditional GET, redirects, backoff, limits, an entry bomb refused with backoff, timeouts, dedup by GUID and canonical URL, ignore rule, triage
 order), `articles.rs` (ok / failed, refetch, lease recovery, markdown answers and `Accept`, processing
-timeout), `content.rs` (the `articles` setting), `claims.rs` (`SKIP LOCKED`: two claimers get disjoint
+timeout), `ignored.rs` (an ignored item's article `skipped` and never claimed, a running fetch discarded,
+`pending` again on a restore or an analysis link, the refetch refused, the database check; its migration:
+`tests/migration_article_skipped.rs`, rolled back and forth), `content.rs` (the
+`articles` setting), `claims.rs` (`SKIP LOCKED`: two claimers get disjoint
 feeds; leases vs interval change and poll-now; fairness across spaces; the worker drain; an article claimed 3
 times without a result fails `processing interrupted`, a stored one resets its attempts), `sites.rs` (source
 records at fetch time against `site_pages.rs`: selectors, include miss, `.md` variant, its skips and

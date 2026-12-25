@@ -2,5 +2,6 @@
   "pending": "článek se stahuje",
   "ok": "článek",
   "failed": "článek selhal",
-  "none": "bez článku"
+  "none": "bez článku",
+  "skipped": "článek vynechán"
 }

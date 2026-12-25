@@ -28,7 +28,8 @@ stack (workers and blocking threads) as a backstop for the parsers (feed XML, ma
   HTML content and whose `fetch_articles = false` or `ignore` turns a would-be fetch into `none`. `POST
   /api/feeds/{id}/poll` (`poll::poll_now`) takes the same lease (`409 poll_in_progress` while one is live)
   and a feed slot.
-- **Article worker**: the same drain over `pending` articles (lease `article_lease_until`, fair across
+- **Article worker**: the same drain over `pending` articles of items not `ignored` (an ignored item's article
+  is `skipped`, [`../api/ingest.md`](../api/ingest.md#ignored-items); lease `article_lease_until`, fair across
   spaces, oldest first within one), 4 at a time, and writes the result only `WHERE article_status =
   'pending' AND article_lease_until = <its lease>`: a refetch, a manual article or a newer claim meanwhile
   wins over a late result. A crashed worker's rows are claimed again after 10 minutes; each claim counts

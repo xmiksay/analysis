@@ -18,6 +18,7 @@ mod claims;
 mod content;
 mod controls;
 mod feeds;
+mod ignored;
 mod media;
 mod media_limits;
 mod media_pages;
