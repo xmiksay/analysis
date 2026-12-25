@@ -86,7 +86,8 @@ async fn digests_roll_back_and_forth() {
     assert_eq!(
         count(
             &db,
-            "SELECT count(*) AS n FROM pg_class WHERE relname = 'digests'"
+            "SELECT count(*) AS n FROM pg_class WHERE relname = 'digests' \
+             AND relnamespace = current_schema()::regnamespace"
         )
         .await,
         0

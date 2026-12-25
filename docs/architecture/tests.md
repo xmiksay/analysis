@@ -20,7 +20,10 @@ Tests run in parallel; without Postgres they fail with a pointer to `.env.exampl
 The 2 document extraction slots are process-wide (`attachments::extract`), so all tests of one binary share
 them: `TestDb` raises their wait from 10 s to 300 s (`extract::set_slot_wait`), so under load a test's
 upload or fetched PDF queues behind the others' PDFs instead of failing `503 busy`; the limit and the busy
-answer are the unit test of `extract`.
+answer are the unit test of `extract`. Other runs (another checkout, another binary) share the test
+database, so a catalog check (`pg_class`, `information_schema`) names the test's own schema
+(`current_schema()`) and a wall-clock bound becomes the thread's CPU time (the converter's amplification
+tests: `/proc/thread-self/schedstat`).
 `TestDb::app()` gives the full router; tests that never touch the database use `common::app_without_db()`
 (lazy pool to a closed port, no schema). `common::get` / `common::send` send one request through the router in-process.
 

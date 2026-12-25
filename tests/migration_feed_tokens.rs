@@ -60,7 +60,8 @@ async fn feed_tokens_roll_back_and_forth() {
     assert_eq!(
         count(
             &db,
-            "SELECT count(*) AS n FROM pg_class WHERE relname = 'feed_tokens'"
+            "SELECT count(*) AS n FROM pg_class WHERE relname = 'feed_tokens' \
+             AND relnamespace = current_schema()::regnamespace"
         )
         .await,
         0
