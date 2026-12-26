@@ -169,7 +169,7 @@ on the others they get 403 (after the 401 / 404 checks).
 
 | Route | Host | Minimum | Notes |
 |---|---|---|---|
-| `GET /api/context` | any | — | base: `{kind, build}`; space: `{kind, build, user?, space?, role?}`; `build` = `{version, commit, built_at}` (the deployed build: crate version, full commit SHA, UTC build date `YYYY-MM-DD`; the last two `dev` in a build without the image's build args); `space` (`{slug, name, managed_by_idp, mcp_remove_tools, mcp_output_schemas, visibility, indexable, description}`) / `role` only for members |
+| `GET /api/context` | any | — | base: `{kind, build}`; space: `{kind, build, user?, space?, role?}`; `build` = `{version, commit, built_at}` (the deployed build: crate version, full commit SHA, UTC build date `YYYY-MM-DD`; the last two `dev` in a build without the image's build args); `space` (`{slug, name, managed_by_idp, mcp_remove_tools, mcp_output_schemas, visibility, indexable, description, share_news}`) / `role` only for members |
 | `GET /api/directory` | base | — | the public spaces (phase 11, [`api/spaces.md`](api/spaces.md)) |
 | `GET /api/me` | space | user | `{id, email, name}` |
 | `GET /api/auth/login`, `GET /api/auth/callback` | space | — | see Login |

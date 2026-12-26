@@ -49,8 +49,8 @@ to cite a value with its dates); draw them in markdown with a ```chart block (`s
 b.volume`, `from: -1y`, `to`, `bucket`, `fn`, `title`, `style: line|step|candle`, \
 `rebase: true`, `bars: b.volume`), \
 diagrams with ```mermaid. Spaces this one follows (`list_followed_spaces`) share their \
-topics, overview pages, analyses and digests read-only: pass `space` to the topic, page, \
-analysis and digest read tools, `spaces` to `search`; link them as `/@{space}/analyses/{slug}`, \
+topics, overview pages, analyses and digests read-only, some also their triaged news: pass \
+`space` to the topic, page, analysis, digest and news read tools, `spaces` to `search`; link them as `/@{space}/analyses/{slug}`, \
 `/@{space}/topics/{slug}`, `/@{space}/topics/{slug}/overview/{page}`. Writes never \
 reach another space.";
 

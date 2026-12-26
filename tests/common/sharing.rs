@@ -110,3 +110,19 @@ pub async fn shared_space(db: &DatabaseConnection, slug: &str, public: bool) {
     .await
     .expect("space");
 }
+
+/// The space shares its news; a `triaged` item `title` of it (its id).
+pub async fn shared_news(db: &DatabaseConnection, space_id: Uuid, title: &str) -> Uuid {
+    let id = Uuid::new_v4();
+    db.execute_unprepared(&format!(
+        "UPDATE spaces SET share_news = true WHERE id = '{space_id}'; \
+         INSERT INTO news (id, space_id, url, canonical_url, domain, title, summary, status, \
+           article_status, article_markdown) \
+         VALUES ('{id}', '{space_id}', 'https://news.example/{id}', \
+           'https://news.example/{id}', 'news.example', '{title}', 'Summary', 'triaged', 'ok', \
+           'Secret article')"
+    ))
+    .await
+    .expect("shared news");
+    id
+}

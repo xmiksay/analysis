@@ -40,6 +40,9 @@ pub struct SpaceInfo {
     pub indexable: bool,
     /// The public directory's line about the space.
     pub description: String,
+    /// Followers (and the public pages) read its triaged news (phase 15; set
+    /// by owners).
+    pub share_news: bool,
 }
 
 impl From<&SpaceModel> for SpaceInfo {
@@ -53,6 +56,7 @@ impl From<&SpaceModel> for SpaceInfo {
             visibility: s.visibility,
             indexable: s.indexable,
             description: s.description.clone(),
+            share_news: s.share_news,
         }
     }
 }

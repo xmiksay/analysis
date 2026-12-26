@@ -37,6 +37,9 @@ pub struct Model {
     pub indexable: bool,
     /// One line for the public directory (≤ 500 chars).
     pub description: String,
+    /// Followers (and the public pages) read its `triaged` / `analyzed` news
+    /// (phase 15, default `false`).
+    pub share_news: bool,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

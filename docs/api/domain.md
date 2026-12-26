@@ -170,6 +170,8 @@ feed | pdf`; `null` without an article or for one written here, [`ingest.md`](in
 (the attachment a fetched PDF became, [`ingest.md`](ingest.md#pdf-articles)), `feed_id` / `guid` (filled by the feed
 poller, [`ingest.md`](ingest.md); `feed_id` `null` for manual items and after the feed was deleted). Unique per
 space by canonical URL, a feed's items also by `(feed, guid)`.
+While the owner's `share_news` is on, the `triaged` / `analyzed` items are readable by the following spaces
+(and on a public space's pages) as metadata + the original link (phase 15, [`spaces.md`](spaces.md#shared-news)).
 
 | Route | Min | Notes |
 |---|---|---|

@@ -236,6 +236,7 @@ mod tests {
             visibility: crate::space::visibility::Visibility::Private,
             indexable: false,
             description: String::new(),
+            share_news: false,
         };
         let e = open_space_secret(&key(7), &s, Field::SmtpUrl, &stored).expect_err("wrong key");
         assert!(matches!(e, AppError::Unavailable(_)));

@@ -55,12 +55,17 @@ pub async fn update(
         Patch::Missing => None,
         p => Some(p.or_empty(None)),
     };
+    let share_news = match input.share_news {
+        Patch::Missing => None,
+        p => Some(p.or_empty(None)),
+    };
     let txn = db.begin().await?;
     space::service::lock(&txn, space_id).await?;
     let update = SpaceUpdate {
         visibility,
         indexable,
         description,
+        share_news,
         ..SpaceUpdate::default()
     };
     let saved = space::repo::update(&txn, space_id, update).await?;

@@ -1,5 +1,5 @@
 //! `/api/shared/{space}/…`: a followed space's topics, overview pages,
-//! analyses and digests, read-only, for any member of the reader space
+//! analyses, digests and (while it shares them) news, read-only, for any member of the reader space
 //! (viewer+, API tokens too). The space comes only from the caller's
 //! [`ReadScope`]: one it does not follow (or unknown, or its own) is a 404.
 
@@ -19,7 +19,7 @@ use crate::sharing::scope::{Publisher, ReadScope};
 use crate::sharing::service::path_slug;
 use crate::sharing::views::{
     SharedAnalysesQuery, SharedAnalysis, SharedAnalysisItem, SharedDigest, SharedDigestItem,
-    SharedPage, SharedTopicDetail, SharedTopics,
+    SharedNewsDetail, SharedNewsItem, SharedNewsQuery, SharedPage, SharedTopicDetail, SharedTopics,
 };
 use crate::space::scope::Viewer;
 
@@ -180,6 +180,53 @@ pub async fn digest(
     let (rs, p) = scoped(&state, &scope, &space).await?;
     let style = Style::Reader(&rs);
     Ok(Json(read::digest(&state.db, &p, &style, &run).await?))
+}
+
+#[utoipa::path(
+    operation_id = "list_shared_news",
+    get, path = "/api/shared/{space}/news", tag = "shared",
+    params(("space" = String, Path), SharedNewsQuery),
+    responses(
+        (status = 200, description = "A followed space's `triaged` / `analyzed` news while it \
+            shares them: metadata and the original link, newest published first (viewer+)",
+            body = Paged<SharedNewsItem>),
+        (status = 404, description = "Not a followed space, or it does not share news",
+            body = ErrorBody),
+        (status = 422, description = "`validation` (`topic` = `unknown`, `limit`)",
+            body = ErrorBody),
+    )
+)]
+pub async fn news(
+    State(state): State<AppState>,
+    scope: Viewer,
+    Path(space): Path<String>,
+    Params(q): Params<SharedNewsQuery>,
+) -> Result<Json<Paged<SharedNewsItem>>, AppError> {
+    let (rs, p) = scoped(&state, &scope, &space).await?;
+    let style = Style::Reader(&rs);
+    Ok(Json(read::news(&state.db, &p, &style, &q).await?))
+}
+
+#[utoipa::path(
+    operation_id = "get_shared_news",
+    get, path = "/api/shared/{space}/news/{id}", tag = "shared",
+    params(("space" = String, Path), ("id" = Uuid, Path)),
+    responses(
+        (status = 200, description = "A shared news item of a followed space (viewer+)",
+            body = SharedNewsDetail),
+        (status = 404, description = "Not a followed space, it does not share news, or no \
+            such shared item", body = ErrorBody),
+    )
+)]
+pub async fn news_item(
+    State(state): State<AppState>,
+    scope: Viewer,
+    Path((space, id)): Path<(String, String)>,
+) -> Result<Json<SharedNewsDetail>, AppError> {
+    let (rs, p) = scoped(&state, &scope, &space).await?;
+    let style = Style::Reader(&rs);
+    let id = crate::extract::id(&id)?;
+    Ok(Json(read::news_item(&state.db, &p, &style, id).await?))
 }
 
 fn image(content_type: &'static str, bytes: bytes::Bytes) -> Response {

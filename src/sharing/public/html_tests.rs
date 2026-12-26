@@ -97,6 +97,7 @@ fn the_index_nests_the_tree() {
         "About",
         &[topic("a", None), topic("b", Some("a"))],
         &[],
+        false,
     );
     assert!(
         html.contains("<ul><li><a href=\"/p/pub/topics/a\">A</a><ul><li><a href=\"/p/pub/topics/b\">B</a></li></ul></li></ul>"),
@@ -106,6 +107,12 @@ fn the_index_nests_the_tree() {
     assert!(
         html.contains("<a href=\"/p/pub/digests\">Run digests</a>"),
         "{html}"
+    );
+    assert!(!html.contains("/p/pub/news"), "not shared: {html}");
+    let shared = index(&site(false), "", &[], &[], true);
+    assert!(
+        shared.contains(" · <a href=\"/p/pub/news\">News</a>"),
+        "{shared}"
     );
 }
 

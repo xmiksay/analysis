@@ -124,6 +124,11 @@ pub struct SharingInput {
     #[serde(default)]
     #[schema(value_type = Option<String>)]
     pub description: Patch<String>,
+    /// Followers (and the public pages) read the `triaged` / `analyzed` news
+    /// as metadata + link (`null`: `false`).
+    #[serde(default)]
+    #[schema(value_type = Option<bool>)]
+    pub share_news: Patch<bool>,
 }
 
 /// `POST /api/sharing/grants`.

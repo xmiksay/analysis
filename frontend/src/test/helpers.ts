@@ -37,6 +37,7 @@ export function spaceCtx(role: Role | null, { loggedIn = true, managedByIdp = fa
             visibility: "private",
             indexable: false,
             description: "",
+            share_news: false,
           }
         : null,
     role: loggedIn ? role : null,

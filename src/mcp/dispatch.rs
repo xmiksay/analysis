@@ -162,8 +162,17 @@ pub async fn call(state: &AppState, scope: &SpaceScope, name: &str, mut a: Args)
                 None => out(pages::routes::get_page(st(), need(s)?, Path((topic, slug))).await),
             }
         }
-        "list_news" => out(news::routes::list(st(), need(s)?, Params(a.rest()?)).await),
-        "get_news" => out(news::routes::get(st(), need(s)?, Path(a.key("id")?)).await),
+        "list_news" => match a.optional("space")? {
+            Some(sp) => out(reader::news(st(), need(s)?, Path(sp), Params(a.rest()?)).await),
+            None => out(news::routes::list(st(), need(s)?, Params(a.rest()?)).await),
+        },
+        "get_news" => {
+            let id = a.key("id")?;
+            match a.optional("space")? {
+                Some(sp) => out(reader::news_item(st(), need(s)?, Path((sp, id))).await),
+                None => out(news::routes::get(st(), need(s)?, Path(id)).await),
+            }
+        }
         "get_attachment" => {
             let id = Path(a.key("id")?);
             let mut window: attachments::window::MarkdownWindow = a.rest()?;
