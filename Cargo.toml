@@ -27,6 +27,8 @@ futures-util = "0.3"
 getrandom = { version = "0.3", features = ["std"] }
 # Its tokenizer (never the tree builder) drives the streaming HTML → markdown converter (`ingest::convert`).
 html5ever = "0.40"
+# The HTTP server with a header-read timeout (`server`; already in the tree through axum).
+hyper-util = { version = "0.1", features = ["server-auto", "server-graceful", "service", "tokio", "http1", "http2"] }
 jsonwebtoken = { version = "10", default-features = false, features = ["aws_lc_rs"] }
 lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls", "aws-lc-rs", "webpki-roots", "hostname"] }
 mime_guess = "2"

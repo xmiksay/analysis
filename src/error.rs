@@ -160,7 +160,8 @@ fn sqlstate(e: &DbErr) -> Option<String> {
 
 /// Safety net for races the locks do not rule out: a constraint a concurrent
 /// write broke or a row a concurrent delete removed before its update is a
-/// 409, a deadlock / serialization failure a retryable 503, never a 500.
+/// 409, a deadlock / serialization failure a retryable 503, never a 500; a
+/// statement cancelled by its timeout is a 503 too.
 fn classify(e: anyhow::Error, state: Option<String>) -> AppError {
     let row_gone = matches!(e.downcast_ref::<DbErr>(), Some(DbErr::RecordNotUpdated));
     let constraint = matches!(state.as_deref(), Some("23503" | "23505"));
@@ -170,6 +171,8 @@ fn classify(e: anyhow::Error, state: Option<String>) -> AppError {
             AppError::Conflict("conflict")
         }
         Some("40P01" | "40001") => AppError::Busy(e),
+        // `statement_timeout` (`db::STATEMENT_TIMEOUT`) or a cancel.
+        Some("57014") => AppError::Unavailable(e),
         _ => AppError::Internal(e),
     }
 }
@@ -247,6 +250,13 @@ mod tests {
         let (status, json) = body(AppError::MethodNotAllowed).await;
         assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
         assert_eq!(json, serde_json::json!({"code": "method_not_allowed"}));
+    }
+
+    #[test]
+    fn a_cancelled_statement_is_unavailable() {
+        let e = classify(anyhow::anyhow!("statement timeout"), Some("57014".into()));
+        assert_eq!(e.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(e.code(), "unavailable");
     }
 
     #[tokio::test]

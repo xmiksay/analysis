@@ -111,7 +111,9 @@ unreferenced old rows and objects without a row deleted, referenced / young / fo
 space's objects, `--dry-run`, the `jobs` lease, a row held by a writer skipped, an object the storage fails to delete — a read-only
 directory — counted and kept while the run deletes the others), `article_links.rs` (a fetched article drops the links of the text it replaces). The role table has the feed,
 refetch and sources routes. `tests/storage.rs` (no database) covers the `fs` backend: put / get / delete / list, modification times,
-keys that cannot escape. `tests/migration.rs` also runs two migrations concurrently on an empty schema (each
+keys that cannot escape. `tests/db_limits.rs`: the server's pool has the `statement_timeout`, the migrations' none, a
+statement cut off by it is `503 unavailable`; the request and header-read timeouts are the unit tests of `server.rs` (a
+real listener). `tests/migration.rs` also runs two migrations concurrently on an empty schema (each
 migration applied once), injects a failing last migration (`up_locked_with`: nothing of the run is left, not even
 `seaql_migrations`), rolls the domain, ingest, sources, MCP, media, links, blobs and attachments migrations back and
 forth (a `store` source becomes `proxy`, a `pdf` article source `null`) and checks that the sources migration keeps the phase 3 relevance rows. `src/layering/` (unit tests) checks

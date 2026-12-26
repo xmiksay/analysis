@@ -18,6 +18,14 @@ concurrent writers are ordered.
   A failure rolls back every migration of the run together with its `seaql_migrations` rows; a migration
   therefore must not use what cannot run in a transaction (`CREATE INDEX CONCURRENTLY`, a new enum value
   used in the same run, `VACUUM`).
+- The pool of `serve` (requests and workers), `gc` and the `space` CLI (`db::connect`, `db::serve_options`)
+  sets Postgres' `statement_timeout = 30s` (`db::STATEMENT_TIMEOUT`) in its startup packet: a runaway
+  statement — its lock waits included — cannot hold a pooled connection for long; it fails with SQLSTATE
+  57014, a `503 unavailable` (`error.rs`). The longest legitimate statements stay far below it: a
+  10 000-point upsert (the series write and sync chunks), a GC batch of 500 rows, a space's staleness query
+  or search scan. A transaction that really needs longer raises it with `SET LOCAL statement_timeout`
+  (none does). The migrations' connection (`db::options`) has no statement timeout. Through PgBouncer the
+  parameter must be tracked (`track_extra_parameters`, [`../deploy.md`](../deploy.md)).
 - `m20261217_000001_unaccent`: `CREATE EXTENSION unaccent` in schema `public` (a trusted extension: the
   database owner may create it). Pinned to `public` so phase 3 can call `public.unaccent` whatever the
   `search_path`; created under a transaction advisory lock (held until the run commits) because parallel

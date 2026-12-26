@@ -30,6 +30,7 @@ pub mod public_html;
 pub mod render;
 pub mod repo_util;
 pub mod sandbox;
+pub mod server;
 pub mod shares;
 pub mod sharing;
 pub mod shutdown;

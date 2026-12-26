@@ -193,6 +193,10 @@ pub fn router(state: AppState) -> Router {
         // The digest feeds: space hosts only, with a feed token (`feeds`).
         .merge(feeds::router())
         .fallback(fallback)
+        .layer(middleware::from_fn_with_state(
+            crate::server::REQUEST_TIMEOUT,
+            crate::server::request_timeout,
+        ))
         .layer(middleware::map_response(harden))
         .layer(
             TraceLayer::new_for_http()
