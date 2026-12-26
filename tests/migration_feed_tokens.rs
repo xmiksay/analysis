@@ -6,18 +6,8 @@ mod common;
 
 use analysis::migration::{Migrator, MigratorTrait};
 use common::TestDb;
-use sea_orm::{ConnectionTrait, Statement};
+use sea_orm::ConnectionTrait;
 use uuid::Uuid;
-
-async fn count(db: &TestDb, sql: &str) -> i64 {
-    db.conn
-        .query_one(Statement::from_string(db.conn.get_database_backend(), sql))
-        .await
-        .expect("query")
-        .expect("row")
-        .try_get::<i64>("", "n")
-        .expect("n")
-}
 
 #[tokio::test]
 async fn feed_tokens_roll_back_and_forth() {
@@ -51,15 +41,15 @@ async fn feed_tokens_roll_back_and_forth() {
         .await
         .expect("remove the member");
     assert_eq!(
-        count(&db, "SELECT count(*) AS n FROM feed_tokens").await,
+        db.scalar::<i64>("SELECT count(*) AS n FROM feed_tokens")
+            .await,
         0,
         "gone with the member"
     );
 
     db.roll_back_through("m20270107_000001_feed_tokens").await;
     assert_eq!(
-        count(
-            &db,
+        db.scalar::<i64>(
             "SELECT count(*) AS n FROM pg_class WHERE relname = 'feed_tokens' \
              AND relnamespace = current_schema()::regnamespace"
         )
@@ -67,5 +57,9 @@ async fn feed_tokens_roll_back_and_forth() {
         0
     );
     Migrator::up(&db.conn, None).await.expect("up again");
-    assert_eq!(count(&db, "SELECT count(*) AS n FROM feed_tokens").await, 0);
+    assert_eq!(
+        db.scalar::<i64>("SELECT count(*) AS n FROM feed_tokens")
+            .await,
+        0
+    );
 }

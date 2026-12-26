@@ -4,7 +4,6 @@
 //! rule refuses, failures never cached.
 
 use axum::http::{Method, StatusCode};
-use sea_orm::{ConnectionTrait, Statement};
 use serde_json::{Value, json};
 
 use crate::Ctx;
@@ -13,16 +12,8 @@ use crate::media_pages::MANY_ITEMS;
 use crate::sites::settings;
 
 async fn count(c: &Ctx, table: &str) -> i64 {
-    let row =
-        c.db.conn
-            .query_one(Statement::from_string(
-                c.db.conn.get_database_backend(),
-                format!("SELECT count(*) AS n FROM {table}"),
-            ))
-            .await
-            .expect("query")
-            .expect("one row");
-    row.try_get("", "n").expect("n")
+    c.db.scalar(&format!("SELECT count(*) AS n FROM {table}"))
+        .await
 }
 
 async fn put_article(c: &Ctx, url: &str, md: &str) -> Value {

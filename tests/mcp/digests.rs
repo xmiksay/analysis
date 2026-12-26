@@ -33,10 +33,10 @@ async fn digest_tools_are_the_rest_routes() {
     let got = v
         .ok("get_digest", json!({"run": "2026-12-25T06:00:00Z"}))
         .await;
-    assert_eq!(got, c.get("/api/digests/2026-12-25T06:00:00Z").await);
+    assert_eq!(got, c.json("/api/digests/2026-12-25T06:00:00Z").await);
     assert_eq!(got["summary"], "S");
     let list = v.ok("list_digests", json!({"limit": 5})).await;
-    assert_eq!(list, c.get("/api/digests?limit=5").await);
+    assert_eq!(list, c.json("/api/digests?limit=5").await);
     assert_eq!(list["total"], 1);
 
     let err = e
@@ -76,7 +76,7 @@ async fn digest_reads_take_a_followed_space() {
     sharing::follow(&c.db.conn, c.f.space.id, p.id).await;
     let v = c.viewer();
     let empty = v.ok("list_digests", json!({"space": "mcp-dpub"})).await;
-    assert_eq!(empty, c.get("/api/shared/mcp-dpub/digests").await);
+    assert_eq!(empty, c.json("/api/shared/mcp-dpub/digests").await);
     assert_eq!(empty["total"], 0);
     let e = v
         .err(

@@ -13,7 +13,7 @@ use uuid::Uuid;
 use crate::Ctx;
 use crate::common::seed::Fixture;
 use crate::media_pages::PNG;
-use crate::media_store::{count, stored_article};
+use crate::media_store::stored_article;
 
 /// Makes the object `key` `hours` old.
 fn age(c: &Ctx, key: &str, hours: u64) {
@@ -119,9 +119,9 @@ async fn gc_deletes_what_nothing_references_once_old() {
     for key in [&image, &young, &fresh_row, &"notes".to_string()] {
         assert!(exists(&c, key).await, "{key} kept");
     }
-    assert_eq!(count(&c, "SELECT count(*) FROM blobs").await, 2);
+    assert_eq!(c.db.scalar::<i64>("SELECT count(*) FROM blobs").await, 2);
     let stamped = "SELECT count(*) FROM jobs WHERE name = 'gc' AND last_run_at IS NOT NULL";
-    assert_eq!(count(&c, stamped).await, 1);
+    assert_eq!(c.db.scalar::<i64>(stamped).await, 1);
 
     // Nothing left: a second run deletes nothing.
     let again = gc::run_now(&c.db.conn, &c.storage, false)
@@ -187,9 +187,9 @@ async fn a_failed_delete_does_not_stop_the_run() {
         assert!(!exists(&c, key).await, "{key} deleted");
     }
     // The claim rolled back; the run stamped and released its lease.
-    assert_eq!(count(&c, "SELECT count(*) FROM blobs").await, 0);
+    assert_eq!(c.db.scalar::<i64>("SELECT count(*) FROM blobs").await, 0);
     let stamped = "SELECT count(*) FROM jobs WHERE name = 'gc' AND last_run_at IS NOT NULL";
-    assert_eq!(count(&c, stamped).await, 1);
+    assert_eq!(c.db.scalar::<i64>(stamped).await, 1);
 
     // The next run takes it.
     let again = gc::run_now(&c.db.conn, &c.storage, false)
@@ -273,12 +273,12 @@ async fn a_writer_waits_for_the_gc_claim() {
         "SELECT count(*) FROM blobs WHERE sha256 = '{sha}' AND size = 7 \
          AND content_type = 'text/plain' AND created_at > now() - interval '1 minute'"
     );
-    assert_eq!(count(&c, &real).await, 1);
+    assert_eq!(c.db.scalar::<i64>(&real).await, 1);
     let claims = format!(
         "SELECT count(*) FROM blobs WHERE content_type = '{}'",
         repo::GC_CLAIM
     );
-    assert_eq!(count(&c, &claims).await, 0);
+    assert_eq!(c.db.scalar::<i64>(&claims).await, 0);
     // A key with a row is never claimed; the run keeps its object.
     assert!(
         !repo::claim_orphan(&c.db.conn, space, &sha)
@@ -312,7 +312,7 @@ async fn a_put_renews_an_existing_row() {
     .expect("put");
     let renewed = "SELECT count(*) FROM blobs WHERE size = 5 AND content_type = 'text/plain' \
                    AND created_at > now() - interval '1 minute'";
-    assert_eq!(count(&c, renewed).await, 1);
+    assert_eq!(c.db.scalar::<i64>(renewed).await, 1);
     let done = gc::run_now(&c.db.conn, &c.storage, false)
         .await
         .expect("run");

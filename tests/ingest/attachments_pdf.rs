@@ -8,7 +8,6 @@ use axum::http::{Method, StatusCode};
 use crate::Ctx;
 use crate::attachments::{call, created, upload};
 use crate::common::request::req;
-use crate::media_store::count;
 use crate::pdf_pages::{REPORT, pages, sized_pages};
 
 #[tokio::test]
@@ -32,10 +31,11 @@ async fn pdfs_keep_only_markdown_with_figures() {
     // Only the figure is a blob: the PDF's bytes were never stored.
     let report = analysis::storage::sha256_hex(REPORT);
     let blobs = format!("SELECT count(*) FROM blobs WHERE sha256 = '{report}'");
-    assert_eq!(count(&c, &blobs).await, 0);
-    assert_eq!(count(&c, "SELECT count(*) FROM blobs").await, 1);
+    assert_eq!(c.db.scalar::<i64>(&blobs).await, 0);
+    assert_eq!(c.db.scalar::<i64>("SELECT count(*) FROM blobs").await, 1);
     assert_eq!(
-        count(&c, "SELECT count(*) FROM attachment_figures").await,
+        c.db.scalar::<i64>("SELECT count(*) FROM attachment_figures")
+            .await,
         1
     );
     let figure = format!("/api/attachments/{id}/figures/{sha}");
@@ -71,7 +71,7 @@ async fn pdfs_keep_only_markdown_with_figures() {
     let res = upload(&c, &app, "again.pdf", REPORT, &[]).await;
     assert_eq!(res.status, StatusCode::OK);
     assert_eq!(res.json()["id"], id.as_str());
-    assert_eq!(count(&c, "SELECT count(*) FROM blobs").await, 1);
+    assert_eq!(c.db.scalar::<i64>("SELECT count(*) FROM blobs").await, 1);
 }
 
 #[tokio::test]
@@ -93,8 +93,11 @@ async fn broken_pdfs_are_refused_with_their_reason() {
         assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{name}");
         assert_eq!(res.json()["fields"]["file"], reason, "{name}");
     }
-    assert_eq!(count(&c, "SELECT count(*) FROM attachments").await, 0);
-    assert_eq!(count(&c, "SELECT count(*) FROM blobs").await, 0);
+    assert_eq!(
+        c.db.scalar::<i64>("SELECT count(*) FROM attachments").await,
+        0
+    );
+    assert_eq!(c.db.scalar::<i64>("SELECT count(*) FROM blobs").await, 0);
 }
 
 /// The PDF is copied to the temp dir for pdf2md: an unwritable one is a
@@ -111,7 +114,10 @@ async fn an_unwritable_temp_dir_creates_nothing() {
         "{}",
         res.text()
     );
-    assert_eq!(count(&c, "SELECT count(*) FROM attachments").await, 0);
+    assert_eq!(
+        c.db.scalar::<i64>("SELECT count(*) FROM attachments").await,
+        0
+    );
     // Text needs no temporary file.
     created(&c, &app, "notes.txt", b"notes").await;
 }

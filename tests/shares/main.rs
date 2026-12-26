@@ -15,20 +15,19 @@ mod stub;
 use analysis::config::{MdcastConfig, Secret};
 use analysis::mdcast::Renderer;
 use analysis::render::mermaid::Mermaid;
-use axum::Router;
 use axum::http::{Method, StatusCode};
 use common::request::req;
+use common::scratch::Scratch;
 use common::seed::Fixture;
-use common::{BASE_HOST, PUBLIC_URL, Scratch, TestDb, TestResponse};
+use common::{BASE_HOST, PUBLIC_URL, TestDb, TestResponse};
 use sea_orm::ConnectionTrait;
 use serde_json::{Value, json};
 use stub::Stub;
 
-/// A schema, a space, a storage, the stub, and the router with all of them.
+/// The core [`common::ctx::Ctx`] (a schema, a space, the router) with a
+/// storage and the stub, the router with both.
 pub struct Ctx {
-    pub db: TestDb,
-    pub app: Router,
-    pub f: Fixture,
+    pub core: common::ctx::Ctx,
     pub stub: Stub,
     pub scratch: Scratch,
 }
@@ -40,6 +39,14 @@ pub fn renderer(stub: &Stub) -> Renderer {
         concurrency: 2,
     })
     .expect("renderer")
+}
+
+impl std::ops::Deref for Ctx {
+    type Target = common::ctx::Ctx;
+
+    fn deref(&self) -> &Self::Target {
+        &self.core
+    }
 }
 
 impl Ctx {
@@ -61,30 +68,21 @@ impl Ctx {
         }
         let app = analysis::app::router(state);
         Self {
-            db,
-            app,
-            f,
+            core: common::ctx::Ctx { db, app, f },
             stub,
             scratch,
         }
     }
 
-    /// A request as the space's viewer (shares need no more).
+    /// A request as the space's viewer (shares need no more); in place of the
+    /// core's editor `call`.
     pub async fn call(&self, method: Method, path: &str, body: Option<Value>) -> TestResponse {
-        let mut r = req(method, &self.f.host(), path).session(&self.f.viewer.session);
-        if let Some(b) = body {
-            r = r.json(b);
-        }
-        r.send(&self.app).await
+        common::ctx::call(&self.app, &self.f, &self.f.viewer, method, path, body).await
     }
 
     /// A content write as the space's editor → 200 / 201 JSON.
     pub async fn write(&self, method: Method, path: &str, body: Value) -> Value {
-        let res = req(method, &self.f.host(), path)
-            .session(&self.f.editor.session)
-            .json(body)
-            .send(&self.app)
-            .await;
+        let res = self.core.call(method, path, Some(body)).await;
         assert!(res.status.is_success(), "{path}: {}", res.text());
         res.json()
     }
@@ -126,20 +124,6 @@ impl Ctx {
 
     pub async fn sql(&self, sql: &str) {
         self.db.conn.execute_unprepared(sql).await.expect(sql);
-    }
-
-    pub async fn count(&self, sql: &str) -> i64 {
-        let row = self
-            .db
-            .conn
-            .query_one(sea_orm::Statement::from_string(
-                self.db.conn.get_database_backend(),
-                sql,
-            ))
-            .await
-            .expect("query")
-            .expect("row");
-        row.try_get("", "n").expect("n")
     }
 }
 

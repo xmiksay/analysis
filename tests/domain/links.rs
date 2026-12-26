@@ -3,7 +3,6 @@
 //! created later, the URL → news mapping, space isolation.
 
 use axum::http::{Method, StatusCode};
-use sea_orm::{ConnectionTrait, Statement};
 use serde_json::{Value, json};
 
 use crate::Ctx;
@@ -45,16 +44,7 @@ fn unknown_links(v: &Value) -> Vec<String> {
 }
 
 async fn link_rows(c: &Ctx) -> i64 {
-    let row =
-        c.db.conn
-            .query_one(Statement::from_string(
-                c.db.conn.get_database_backend(),
-                "SELECT count(*) AS n FROM links",
-            ))
-            .await
-            .expect("count")
-            .expect("row");
-    row.try_get("", "n").expect("n")
+    c.db.scalar("SELECT count(*) AS n FROM links").await
 }
 
 #[tokio::test]

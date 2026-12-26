@@ -15,7 +15,6 @@ use crate::Ctx;
 use crate::attachments::{exec, upload};
 use crate::common::request::{multipart, req};
 use crate::common::seed::Fixture;
-use crate::media_store::count;
 use crate::pdf_pages::REPORT;
 
 #[tokio::test]
@@ -51,7 +50,10 @@ async fn concurrent_equal_uploads_make_one_attachment() {
     statuses.sort();
     assert_eq!(statuses, [StatusCode::OK, StatusCode::CREATED]);
     assert_eq!(a.json()["id"], b.json()["id"]);
-    assert_eq!(count(&c, "SELECT count(*) FROM attachments").await, 1);
+    assert_eq!(
+        c.db.scalar::<i64>("SELECT count(*) FROM attachments").await,
+        1
+    );
 }
 
 #[tokio::test]
@@ -84,7 +86,10 @@ async fn the_cap_holds_under_concurrent_uploads() {
         a
     };
     assert_eq!(refused.json()["code"], "too_many_attachments");
-    assert_eq!(count(&c, "SELECT count(*) FROM attachments").await, 1000);
+    assert_eq!(
+        c.db.scalar::<i64>("SELECT count(*) FROM attachments").await,
+        1000
+    );
 }
 
 /// An upload of `f`'s space whose body stops after its first bytes: it holds

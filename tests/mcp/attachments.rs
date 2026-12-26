@@ -31,7 +31,7 @@ async fn get_attachment_is_the_rest_view() {
     let id = seed(&c, "# Report").await;
     let e = c.viewer();
     let got = e.ok("get_attachment", json!({"id": id})).await;
-    assert_eq!(got, c.get(&format!("/api/attachments/{id}")).await);
+    assert_eq!(got, c.json(&format!("/api/attachments/{id}")).await);
     assert_eq!(got["markdown"], "# Report");
     let missing = e
         .err("get_attachment", json!({"id": uuid::Uuid::new_v4()}))
@@ -72,11 +72,11 @@ async fn get_attachment_pages_the_markdown() {
         .await;
     assert_eq!(bad["fields"]["limit"], "out_of_range");
     // REST answers the whole text unless asked for a window.
-    let whole = c.get(&format!("/api/attachments/{id}")).await;
+    let whole = c.json(&format!("/api/attachments/{id}")).await;
     assert_eq!(whole["markdown"], text.as_str());
     assert_eq!(whole["markdown_total"], 50_000);
     assert!(whole["next_offset"].is_null());
-    let window = c.get(&format!("/api/attachments/{id}?limit=3")).await;
+    let window = c.json(&format!("/api/attachments/{id}?limit=3")).await;
     assert_eq!(
         (&window["markdown"], &window["next_offset"]),
         (&json!("aaa"), &json!(3))

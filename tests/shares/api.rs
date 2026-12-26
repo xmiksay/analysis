@@ -78,7 +78,11 @@ async fn a_snapshot_freezes_images_and_unlinks_records() {
     assert_eq!(s["title"], "Analysis a");
     assert_eq!(s["expires_at"], Value::Null);
     assert_eq!(s["created_by"]["user_id"], c.f.viewer.user.id.to_string());
-    assert_eq!(c.count("SELECT count(*) AS n FROM share_images").await, 1);
+    assert_eq!(
+        c.db.scalar::<i64>("SELECT count(*) AS n FROM share_images")
+            .await,
+        1
+    );
 
     // The frozen image is served on the base host from the storage.
     let sha = md
@@ -319,7 +323,10 @@ async fn revoke_is_immediate_and_the_gc_then_collects_the_images() {
         .await
         .expect("gc");
     assert_eq!(gc.rows, 0);
-    assert_eq!(c.count("SELECT count(*) AS n FROM blobs").await, 1);
+    assert_eq!(
+        c.db.scalar::<i64>("SELECT count(*) AS n FROM blobs").await,
+        1
+    );
 
     let res = c.call(Method::DELETE, &path, None).await;
     assert_eq!(res.status, StatusCode::NO_CONTENT);
@@ -331,7 +338,11 @@ async fn revoke_is_immediate_and_the_gc_then_collects_the_images() {
         c.call(Method::DELETE, &path, None).await.status,
         StatusCode::NOT_FOUND
     );
-    assert_eq!(c.count("SELECT count(*) AS n FROM share_images").await, 0);
+    assert_eq!(
+        c.db.scalar::<i64>("SELECT count(*) AS n FROM share_images")
+            .await,
+        0
+    );
     let gc = analysis::blobs::gc::collect(&c.db.conn, &storage, false)
         .await
         .expect("gc");
@@ -374,9 +385,12 @@ async fn a_space_has_at_most_1000_shares() {
         )
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.text());
-    assert_eq!(c.count("SELECT count(*) AS n FROM shares").await, 1000);
     assert_eq!(
-        c.count("SELECT count(*) AS n FROM shares WHERE expires_at <= now()")
+        c.db.scalar::<i64>("SELECT count(*) AS n FROM shares").await,
+        1000
+    );
+    assert_eq!(
+        c.db.scalar::<i64>("SELECT count(*) AS n FROM shares WHERE expires_at <= now()")
             .await,
         0
     );

@@ -12,7 +12,8 @@ use flate2::Compression;
 use flate2::write::ZlibEncoder;
 use uuid::Uuid;
 
-use crate::common::{Scratch, TestDb};
+use crate::common::TestDb;
+use crate::common::scratch::Scratch;
 
 /// A one-page PDF drawing one `side` × `side` RGB image (FlateDecode: a few
 /// kB on disk, `3 × side²` bytes decoded).

@@ -15,9 +15,8 @@ mod tools;
 
 use axum::Router;
 use axum::http::{Method, StatusCode};
+use common::TestResponse;
 use common::request::{Req, req};
-use common::seed::Fixture;
-use common::{TestDb, TestResponse};
 use serde_json::{Value, json};
 
 /// How a request authenticates.
@@ -29,20 +28,9 @@ pub enum Cred {
 }
 
 /// A test schema, the router and one space with a member per role.
-pub struct Ctx {
-    pub db: TestDb,
-    pub app: Router,
-    pub f: Fixture,
-}
+pub use common::ctx::Ctx;
 
 impl Ctx {
-    pub async fn new(slug: &str) -> Self {
-        let db = TestDb::new().await;
-        let app = db.app();
-        let f = Fixture::new(&db.conn, slug).await;
-        Self { db, app, f }
-    }
-
     /// An MCP client of this space with `cred`.
     pub fn mcp(&self, cred: Cred) -> Client<'_> {
         Client {
@@ -63,13 +51,6 @@ impl Ctx {
     /// A REST request as the space's editor (session).
     pub fn rest(&self, method: Method, path: &str) -> Req {
         req(method, &self.f.host(), path).session(&self.f.editor.session)
-    }
-
-    /// `GET path` as the editor → 200 JSON.
-    pub async fn get(&self, path: &str) -> Value {
-        let res = self.rest(Method::GET, path).send(&self.app).await;
-        assert_eq!(res.status, StatusCode::OK, "GET {path}: {}", res.text());
-        res.json()
     }
 
     /// `PUT /api/space` as the admin: the remove tools' switch.

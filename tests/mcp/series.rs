@@ -52,7 +52,7 @@ async fn series_tools() {
     for (tool, args, path) in parity {
         assert_eq!(
             v.ok(tool, args).await,
-            c.get(path).await,
+            c.json(path).await,
             "{tool} = GET {path}"
         );
     }
@@ -153,7 +153,7 @@ async fn ohlcv_and_snapshot_tools() {
     for (tool, args, path) in parity {
         assert_eq!(
             v.ok(tool, args).await,
-            c.get(path).await,
+            c.json(path).await,
             "{tool} = GET {path}"
         );
     }

@@ -6,17 +6,7 @@ mod common;
 
 use analysis::migration::{Migrator, MigratorTrait};
 use common::TestDb;
-use sea_orm::{ConnectionTrait, Statement};
-
-async fn count(db: &TestDb, sql: &str) -> i64 {
-    db.conn
-        .query_one(Statement::from_string(db.conn.get_database_backend(), sql))
-        .await
-        .expect("query")
-        .expect("row")
-        .try_get::<i64>("", "n")
-        .expect("n")
-}
+use sea_orm::ConnectionTrait;
 
 const COLUMN: &str = "SELECT count(*) AS n FROM information_schema.columns \
      WHERE table_schema = current_schema() AND table_name = 'spaces' \
@@ -27,13 +17,13 @@ async fn share_news_rolls_back_and_forth() {
     let db = TestDb::new().await;
     common::seed::space(&db.conn, "mig-news").await;
     db.roll_back_through("m20270109_000001_share_news").await;
-    assert_eq!(count(&db, COLUMN).await, 0);
+    assert_eq!(db.scalar::<i64>(COLUMN).await, 0);
 
     Migrator::up(&db.conn, None).await.expect("up");
-    assert_eq!(count(&db, COLUMN).await, 1);
+    assert_eq!(db.scalar::<i64>(COLUMN).await, 1);
     let off = "SELECT count(*) AS n FROM spaces WHERE slug = 'mig-news' AND NOT share_news";
     assert_eq!(
-        count(&db, off).await,
+        db.scalar::<i64>(off).await,
         1,
         "existing spaces do not share news"
     );

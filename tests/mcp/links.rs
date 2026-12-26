@@ -62,7 +62,7 @@ async fn get_tools_show_backlinks() {
     assert_eq!(keys(&review), ["analysis:a"]);
 
     let got = e.ok("get_analysis", json!({"slug": "a"})).await;
-    assert_eq!(got, c.get("/api/analyses/a").await, "= REST");
+    assert_eq!(got, c.json("/api/analyses/a").await, "= REST");
     assert_eq!(keys(&got), ["overview_page:t/p", "review:t"]);
     assert_eq!(
         keys(&e.ok("get_topic", json!({"slug": "t"})).await),

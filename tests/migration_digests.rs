@@ -6,18 +6,8 @@ mod common;
 
 use analysis::migration::{Migrator, MigratorTrait};
 use common::TestDb;
-use sea_orm::{ConnectionTrait, Statement};
+use sea_orm::ConnectionTrait;
 use uuid::Uuid;
-
-async fn count(db: &TestDb, sql: &str) -> i64 {
-    db.conn
-        .query_one(Statement::from_string(db.conn.get_database_backend(), sql))
-        .await
-        .expect("query")
-        .expect("row")
-        .try_get::<i64>("", "n")
-        .expect("n")
-}
 
 #[tokio::test]
 async fn digests_roll_back_and_forth() {
@@ -74,18 +64,16 @@ async fn digests_roll_back_and_forth() {
         .await
         .expect("a second digest, deleted");
     assert_eq!(
-        count(
-            &db,
-            &format!("SELECT count(*) AS n FROM links WHERE from_id = '{other}'")
-        )
+        db.scalar::<i64>(&format!(
+            "SELECT count(*) AS n FROM links WHERE from_id = '{other}'"
+        ))
         .await,
         0
     );
 
     db.roll_back_through("m20270106_000001_digests").await;
     assert_eq!(
-        count(
-            &db,
+        db.scalar::<i64>(
             "SELECT count(*) AS n FROM pg_class WHERE relname = 'digests' \
              AND relnamespace = current_schema()::regnamespace"
         )
@@ -93,7 +81,7 @@ async fn digests_roll_back_and_forth() {
         0
     );
     assert_eq!(
-        count(&db, "SELECT count(*) AS n FROM links").await,
+        db.scalar::<i64>("SELECT count(*) AS n FROM links").await,
         1,
         "only the analysis → topic link stays"
     );
@@ -103,5 +91,8 @@ async fn digests_roll_back_and_forth() {
     );
     assert!(db.conn.execute_unprepared(&digest_link).await.is_err());
     Migrator::up(&db.conn, None).await.expect("up again");
-    assert_eq!(count(&db, "SELECT count(*) AS n FROM digests").await, 0);
+    assert_eq!(
+        db.scalar::<i64>("SELECT count(*) AS n FROM digests").await,
+        0
+    );
 }

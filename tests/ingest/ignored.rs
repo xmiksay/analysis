@@ -5,7 +5,7 @@ use std::sync::atomic::Ordering;
 
 use analysis::ingest::articles;
 use axum::http::{Method, StatusCode};
-use sea_orm::{ConnectionTrait, Statement};
+use sea_orm::ConnectionTrait;
 use serde_json::{Value, json};
 
 use crate::Ctx;
@@ -93,17 +93,11 @@ async fn ignoring_a_claimed_article_discards_the_fetch() {
     // The lease is gone, the attempt counted stays (an ignore / restore
     // cycle never resets the cap).
     let row =
-        c.db.conn
-            .query_one(Statement::from_string(
-                c.db.conn.get_database_backend(),
-                format!(
-                    "SELECT article_attempts, article_lease_until IS NULL AS free \
+        c.db.row(&format!(
+            "SELECT article_attempts, article_lease_until IS NULL AS free \
                  FROM news WHERE id = '{one}'"
-                ),
-            ))
-            .await
-            .expect("query")
-            .expect("row");
+        ))
+        .await;
     assert_eq!(row.try_get::<i16>("", "article_attempts").expect("n"), 1);
     assert!(row.try_get::<bool>("", "free").expect("free"));
     assert!(v["article_markdown"].is_null());

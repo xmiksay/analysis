@@ -177,15 +177,17 @@ async fn images_are_cached_for_good_and_use_is_recorded() {
     );
 
     // The page view recorded a use; within a minute it is not moved again.
-    let first = c
-        .count("SELECT count(*) AS n FROM shares WHERE last_used_at IS NOT NULL")
-        .await;
+    let first =
+        c.db.scalar::<i64>("SELECT count(*) AS n FROM shares WHERE last_used_at IS NOT NULL")
+            .await;
     assert_eq!(first, 1);
     c.sql("UPDATE shares SET last_used_at = '2020-01-01T00:00:00Z'")
         .await;
     c.public(&page_path(&created)).await;
-    let moved = c
-        .count("SELECT count(*) AS n FROM shares WHERE last_used_at > now() - interval '1 minute'")
+    let moved =
+        c.db.scalar::<i64>(
+            "SELECT count(*) AS n FROM shares WHERE last_used_at > now() - interval '1 minute'",
+        )
         .await;
     assert_eq!(moved, 1);
     c.public(&page_path(&created)).await;

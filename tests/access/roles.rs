@@ -10,8 +10,9 @@ use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use serde_json::Value;
 
 use crate::common::request::{Req, req};
+use crate::common::scratch::Scratch;
 use crate::common::seed::{self, Fixture};
-use crate::common::{BASE_HOST, PUBLIC_URL, Scratch, TestDb};
+use crate::common::{BASE_HOST, PUBLIC_URL, TestDb};
 use analysis::entity::api_token;
 use analysis::space::role::Role;
 use analysis::space::service::invitations;

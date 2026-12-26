@@ -9,7 +9,6 @@ use serde_json::Value;
 
 use crate::Ctx;
 use crate::attachments::call;
-use crate::media_store::count;
 
 async fn pdf_feed(c: &Ctx) {
     let feed = c.feed("/pdfs").await;
@@ -56,10 +55,13 @@ async fn pdf_articles_are_extracted_at_once() {
     assert_eq!(huge["article_error"], "response larger than 50 MiB");
     let page = c.news_titled("Large page").await;
     assert_eq!(page["article_error"], "response larger than 5 MiB");
-    assert_eq!(count(&c, "SELECT count(*) FROM attachments").await, 1);
+    assert_eq!(
+        c.db.scalar::<i64>("SELECT count(*) FROM attachments").await,
+        1
+    );
     let report_sha = analysis::storage::sha256_hex(crate::pdf_pages::REPORT);
     let pdf_blobs = format!("SELECT count(*) FROM blobs WHERE sha256 = '{report_sha}'");
-    assert_eq!(count(&c, &pdf_blobs).await, 0);
+    assert_eq!(c.db.scalar::<i64>(&pdf_blobs).await, 0);
     // The article's text is searched as any article.
     let hits = c.json("/api/search?q=twelve&kind=news").await;
     assert_eq!(hits["total"], 2, "{hits}");
@@ -97,7 +99,10 @@ async fn refetching_takes_the_existing_attachment() {
     assert_eq!(n["article_status"], "ok");
     assert_eq!(n["article_attachment"], report["article_attachment"]);
     assert_eq!(n["article_markdown"], report["article_markdown"]);
-    assert_eq!(count(&c, "SELECT count(*) FROM attachments").await, 1);
+    assert_eq!(
+        c.db.scalar::<i64>("SELECT count(*) FROM attachments").await,
+        1
+    );
 }
 
 #[tokio::test]

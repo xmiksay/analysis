@@ -4,7 +4,7 @@
 
 use analysis::ingest::{ARTICLE_ATTEMPTS, INTERRUPTED, articles, poll};
 use axum::http::{Method, StatusCode};
-use sea_orm::{ConnectionTrait, Statement, TransactionTrait};
+use sea_orm::TransactionTrait;
 use serde_json::json;
 
 use crate::Ctx;
@@ -151,16 +151,7 @@ async fn pending_article(c: &Ctx, n: u32) -> String {
 
 async fn attempts(c: &Ctx, id: &str) -> i16 {
     let sql = format!("SELECT article_attempts AS n FROM news WHERE id = '{id}'");
-    c.db.conn
-        .query_one(Statement::from_string(
-            c.db.conn.get_database_backend(),
-            sql,
-        ))
-        .await
-        .expect("attempts")
-        .expect("a row")
-        .try_get("", "n")
-        .expect("n")
+    c.db.scalar(&sql).await
 }
 
 #[tokio::test]

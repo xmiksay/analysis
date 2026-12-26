@@ -5,7 +5,7 @@
 
 use axum::Router;
 use axum::http::{Method, StatusCode};
-use sea_orm::{ConnectionTrait, Statement};
+use sea_orm::ConnectionTrait;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -236,16 +236,11 @@ async fn failed_series(
 /// The slugs of `space`'s series due now, sorted.
 async fn due(db: &TestDb, space: Uuid) -> Vec<String> {
     let rows = db
-        .conn
-        .query_all(Statement::from_string(
-            db.conn.get_database_backend(),
-            format!(
-                "SELECT slug FROM series WHERE space_id = '{space}' AND sync_due_at <= now() \
+        .rows(&format!(
+            "SELECT slug FROM series WHERE space_id = '{space}' AND sync_due_at <= now() \
                  ORDER BY slug"
-            ),
         ))
-        .await
-        .expect("query");
+        .await;
     rows.iter()
         .map(|r| r.try_get::<String>("", "slug").expect("slug"))
         .collect()

@@ -6,7 +6,7 @@ mod common;
 
 use analysis::migration::{Migrator, MigratorTrait};
 use common::TestDb;
-use sea_orm::{ConnectionTrait, Statement};
+use sea_orm::ConnectionTrait;
 
 #[tokio::test]
 async fn existing_skills_get_one_unknown_version() {
@@ -24,9 +24,7 @@ async fn existing_skills_get_one_unknown_version() {
         .expect("skills");
     Migrator::up(&db.conn, None).await.expect("up");
     let row = db
-        .conn
-        .query_one(Statement::from_string(
-            db.conn.get_database_backend(),
+        .row(
             "SELECT count(*) AS versions, \
                bool_and(v.name = s.name AND v.description = s.description AND v.body = s.body \
                  AND v.created_at = s.updated_at AND v.author_user_id IS NULL \
@@ -34,23 +32,16 @@ async fn existing_skills_get_one_unknown_version() {
                count(DISTINCT v.id) AS ids \
              FROM skills s JOIN skill_versions v \
                ON v.id = s.version_id AND v.space_id = s.space_id AND v.skill_slug = s.slug",
-        ))
-        .await
-        .expect("query")
-        .expect("row");
+        )
+        .await;
     assert_eq!(row.try_get::<i64>("", "versions").expect("versions"), 2);
     assert_eq!(row.try_get::<i64>("", "ids").expect("ids"), 2);
     assert!(row.try_get::<bool>("", "seeded").expect("seeded"));
-    let total = db
-        .conn
-        .query_one(Statement::from_string(
-            db.conn.get_database_backend(),
-            "SELECT count(*) AS n FROM skill_versions",
-        ))
-        .await
-        .expect("query")
-        .expect("row");
-    assert_eq!(total.try_get::<i64>("", "n").expect("n"), 2);
+    assert_eq!(
+        db.scalar::<i64>("SELECT count(*) AS n FROM skill_versions")
+            .await,
+        2
+    );
 
     // A version's name and description follow the skills' rules.
     let long = "n".repeat(201);
@@ -82,14 +73,8 @@ async fn existing_skills_get_one_unknown_version() {
     db.roll_back_through("m20270103_000001_skill_versions")
         .await;
     let row = db
-        .conn
-        .query_one(Statement::from_string(
-            db.conn.get_database_backend(),
-            "SELECT to_regclass('skill_versions') IS NULL AS gone, count(*) AS skills FROM skills",
-        ))
-        .await
-        .expect("query")
-        .expect("row");
+        .row("SELECT to_regclass('skill_versions') IS NULL AS gone, count(*) AS skills FROM skills")
+        .await;
     assert!(row.try_get::<bool>("", "gone").expect("gone"));
     assert_eq!(row.try_get::<i64>("", "skills").expect("skills"), 2);
     Migrator::up(&db.conn, None).await.expect("up again");

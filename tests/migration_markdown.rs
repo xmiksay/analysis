@@ -8,18 +8,10 @@ mod common;
 
 use analysis::migration::{Migrator, MigratorTrait};
 use common::TestDb;
-use sea_orm::{ConnectionTrait, Statement};
+use sea_orm::ConnectionTrait;
 
 fn sha(c: char) -> String {
     c.to_string().repeat(64)
-}
-
-async fn row(db: &TestDb, sql: &str) -> sea_orm::QueryResult {
-    db.conn
-        .query_one(Statement::from_string(db.conn.get_database_backend(), sql))
-        .await
-        .expect(sql)
-        .expect("a row")
 }
 
 /// One attachment (`title` as its id's key) with its blob stored.
@@ -63,28 +55,28 @@ async fn documents_keep_only_markdown() {
     db.conn.execute_unprepared(&sql).await.expect("legacy rows");
     Migrator::up(&db.conn, None).await.expect("up");
 
-    let files = row(
-        &db,
-        "SELECT string_agg(title || ':' || (blob_sha256 IS NOT NULL)::text \
+    let files = db
+        .row(
+            "SELECT string_agg(title || ':' || (blob_sha256 IS NOT NULL)::text \
            || ':' || (file_deleted_at IS NOT NULL)::text || ':' || extract_status, ',' \
            ORDER BY title) AS files FROM attachments",
-    )
-    .await;
+        )
+        .await;
     assert_eq!(
         files.try_get::<String>("", "files").expect("files"),
         "failed:true:false:failed,image:true:false:none,ok:false:true:ok,\
          pending:true:false:failed,zip:true:false:none"
     );
-    let r = row(
-        &db,
-        "SELECT (SELECT markdown FROM attachments WHERE title = 'ok') AS md, \
+    let r = db
+        .row(
+            "SELECT (SELECT markdown FROM attachments WHERE title = 'ok') AS md, \
            (SELECT extract_error FROM attachments WHERE title = 'pending') AS error, \
            (SELECT article_status || ':' || article_error FROM news) AS news, \
            (SELECT article_attempts FROM news) AS attempts, \
            (SELECT count(*) FROM information_schema.columns WHERE table_schema = current_schema() \
              AND table_name = 'attachments' AND column_name LIKE 'extract_%') AS columns",
-    )
-    .await;
+        )
+        .await;
     assert_eq!(r.try_get::<String>("", "md").expect("md"), "# Text");
     assert_eq!(
         r.try_get::<String>("", "error").expect("error"),
@@ -109,14 +101,15 @@ async fn documents_keep_only_markdown() {
         )
         .await
         .expect("pending allowed");
-    let gone = row(
-        &db,
-        "SELECT count(*) AS n FROM information_schema.columns \
+    assert_eq!(
+        db.scalar::<i64>(
+            "SELECT count(*) AS n FROM information_schema.columns \
          WHERE table_schema = current_schema() AND table_name = 'news' \
-           AND column_name = 'article_attempts'",
-    )
-    .await;
-    assert_eq!(gone.try_get::<i64>("", "n").expect("n"), 0);
+           AND column_name = 'article_attempts'"
+        )
+        .await,
+        0
+    );
     db.conn
         .execute_unprepared("UPDATE attachments SET extract_status = 'none' WHERE title = 'zip'")
         .await

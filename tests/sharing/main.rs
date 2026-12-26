@@ -16,6 +16,7 @@ mod trust;
 
 use axum::Router;
 use axum::http::{Method, StatusCode};
+use common::ctx::ok_json;
 use common::request::req;
 use common::seed::{Fixture, Person};
 use common::{BASE_HOST, TestDb, TestResponse};
@@ -49,11 +50,7 @@ impl Ctx {
         path: &str,
         body: Option<Value>,
     ) -> TestResponse {
-        let mut r = req(method, &f.host(), path).session(&who.session);
-        if let Some(b) = body {
-            r = r.json(b);
-        }
-        r.send(&self.app).await
+        common::ctx::call(&self.app, f, who, method, path, body).await
     }
 
     /// `GET path` on `f`'s host as its viewer → the response.
@@ -63,9 +60,7 @@ impl Ctx {
 
     /// `GET path` as `f`'s viewer → 200 JSON.
     pub async fn json(&self, f: &Fixture, path: &str) -> Value {
-        let res = self.read(f, path).await;
-        assert_eq!(res.status, StatusCode::OK, "GET {path}: {}", res.text());
-        res.json()
+        ok_json(path, self.read(f, path).await)
     }
 
     /// `PUT path` as `f`'s editor → 200 / 201 JSON.
