@@ -81,7 +81,7 @@ pub enum AppError {
 pub struct ErrorBody {
     /// Stable machine-readable code: `bad_request` (400), `unauthenticated` (401),
     /// `forbidden` (403), `not_found` (404), `method_not_allowed` (405), `request_timeout`
-    /// (408: an upload's body not received in 5 minutes), `validation`
+    /// (408: an upload's body not received in 5 minutes, or paused 30 s), `validation`
     /// (422), `unavailable` / `busy` (503: the database is down / a transient conflict
     /// such as a deadlock, retry), `pdf_unavailable` (503: the PDF service is not configured,
     /// busy or failing), `render_busy` (503: a share / export block failed for a moment, retry),

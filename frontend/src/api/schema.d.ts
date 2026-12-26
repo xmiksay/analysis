@@ -2094,7 +2094,7 @@ export interface components {
             /**
              * @description Stable machine-readable code: `bad_request` (400), `unauthenticated` (401),
              *     `forbidden` (403), `not_found` (404), `method_not_allowed` (405), `request_timeout`
-             *     (408: an upload's body not received in 5 minutes), `validation`
+             *     (408: an upload's body not received in 5 minutes, or paused 30 s), `validation`
              *     (422), `unavailable` / `busy` (503: the database is down / a transient conflict
              *     such as a deadlock, retry), `pdf_unavailable` (503: the PDF service is not configured,
              *     busy or failing), `render_busy` (503: a share / export block failed for a moment, retry),
@@ -4600,7 +4600,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description `request_timeout`: the body was not received within 5 minutes */
+            /** @description `request_timeout`: the body was not received within 5 minutes, or paused for more than 30 s */
             408: {
                 headers: {
                     [name: string]: unknown;
@@ -4627,7 +4627,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description `busy`: no upload slot free within 30 s, or no extraction slot within 10 s */
+            /** @description `busy`: no upload slot free within 30 s (3 per process, 2 per space), or no extraction slot within 10 s */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -4696,7 +4696,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description `busy`: no upload slot free within 30 s, or no extraction slot within 10 s */
+            /** @description `busy`: no upload slot free within 30 s (3 per process, 2 per space, shared with uploads), or no extraction slot within 10 s */
             503: {
                 headers: {
                     [name: string]: unknown;

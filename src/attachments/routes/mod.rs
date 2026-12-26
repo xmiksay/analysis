@@ -144,8 +144,8 @@ pub async fn delete(
             `too_many_attachments`", body = ErrorBody),
         (status = 502, description = "`download_failed`: status, timeout (60 s), connection",
             body = ErrorBody),
-        (status = 503, description = "`busy`: no upload slot free within 30 s, or no \
-            extraction slot within 10 s", body = ErrorBody),
+        (status = 503, description = "`busy`: no upload slot free within 30 s (3 per process, \
+            2 per space, shared with uploads), or no extraction slot within 10 s", body = ErrorBody),
     )
 )]
 pub async fn from_url(
@@ -158,7 +158,7 @@ pub async fn from_url(
         .clone()
         .ok_or(AppError::Conflict(STORAGE_NOT_CONFIGURED))?;
     let url = upload::url(&body.url)?;
-    let _permit = upload::permit(&state).await?;
+    let _permit = upload::permit(&state, &scope).await?;
     let d = upload::download(&state.fetcher, &url).await?;
     let creator = crate::domain::authors::actor(&state.db, &scope.0).await?;
     let new = save::NewFile {

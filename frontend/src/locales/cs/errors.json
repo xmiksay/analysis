@@ -214,7 +214,7 @@
   "too_many_overview_pages": "Téma už má maximum 100 přehledových stránek: nejdřív některé smažte.",
   "storage_not_configured": "Na tomto serveru není nastavené úložiště souborů: přílohy nejsou k dispozici.",
   "file_deleted": "Původní soubor byl smazán: zůstal jen markdown.",
-  "request_timeout": "Nahrávání trvalo příliš dlouho (přes 5 minut). Zkuste to znovu na rychlejším připojení.",
+  "request_timeout": "Nahrávání trvalo příliš dlouho (přes 5 minut, nebo se na 30 s zastavilo). Zkuste to znovu na rychlejším připojení.",
   "too_many_attachments": "Prostor už má maximum 1000 příloh: nejdřív nějaké smažte.",
   "download_failed": "Soubor z URL se nepodařilo stáhnout (chybový stav, vypršení času nebo spojení).",
   "http_413": "Soubor je příliš velký (nejvýše 50 MiB).",

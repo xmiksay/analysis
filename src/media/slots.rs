@@ -1,7 +1,8 @@
 //! The fetch slots of the image proxy: at most [`SLOTS`] image fetches at
 //! once in this process, at most [`SPACE_SLOTS`] of them for one space — a
 //! slow (tarpit) URL ties up its own space's slots, never every space's —
-//! and a request waits at most [`WAIT`] for its slots.
+//! and a request waits at most [`WAIT`] for its slots. [`Slots::new`] makes
+//! such a pool of other sizes (the attachment uploads).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -21,10 +22,11 @@ pub const WAIT: Duration = Duration::from_secs(2);
 #[derive(Debug)]
 pub struct Slots {
     all: Arc<Semaphore>,
+    per_space: usize,
     spaces: Mutex<HashMap<Uuid, Arc<Semaphore>>>,
 }
 
-/// Held for one image fetch.
+/// Held for one fetch (or upload).
 #[derive(Debug)]
 pub struct Held {
     _space: OwnedSemaphorePermit,
@@ -33,14 +35,20 @@ pub struct Held {
 
 impl Default for Slots {
     fn default() -> Self {
-        Self {
-            all: Arc::new(Semaphore::new(SLOTS)),
-            spaces: Mutex::new(HashMap::new()),
-        }
+        Self::new(SLOTS, SPACE_SLOTS)
     }
 }
 
 impl Slots {
+    /// `all` slots in the process, at most `per_space` of them for one space.
+    pub fn new(all: usize, per_space: usize) -> Self {
+        Self {
+            all: Arc::new(Semaphore::new(all)),
+            per_space,
+            spaces: Mutex::new(HashMap::new()),
+        }
+    }
+
     /// A slot of `space` and one of the process, waiting at most `wait` for
     /// both; `None`: busy.
     pub async fn acquire(&self, space: Uuid, wait: Duration) -> Option<Held> {
@@ -63,7 +71,7 @@ impl Slots {
         let mut map = self.spaces.lock().unwrap_or_else(|e| e.into_inner());
         map.retain(|_, s| Arc::strong_count(s) > 1);
         map.entry(space)
-            .or_insert_with(|| Arc::new(Semaphore::new(SPACE_SLOTS)))
+            .or_insert_with(|| Arc::new(Semaphore::new(self.per_space)))
             .clone()
     }
 }

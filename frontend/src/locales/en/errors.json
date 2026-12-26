@@ -214,7 +214,7 @@
   "too_many_overview_pages": "The topic already has the maximum of 100 overview pages: delete some first.",
   "storage_not_configured": "No file storage is configured on this server: attachments are unavailable.",
   "file_deleted": "The original file was deleted: only the markdown is kept.",
-  "request_timeout": "The upload took too long (more than 5 minutes). Try again on a faster connection.",
+  "request_timeout": "The upload took too long (more than 5 minutes, or stalled for 30 s). Try again on a faster connection.",
   "too_many_attachments": "The space already has the maximum of 1000 attachments: delete some first.",
   "download_failed": "The file could not be downloaded from the URL (error status, timeout or connection).",
   "http_413": "The file is too large (at most 50 MiB).",

@@ -1,13 +1,20 @@
-//! The temp file sweep and the upload races: equal bytes and the cap under
-//! concurrent uploads.
+//! The temp file sweep and the upload races: equal bytes, the cap under
+//! concurrent uploads, a space's share of the upload slots.
 
 use std::time::Duration;
 
+use analysis::attachments::routes::upload::SPACE_UPLOADS;
 use analysis::attachments::temp;
-use axum::http::StatusCode;
+use axum::Router;
+use axum::body::{Body, Bytes};
+use axum::http::{Method, Request, StatusCode, header};
+use futures::{StreamExt, stream};
+use tower::ServiceExt;
 
 use crate::Ctx;
 use crate::attachments::{exec, upload};
+use crate::common::request::{multipart, req};
+use crate::common::seed::Fixture;
 use crate::media_store::count;
 use crate::pdf_pages::REPORT;
 
@@ -78,4 +85,58 @@ async fn the_cap_holds_under_concurrent_uploads() {
     };
     assert_eq!(refused.json()["code"], "too_many_attachments");
     assert_eq!(count(&c, "SELECT count(*) FROM attachments").await, 1000);
+}
+
+/// An upload of `f`'s space whose body stops after its first bytes: it holds
+/// an upload slot until it is dropped.
+fn stalled(app: &Router, f: &Fixture) -> tokio::task::JoinHandle<()> {
+    let head = Bytes::from_static(
+        b"--b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.txt\"\r\n\r\nx",
+    );
+    let body = stream::once(async move { Ok::<_, std::io::Error>(head) }).chain(stream::pending());
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri("/api/attachments")
+        .header(header::HOST, f.host())
+        .header(header::ORIGIN, f.origin())
+        .header(
+            header::COOKIE,
+            format!("analysis_session={}", f.editor.session),
+        )
+        .header(header::CONTENT_TYPE, "multipart/form-data; boundary=b")
+        .body(Body::from_stream(body))
+        .expect("request");
+    let app = app.clone();
+    tokio::spawn(async move {
+        let _ = app.oneshot(req).await;
+    })
+}
+
+#[tokio::test]
+async fn one_space_cannot_hold_every_upload_slot() {
+    let c = Ctx::new("att-slots").await;
+    let app = c.app_stored();
+    let held: Vec<_> = (0..SPACE_UPLOADS).map(|_| stalled(&app, &c.f)).collect();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    // The space waits for its own slots (`503 busy` after 30 s) ...
+    let mine = tokio::time::timeout(
+        Duration::from_secs(2),
+        upload(&c, &app, "mine.txt", b"mine", &[]),
+    )
+    .await;
+    assert!(mine.is_err(), "the space's slots are all held");
+    // ... while another space still gets the process's last one.
+    let other = Fixture::new(&c.db.conn, "att-slots-other").await;
+    let (ct, body) = multipart(&[("file", Some("o.txt"), b"other")]);
+    let res = req(Method::POST, &other.host(), "/api/attachments")
+        .session(&other.editor.session)
+        .raw(&ct, body)
+        .send(&app)
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.text());
+    for h in held {
+        h.abort();
+    }
+    let res = upload(&c, &app, "mine.txt", b"mine", &[]).await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.text());
 }
