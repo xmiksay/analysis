@@ -276,16 +276,3 @@ fn mermaid_memory_defaults_and_is_bounded() {
         );
     }
 }
-
-#[test]
-fn extract_slot_wait_defaults_and_is_bounded() {
-    assert_eq!(load(&valid()).expect("valid").extract_slot_wait_secs, 10);
-    let cfg = load(&with(&[(EXTRACT_SLOT_WAIT_SECS, "60")])).expect("valid");
-    assert_eq!(cfg.extract_slot_wait_secs, 60);
-    for bad in ["0", "601", "-1", "soon"] {
-        assert!(
-            err(&with(&[(EXTRACT_SLOT_WAIT_SECS, bad)])).contains(EXTRACT_SLOT_WAIT_SECS),
-            "{bad}"
-        );
-    }
-}

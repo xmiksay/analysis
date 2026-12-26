@@ -228,7 +228,7 @@ The item gets `article_source: pdf`, `article_attachment` (its id) and `ok` with
 failed extraction fails the item with that fixed text (`not a readable PDF`, …; a previous article kept)
 and creates no attachment; a known legacy PDF whose extraction failed before #13 is extracted again (on
 success that attachment becomes `ok` in place, [`attachments.md`](attachments.md#the-record); else the item
-fails with the new error). No extraction slot free within 10 s (`ANALYSIS__EXTRACT_SLOT_WAIT_SECS`): nothing is recorded, the item is claimed
+fails with the new error). No extraction slot free within 10 s: nothing is recorded, the item is claimed
 again after its lease.
 
 **Attempts.** Every claim of a `pending` article counts (`news.article_attempts`); a recorded result, a

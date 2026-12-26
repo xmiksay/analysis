@@ -89,7 +89,7 @@ link. Shares and the public `/p/` pages freeze or show only those same images.
 ## Extraction
 
 A document is extracted **while the request (or the article fetcher's job) waits**, holding one of **2
-extraction slots per process** (shared with the article fetcher's PDFs); when none frees within **10 s** (`ANALYSIS__EXTRACT_SLOT_WAIT_SECS`) the
+extraction slots per process** (shared with the article fetcher's PDFs); when none frees within **10 s** the
 answer is `503 busy` (retry later; the fetcher retries the article after its lease) and nothing is created.
 On failure the answer is `422` with `fields.file` = the fixed text below, and nothing is created — no
 record, no blob.

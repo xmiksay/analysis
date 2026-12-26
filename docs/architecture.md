@@ -219,7 +219,6 @@ The feed poller, the article fetcher, the series sync worker and the converter: 
 | `ANALYSIS__MDCAST_TOKEN` | no | unset | its Bearer token (redacted) |
 | `ANALYSIS__MDCAST_CONCURRENCY` | no | `4` | members' renders at once per process (1–64); anonymous share downloads get `max(1, n / 2)` slots of their own |
 | `ANALYSIS__MERMAID_MEMORY_MB` | no | `512` | the address space (`RLIMIT_AS`) of one mermaid render's child process, MiB (128–8192); 2 run at once, so budget twice this on top of the server ([`api/series.md`](api/series.md#chart-blocks)) |
-| `ANALYSIS__EXTRACT_SLOT_WAIT_SECS` | no | `10` | how long a document (an upload, `from-url`, a fetched PDF) waits for one of the 2 process-wide extraction slots before `503 busy`, seconds (1–600) ([`api/attachments.md`](api/attachments.md#extraction)) |
 | `RUST_LOG` | no | `analysis=info,tower_http=info,sea_orm_migration=info` | tracing filter (one INFO line per request) |
 
 The PDF extraction needs `libpdfium.so` on the dynamic loader's search path (not an env setting: pdf2md
