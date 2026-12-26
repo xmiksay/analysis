@@ -66,6 +66,17 @@ repo) carries the two settings sqlx needs:
   connections;
 - `ignore_startup_parameters = extra_float_digits`: sqlx sends `extra_float_digits` in its startup packet,
   which PgBouncer otherwise rejects (`unsupported startup parameter`) — no connection would open.
+- `track_extra_parameters = statement_timeout` (PgBouncer ≥ 1.20): the server's pool sends
+  `options=-c statement_timeout=30s` in its startup packet (`db::STATEMENT_TIMEOUT`,
+  [`architecture/data.md`](architecture/data.md#database)); PgBouncer rejects a parameter it does not track
+  inside `options` — **set this before deploying a release with the statement timeout**, or no connection
+  opens. Tracked, it is set on whichever server connection serves the client (transaction pooling).
+
+Limits of the server itself (`src/server.rs`): a request's headers within 30 s (also the idle keep-alive
+limit; Traefik's backend connections reconnect), a request within 2 minutes (attachment uploads excepted:
+their slot, body and extraction timeouts bound them), a statement within 30 s. The anonymous routes (`/s/`,
+`/p/`, `/feeds/`, `/api/auth/login`) share the pool of 10 with everything else, bounded by these timeouts
+and the ingress rate limits above (no separate pool share).
 
 It keeps at most 5 server connections per database (`max_db_connections`); the app's pool (10) and the
 migration connection queue there.

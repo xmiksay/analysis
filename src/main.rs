@@ -3,14 +3,12 @@
 #[path = "main/space.rs"]
 mod space;
 
-use std::future::IntoFuture;
-
 use analysis::app::{self, AppState};
 use analysis::blobs::gc;
 use analysis::config::{self, Config};
 use analysis::openapi::ApiDoc;
 use analysis::storage::Storage;
-use analysis::{attachments, cleanup, db, ingest, media, migration, shutdown};
+use analysis::{attachments, cleanup, db, ingest, media, migration, server, shutdown};
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use tokio::sync::oneshot;
@@ -226,13 +224,13 @@ async fn serve() -> Result<()> {
 
     let app = app::router(state);
     let (signalled_tx, signalled_rx) = oneshot::channel();
-    let server = axum::serve(listener, app).with_graceful_shutdown(async move {
+    let server = server::serve(listener, app, async move {
         shutdown::signal().await;
         // The receiver lives until `bounded` returns; nothing to do if it is gone.
         let _ = signalled_tx.send(());
     });
-    match shutdown::bounded(server.into_future(), signalled_rx, shutdown::DRAIN).await {
-        Some(served) => served.context("serve HTTP")?,
+    match shutdown::bounded(server, signalled_rx, shutdown::DRAIN).await {
+        Some(()) => {}
         None => tracing::warn!(
             drain_secs = shutdown::DRAIN.as_secs(),
             "in-flight requests did not finish in time, dropping them"

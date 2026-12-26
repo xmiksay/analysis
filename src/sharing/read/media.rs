@@ -74,6 +74,9 @@ pub async fn figure(
     attachment: Uuid,
     sha256: &str,
 ) -> Result<(Bytes, &'static str), AppError> {
+    if !crate::storage::is_sha256(sha256) {
+        return Err(AppError::NotFound);
+    }
     let path = format!("/api/attachments/{attachment}/figures/{sha256}");
     shown(db, p, &path).await?;
     attachments::service::figure(db, storage, p.id(), attachment, sha256).await
@@ -89,7 +92,7 @@ pub async fn image(
     p: &Publisher,
     key: &str,
 ) -> Result<media::Image, AppError> {
-    if key.len() > media::service::KEY_MAX || key.contains('/') {
+    if !media::is_key(key) {
         return Err(AppError::NotFound);
     }
     shown(db, p, &format!("{}{key}", media::PATH)).await?;

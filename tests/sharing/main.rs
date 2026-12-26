@@ -1,7 +1,8 @@
 //! Phase 11 — public and shared spaces, as one test binary: the trust
 //! routes (`trust.rs`), reads of followed spaces and their isolation
 //! (`reader.rs`, `summaries.rs`, `links.rs`), the public pages on the base host
-//! (`public.rs`), digests (`digests.rs`) and shared news (`news.rs`, phase 15).
+//! (`public.rs`), digests (`digests.rs`), shared news (`news.rs`, phase 15) and
+//! impossible path values (`nul.rs`).
 
 #[path = "../common/mod.rs"]
 mod common;
@@ -9,6 +10,7 @@ mod common;
 mod digests;
 mod links;
 mod news;
+mod nul;
 mod public;
 mod reader;
 mod summaries;

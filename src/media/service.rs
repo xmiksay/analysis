@@ -23,8 +23,6 @@ use crate::storage::{self, Storage};
 
 /// The code of every upstream failure (`502`): the cause is only logged.
 pub const UNAVAILABLE: &str = "media_unavailable";
-/// No key is longer (16 hex digits + `.jpeg`).
-pub const KEY_MAX: usize = 21;
 /// A stored image slower than this is fetched through the proxy instead.
 pub const STORED_TIMEOUT: Duration = Duration::from_secs(3);
 
@@ -121,7 +119,7 @@ pub async fn image(
     key: &str,
     if_none_match: &[&str],
 ) -> Result<Served, AppError> {
-    if key.len() > KEY_MAX {
+    if !super::is_key(key) {
         return Err(AppError::NotFound);
     }
     let row = repo::find(db, space_id, key)

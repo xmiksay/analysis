@@ -208,7 +208,7 @@ pub async fn figure_exists(
     id: Uuid,
     sha256: &str,
 ) -> Result<(), AppError> {
-    if repo::has_figure(db, space_id, id, sha256).await? {
+    if storage::is_sha256(sha256) && repo::has_figure(db, space_id, id, sha256).await? {
         Ok(())
     } else {
         Err(AppError::NotFound)
