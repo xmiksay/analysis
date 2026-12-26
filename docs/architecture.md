@@ -26,7 +26,8 @@ analysis space mode set <slug> --mode invite-only|open|idp [--default-role viewe
 analysis space connector-key set <slug> fred|arad|tiingo|twelvedata --stdin | unset <slug> <p> | list <slug>
 analysis space list | analysis space delete <slug> --yes
 analysis gc [--dry-run]  delete the blobs nothing references (as the daily run; needs the database and storage
-                  settings, runs pending migrations first); --dry-run only counts
+                  settings, runs pending migrations first); --dry-run only counts; exits non-zero
+                  after the whole run when an object failed to delete
 ```
 
 `space` commands need `ANALYSIS__DATABASE_URL`, `ANALYSIS__PUBLIC_URL` (for the URLs they print) and

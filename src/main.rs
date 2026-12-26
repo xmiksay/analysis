@@ -11,7 +11,7 @@ use analysis::config::{self, Config};
 use analysis::openapi::ApiDoc;
 use analysis::storage::Storage;
 use analysis::{attachments, cleanup, db, ingest, media, migration, shutdown};
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use tokio::sync::oneshot;
 use tracing_subscriber::EnvFilter;
@@ -147,9 +147,12 @@ async fn collect(dry_run: bool) -> Result<()> {
     let verb = if dry_run { "would delete" } else { "deleted" };
     println!(
         "{verb} {} blob rows and {} objects; kept {} objects with a row, {} younger than 24 h, \
-         {} other",
-        c.rows, c.objects, c.kept, c.young, c.other
+         {} other; {} failed to delete",
+        c.rows, c.objects, c.kept, c.young, c.other, c.failed
     );
+    if c.failed > 0 {
+        bail!("{} objects could not be deleted (see the log)", c.failed);
+    }
     Ok(())
 }
 

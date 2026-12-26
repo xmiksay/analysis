@@ -227,6 +227,9 @@ $K analysis gc --dry-run                              # counts only
 $K analysis gc
 ```
 
+An object the storage fails to delete is logged (`blob gc: delete an object`, with its key) and skipped; the
+run deletes the rest, prints the failed count and `analysis gc` then exits non-zero.
+
 `analysis migrate` (`$K analysis migrate`) applies pending migrations and exits; concurrent runs wait on the
 schema's advisory lock, at most 5 minutes (`lock_timeout`), then fail with "another migration run of this schema
 holds it".

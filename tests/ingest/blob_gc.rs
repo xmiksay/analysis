@@ -94,6 +94,7 @@ async fn gc_deletes_what_nothing_references_once_old() {
         young: 1,
         kept: 2,
         other: 1,
+        failed: 0,
     };
     assert_eq!(dry, want);
     for key in [&orphan, &unreferenced, &deleted] {
@@ -109,6 +110,7 @@ async fn gc_deletes_what_nothing_references_once_old() {
         young: 1,
         kept: 2,
         other: 1,
+        failed: 0,
     };
     assert_eq!(done, want);
     for key in [&orphan, &unreferenced, &deleted] {
@@ -152,6 +154,49 @@ async fn one_run_at_a_time() {
     gc::run_now(&c.db.conn, &c.storage, false)
         .await
         .expect("run");
+}
+
+/// An object the storage fails to delete is counted and kept; the run goes
+/// on with the others, releases its claim and completes.
+#[tokio::test]
+async fn a_failed_delete_does_not_stop_the_run() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let c = Ctx::new("gc-fail").await;
+    let stuck_space = Fixture::new(&c.db.conn, "gc-stuck").await.space.id;
+    let stuck = object(&c, stuck_space, b"undeletable", 48).await;
+    let orphans = [
+        object(&c, c.f.space.id, b"orphan one", 48).await,
+        object(&c, c.f.space.id, b"orphan two", 48).await,
+    ];
+    // A read-only directory: its files cannot be unlinked (not as root).
+    let dir = c.scratch.0.join(format!("{stuck_space}/blobs"));
+    let mode = |m| std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(m));
+    mode(0o555).expect("read-only directory");
+    assert!(
+        std::fs::write(dir.join("probe"), b"").is_err(),
+        "the directory must be read-only (tests do not run as root)"
+    );
+
+    let done = gc::run_now(&c.db.conn, &c.storage, false).await;
+    mode(0o755).expect("writable again");
+    let done = done.expect("the run completes");
+    assert_eq!((done.objects, done.failed, done.kept), (2, 1, 0));
+    assert!(exists(&c, &stuck).await, "the undeletable object stays");
+    for key in &orphans {
+        assert!(!exists(&c, key).await, "{key} deleted");
+    }
+    // The claim rolled back; the run stamped and released its lease.
+    assert_eq!(count(&c, "SELECT count(*) FROM blobs").await, 0);
+    let stamped = "SELECT count(*) FROM jobs WHERE name = 'gc' AND last_run_at IS NOT NULL";
+    assert_eq!(count(&c, stamped).await, 1);
+
+    // The next run takes it.
+    let again = gc::run_now(&c.db.conn, &c.storage, false)
+        .await
+        .expect("again");
+    assert_eq!((again.objects, again.failed), (1, 0));
+    assert!(!exists(&c, &stuck).await, "deleted once writable");
 }
 
 /// A row a writer holds ([`blobs::keep`] in an open transaction) is skipped,
