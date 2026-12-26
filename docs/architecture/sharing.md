@@ -25,8 +25,9 @@ rows of [`../architecture.md`](../architecture.md#frontend-frontend)).
 - `scope`: `ReadScope` (the own space + the publishers of its valid follows), `Publisher` (with its
   `share_news` switch, read per request) — built only here, `src/layering/sharing.rs` checks it —,
   `public(slug)` for the web.
-- `rewrite` (pure): a text's link / image destinations kept, pointed elsewhere or made text, safe inside
-  `<…>`; a `!` that would turn a rewritten link into an image is escaped.
+- `rewrite` (pure, on the walker `domain::links::rewrite` shared with `shares::snapshot`): a text's link /
+  image destinations kept, pointed elsewhere or made text, safe inside `<…>`; a `!` that would turn a rewritten link into an image is escaped; the written text settled (read
+  again until only the destinations it wrote or kept remain).
 - `read/` — `mod`: the shared views of a `Publisher` for a reader (`Style::Reader`) or the web
   (`Style::Web`): tree, topic (with its page summaries), page, analysis (not retracted), list (with its
   summaries), sitemap; `digests` (phase 14): the digest list (summaries rewritten) and a digest (texts
@@ -80,6 +81,6 @@ Also `tests/mcp/shared.rs` (the read tools with `space` = the reader routes, not
 own-space filters with `space` refused — also `list_news` / `get_news` with `space` —, `search` with
 `spaces`, no write takes a space), `tests/migration_share_news.rs`,
 `tests/migration_sharing.rs` (the migration rolled back and forth, its checks), the role table rows
-`roles_sharing.rs` (helpers `tests/common/sharing.rs`). Unit tests: the rewrite (`sharing/rewrite.rs`),
+`roles_sharing.rs` (helpers `tests/common/sharing.rs`). Unit tests: the rewrite (`sharing/rewrite.rs`, the walker `domain/links/rewrite.rs`),
 the public pages (`sharing/public/html_tests.rs`), cross-space link paths (`links/extract.rs`), and
 `src/layering/sharing.rs` (cross-space reads only through `sharing::scope`).

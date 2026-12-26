@@ -6,6 +6,7 @@
 
 pub mod extract;
 pub mod repo;
+pub mod rewrite;
 pub mod service;
 
 use serde::Serialize;

@@ -28,7 +28,8 @@ The snapshot is the record's text made public:
   (external URLs: the page's CSP allows only its own), one that cannot be read, those beyond 100 or
   beyond 50 MiB of images in all, and every image without a blob storage become their alt text, each
   with a warning.
-- **No smuggled images**: a de-linked autolink (`<ab:…>`) becomes its text escaped, and the written text
+- **No smuggled images**: a de-linked autolink (`<ab:…>`) becomes its text escaped, a `!` that a removed
+  link leaves right before another link is escaped (as in a shared text, `api/spaces.md`), and the written text
   is read again until it settles — removing a link's syntax can join its neighbours into a new image —
   with every image but the snapshot's own frozen ones turned into its alt text. A share's PDF reads only
   the images recorded for it (`share_images`), never another blob of the space.
