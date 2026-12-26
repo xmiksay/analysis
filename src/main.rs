@@ -180,7 +180,6 @@ async fn serve() -> Result<()> {
         cfg.secret_key.clone(),
         cfg.allow_private_endpoints,
     )?;
-    attachments::extract::set_slot_wait(std::time::Duration::from_secs(cfg.extract_slot_wait_secs));
     state.render = std::sync::Arc::new(analysis::render::Renderer::for_this_binary(
         cfg.mermaid_memory_mb,
     )?);

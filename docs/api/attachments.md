@@ -74,9 +74,10 @@ is the `422` of a new upload and leaves the attachment as it was.
 
 Removed with #13: `POST /api/attachments/{id}/extract` (extract again) and `DELETE
 /api/attachments/{id}/file` ("keep only the markdown" — now always the case). Uploads and downloads are
-buffered whole: at most **3 per process** at once (a fourth waits up to 30 s, then `503 busy`); the upload
-route's body limit is 51 MiB, and holding a slot its body must arrive within **5 minutes** (else `408
-request_timeout`: a slow client cannot keep a slot). Two uploads of equal bytes at once converge on one
+buffered whole: at most **3 per process** at once and **2 of them for one space** (one space cannot take
+every slot; a request beyond either waits up to 30 s, then `503 busy`); the upload route's body limit is 51
+MiB, and holding a slot its body must arrive within **5 minutes**, with no pause between its chunks longer
+than **30 s** (else `408 request_timeout`: a slow client cannot keep a slot). Two uploads of equal bytes at once converge on one
 attachment (one `201`, the other `200`).
 
 ### Images
@@ -89,7 +90,7 @@ link. Shares and the public `/p/` pages freeze or show only those same images.
 ## Extraction
 
 A document is extracted **while the request (or the article fetcher's job) waits**, holding one of **2
-extraction slots per process** (shared with the article fetcher's PDFs); when none frees within **10 s** (`ANALYSIS__EXTRACT_SLOT_WAIT_SECS`) the
+extraction slots per process** (shared with the article fetcher's PDFs); when none frees within **10 s** the
 answer is `503 busy` (retry later; the fetcher retries the article after its lease) and nothing is created.
 On failure the answer is `422` with `fields.file` = the fixed text below, and nothing is created — no
 record, no blob.

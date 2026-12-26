@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use super::repo::{self, TopicModel, TopicUpdate};
 use super::tree::Tree;
-use super::{PageSummary, ReviewState, Topic, TopicDetail, TopicInput, views};
+use super::{MAX_TOPICS, PageSummary, ReviewState, Topic, TopicDetail, TopicInput, views};
 use crate::domain::kinds::{LinkTo, PageKind};
 use crate::domain::links::{self, Target};
 use crate::domain::tags::{self, Warning};
@@ -99,7 +99,8 @@ pub async fn view(db: &impl ConnectionTrait, t: &TopicModel) -> Result<Topic, Ap
 /// Creates the topic `slug` or changes the fields sent (merged over the
 /// stored row); `true` when it was created, and the warnings for the dropped
 /// tags. Under the space row's lock: the tree rules (no cycle, a parent that
-/// exists) span rows.
+/// exists) span rows, and the count of [`MAX_TOPICS`] per space (`422
+/// too_many_topics`) is exact.
 pub async fn upsert(
     db: &DatabaseConnection,
     space_id: Uuid,
@@ -111,6 +112,9 @@ pub async fn upsert(
     space::service::lock(&txn, space_id).await?;
     let topics = all(&txn, space_id).await?;
     let existing = topics.iter().find(|t| t.slug == slug).cloned();
+    if existing.is_none() && topics.len() >= MAX_TOPICS {
+        return Err(AppError::Unprocessable("too_many_topics"));
+    }
     let cur = existing.as_ref();
     let title = input
         .title

@@ -2094,7 +2094,7 @@ export interface components {
             /**
              * @description Stable machine-readable code: `bad_request` (400), `unauthenticated` (401),
              *     `forbidden` (403), `not_found` (404), `method_not_allowed` (405), `request_timeout`
-             *     (408: an upload's body not received in 5 minutes), `validation`
+             *     (408: an upload's body not received in 5 minutes, or paused 30 s), `validation`
              *     (422), `unavailable` / `busy` (503: the database is down / a transient conflict
              *     such as a deadlock, retry), `pdf_unavailable` (503: the PDF service is not configured,
              *     busy or failing), `render_busy` (503: a share / export block failed for a moment, retry),
@@ -4600,7 +4600,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description `request_timeout`: the body was not received within 5 minutes */
+            /** @description `request_timeout`: the body was not received within 5 minutes, or paused for more than 30 s */
             408: {
                 headers: {
                     [name: string]: unknown;
@@ -4627,7 +4627,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description `busy`: no upload slot free within 30 s, or no extraction slot within 10 s */
+            /** @description `busy`: no upload slot free within 30 s (3 per process, 2 per space), or no extraction slot within 10 s */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -4696,7 +4696,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description `busy`: no upload slot free within 30 s, or no extraction slot within 10 s */
+            /** @description `busy`: no upload slot free within 30 s (3 per process, 2 per space, shared with uploads), or no extraction slot within 10 s */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -8509,7 +8509,7 @@ export interface operations {
                     "application/json": components["schemas"]["Tag"];
                 };
             };
-            /** @description `validation` (`slug` (1–40, `[a-z0-9-]`), `name` (1–80), `description` = `too_long` (> 4 KiB), `color` = `invalid`) */
+            /** @description `validation` (`slug` (1–40, `[a-z0-9-]`), `name` (1–80), `description` = `too_long` (> 4 KiB), `color` = `invalid`); `too_many_tags` (a new tag beyond 500 per space) */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -8706,7 +8706,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description `validation` (`slug`, `title`, `description`, `parent` = `unknown` / `too_deep`, `tags` = `too_many`) */
+            /** @description `validation` (`slug`, `title`, `description`, `parent` = `unknown` / `too_deep`, `tags` = `too_many`); `too_many_topics` (a new topic beyond 1000 per space) */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -8803,7 +8803,7 @@ export interface operations {
                     "application/json": components["schemas"]["Saved_PageView"];
                 };
             };
-            /** @description `validation` (`slug`, `title` / `body` (`required` for a new page), `summary`, `tags` = `too_many`) */
+            /** @description `validation` (`slug`, `title` / `body` (`required` for a new page), `summary`, `tags` = `too_many`); `too_many_overview_pages` (a new page beyond 100 per topic) */
             422: {
                 headers: {
                     [name: string]: unknown;

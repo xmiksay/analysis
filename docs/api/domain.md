@@ -50,7 +50,8 @@ has every request / response shape.
   `zadluženost`).
 
 New error codes: `409 topic_cycle`, `topic_has_children`, `supersede_cycle`, `news_analyzed`,
-`news_not_ignored`, `news_ignored`, `conflict` (a concurrent write won); `422 too_many_skills` (and the
+`news_not_ignored`, `news_ignored`, `conflict` (a concurrent write won); `422 too_many_skills`,
+`too_many_topics`, `too_many_tags`, `too_many_overview_pages` (and the
 ingest's `too_many_feeds` / `too_many_sources`); `503 busy`. Attachments: `409 storage_not_configured`;
 `410 file_deleted`; `422 file unsupported_type` / an extraction's fixed text; `422 too_many_attachments`; `502
 download_failed`. New `validation` reasons: `invalid_chars`, `too_short`, `edge_hyphen` (slugs),
@@ -106,7 +107,7 @@ lowercase), `created_at`, `updated_at`.
 | Route | Min | Notes |
 |---|---|---|
 | `GET /api/tags` | viewer | `{items: [Tag], total}`, every tag by slug, never paginated |
-| `PUT /api/tags/{slug}` | editor | `{name?, description?, color?}` — a merge; `name` required for a new tag, `#64748b` its default color. `422` on `slug`, `name` (`required`, `too_long`), `description` (`too_long`), `color` (`invalid`) |
+| `PUT /api/tags/{slug}` | editor | `{name?, description?, color?}` — a merge; `name` required for a new tag, `#64748b` its default color. `422` on `slug`, `name` (`required`, `too_long`), `description` (`too_long`), `color` (`invalid`); `422 too_many_tags`: a new tag beyond **500 per space** (which bounds the unpaginated list) |
 | `DELETE /api/tags/{slug}` | editor | `204` / `404`; the records keep the slug (see below) |
 
 Topics, news, analyses, overview pages, reviews and attachments carry `tags`: tag slugs, stored as an array on the row
@@ -141,7 +142,7 @@ A tree per space: `parent_id` (same space), max depth 8 (a root is depth 1), `ti
 |---|---|---|
 | `GET /api/topics` | viewer | `{items: [Topic], total}`, the whole tree as a flat list by `position`, then `title`; each has `id`, `parent_id`, `parent` (slug), `tags` (objects) and `series` (slugs of its linked time series, phase 10: [`series.md`](series.md)) |
 | `GET /api/topics/{slug}` | viewer | `{topic, children: [slug], pages: [{slug, title, summary, position, tags, updated_at, stale, newer_analyses}], review: {exists, summary, tags, updated_at, stale, newer_analyses}, series: [{slug, name, unit}], backlinks, backlinks_total, cross_links}` (the links to `/topics/{slug}` itself, [Links](#links); `cross_links`: the description's links to other spaces, [`spaces.md`](spaces.md#cross-space-links)) |
-| `PUT /api/topics/{slug}` | editor | `{title?, description?, parent?, position?, tags?}` — a merge (`title` required for a new topic; `parent: null` moves it to the root; a new topic: root, position 0, no tags); answers `Topic` + `warnings`. Parent under the topic itself or its subtree → `409 topic_cycle`; deeper than 8 levels (the moved subtree counted) → `422 parent too_deep`; unknown parent → `422 parent unknown` |
+| `PUT /api/topics/{slug}` | editor | `{title?, description?, parent?, position?, tags?}` — a merge (`title` required for a new topic; `parent: null` moves it to the root; a new topic: root, position 0, no tags); answers `Topic` + `warnings`. Parent under the topic itself or its subtree → `409 topic_cycle`; deeper than 8 levels (the moved subtree counted) → `422 parent too_deep`; unknown parent → `422 parent unknown`; `422 too_many_topics`: a new topic beyond **1000 per space** (which bounds the unpaginated tree) |
 | `DELETE /api/topics/{slug}` | editor | `204`; a topic with subtopics → `409 topic_has_children`. Deletes its news / analysis links, its overview pages and review; never the news or analyses (an analysis may be left without topics until its next write) |
 
 Tree writes lock the space row, so concurrent moves cannot build a cycle.
@@ -227,7 +228,7 @@ created_at}` ([Links](#links)); a write answers it + `warnings`.
 
 | Route | Min | Notes |
 |---|---|---|
-| `PUT /api/topics/{slug}/overview/{page}` | editor | `{title?, summary?, body?, position?, tags?}`, a merge (`title` and `body` required for a new page); a new page, and `position: null`, go last: the highest position of the topic's other pages + 1, 0 for the first |
+| `PUT /api/topics/{slug}/overview/{page}` | editor | `{title?, summary?, body?, position?, tags?}`, a merge (`title` and `body` required for a new page); a new page, and `position: null`, go last: the highest position of the topic's other pages + 1, 0 for the first; `422 too_many_overview_pages`: a new page beyond **100 per topic** (the review aside; the topic detail lists them all, without bodies) |
 | `GET /api/topics/{slug}/overview/{page}` | viewer | current version + staleness |
 | `DELETE /api/topics/{slug}/overview/{page}` | editor | `204`, with its versions |
 | `GET /api/topics/{slug}/overview/{page}/versions` | viewer | newest first, without bodies: `{id, summary, created_at, author, current}` |

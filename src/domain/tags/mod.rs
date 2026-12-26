@@ -25,6 +25,8 @@ pub const SLUG_MAX: usize = 40;
 pub const NAME_MAX: usize = 80;
 /// Descriptions (bytes; also a DB check).
 pub const DESCRIPTION_MAX_BYTES: usize = 4096;
+/// Tags per space (`422 too_many_tags` beyond it).
+pub const MAX_TAGS: u64 = 500;
 /// The color of a tag created without one.
 pub const DEFAULT_COLOR: &str = "#64748b";
 

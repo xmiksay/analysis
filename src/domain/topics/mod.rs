@@ -21,6 +21,9 @@ use crate::domain::tags::{Lookup, TagRef};
 use crate::patch::Patch;
 use repo::TopicModel;
 
+/// Topics per space (`422 too_many_topics` beyond it).
+pub const MAX_TOPICS: usize = 1000;
+
 /// A partial write: an omitted field is kept (see [`Patch`]).
 #[derive(Clone, Debug, Default, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]

@@ -37,7 +37,8 @@ pub async fn list(
             immutable) (editor+)", body = Tag),
         (status = 201, description = "Created", body = Tag),
         (status = 422, description = "`validation` (`slug` (1–40, `[a-z0-9-]`), `name` \
-            (1–80), `description` = `too_long` (> 4 KiB), `color` = `invalid`)",
+            (1–80), `description` = `too_long` (> 4 KiB), `color` = `invalid`); \
+            `too_many_tags` (a new tag beyond 500 per space)",
             body = ErrorBody),
     )
 )]

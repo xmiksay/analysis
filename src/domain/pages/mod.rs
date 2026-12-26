@@ -21,6 +21,9 @@ use crate::error::AppError;
 use crate::patch::Patch;
 use repo::{PageModel, VersionModel};
 
+/// Overview pages per topic, the review aside (`422 too_many_overview_pages` beyond it).
+pub const MAX_PAGES_PER_TOPIC: u64 = 100;
+
 /// Which page of a topic.
 #[derive(Clone, Debug)]
 pub enum Target {

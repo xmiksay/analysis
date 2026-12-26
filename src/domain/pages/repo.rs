@@ -3,8 +3,8 @@
 use chrono::{DateTime, Utc};
 use sea_orm::sea_query::LockType;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, PaginatorTrait,
-    QueryFilter, QueryOrder, QuerySelect, Set,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, FromQueryResult,
+    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Set,
 };
 use uuid::Uuid;
 
@@ -57,18 +57,59 @@ fn of_kind(
     q
 }
 
-/// Every page and the review of the topic, by position, then slug.
+/// A page of a topic's listing: the `pages` row without its body.
+#[derive(Clone, Debug, FromQueryResult)]
+pub struct PageRow {
+    pub id: Uuid,
+    pub kind: PageKind,
+    pub slug: Option<String>,
+    pub title: Option<String>,
+    pub position: i32,
+    pub summary: String,
+    pub version_at: DateTime<Utc>,
+    pub tags: Vec<String>,
+}
+
+/// Every page and the review of the topic, by position, then slug; without
+/// the bodies (up to 200 KiB each), which a listing never shows.
 pub async fn of_topic(
     db: &impl ConnectionTrait,
     space_id: Uuid,
     topic_id: Uuid,
-) -> Result<Vec<PageModel>, DbErr> {
+) -> Result<Vec<PageRow>, DbErr> {
+    use page::Column as C;
+    page::Entity::find()
+        .select_only()
+        .columns([
+            C::Id,
+            C::Kind,
+            C::Slug,
+            C::Title,
+            C::Position,
+            C::Summary,
+            C::VersionAt,
+            C::Tags,
+        ])
+        .filter(C::SpaceId.eq(space_id))
+        .filter(C::TopicId.eq(topic_id))
+        .order_by_asc(C::Position)
+        .order_by_asc(C::Slug)
+        .into_model::<PageRow>()
+        .all(db)
+        .await
+}
+
+/// The number of overview pages of the topic (the review aside).
+pub async fn count_pages(
+    db: &impl ConnectionTrait,
+    space_id: Uuid,
+    topic_id: Uuid,
+) -> Result<u64, DbErr> {
     page::Entity::find()
         .filter(page::Column::SpaceId.eq(space_id))
         .filter(page::Column::TopicId.eq(topic_id))
-        .order_by_asc(page::Column::Position)
-        .order_by_asc(page::Column::Slug)
-        .all(db)
+        .filter(page::Column::Kind.eq(PageKind::Page))
+        .count(db)
         .await
 }
 

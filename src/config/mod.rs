@@ -30,9 +30,6 @@ const TEMP_DIR: &str = "ANALYSIS__TEMP_DIR";
 const MERMAID_MEMORY_MB: &str = "ANALYSIS__MERMAID_MEMORY_MB";
 /// The smallest / largest `ANALYSIS__MERMAID_MEMORY_MB`.
 const MERMAID_MEMORY_RANGE: std::ops::RangeInclusive<u64> = 128..=8192;
-const EXTRACT_SLOT_WAIT_SECS: &str = "ANALYSIS__EXTRACT_SLOT_WAIT_SECS";
-/// The smallest / largest `ANALYSIS__EXTRACT_SLOT_WAIT_SECS`.
-const EXTRACT_SLOT_WAIT_RANGE: std::ops::RangeInclusive<u64> = 1..=600;
 
 /// A credential: `Debug` never prints it.
 #[derive(Clone, PartialEq, Eq)]
@@ -81,9 +78,6 @@ pub struct Config {
     /// `ANALYSIS__MERMAID_MEMORY_MB` (default 512, 128–8192): the address
     /// space of one mermaid render's child process.
     pub mermaid_memory_mb: u64,
-    /// `ANALYSIS__EXTRACT_SLOT_WAIT_SECS` (default 10, 1–600): how long a
-    /// document waits for an extraction slot before `503 busy`.
-    pub extract_slot_wait_secs: u64,
 }
 
 /// Configuration of `analysis space …`: no listener.
@@ -113,7 +107,6 @@ impl Config {
         let storage = collect(storage::storage(get), &mut errors);
         let mdcast = collect(mdcast::mdcast(get), &mut errors);
         let mermaid = collect(mermaid_memory_mb(get), &mut errors);
-        let slot_wait = collect(extract_slot_wait_secs(get), &mut errors);
         match (
             database_url,
             listen,
@@ -123,7 +116,6 @@ impl Config {
             storage,
             mdcast,
             mermaid,
-            slot_wait,
         ) {
             (
                 Some(database_url),
@@ -134,7 +126,6 @@ impl Config {
                 Some(storage),
                 Some(mdcast),
                 Some(mermaid_memory_mb),
-                Some(extract_slot_wait_secs),
             ) => Ok(Self {
                 database_url,
                 listen,
@@ -145,7 +136,6 @@ impl Config {
                 temp_dir: value(get, TEMP_DIR).map_or_else(std::env::temp_dir, PathBuf::from),
                 mdcast,
                 mermaid_memory_mb,
-                extract_slot_wait_secs,
             }),
             _ => bail!("invalid configuration:\n  - {}", errors.join("\n  - ")),
         }
@@ -244,22 +234,6 @@ fn mermaid_memory_mb(get: Lookup) -> Result<u64, String> {
                 "{MERMAID_MEMORY_MB} must be a whole number of MiB from {} to {}",
                 MERMAID_MEMORY_RANGE.start(),
                 MERMAID_MEMORY_RANGE.end()
-            )
-        })
-}
-
-fn extract_slot_wait_secs(get: Lookup) -> Result<u64, String> {
-    let Some(raw) = value(get, EXTRACT_SLOT_WAIT_SECS) else {
-        return Ok(crate::attachments::extract::DEFAULT_SLOT_WAIT.as_secs());
-    };
-    raw.parse::<u64>()
-        .ok()
-        .filter(|n| EXTRACT_SLOT_WAIT_RANGE.contains(n))
-        .ok_or_else(|| {
-            format!(
-                "{EXTRACT_SLOT_WAIT_SECS} must be a whole number of seconds from {} to {}",
-                EXTRACT_SLOT_WAIT_RANGE.start(),
-                EXTRACT_SLOT_WAIT_RANGE.end()
             )
         })
 }

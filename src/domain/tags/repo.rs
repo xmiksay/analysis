@@ -1,10 +1,10 @@
 //! Data access of `tags`, and the SQL that resolves stored tag arrays.
 
 use chrono::{DateTime, Utc};
-use sea_orm::sea_query::{LockType, OnConflict};
+use sea_orm::sea_query::LockType;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder,
-    QuerySelect, Set,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, PaginatorTrait,
+    QueryFilter, QueryOrder, QuerySelect, Set,
 };
 use uuid::Uuid;
 
@@ -58,10 +58,16 @@ pub async fn among(
     q.all(db).await
 }
 
-/// Inserts `t` unless its slug exists (`ON CONFLICT DO NOTHING`, waiting for
-/// a concurrent insert of it to end): `None` then.
-pub async fn insert_new(db: &impl ConnectionTrait, t: TagModel) -> Result<Option<TagModel>, DbErr> {
-    let am = tag::ActiveModel {
+/// The number of tags of the space.
+pub async fn count(db: &impl ConnectionTrait, space_id: Uuid) -> Result<u64, DbErr> {
+    tag::Entity::find()
+        .filter(tag::Column::SpaceId.eq(space_id))
+        .count(db)
+        .await
+}
+
+pub async fn insert(db: &impl ConnectionTrait, t: TagModel) -> Result<TagModel, DbErr> {
+    tag::ActiveModel {
         space_id: Set(t.space_id),
         slug: Set(t.slug),
         name: Set(t.name),
@@ -69,16 +75,9 @@ pub async fn insert_new(db: &impl ConnectionTrait, t: TagModel) -> Result<Option
         color: Set(t.color),
         created_at: Set(t.created_at),
         updated_at: Set(t.updated_at),
-    };
-    let mut rows = tag::Entity::insert(am)
-        .on_conflict(
-            OnConflict::columns([tag::Column::SpaceId, tag::Column::Slug])
-                .do_nothing()
-                .to_owned(),
-        )
-        .exec_with_returning_many(db)
-        .await?;
-    Ok(rows.pop())
+    }
+    .insert(db)
+    .await
 }
 
 /// Stores the merged fields of `t`.

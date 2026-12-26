@@ -25,14 +25,15 @@ use crate::ingest::{Slot, off_runtime};
 
 /// Extractions at once in this process (pdfium serializes its calls anyway).
 pub const SLOTS: usize = 2;
-/// How long a document waits for a slot unless [`set_slot_wait`] says otherwise.
+/// How long a document waits for a slot unless [`set_slot_wait`] says otherwise
+/// (only the tests do).
 pub const DEFAULT_SLOT_WAIT: Duration = Duration::from_secs(10);
 
 /// The slot wait in milliseconds: process-wide like the slots it waits for.
 static SLOT_WAIT_MS: AtomicU64 = AtomicU64::new(DEFAULT_SLOT_WAIT.as_millis() as u64);
 
-/// Sets how long a document waits for a slot (`ANALYSIS__EXTRACT_SLOT_WAIT_SECS`,
-/// set at start).
+/// Sets how long a document waits for a slot: the integration tests raise it, since
+/// their parallel uploads queue far longer than production traffic.
 pub fn set_slot_wait(wait: Duration) {
     let ms = u64::try_from(wait.as_millis()).unwrap_or(u64::MAX);
     SLOT_WAIT_MS.store(ms, Ordering::Relaxed);

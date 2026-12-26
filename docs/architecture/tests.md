@@ -68,7 +68,9 @@ roles), `races.rs` (concurrent writers: news status vs analysis linking, topic /
 writers referencing them, tag upsert vs delete, a domain-wide refetch vs analyses marking the same news),
 `row_locks.rs` (writes of other rows do not wait for a held row or the space row, same-key upserts converge
 on one row, topic deletes leave no link, concurrent moves / supersedes build no cycle, cap races admit one,
-page versions stay sequential, concurrent ingests store each entry once).
+page versions stay sequential, concurrent ingests store each entry once), `caps.rs` (the 1000 topics / 500 tags per
+space and 100 overview pages per topic: refused beyond, existing ones writable, parallel creates admit one, a new
+tag waits for the space row; the topic detail lists pages without bodies).
 Phase 4 tests are the binary `tests/ingest/` (`Ctx`: a schema, the router, a `Fixture` space, a `Fetcher`
 and `server::Server`, an in-process axum server on 127.0.0.1 serving RSS / Atom / RSS 1.0, ETag + 304, a
 redirect chain, a failing, a slow, an oversized and a gzip-bomb feed, articles, a PDF, a markdown answer,

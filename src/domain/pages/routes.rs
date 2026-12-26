@@ -85,7 +85,8 @@ async fn show_version(
             body = Saved<PageView>),
         (status = 201, description = "Created with its first version", body = Saved<PageView>),
         (status = 422, description = "`validation` (`slug`, `title` / `body` (`required` for a \
-            new page), `summary`, `tags` = `too_many`)", body = ErrorBody),
+            new page), `summary`, `tags` = `too_many`); `too_many_overview_pages` (a new page \
+            beyond 100 per topic)", body = ErrorBody),
     )
 )]
 pub async fn put_page(

@@ -9,7 +9,6 @@ use axum::middleware;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get, post, put};
 use sea_orm::DatabaseConnection;
-use tokio::sync::Semaphore;
 use tower_http::LatencyUnit;
 use tower_http::trace::{DefaultOnResponse, TraceLayer};
 use tracing::Level;
@@ -50,8 +49,9 @@ pub struct AppState {
     pub media_slots: Arc<media::slots::Slots>,
     /// The blob storage (`ANALYSIS__STORAGE_KIND`), if configured.
     pub storage: Option<Storage>,
-    /// Attachment uploads / downloads buffered at once (each up to 50 MiB).
-    pub uploads: Arc<Semaphore>,
+    /// Attachment uploads / downloads buffered at once (each up to 50 MiB),
+    /// per process and per space.
+    pub uploads: Arc<media::slots::Slots>,
     /// `ANALYSIS__TEMP_DIR`: the temporary copies of PDFs being extracted.
     pub temp_dir: std::path::PathBuf,
     /// The PDF renderer of shares and exports (`ANALYSIS__MDCAST_URL`), if configured.
@@ -92,7 +92,7 @@ impl AppState {
             fetcher,
             media_slots: Arc::default(),
             storage: None,
-            uploads: Arc::new(Semaphore::new(attachments::routes::upload::UPLOADS)),
+            uploads: Arc::new(attachments::routes::upload::slots()),
             temp_dir: std::env::temp_dir(),
             pdf: None,
             render: Arc::new(crate::render::Renderer::for_this_binary(
