@@ -6,7 +6,9 @@ use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, Transact
 use uuid::Uuid;
 
 use super::repo::{self, Current, PageModel, PageUpdate, VersionModel};
-use super::{PageView, Target, VersionSummary, VersionView, Write, author, merge_texts};
+use super::{
+    MAX_PAGES_PER_TOPIC, PageView, Target, VersionSummary, VersionView, Write, author, merge_texts,
+};
 use crate::domain::authors::actor;
 use crate::domain::kinds::{LinkFrom, LinkTo, PageKind};
 use crate::domain::links::{self, Source, Target as LinkTarget};
@@ -169,7 +171,8 @@ pub async fn version(
 }
 
 /// Writes a page / review, the fields sent merged over the stored page
-/// (omitted: kept); a new version only when the merged summary or body differs
+/// (omitted: kept; a new overview page beyond [`MAX_PAGES_PER_TOPIC`]: `422
+/// too_many_overview_pages`); a new version only when the merged summary or body differs
 /// from the current version (tags, title and position live on the page, not
 /// the version). Concurrent writes of one page
 /// take turns on its row (see [`lock_page`]): versions stay sequential. Returns the page's
@@ -243,6 +246,13 @@ async fn save(
     };
     let cur = existing.as_ref();
     let (title, summary, body) = merge_texts(&w, kind, cur)?;
+    // Exact: page creates of a topic take turns on its row (`lock_page`).
+    if cur.is_none()
+        && kind == PageKind::Page
+        && repo::count_pages(txn, space_id, t.id).await? >= MAX_PAGES_PER_TOPIC
+    {
+        return Err(AppError::Unprocessable("too_many_overview_pages"));
+    }
     let current_tags = cur.map(|p| p.tags.as_slice());
     let (tags, warnings) = tags::service::merge(txn, space_id, &w.tags, current_tags).await?;
     let position = match (w.position, cur) {

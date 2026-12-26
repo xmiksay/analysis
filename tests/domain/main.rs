@@ -7,6 +7,7 @@ mod common;
 
 mod access;
 mod analyses;
+mod caps;
 mod controls;
 mod deadlocks;
 mod digest_links;

@@ -22,13 +22,13 @@ use crate::{Ctx, field};
 const PARALLEL: usize = 6;
 
 /// A transaction of its own that ran `sql` (`$1` = the space id) and stays open.
-async fn hold(c: &Ctx, sql: &str) -> DatabaseTransaction {
+pub(crate) async fn hold(c: &Ctx, sql: &str) -> DatabaseTransaction {
     let txn = c.db.conn.begin().await.expect("begin");
     run(&txn, c, sql).await;
     txn
 }
 
-async fn run(db: &impl ConnectionTrait, c: &Ctx, sql: &str) {
+pub(crate) async fn run(db: &impl ConnectionTrait, c: &Ctx, sql: &str) {
     let space: Value = c.f.space.id.into();
     db.execute(Statement::from_sql_and_values(
         DbBackend::Postgres,
@@ -41,7 +41,7 @@ async fn run(db: &impl ConnectionTrait, c: &Ctx, sql: &str) {
 
 /// Runs `waiting` while `txn` holds its locks: `free` must finish meanwhile
 /// (within a timeout), then `txn` commits; `waiting` must finish only after.
-async fn waits_for<T>(
+pub(crate) async fn waits_for<T>(
     txn: DatabaseTransaction,
     free: impl Future<Output = ()>,
     waiting: impl Future<Output = T>,
@@ -120,7 +120,6 @@ async fn the_space_row_lock_holds_only_the_space_wide_rules() {
     let txn = hold(&c, "SELECT 1 FROM spaces WHERE id = $1 FOR NO KEY UPDATE").await;
     // Inserts check their foreign key to the space with `KEY SHARE`: no wait.
     let free = async {
-        c.tag("g").await;
         c.news("https://x.cz/2", "N2").await;
         c.ok(
             &format!("/api/news/{news}/topics"),
@@ -266,7 +265,7 @@ async fn concurrent_moves_never_build_a_cycle() {
 }
 
 /// `PARALLEL` creates at one below `cap`: exactly one fits.
-async fn one_fits(c: &Ctx, paths: Vec<(String, Json)>, code: &str) {
+pub(crate) async fn one_fits(c: &Ctx, paths: Vec<(String, Json)>, code: &str) {
     let all = join_all(paths.iter().map(|(p, b)| c.put(p, b.clone()))).await;
     let created = all
         .iter()

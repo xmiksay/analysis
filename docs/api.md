@@ -143,7 +143,8 @@ With the flag, plain-http issuers are allowed on loopback only.
 | 409 | `conflict` | a concurrent write changed a row the request depends on (a constraint it would now break); retry after re-reading |
 | 422 | `validation` | `fields: {field: reason}` (`required`, `too_long`, `invalid`, `mismatch`, `owner_not_allowed`; `unknown`: a body field the input does not have, on the content writes and `PUT /api/space`; content routes add more, see [`api/domain.md`](api/domain.md)) |
 | 410 | `file_deleted` | `GET /api/attachments/{id}/file` of an attachment that keeps no file (a document: markdown only) |
-| 422 | `too_many_feeds`, `too_many_sources`, `too_many_skills`, `too_many_attachments`, `too_many_shares`, `too_many_series` | a new record beyond the space's cap (200 feeds, 500 sources, 200 skills, 1000 attachments, 1000 shares, 1000 series) |
+| 422 | `too_many_feeds`, `too_many_sources`, `too_many_skills`, `too_many_attachments`, `too_many_shares`, `too_many_series`, `too_many_topics`, `too_many_tags` | a new record beyond the space's cap (200 feeds, 500 sources, 200 skills, 1000 attachments, 1000 shares, 1000 series, 1000 topics, 500 tags) |
+| 422 | `too_many_overview_pages` | a new overview page beyond 100 per topic (the review aside) ([`api/domain.md`](api/domain.md)) |
 | 422 | `too_many_grants`, `too_many_follows` | a read grant / follow beyond 100 per space ([`api/spaces.md`](api/spaces.md)) |
 | 422 | `too_many_feed_tokens` | a feed token beyond 20 per member ([`api/feeds.md`](api/feeds.md)) |
 | 422 | `too_many_points` | a points write would take a series past 1 000 000 points ([`api/series.md`](api/series.md)) |

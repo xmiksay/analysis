@@ -9,11 +9,10 @@ use uuid::Uuid;
 
 use super::repo::{self, TagModel};
 use super::soft::{Lookup, TagRef, Warning, normalize, split};
-use super::{SLUG_MAX, Tag, TagInput};
-use crate::domain::UPSERT_ATTEMPTS;
+use super::{MAX_TAGS, SLUG_MAX, Tag, TagInput};
 use crate::error::AppError;
 use crate::patch::Patch;
-use crate::space::slug;
+use crate::space::{self, slug};
 
 /// Every tag of the space, by slug.
 pub async fn list(db: &impl ConnectionTrait, space_id: Uuid) -> Result<Vec<Tag>, AppError> {
@@ -24,8 +23,11 @@ pub async fn list(db: &impl ConnectionTrait, space_id: Uuid) -> Result<Vec<Tag>,
         .collect())
 }
 
-/// Creates tag `slug` or changes the fields sent (merged over the row locked
-/// by key; the slug itself never changes); `true` when created.
+/// Creates tag `slug` or changes the fields sent (merged over the stored row;
+/// the slug itself never changes); `true` when created. An existing tag is
+/// changed under its row lock; a new one is created under the space row's
+/// lock, which makes the count of [`MAX_TAGS`] per space (`422
+/// too_many_tags`) exact.
 pub async fn upsert(
     db: &DatabaseConnection,
     space_id: Uuid,
@@ -34,31 +36,36 @@ pub async fn upsert(
 ) -> Result<(TagModel, bool), AppError> {
     slug::shape(slug, 1, SLUG_MAX).map_err(|reason| AppError::field("slug", reason))?;
     let txn = db.begin().await?;
-    for _ in 0..UPSERT_ATTEMPTS {
-        let now = Utc::now();
-        if let Some(t) = repo::find_for_update(&txn, space_id, slug).await? {
-            let fields = input.merge(Some(&t))?;
-            let t = repo::update(&txn, t, fields, now).await?;
-            txn.commit().await?;
-            return Ok((t, false));
-        }
-        let f = input.merge(None)?;
-        let new = TagModel {
-            space_id,
-            slug: slug.to_string(),
-            name: f.name,
-            description: f.description,
-            color: f.color,
-            created_at: now,
-            updated_at: now,
-        };
-        // `None`: inserted concurrently meanwhile; the next round updates it.
-        if let Some(t) = repo::insert_new(&txn, new).await? {
-            txn.commit().await?;
-            return Ok((t, true));
-        }
+    let mut existing = repo::find_for_update(&txn, space_id, slug).await?;
+    if existing.is_none() {
+        space::service::lock(&txn, space_id).await?;
+        existing = repo::find_for_update(&txn, space_id, slug).await?;
     }
-    Err(AppError::Conflict("conflict"))
+    let now = Utc::now();
+    let saved = match existing {
+        Some(t) => {
+            let fields = input.merge(Some(&t))?;
+            (repo::update(&txn, t, fields, now).await?, false)
+        }
+        None => {
+            let f = input.merge(None)?;
+            if repo::count(&txn, space_id).await? >= MAX_TAGS {
+                return Err(AppError::Unprocessable("too_many_tags"));
+            }
+            let new = TagModel {
+                space_id,
+                slug: slug.to_string(),
+                name: f.name,
+                description: f.description,
+                color: f.color,
+                created_at: now,
+                updated_at: now,
+            };
+            (repo::insert(&txn, new).await?, true)
+        }
+    };
+    txn.commit().await?;
+    Ok(saved)
 }
 
 /// Deletes the tag; the arrays naming it stay as they are (reads skip it).

@@ -57,7 +57,8 @@ pub async fn get(
         (status = 409, description = "`topic_cycle`: the parent is the topic or below it",
             body = ErrorBody),
         (status = 422, description = "`validation` (`slug`, `title`, `description`, `parent` = \
-            `unknown` / `too_deep`, `tags` = `too_many`)", body = ErrorBody),
+            `unknown` / `too_deep`, `tags` = `too_many`); `too_many_topics` (a new topic beyond \
+            1000 per space)", body = ErrorBody),
     )
 )]
 pub async fn put(

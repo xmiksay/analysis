@@ -8509,7 +8509,7 @@ export interface operations {
                     "application/json": components["schemas"]["Tag"];
                 };
             };
-            /** @description `validation` (`slug` (1–40, `[a-z0-9-]`), `name` (1–80), `description` = `too_long` (> 4 KiB), `color` = `invalid`) */
+            /** @description `validation` (`slug` (1–40, `[a-z0-9-]`), `name` (1–80), `description` = `too_long` (> 4 KiB), `color` = `invalid`); `too_many_tags` (a new tag beyond 500 per space) */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -8706,7 +8706,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description `validation` (`slug`, `title`, `description`, `parent` = `unknown` / `too_deep`, `tags` = `too_many`) */
+            /** @description `validation` (`slug`, `title`, `description`, `parent` = `unknown` / `too_deep`, `tags` = `too_many`); `too_many_topics` (a new topic beyond 1000 per space) */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -8803,7 +8803,7 @@ export interface operations {
                     "application/json": components["schemas"]["Saved_PageView"];
                 };
             };
-            /** @description `validation` (`slug`, `title` / `body` (`required` for a new page), `summary`, `tags` = `too_many`) */
+            /** @description `validation` (`slug`, `title` / `body` (`required` for a new page), `summary`, `tags` = `too_many`); `too_many_overview_pages` (a new page beyond 100 per topic) */
             422: {
                 headers: {
                     [name: string]: unknown;
