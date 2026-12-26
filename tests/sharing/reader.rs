@@ -316,3 +316,19 @@ async fn the_search_merges_followed_spaces() {
         [("rs-r".into(), "analysis".into(), "mine".into())]
     );
 }
+
+#[tokio::test]
+async fn a_removed_link_never_joins_its_neighbours_into_one() {
+    let c = Ctx::new("rj").await;
+    let (r, p) = (&c.r, &c.p);
+    let id = "6f9619ff-8b86-d011-b42d-00c04fc964ff";
+    let body = format!(
+        "[alt][](/attachments/{id})(/news/{id}) [x][](/attachments/{id})(/api/spaces) \
+         ![a][](/attachments/{id})(/api/media/k.png)"
+    );
+    c.analysis(p, "a", &body).await;
+    c.trust().await;
+
+    let a = c.json(r, "/api/shared/rj-p/analyses/a").await;
+    assert_eq!(a["body"], "alt x a");
+}

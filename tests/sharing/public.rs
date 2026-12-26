@@ -208,3 +208,20 @@ async fn indexable_spaces_have_canonical_urls_and_a_sitemap() {
         );
     }
 }
+
+#[tokio::test]
+async fn a_removed_link_never_joins_its_neighbours_into_one() {
+    let c = Ctx::new("wj").await;
+    let p = &c.p;
+    let id = "6f9619ff-8b86-d011-b42d-00c04fc964ff";
+    let body = format!(
+        "[alt][](/attachments/{id})(/p/wj-p/../api/spaces) \
+         ![a][](/attachments/{id})(/p/wj-p/../api/media/k.png)"
+    );
+    c.analysis(p, "a", &body).await;
+    c.publish(p, false).await;
+
+    let html = c.web("/p/wj-p/analyses/a").await.text();
+    assert!(!html.contains("/p/wj-p/.."), "{html}");
+    assert!(html.contains("<p>alt a</p>"), "{html}");
+}

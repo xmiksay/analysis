@@ -26,7 +26,8 @@ rows of [`../architecture.md`](../architecture.md#frontend-frontend)).
   `share_news` switch, read per request) — built only here, `src/layering/sharing.rs` checks it —,
   `public(slug)` for the web.
 - `rewrite` (pure): a text's link / image destinations kept, pointed elsewhere or made text, safe inside
-  `<…>`; a `!` that would turn a rewritten link into an image is escaped.
+  `<…>`; a `!` that would turn a rewritten link into an image is escaped; the written text settled (read
+  again until only the destinations it wrote or kept remain).
 - `read/` — `mod`: the shared views of a `Publisher` for a reader (`Style::Reader`) or the web
   (`Style::Web`): tree, topic (with its page summaries), page, analysis (not retracted), list (with its
   summaries), sitemap; `digests` (phase 14): the digest list (summaries rewritten) and a digest (texts

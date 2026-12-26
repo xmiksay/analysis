@@ -303,24 +303,30 @@ impl<R> Plan<R> {
     }
 }
 
-/// Passes of [`settle`] before it gives up on a text.
+/// Passes of [`fixpoint`] before it gives up on a text.
 const SETTLE_PASSES: usize = 8;
 
-/// A written text read again until nothing changes: dropping a link's
-/// syntax joins its neighbours, which can form new constructs (`![a][](/x)(img/…)`
-/// becomes an image). Every image whose destination `keep` refuses becomes
-/// its alt text, every non-public link its label. Each pass only shortens
-/// the text; one that still changes after [`SETTLE_PASSES`] is written as
-/// plain text.
-pub fn settle(mut md: String, keep: impl Fn(&str) -> bool) -> String {
+/// A written text read again by `pass` until nothing changes: dropping a
+/// link's syntax joins its neighbours, which can form new constructs
+/// (`![a][](/x)(img/…)` becomes an image). Each pass only shortens the text;
+/// one that still changes after [`SETTLE_PASSES`] is written as plain text.
+pub fn fixpoint(mut md: String, pass: impl Fn(&str) -> String) -> String {
     for _ in 0..SETTLE_PASSES {
-        let next = plan(&md, |src| keep(src).then(|| src.to_string())).apply(|d| Some(d.clone()));
+        let next = pass(&md);
         if next == md {
             return md;
         }
         md = next;
     }
     escape(&md)
+}
+
+/// [`fixpoint`] of a snapshot: every image whose destination `keep` refuses
+/// becomes its alt text, every non-public link its label.
+pub fn settle(md: String, keep: impl Fn(&str) -> bool) -> String {
+    fixpoint(md, |md| {
+        plan(md, |src| keep(src).then(|| src.to_string())).apply(|d| Some(d.clone()))
+    })
 }
 
 /// `text` as literal markdown inline text: every ASCII punctuation

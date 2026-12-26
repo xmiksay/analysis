@@ -97,7 +97,9 @@ read (`sharing::rewrite`, pure; markdown links and images only, code untouched):
 
 A rewritten destination is written in `<…>` with `<`, `>`, spaces and `\` percent-encoded, so a stored
 URL cannot inject markdown; a `!` right before a rewritten link (the text of a link before it) is escaped,
-so a link never turns into an image.
+so a link never turns into an image. The written text is then read again until it settles: removing a
+link's syntax can join its neighbours into a new link or image (`[a][](/attachments/1)(/news/…)`), and every
+link or image whose destination the rewrite did not write (or keep) becomes its label / alt text.
 
 **In the UI** (phase 11 part B): the owner's Sharing tab of the settings manages all of the above (phase 15:
 also the `share_news` switch, with a hint that only metadata + link of triaged news is shared, never the

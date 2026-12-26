@@ -2,12 +2,16 @@
 //! image destination is kept, pointed elsewhere or turned into its text, as
 //! the caller decides (`read::text`). Markdown links only (inline,
 //! reference, autolinks), as `links::extract` reads them; code is untouched.
+//! The written text is settled: dropping a link's syntax can join its
+//! neighbours into a new link or image (`[a][](/attachments/1)(/news/…)`),
+//! so it is read again until every link and image is one written here.
 
+use std::collections::HashSet;
 use std::ops::Range;
 
 use pulldown_cmark::{Event, LinkType, Parser, Tag, TagEnd};
 
-use crate::shares::snapshot::{escape, options};
+use crate::shares::snapshot::{escape, fixpoint, options};
 
 /// What becomes of one destination.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -49,8 +53,54 @@ fn angle(d: &str) -> String {
 }
 
 /// `md` with each link's destination through `link` and each image's
-/// (outside other images) through `image`.
+/// (outside other images) through `image`, settled.
 pub fn rewrite(
+    md: &str,
+    mut link: impl FnMut(&str) -> Action,
+    mut image: impl FnMut(&str) -> Action,
+) -> String {
+    let (mut links, mut images) = (HashSet::new(), HashSet::new());
+    let out = once(
+        md,
+        |d| allow(&mut links, d, link(d)),
+        |s| allow(&mut images, s, image(s)),
+    );
+    let keep = |ok: bool| if ok { Action::Keep } else { Action::Text };
+    fixpoint(out, |md| {
+        once(
+            md,
+            |d| keep(links.contains(d)),
+            |s| keep(images.contains(s)),
+        )
+    })
+}
+
+/// `action` of destination `d`, the destination it leaves (as read back from
+/// the written text) recorded in `set`.
+fn allow(set: &mut HashSet<String>, d: &str, action: Action) -> Action {
+    match &action {
+        Action::Keep => {
+            set.insert(d.to_string());
+        }
+        Action::Dest(to) => {
+            set.extend(read_back(&angle(to)));
+        }
+        Action::Text => {}
+    }
+    action
+}
+
+/// The destination a reader reads from `<written>` (entities decoded).
+fn read_back(written: &str) -> Option<String> {
+    let md = format!("[x](<{written}>)");
+    Parser::new(&md).find_map(|e| match e {
+        Event::Start(Tag::Link { dest_url, .. }) => Some(dest_url.into_string()),
+        _ => None,
+    })
+}
+
+/// One pass of [`rewrite`].
+fn once(
     md: &str,
     mut link: impl FnMut(&str) -> Action,
     mut image: impl FnMut(&str) -> Action,
@@ -265,6 +315,28 @@ mod tests {
         // Escaped already, or not before a link: left alone.
         assert_eq!(links("\\![c](/topics/a)"), "\\![c](</@pub/topics/a>)");
         assert_eq!(links("[!](/attachments/1) [c]"), "! [c]");
+    }
+
+    #[test]
+    fn links_joined_by_a_removed_link_become_text() {
+        let id = "6f9619ff-8b86-d011-b42d-00c04fc964ff";
+        // `[](/attachments/1)` is dropped and joins `[alt]` and `(/news/…)`.
+        assert_eq!(
+            links(&format!("[alt][](/attachments/1)(/news/{id})")),
+            "alt"
+        );
+        assert_eq!(links("[alt][](/attachments/1)(/api/spaces)"), "alt");
+        // … or `![a]` and a `/p/` path into an image.
+        assert_eq!(links("![a][](/attachments/1)(/p/pub/../api/x)"), "a");
+        // A label's brackets around a removed link.
+        assert_eq!(links("[a [b](/attachments/1) c](/api/x)"), "a b c");
+        // What the rewrite wrote stays, entities included.
+        let md = rewrite(
+            "[a](/x)",
+            |_| Action::Dest("/y?a&amp;b".into()),
+            |_| Action::Keep,
+        );
+        assert_eq!(md, "[a](</y?a&amp;b>)");
     }
 
     #[test]
