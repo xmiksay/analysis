@@ -10,11 +10,10 @@ use uuid::Uuid;
 use crate::domain::digests::repo::DigestModel;
 use crate::domain::digests::service::stored_pages;
 use crate::error::AppError;
+use crate::public_html::{Label, Lang, body_with_links, escape};
 use crate::render::{ChartLayout, Renderer, fences};
-use crate::shares::html::{Lang, body_with_links, escape};
 use crate::shares::snapshot::public_link;
 use crate::sharing::public::digests::markets;
-use crate::sharing::public::html::t;
 use crate::sharing::public::page_text;
 use crate::sharing::read::media;
 
@@ -77,13 +76,13 @@ fn links_html(origin: &str, lang: Lang, d: &DigestModel) -> Result<String, AppEr
         .map(|s| a(&format!("/series/{s}"), s))
         .collect();
     let mut out = String::new();
-    for (key, items) in [
-        ("pages_reviews", pages),
-        ("topic_analyses", analyses),
-        ("series_list", series),
+    for (label, items) in [
+        (Label::PagesReviews, pages),
+        (Label::Analyses, analyses),
+        (Label::SeriesList, series),
     ] {
         if !items.is_empty() {
-            out.push_str(&format!("<h2>{}</h2><ul>{items}</ul>", t(lang, key)));
+            out.push_str(&format!("<h2>{}</h2><ul>{items}</ul>", lang.label(label)));
         }
     }
     Ok(out)

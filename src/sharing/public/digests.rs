@@ -10,14 +10,14 @@ use chrono::{DateTime, Utc};
 use serde::Deserialize;
 
 use super::blocks::{BlockQuery, draw};
-use super::html::{self, Site, date, link, shell, t};
-use super::{html_response, lang, or_gone, page_text, site, with_blocks};
+use super::html::{self, Site, date, link, shell};
+use super::{html_response, or_gone, page_text, site, with_blocks};
 use crate::app::AppState;
 use crate::domain::digests::{DigestsQuery, run_key};
 use crate::domain::series::snapshot::{ChangeUnit, format_change, round_value};
 use crate::error::AppError;
 use crate::extract::Params;
-use crate::shares::html::{Lang, escape};
+use crate::public_html::{Label, Lang, description, escape};
 use crate::sharing::read::{self, Style};
 use crate::sharing::scope;
 use crate::sharing::views::{SharedDigest, SharedDigestItem};
@@ -32,9 +32,12 @@ fn when(at: DateTime<Utc>) -> String {
 
 /// `/p/{slug}/digests`: the latest digests, newest first.
 pub fn list_html(site: &Site, items: &[SharedDigestItem]) -> String {
-    let mut main = format!("<header><h1>{}</h1></header>", t(site.lang, "digests"));
+    let mut main = format!("<header><h1>{}</h1></header>", site.label(Label::Digests));
     if items.is_empty() {
-        main.push_str(&format!("<p class=\"meta\">{}</p>", t(site.lang, "none")));
+        main.push_str(&format!(
+            "<p class=\"meta\">{}</p>",
+            site.label(Label::Nothing)
+        ));
     } else {
         main.push_str("<ul>");
         for d in items {
@@ -46,16 +49,13 @@ pub fn list_html(site: &Site, items: &[SharedDigestItem]) -> String {
                 if d.summary.is_empty() {
                     String::new()
                 } else {
-                    format!(
-                        "<br>{}",
-                        escape(&crate::shares::html::description(&d.summary))
-                    )
+                    format!("<br>{}", escape(&description(&d.summary)))
                 }
             ));
         }
         main.push_str("</ul>");
     }
-    shell(site, "/digests", t(site.lang, "digests"), "", &main)
+    shell(site, "/digests", site.label(Label::Digests), "", &main)
 }
 
 /// A stored markets table as these pages read it: only the fields shown,
@@ -97,10 +97,10 @@ pub(crate) fn markets(lang: Lang, stored: &serde_json::Value) -> String {
     let mut out = format!(
         "<h2>{}</h2><p class=\"meta\">{} {as_of}</p><table><thead><tr><th>{}</th><th>{}</th>\
          <th>1d</th><th>1m</th><th>1y</th></tr></thead><tbody>",
-        t(lang, "markets"),
-        t(lang, "as_of"),
-        t(lang, "series"),
-        t(lang, "last"),
+        lang.label(Label::Markets),
+        lang.label(Label::AsOf),
+        lang.label(Label::Series),
+        lang.label(Label::Last),
     );
     for r in &m.rows {
         let last = match &r.last {
@@ -131,7 +131,7 @@ pub fn digest_html(site: &Site, d: &SharedDigest, body_html: &str) -> String {
     let mut main = format!(
         "<header><p class=\"meta\">{kind} · {when}</p><h1>{title}</h1></header>\
          <article>{body_html}</article>",
-        kind = link(&site.path("/digests"), t(site.lang, "digest")),
+        kind = link(&site.path("/digests"), site.label(Label::Digest)),
         when = when(d.run),
         title = escape(&d.title),
     );
@@ -152,11 +152,11 @@ pub fn digest_html(site: &Site, d: &SharedDigest, body_html: &str) -> String {
             link(&href, a.title.as_deref().unwrap_or(&a.slug))
         })
         .collect();
-    for (key, items) in [("pages", pages), ("topic_analyses", analyses)] {
+    for (label, items) in [(Label::OverviewPages, pages), (Label::Analyses, analyses)] {
         if !items.is_empty() {
             main.push_str(&format!(
                 "<h2>{}</h2><ul><li>{}</li></ul>",
-                t(site.lang, key),
+                site.label(label),
                 items.join("</li><li>")
             ));
         }
@@ -172,7 +172,7 @@ pub async fn list(
     Path(space): Path<String>,
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
-    let lang = lang(&headers);
+    let lang = Lang::from_headers(&headers);
     let r = async {
         let p = scope::public(&state.db, &space).await?;
         let q = DigestsQuery {
@@ -192,7 +192,7 @@ pub async fn digest(
     Path((space, run)): Path<(String, String)>,
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
-    let lang = lang(&headers);
+    let lang = Lang::from_headers(&headers);
     let r = async {
         let p = scope::public(&state.db, &space).await?;
         let d = read::digest(&state.db, &p, &Style::Web, &run).await?;

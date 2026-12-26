@@ -9,9 +9,8 @@ use crate::domain::series::service::snapshot as snapshots;
 use crate::domain::series::snapshot::SeriesSnapshotQuery;
 use crate::domain::series::snapshot_cache::SnapshotCache;
 use crate::error::AppError;
+use crate::public_html::{Label, Lang};
 use crate::render::Renderer;
-use crate::shares::html::Lang;
-use crate::sharing::public::html::t;
 use crate::space::repo::SpaceModel;
 
 /// The Atom document of `s` (served on `origin`), labels in `lang`.
@@ -38,7 +37,7 @@ pub async fn atom(
     }
     let feed = atom::Feed {
         id: format!("{origin}/digests"),
-        title: format!("{} — {}", s.name, t(lang, "digests")),
+        title: format!("{} — {}", s.name, lang.label(Label::Digests)),
         // A merge write of an older run moves its `updated_at`, not its place.
         updated: latest
             .iter()

@@ -48,7 +48,7 @@ pub fn references(md: &str) -> Vec<String> {
             }
         }
     }
-    for f in fences::find(md, options()) {
+    for f in fences::find(md) {
         if f.kind == RenderKind::Chart {
             push(chart_ref(&f.body));
         }
@@ -118,7 +118,7 @@ pub async fn chart_shared(
     }
     let texts = content::texts_containing(db, p.id(), &needles, CANDIDATES).await?;
     let in_text = texts.iter().any(|t| {
-        fences::find(t, options())
+        fences::find(t)
             .iter()
             .any(|f| f.kind == RenderKind::Chart && f.body.trim_end() == source.trim_end())
     });
@@ -128,7 +128,7 @@ pub async fn chart_shared(
 /// The chart / mermaid blocks of a shared text (the public pages draw them
 /// as images, by index).
 pub fn blocks(md: &str) -> Vec<Fence> {
-    fences::find(md, options())
+    fences::find(md)
 }
 
 /// Block `i` of a shared text drawn with the publisher's series (a chart in `layout`).

@@ -6,18 +6,18 @@
 //! must not outlive a shared cache) and the PDF for a while.
 
 use axum::Router;
-use axum::extract::{Path, Request, State};
-use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
-use axum::middleware::{self, Next};
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::middleware;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get};
 
-use super::html::{self, Lang, Page};
+use super::html::{self, Page};
 use super::routes::pdf_response;
 use super::service::public::{self, Pdf};
 use crate::app::AppState;
 use crate::error::AppError;
-use crate::host::Site;
+use crate::public_html::{self as kit, Label, Lang};
 
 /// A frozen image never changes under its SHA-256, but a revoke must take
 /// effect: browsers only, for a day.
@@ -36,67 +36,21 @@ pub fn router(state: AppState) -> Router<AppState> {
     Router::new()
         .route("/s/", any(not_found))
         .nest("/s", s)
-        .layer(middleware::from_fn_with_state(state, base_only))
+        .layer(middleware::from_fn_with_state(state, kit::base_only))
+        .layer(middleware::map_response(kit::noindex))
 }
 
 async fn not_found() -> AppError {
     AppError::NotFound
 }
 
-/// 404 on every host but the base host; `noindex` on every answer.
-async fn base_only(State(state): State<AppState>, req: Request, next: Next) -> Response {
-    let site = crate::auth::request_authority(&req).and_then(|a| state.hosts.classify(&a));
-    let mut res = if site == Some(Site::Base) {
-        next.run(req).await
-    } else {
-        AppError::NotFound.into_response()
-    };
-    res.headers_mut().insert(
-        "x-robots-tag",
-        HeaderValue::from_static("noindex, nofollow"),
-    );
-    res
-}
-
-fn lang(headers: &HeaderMap) -> Lang {
-    Lang::from_accept(
-        headers
-            .get(header::ACCEPT_LANGUAGE)
-            .and_then(|v| v.to_str().ok()),
-    )
-}
-
 fn html_response(status: StatusCode, body: String) -> Response {
-    let mut res = (status, body).into_response();
-    let h = res.headers_mut();
-    h.insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static("text/html; charset=utf-8"),
-    );
-    if let Ok(csp) = HeaderValue::from_str(&html::CSP) {
-        h.insert(header::CONTENT_SECURITY_POLICY, csp);
-    }
-    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    res
+    kit::html_response(status, body, &html::CSP, "no-store")
 }
 
 /// The page of an unknown, revoked or expired link.
 fn gone(lang: Lang) -> Response {
-    let (title, text) = match lang {
-        Lang::Cs => (
-            "Odkaz neexistuje",
-            "Tento odkaz neexistuje, vypršel nebo byl zrušen.",
-        ),
-        Lang::En => (
-            "Link not found",
-            "This link does not exist, has expired or was revoked.",
-        ),
-    };
-    let body = format!(
-        "<!doctype html>\n<html><head><meta charset=\"utf-8\">\
-<meta name=\"robots\" content=\"noindex, nofollow\"><title>{title}</title></head>\
-<body><h1>{title}</h1><p>{text}</p></body></html>\n"
-    );
+    let body = kit::not_found_page(lang.label(Label::LinkGone), lang.label(Label::LinkGoneText));
     html_response(StatusCode::NOT_FOUND, body)
 }
 
@@ -105,7 +59,7 @@ async fn page(
     Path(token): Path<String>,
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
-    let lang = lang(&headers);
+    let lang = Lang::from_headers(&headers);
     let s = match public::open(&state.db, &token).await {
         Ok(s) => s,
         Err(AppError::NotFound) => return Ok(gone(lang)),

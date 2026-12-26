@@ -141,6 +141,9 @@ Phase 11 tests (`tests/sharing/`, `tests/mcp/shared.rs`, `tests/migration_sharin
 tests): [`architecture/sharing.md`](sharing.md#tests). Phase 15 (shared news): `tests/sharing/news.rs`,
 `tests/mcp/shared.rs` (`list_news` / `get_news` with `space`), `tests/migration_share_news.rs`, the role rows
 `roles_sharing.rs`, unit tests `sharing/public/news.rs`, `sharing/public/html_tests.rs` (the index's link).
+The public HTML kit (`public_html/`): unit tests of the labels and `Lang::from_headers` (`lang.rs`), the
+description (`markdown.rs`), the style's CSP hash and the document head (`mod.rs`); the share page and the
+`/p/` pages keep theirs (`shares/html_tests.rs`, `sharing/public/*_tests.rs`).
 Phase 14 A tests: `tests/domain/digests.rs` (the merge upsert by run in any RFC 3339 form, validation, the
 list newest first with `from` / `to` / `limit`, delete, the markets table frozen at each write and kept
 otherwise, an older stored table passed through as written, the `refs` a digest keeps of its images and charts,

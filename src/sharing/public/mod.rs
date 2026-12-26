@@ -16,9 +16,9 @@ pub mod html;
 mod news;
 
 use axum::Router;
-use axum::extract::{Path, Request, State};
+use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
-use axum::middleware::{self, Next};
+use axum::middleware;
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{any, get};
 use uuid::Uuid;
@@ -26,10 +26,9 @@ use uuid::Uuid;
 use self::html::Site;
 use crate::app::AppState;
 use crate::error::AppError;
-use crate::host::Site as HostSite;
+use crate::public_html::{self as kit, Lang};
 use crate::render::RenderKind;
 use crate::render::fences;
-use crate::shares::html::Lang;
 use crate::shares::service::origin::analysis_text;
 use crate::sharing::read::{self, Style, media};
 use crate::sharing::scope::{self, Publisher};
@@ -71,71 +70,31 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route("/p", any(not_found))
         .route("/p/", any(not_found))
         .nest("/p", p)
-        .layer(middleware::from_fn_with_state(state, base_only))
-}
-
-/// 404 (JSON) on every host but the base host.
-async fn base_only(State(state): State<AppState>, req: Request, next: Next) -> Response {
-    let site = crate::auth::request_authority(&req).and_then(|a| state.hosts.classify(&a));
-    if site == Some(HostSite::Base) {
-        next.run(req).await
-    } else {
-        AppError::NotFound.into_response()
-    }
+        .layer(middleware::from_fn_with_state(state, kit::base_only))
 }
 
 async fn not_found(headers: HeaderMap) -> Response {
-    gone(lang(&headers))
-}
-
-fn lang(headers: &HeaderMap) -> Lang {
-    Lang::from_accept(
-        headers
-            .get(header::ACCEPT_LANGUAGE)
-            .and_then(|v| v.to_str().ok()),
-    )
-}
-
-fn robots(res: &mut Response, indexable: bool) {
-    let v = if indexable {
-        "index, follow"
-    } else {
-        "noindex, nofollow"
-    };
-    res.headers_mut()
-        .insert("x-robots-tag", HeaderValue::from_static(v));
+    gone(Lang::from_headers(&headers))
 }
 
 fn html_response(body: String, indexable: bool) -> Response {
-    let mut res = body.into_response();
-    let h = res.headers_mut();
-    h.insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static("text/html; charset=utf-8"),
-    );
-    if let Ok(csp) = HeaderValue::from_str(&html::CSP) {
-        h.insert(header::CONTENT_SECURITY_POLICY, csp);
-    }
-    h.insert(header::CACHE_CONTROL, HeaderValue::from_static(CACHE_PAGE));
+    let mut res = kit::html_response(StatusCode::OK, body, &html::CSP, CACHE_PAGE);
     // The labels follow `Accept-Language`: a shared cache keys on it.
-    h.insert(header::VARY, HeaderValue::from_static("accept-language"));
-    robots(&mut res, indexable);
+    res.headers_mut()
+        .insert(header::VARY, HeaderValue::from_static("accept-language"));
+    kit::robots(&mut res, indexable);
     res
 }
 
 /// The page of anything unknown, private or not shared.
 fn gone(lang: Lang) -> Response {
-    let mut res = (StatusCode::NOT_FOUND, html::not_found(lang)).into_response();
-    let h = res.headers_mut();
-    h.insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static("text/html; charset=utf-8"),
+    let mut res = kit::html_response(
+        StatusCode::NOT_FOUND,
+        html::not_found(lang),
+        &html::CSP,
+        "no-store",
     );
-    if let Ok(csp) = HeaderValue::from_str(&html::CSP) {
-        h.insert(header::CONTENT_SECURITY_POLICY, csp);
-    }
-    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    robots(&mut res, false);
+    kit::robots(&mut res, false);
     res
 }
 
@@ -185,7 +144,7 @@ async fn index(
     Path(space): Path<String>,
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
-    let lang = lang(&headers);
+    let lang = Lang::from_headers(&headers);
     let r = async {
         let p = scope::public(&state.db, &space).await?;
         let topics = read::topics(&state.db, &p).await?;
@@ -213,7 +172,7 @@ async fn topic(
     Path((space, slug)): Path<(String, String)>,
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
-    let lang = lang(&headers);
+    let lang = Lang::from_headers(&headers);
     let r = async {
         let p = scope::public(&state.db, &space).await?;
         let d = read::topic(&state.db, &p, &Style::Web, &slug).await?;
@@ -249,7 +208,7 @@ async fn page(
     Path((space, slug, page)): Path<(String, String, String)>,
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
-    let lang = lang(&headers);
+    let lang = Lang::from_headers(&headers);
     let r = async {
         let p = scope::public(&state.db, &space).await?;
         let pg = read::page(&state.db, &p, &Style::Web, &slug, &page).await?;
@@ -278,7 +237,7 @@ async fn analysis(
     Path((space, slug)): Path<(String, String)>,
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
-    let lang = lang(&headers);
+    let lang = Lang::from_headers(&headers);
     let r = async {
         let p = scope::public(&state.db, &space).await?;
         let a = read::analysis(&state.db, &p, &Style::Web, &slug).await?;
@@ -299,7 +258,7 @@ async fn sitemap(
     Path(space): Path<String>,
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
-    let lang = lang(&headers);
+    let lang = Lang::from_headers(&headers);
     let r = async {
         let p = scope::public(&state.db, &space).await?;
         if !p.indexable() {

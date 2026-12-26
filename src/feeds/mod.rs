@@ -30,7 +30,7 @@ use utoipa::ToSchema;
 
 use crate::app::AppState;
 use crate::error::ErrorBody;
-use crate::shares::html::Lang;
+use crate::public_html::{self as kit, Lang};
 use crate::space::scope::FeedReader;
 
 /// Digests in the Atom feed.
@@ -78,22 +78,11 @@ fn limited(state: &AppState, reader: &FeedReader) -> Result<(), Response> {
     Err(res)
 }
 
-fn lang(headers: &HeaderMap) -> Lang {
-    Lang::from_accept(
-        headers
-            .get(header::ACCEPT_LANGUAGE)
-            .and_then(|v| v.to_str().ok()),
-    )
-}
-
 fn with_headers(mut res: Response, content_type: &'static str, cache: &'static str) -> Response {
     let h = res.headers_mut();
     h.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
-    h.insert(
-        "x-robots-tag",
-        HeaderValue::from_static("noindex, nofollow"),
-    );
+    kit::robots(&mut res, false);
     res
 }
 
@@ -107,7 +96,8 @@ async fn atom_feed(
     }
     let s = &reader.0.space;
     let origin = state.hosts.space_url(&s.slug);
-    match service::atom(&state.db, &state.render, s, &origin, lang(&headers)).await {
+    let lang = Lang::from_headers(&headers);
+    match service::atom(&state.db, &state.render, s, &origin, lang).await {
         Ok(xml) => {
             let mut res = with_headers(
                 xml.into_response(),

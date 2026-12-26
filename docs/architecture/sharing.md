@@ -44,8 +44,9 @@ rows of [`../architecture.md`](../architecture.md#frontend-frontend)).
 - `public/` — `mod`: `/p/{space}/…`, base host only, blocks drawn on request, `Vary: Accept-Language`
   on the pages; `digests` (phase 14): `/p/{space}/digests`, `…/digests/{run}` (its links, the markets
   table) and its blocks, the pages' HTML pure (`digests_tests.rs`); `news` (phase 15): `/p/{space}/news`
-  (the 50 latest shared items linking to their originals; its HTML pure, unit-tested in the file); `html`: the pages, pure — the share page's renderer `shares::html::body_with`, its own
-  CSS hash in a strict CSP, robots / canonical, the sitemap.
+  (the 50 latest shared items linking to their originals; its HTML pure, unit-tested in the file); `html`: the pages, pure, on the kit of the share page
+  (`crate::public_html`: renderer, shell, labels) — its own CSS rules and hash in a strict CSP, robots /
+  canonical, the sitemap.
 
 A `/@{own slug}/…` link is stored as an own link (`links.to_space = ''`, `links::service::replace`), so
 it counts as a backlink like `/…`.

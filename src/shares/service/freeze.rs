@@ -166,7 +166,7 @@ async fn blocks(
     space_id: Uuid,
     md: &str,
 ) -> Result<(String, HashMap<String, Bytes>, Vec<ShareWarning>), AppError> {
-    let found = fences::find(md, snapshot::options());
+    let found = fences::find(md);
     let mut drawn = Vec::with_capacity(found.len());
     for f in &found {
         // A frozen image is the wide drawing: PDFs and shares are not phone-sized.
