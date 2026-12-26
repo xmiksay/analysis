@@ -8,8 +8,9 @@
 use axum::http::{Method, StatusCode};
 use serde_json::json;
 
+use crate::common::PUBLIC_URL;
 use crate::common::request::req;
-use crate::common::{PUBLIC_URL, Scratch};
+use crate::common::scratch::Scratch;
 use crate::{Ctx, page_path, renderer};
 
 /// An analysis with one frozen image.
@@ -67,7 +68,8 @@ async fn a_share_pdf_is_rendered_once_and_kept() {
     assert_eq!(again.body, res.body);
     assert_eq!(c.stub.renders(), 1);
     assert_eq!(
-        c.count("SELECT count(*) AS n FROM share_documents").await,
+        c.db.scalar::<i64>("SELECT count(*) AS n FROM share_documents")
+            .await,
         1
     );
 
@@ -78,7 +80,8 @@ async fn a_share_pdf_is_rendered_once_and_kept() {
         .await;
     assert_eq!(r.status, StatusCode::OK);
     assert_eq!(
-        c.count("SELECT count(*) AS n FROM share_documents").await,
+        c.db.scalar::<i64>("SELECT count(*) AS n FROM share_documents")
+            .await,
         0
     );
     let third = c.public(&pdf).await;
@@ -98,7 +101,8 @@ async fn concurrent_first_downloads_store_one_document() {
         assert_eq!(res.status, StatusCode::OK);
     }
     assert_eq!(
-        c.count("SELECT count(*) AS n FROM share_documents").await,
+        c.db.scalar::<i64>("SELECT count(*) AS n FROM share_documents")
+            .await,
         1
     );
     let stored = c.public(&pdf).await.body;
@@ -121,8 +125,14 @@ async fn members_export_the_current_version() {
     assert_eq!(r.assets.len(), 1);
     assert!(r.markdown.contains("Text with a link."));
     // Nothing kept: no share, no document, the image fetched in memory only.
-    assert_eq!(c.count("SELECT count(*) AS n FROM shares").await, 0);
-    assert_eq!(c.count("SELECT count(*) AS n FROM blobs").await, 0);
+    assert_eq!(
+        c.db.scalar::<i64>("SELECT count(*) AS n FROM shares").await,
+        0
+    );
+    assert_eq!(
+        c.db.scalar::<i64>("SELECT count(*) AS n FROM blobs").await,
+        0
+    );
     let missing = c
         .call(Method::GET, "/api/export/pdf?kind=analysis&key=zz", None)
         .await;
@@ -155,7 +165,8 @@ async fn a_failing_or_missing_service_is_503_without_detail() {
         assert_eq!(res.json(), json!({"code": "pdf_unavailable"}));
     }
     assert_eq!(
-        c.count("SELECT count(*) AS n FROM share_documents").await,
+        c.db.scalar::<i64>("SELECT count(*) AS n FROM share_documents")
+            .await,
         0
     );
 
@@ -201,17 +212,7 @@ async fn a_private_mdcast_url_needs_no_private_endpoints_flag() {
 
 /// The SHA-256 of the share's stored PDF.
 async fn stored_pdf(c: &Ctx) -> String {
-    use sea_orm::ConnectionTrait;
-    let row =
-        c.db.conn
-            .query_one(sea_orm::Statement::from_string(
-                c.db.conn.get_database_backend(),
-                "SELECT sha256 FROM share_documents",
-            ))
-            .await
-            .expect("query")
-            .expect("a document");
-    row.try_get("", "sha256").expect("sha256")
+    c.db.scalar("SELECT sha256 FROM share_documents").await
 }
 
 #[tokio::test]
@@ -258,13 +259,15 @@ async fn a_refresh_during_the_first_download_records_nothing() {
     // The download gets its bytes; they are not kept for the new snapshot.
     assert_eq!(res.status, StatusCode::OK);
     assert_eq!(
-        c.count("SELECT count(*) AS n FROM share_documents").await,
+        c.db.scalar::<i64>("SELECT count(*) AS n FROM share_documents")
+            .await,
         0
     );
     assert_eq!(c.public(&pdf).await.status, StatusCode::OK);
     assert_eq!(c.stub.renders(), 2);
     assert_eq!(
-        c.count("SELECT count(*) AS n FROM share_documents").await,
+        c.db.scalar::<i64>("SELECT count(*) AS n FROM share_documents")
+            .await,
         1
     );
 }

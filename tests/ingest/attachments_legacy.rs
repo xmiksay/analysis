@@ -7,7 +7,6 @@ use axum::http::{Method, StatusCode};
 
 use crate::Ctx;
 use crate::attachments::{call, exec, upload};
-use crate::media_store::count;
 use crate::pdf_pages::REPORT;
 
 const CORRUPT: &[u8] = b"%PDF-1.4\nnot really a pdf";
@@ -75,12 +74,13 @@ async fn uploading_a_failed_pdf_again_extracts_it_in_place() {
         "{md}"
     );
     assert_eq!(
-        count(&c, "SELECT count(*) FROM attachment_figures").await,
+        c.db.scalar::<i64>("SELECT count(*) FROM attachment_figures")
+            .await,
         1
     );
     // The PDF's blob row is held by nothing now: the GC's.
     let held = "SELECT count(*) FROM attachments WHERE blob_sha256 IS NOT NULL";
-    assert_eq!(count(&c, held).await, 0);
+    assert_eq!(c.db.scalar::<i64>(held).await, 0);
     let file = call(
         &c,
         &app,
@@ -94,7 +94,10 @@ async fn uploading_a_failed_pdf_again_extracts_it_in_place() {
     let res = upload(&c, &app, "third.pdf", REPORT, &[]).await;
     assert_eq!(res.status, StatusCode::OK);
     assert_eq!(res.json()["markdown"], a["markdown"]);
-    assert_eq!(count(&c, "SELECT count(*) FROM attachments").await, 1);
+    assert_eq!(
+        c.db.scalar::<i64>("SELECT count(*) FROM attachments").await,
+        1
+    );
 }
 
 #[tokio::test]
@@ -117,7 +120,10 @@ async fn a_failing_retry_leaves_the_legacy_row() {
     assert_eq!(a["extract_status"], "failed");
     assert_eq!(a["extract_error"], "processing interrupted");
     assert!(a["file_deleted_at"].is_null());
-    assert_eq!(count(&c, "SELECT count(*) FROM attachments").await, 1);
+    assert_eq!(
+        c.db.scalar::<i64>("SELECT count(*) FROM attachments").await,
+        1
+    );
 }
 
 #[tokio::test]

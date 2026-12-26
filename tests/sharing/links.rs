@@ -2,7 +2,6 @@
 //! resolved with the reader's permission at read time, plain text in a share.
 
 use axum::http::{Method, StatusCode};
-use sea_orm::{ConnectionTrait, Statement};
 use serde_json::json;
 
 use super::Ctx;
@@ -52,15 +51,11 @@ async fn cross_space_links_are_recorded_and_resolved_when_read() {
     );
     // Stored with the target space; no backlink in the own space.
     let row =
-        c.db.conn
-            .query_one(Statement::from_string(
-                c.db.conn.get_database_backend(),
-                "SELECT count(*) FILTER (WHERE to_space = 'lx-p') AS cross, \
+        c.db.row(
+            "SELECT count(*) FILTER (WHERE to_space = 'lx-p') AS cross, \
                count(*) FILTER (WHERE to_space = '') AS own FROM links",
-            ))
-            .await
-            .expect("query")
-            .expect("row");
+        )
+        .await;
     assert_eq!(row.try_get::<i64>("", "cross").expect("cross"), 4);
     assert_eq!(row.try_get::<i64>("", "own").expect("own"), 0);
     // `/@lx-p/topics/t` is not a link to the own topic `t`.
@@ -146,15 +141,11 @@ async fn a_link_to_the_own_space_by_slug_is_an_own_link() {
     )
     .await;
     let row =
-        c.db.conn
-            .query_one(Statement::from_string(
-                c.db.conn.get_database_backend(),
-                "SELECT count(*) FILTER (WHERE to_space = '') AS own, \
+        c.db.row(
+            "SELECT count(*) FILTER (WHERE to_space = '') AS own, \
                  count(*) FILTER (WHERE to_space <> '') AS cross FROM links",
-            ))
-            .await
-            .expect("query")
-            .expect("row");
+        )
+        .await;
     assert_eq!(row.try_get::<i64>("", "own").expect("own"), 1);
     assert_eq!(row.try_get::<i64>("", "cross").expect("cross"), 0);
     let a = c.json(r, "/api/analyses/a").await;

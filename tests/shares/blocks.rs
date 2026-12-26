@@ -65,7 +65,11 @@ async fn blocks_are_frozen_as_svg_images() {
         created["warnings"],
         json!([{"code": "render_failed", "value": "Chart: unknown series `nope`"}])
     );
-    assert_eq!(c.count("SELECT count(*) AS n FROM share_images").await, 2);
+    assert_eq!(
+        c.db.scalar::<i64>("SELECT count(*) AS n FROM share_images")
+            .await,
+        2
+    );
 
     // Served from the base host as SVG, the CSP of images unchanged.
     for f in &frozen {
@@ -108,7 +112,10 @@ async fn the_export_renders_blocks_too() {
     assert_eq!(r.assets.len(), 2);
     assert!(r.markdown.contains("Chart unavailable"), "{}", r.markdown);
     assert!(r.assets.entries().all(|(k, _)| k.ends_with(".svg")));
-    assert_eq!(c.count("SELECT count(*) AS n FROM blobs").await, 0);
+    assert_eq!(
+        c.db.scalar::<i64>("SELECT count(*) AS n FROM blobs").await,
+        0
+    );
 }
 
 #[tokio::test]
@@ -146,7 +153,10 @@ async fn a_block_that_fails_for_a_moment_is_not_frozen() {
         res.text()
     );
     assert_eq!(res.json()["code"], "render_busy");
-    assert_eq!(c.count("SELECT count(*) AS n FROM shares").await, 0);
+    assert_eq!(
+        c.db.scalar::<i64>("SELECT count(*) AS n FROM shares").await,
+        0
+    );
     let res = c
         .call(Method::GET, "/api/export/pdf?kind=analysis&key=a", None)
         .await;

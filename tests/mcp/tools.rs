@@ -128,11 +128,11 @@ async fn every_tool_happy_path() {
     for (tool, args, path) in parity {
         assert_eq!(
             e.ok(tool, args).await,
-            c.get(&path).await,
+            c.json(&path).await,
             "{tool} = GET {path}"
         );
     }
-    let news_rest = c.get(&format!("/api/news/{id}")).await;
+    let news_rest = c.json(&format!("/api/news/{id}")).await;
     let news_mcp = e.ok("get_news", json!({"id": id})).await;
     assert_eq!(
         without(news_mcp, &["updated_at"]),
@@ -306,7 +306,7 @@ async fn writes_merge() {
     assert_eq!(cleared["description"], "", "null clears");
     assert_eq!(cleared["tags"], json!([]), "[] empties");
     assert_eq!(cleared["position"], 3);
-    let rest = c.get("/api/topics/t").await;
+    let rest = c.json("/api/topics/t").await;
     assert_eq!(rest["topic"]["title"], "T2");
 }
 

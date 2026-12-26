@@ -1,7 +1,6 @@
 //! Tags: CRUD, unknown tags dropped with warnings on every kind, soft deletes.
 
 use axum::http::StatusCode;
-use sea_orm::{ConnectionTrait, Statement};
 use serde_json::{Value, json};
 
 use crate::{Ctx, code, field, keys, tag_slugs};
@@ -218,16 +217,8 @@ async fn unknown_tags_are_dropped_with_warnings() {
 
 /// The stored `tags` array of the row of `table` matching `cond`.
 async fn stored(c: &Ctx, table: &str, cond: &str) -> Vec<String> {
-    let row =
-        c.db.conn
-            .query_one(Statement::from_string(
-                c.db.conn.get_database_backend(),
-                format!("SELECT tags FROM {table} WHERE {cond}"),
-            ))
-            .await
-            .expect("query")
-            .expect("row");
-    row.try_get_by_index(0).expect("tags")
+    c.db.scalar(&format!("SELECT tags FROM {table} WHERE {cond}"))
+        .await
 }
 
 #[tokio::test]

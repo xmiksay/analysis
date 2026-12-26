@@ -13,7 +13,6 @@ use serde_json::{Value, json};
 use crate::Ctx;
 use crate::common::TestResponse;
 use crate::common::request::{multipart, req};
-use crate::media_store::count;
 
 /// A raster image by its signature (stored as a file).
 pub const PNG: &[u8] = b"\x89PNG\r\n\x1a\n image bytes";
@@ -135,8 +134,11 @@ async fn uploads_are_typed_by_their_bytes_and_deduplicated() {
     assert_eq!(again.status, StatusCode::OK, "{}", again.text());
     let again = again.json();
     assert_eq!((&again["id"], &again["title"]), (&a["id"], &a["title"]));
-    assert_eq!(count(&c, "SELECT count(*) FROM attachments").await, 1);
-    assert_eq!(count(&c, "SELECT count(*) FROM blobs").await, 0);
+    assert_eq!(
+        c.db.scalar::<i64>("SELECT count(*) FROM attachments").await,
+        1
+    );
+    assert_eq!(c.db.scalar::<i64>("SELECT count(*) FROM blobs").await, 0);
 
     // HTML by its start or its name, sanitized into markdown.
     let page = b"<!DOCTYPE html><title>T</title><script>alert(1)</script>\
@@ -157,7 +159,7 @@ async fn uploads_are_typed_by_their_bytes_and_deduplicated() {
     assert_eq!(img["content_type"], "image/png");
     assert_eq!(img["extract_status"], "none");
     assert!(img["markdown"].is_null() && img["file_deleted_at"].is_null());
-    assert_eq!(count(&c, "SELECT count(*) FROM blobs").await, 1);
+    assert_eq!(c.db.scalar::<i64>("SELECT count(*) FROM blobs").await, 1);
     // Anything else is refused, whatever its name; nothing is created.
     for (name, bytes) in [
         ("x.pdf", &b"\x00\x01binary"[..]),
@@ -171,8 +173,11 @@ async fn uploads_are_typed_by_their_bytes_and_deduplicated() {
     }
     let empty = upload(&c, &app, "blank.md", b" \n\n", &[]).await;
     assert_eq!(empty.json()["fields"]["file"], "no readable content");
-    assert_eq!(count(&c, "SELECT count(*) FROM attachments").await, 4);
-    assert_eq!(count(&c, "SELECT count(*) FROM blobs").await, 1);
+    assert_eq!(
+        c.db.scalar::<i64>("SELECT count(*) FROM attachments").await,
+        4
+    );
+    assert_eq!(c.db.scalar::<i64>("SELECT count(*) FROM blobs").await, 1);
 }
 
 #[tokio::test]
@@ -203,7 +208,10 @@ async fn uploads_respect_the_limits() {
     let over = vec![b'a'; analysis::attachments::routes::upload::BODY_MAX + 10];
     let res = upload(&c, &app, "over.txt", &over, &[]).await;
     assert_eq!(res.json()["fields"]["file"], "too_large", "{}", res.text());
-    assert_eq!(count(&c, "SELECT count(*) FROM attachments").await, 0);
+    assert_eq!(
+        c.db.scalar::<i64>("SELECT count(*) FROM attachments").await,
+        0
+    );
 
     // 1000 per space: a new one is refused, known bytes still answer.
     let kept = created(&c, &app, "kept.txt", b"kept").await;
@@ -340,5 +348,5 @@ async fn deletes_release_the_blob() {
         .await
         .expect("gc");
     assert_eq!(done.rows, 1);
-    assert_eq!(count(&c, "SELECT count(*) FROM blobs").await, 0);
+    assert_eq!(c.db.scalar::<i64>("SELECT count(*) FROM blobs").await, 0);
 }

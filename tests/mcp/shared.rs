@@ -45,7 +45,7 @@ async fn read_tools_take_a_followed_space() {
         let mut args = args;
         args["space"] = json!("mcp-pub");
         let got = v.ok(tool, args.clone()).await;
-        assert_eq!(got, c.get(path).await, "{tool} = GET {path}");
+        assert_eq!(got, c.json(path).await, "{tool} = GET {path}");
         // A space it does not follow, and an unknown one: not found alike.
         for other in ["mcp-hidden", "mcp-nope"] {
             args["space"] = json!(other);
@@ -122,7 +122,7 @@ async fn news_tools_take_a_followed_space() {
 
     let id = sharing::shared_news(&c.db.conn, p.id, "Shared gadgets").await;
     let list = v.ok("list_news", json!({"space": "mcp-npub"})).await;
-    assert_eq!(list, c.get("/api/shared/mcp-npub/news").await);
+    assert_eq!(list, c.json("/api/shared/mcp-npub/news").await);
     assert_eq!(list["total"], 1, "{list}");
     assert!(list["items"][0].get("article_markdown").is_none(), "{list}");
     let one = v
@@ -131,7 +131,10 @@ async fn news_tools_take_a_followed_space() {
             json!({"space": "mcp-npub", "id": id.to_string()}),
         )
         .await;
-    assert_eq!(one, c.get(&format!("/api/shared/mcp-npub/news/{id}")).await);
+    assert_eq!(
+        one,
+        c.json(&format!("/api/shared/mcp-npub/news/{id}")).await
+    );
     assert_eq!(one["title"], "Shared gadgets");
     let e = v
         .err(

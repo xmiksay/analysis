@@ -178,17 +178,9 @@ async fn series_crud_merge_and_topics() {
         c.delete("/api/series/cpi").await.status,
         StatusCode::NOT_FOUND
     );
-    let left =
-        c.db.conn
-            .query_one(sea_orm::Statement::from_string(
-                c.db.conn.get_database_backend(),
-                "SELECT count(*) AS n FROM series_points",
-            ))
-            .await
-            .expect("q")
-            .expect("row");
     assert_eq!(
-        left.try_get::<i64>("", "n").expect("n"),
+        c.db.scalar::<i64>("SELECT count(*) AS n FROM series_points")
+            .await,
         0,
         "points cascade"
     );

@@ -6,21 +6,15 @@ mod common;
 
 use analysis::migration::{Migrator, MigratorTrait};
 use common::TestDb;
-use sea_orm::{ConnectionTrait, Statement};
+use sea_orm::ConnectionTrait;
 
 /// `title:status:article_status` of every item, by title.
 async fn articles(db: &TestDb) -> String {
-    db.conn
-        .query_one(Statement::from_string(
-            db.conn.get_database_backend(),
-            "SELECT string_agg(title || ':' || status || ':' || article_status \
+    db.scalar(
+        "SELECT string_agg(title || ':' || status || ':' || article_status \
                || ':' || article_attempts, ',' ORDER BY title) AS a FROM news",
-        ))
-        .await
-        .expect("query")
-        .expect("row")
-        .try_get::<String>("", "a")
-        .expect("a")
+    )
+    .await
 }
 
 #[tokio::test]

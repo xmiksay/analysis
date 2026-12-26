@@ -97,6 +97,88 @@ async fn supersedes(
     }
 }
 
+/// The link sets of a write: `None` keeps the stored ones; the merged tags and
+/// the tags dropped from them.
+struct Resolved {
+    topic_ids: Option<Vec<Uuid>>,
+    news_ids: Option<Vec<Uuid>>,
+    tags: Vec<String>,
+    warnings: Vec<Warning>,
+}
+
+/// Resolves the topics (locked `FOR KEY SHARE`), the tags and the news (locked)
+/// sent, in the lock order; 422 when the analysis would be left without a
+/// topic or a news item is unknown.
+async fn resolve_links(
+    txn: &impl ConnectionTrait,
+    space_id: Uuid,
+    input: &AnalysisInput,
+    cur: Option<&AnalysisModel>,
+) -> Result<Resolved, AppError> {
+    // The links sent replace the stored ones (`None`: kept).
+    let topic_ids = match &input.topics {
+        Patch::Value(t) if !t.is_empty() => {
+            let linked = topics::service::for_link(txn, space_id, "topics", t).await?;
+            Some(linked.iter().map(|t| t.id).collect::<Vec<_>>())
+        }
+        Patch::Missing if cur.is_some() => None,
+        _ => return Err(AppError::field("topics", "required")),
+    };
+    if let (None, Some(a)) = (&topic_ids, cur)
+        && repo::topic_ids(txn, space_id, a.id).await?.is_empty()
+    {
+        return Err(AppError::field("topics", "required"));
+    }
+    let current_tags = cur.map(|a| a.tags.as_slice());
+    let (tags, warnings) = tags::service::merge(txn, space_id, &input.tags, current_tags).await?;
+    let news_ids = match &input.news {
+        Patch::Value(n) => {
+            let mut ids = n.clone();
+            ids.sort_unstable();
+            ids.dedup();
+            let known = news::repo::lock_ids(txn, space_id, ids.clone()).await?;
+            if known.len() != ids.len() {
+                return Err(AppError::field("news", "unknown"));
+            }
+            Some(ids)
+        }
+        Patch::Null => Some(Vec::new()),
+        Patch::Missing => None,
+    };
+    Ok(Resolved {
+        topic_ids,
+        news_ids,
+        tags,
+        warnings,
+    })
+}
+
+/// The supersede bookkeeping of a saved write with `status`: its `target`
+/// becomes `superseded` (a retracted write releases it instead), and the
+/// `previous` target, when it changed, is restored (see [`restore`]).
+async fn apply_supersede(
+    txn: &impl ConnectionTrait,
+    space_id: Uuid,
+    target: Option<&AnalysisModel>,
+    previous: Option<Uuid>,
+    status: AnalysisStatus,
+    now: DateTime<Utc>,
+) -> Result<(), AppError> {
+    match target {
+        Some(t) if status != AnalysisStatus::Retracted => {
+            let (from, to) = (AnalysisStatus::Active, AnalysisStatus::Superseded);
+            repo::transition(txn, space_id, t.id, from, to, now).await?;
+        }
+        // A retracted analysis releases its target (it may have held it before).
+        Some(t) => restore(txn, space_id, t.id).await?,
+        None => {}
+    }
+    if let Some(prev) = previous.filter(|p| Some(*p) != target.map(|t| t.id)) {
+        restore(txn, space_id, prev).await?;
+    }
+    Ok(())
+}
+
 /// Creates the analysis `slug` or changes the fields and link sets sent
 /// (merged over the stored record, omitted ones kept); `true` when it was
 /// created, and the warnings (dropped tags, links that do not resolve).
@@ -124,36 +206,12 @@ pub async fn upsert(
     let existing = find(&txn, space_id, &slug).await?;
     let cur = existing.as_ref();
     let fields = input.merge(cur)?;
-    // The links sent replace the stored ones (`None`: kept).
-    let topic_ids = match &input.topics {
-        Patch::Value(t) if !t.is_empty() => {
-            let linked = topics::service::for_link(&txn, space_id, "topics", t).await?;
-            Some(linked.iter().map(|t| t.id).collect::<Vec<_>>())
-        }
-        Patch::Missing if cur.is_some() => None,
-        _ => return Err(AppError::field("topics", "required")),
-    };
-    if let (None, Some(a)) = (&topic_ids, cur)
-        && repo::topic_ids(&txn, space_id, a.id).await?.is_empty()
-    {
-        return Err(AppError::field("topics", "required"));
-    }
-    let current_tags = cur.map(|a| a.tags.as_slice());
-    let (tags, warnings) = tags::service::merge(&txn, space_id, &input.tags, current_tags).await?;
-    let news_ids = match &input.news {
-        Patch::Value(n) => {
-            let mut ids = n.clone();
-            ids.sort_unstable();
-            ids.dedup();
-            let known = news::repo::lock_ids(&txn, space_id, ids.clone()).await?;
-            if known.len() != ids.len() {
-                return Err(AppError::field("news", "unknown"));
-            }
-            Some(ids)
-        }
-        Patch::Null => Some(Vec::new()),
-        Patch::Missing => None,
-    };
+    let Resolved {
+        topic_ids,
+        news_ids,
+        tags,
+        warnings,
+    } = resolve_links(&txn, space_id, &input, cur).await?;
     let target = supersedes(&txn, space_id, &slug, &input.supersedes, cur).await?;
     let id = cur.map_or_else(Uuid::new_v4, |a| a.id);
     if let Some(t) = &target {
@@ -220,18 +278,7 @@ pub async fn upsert(
         news::repo::mark_analyzed(&txn, space_id, ids, Utc::now()).await?;
     }
 
-    match &target {
-        Some(t) if status != AnalysisStatus::Retracted => {
-            let (from, to) = (AnalysisStatus::Active, AnalysisStatus::Superseded);
-            repo::transition(&txn, space_id, t.id, from, to, now).await?;
-        }
-        // A retracted analysis releases its target (it may have held it before).
-        Some(t) => restore(&txn, space_id, t.id).await?,
-        None => {}
-    }
-    if let Some(prev) = previous.filter(|p| Some(*p) != target.as_ref().map(|t| t.id)) {
-        restore(&txn, space_id, prev).await?;
-    }
+    apply_supersede(&txn, space_id, target.as_ref(), previous, status, now).await?;
     // Last in the lock order: the record's link rows.
     let from = LinkSource {
         kind: LinkFrom::Analysis,

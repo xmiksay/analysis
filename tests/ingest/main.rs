@@ -37,18 +37,15 @@ use analysis::ingest::{Fetcher, articles as worker};
 use analysis::storage::Storage;
 use axum::Router;
 use axum::http::{Method, StatusCode};
-use common::request::req;
-use common::seed::Fixture;
-use common::{Scratch, TestDb, TestResponse};
+use common::scratch::Scratch;
 use sea_orm::ConnectionTrait;
 use serde_json::{Value, json};
 use server::Server;
 
-/// A test schema, the router, one space with a member per role and a feed server.
+/// The core [`common::ctx::Ctx`] (a test schema, the router, one space with a
+/// member per role; requests as its editor) and a feed server.
 pub struct Ctx {
-    pub db: TestDb,
-    pub app: Router,
-    pub f: Fixture,
+    pub core: common::ctx::Ctx,
     pub srv: Server,
     pub fetcher: Fetcher,
     /// An `fs` blob storage of this test (not in `app`: see [`Ctx::app_stored`]).
@@ -56,16 +53,20 @@ pub struct Ctx {
     pub scratch: Scratch,
 }
 
+impl std::ops::Deref for Ctx {
+    type Target = common::ctx::Ctx;
+
+    fn deref(&self) -> &Self::Target {
+        &self.core
+    }
+}
+
 impl Ctx {
     pub async fn new(slug: &str) -> Self {
-        let db = TestDb::new().await;
-        let app = db.app();
-        let f = Fixture::new(&db.conn, slug).await;
+        let core = common::ctx::Ctx::new(slug).await;
         let scratch = Scratch::new(slug);
         Self {
-            db,
-            app,
-            f,
+            core,
             srv: Server::start().await,
             fetcher: Fetcher::new(true).expect("fetcher"),
             storage: scratch.storage(),
@@ -76,22 +77,6 @@ impl Ctx {
     /// The router with this test's blob storage.
     pub fn app_stored(&self) -> Router {
         self.db.app_with_storage(self.storage.clone())
-    }
-
-    /// A request as the space's editor.
-    pub async fn call(&self, method: Method, path: &str, body: Option<Value>) -> TestResponse {
-        let mut r = req(method, &self.f.host(), path).session(&self.f.editor.session);
-        if let Some(b) = body {
-            r = r.json(b);
-        }
-        r.send(&self.app).await
-    }
-
-    /// `GET path` → 200 JSON.
-    pub async fn json(&self, path: &str) -> Value {
-        let res = self.call(Method::GET, path, None).await;
-        assert_eq!(res.status, StatusCode::OK, "GET {path}: {}", res.text());
-        res.json()
     }
 
     /// Creates the feed of this server's `path`; returns its id.

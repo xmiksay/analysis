@@ -6,7 +6,7 @@ mod common;
 
 use analysis::migration::{Migrator, MigratorTrait};
 use common::TestDb;
-use sea_orm::{ConnectionTrait, Statement};
+use sea_orm::ConnectionTrait;
 
 /// `m20261229_000001_sharing` rolled back drops the grants and follows, the
 /// spaces' visibility columns and the cross-space links (the own links stay);
@@ -47,29 +47,21 @@ async fn sharing_rolls_back() {
     }
     db.roll_back_through("m20261229_000001_sharing").await;
     let row = db
-        .conn
-        .query_one(Statement::from_string(
-            db.conn.get_database_backend(),
+        .row(
             "SELECT to_regclass('space_grants') IS NULL AND to_regclass('space_follows') IS NULL \
                AS gone, (SELECT count(*) FROM links) AS links, \
                (SELECT count(*) FROM information_schema.columns WHERE table_schema = current_schema() \
                  AND table_name = 'spaces' AND column_name = 'visibility') AS columns",
-        ))
-        .await
-        .expect("query")
-        .expect("row");
+        )
+        .await;
     assert!(row.try_get::<bool>("", "gone").expect("gone"));
     assert_eq!(row.try_get::<i64>("", "links").expect("links"), 1);
     assert_eq!(row.try_get::<i64>("", "columns").expect("columns"), 0);
     Migrator::up(&db.conn, None).await.expect("up again");
-    let row = db
-        .conn
-        .query_one(Statement::from_string(
-            db.conn.get_database_backend(),
-            "SELECT bool_and(visibility = 'private' AND NOT indexable) AS private FROM spaces",
-        ))
+    assert!(
+        db.scalar::<bool>(
+            "SELECT bool_and(visibility = 'private' AND NOT indexable) AS private FROM spaces"
+        )
         .await
-        .expect("query")
-        .expect("row");
-    assert!(row.try_get::<bool>("", "private").expect("private"));
+    );
 }

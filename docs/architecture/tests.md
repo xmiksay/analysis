@@ -26,6 +26,10 @@ database, so a catalog check (`pg_class`, `information_schema`) names the test's
 tests: `/proc/thread-self/schedstat`).
 `TestDb::app()` gives the full router; tests that never touch the database use `common::app_without_db()`
 (lazy pool to a closed port, no schema). `common::get` / `common::send` send one request through the router in-process.
+`TestDb::scalar::<T>(sql)` (the first column of the one row), `row` and `rows` (`common/sql.rs`) read the
+schema below the API. `common::ctx::Ctx` is the core of the binaries' `Ctx` (a schema, the router and a `Fixture`
+space; `call` as its editor, `json`: `GET` → 200 JSON): `domain` and `mcp` add their helpers to it, `ingest` and
+`shares` wrap it (`Deref`), `sharing` (two spaces) uses its `call` / `ok_json`.
 
 Phase 2 tests live in one binary, `tests/access/` (one link step): `common::request::req` sends a request
 with `Host` and a session cookie (+ the page's `Origin` on mutations) or a Bearer token; `common::seed`
@@ -52,8 +56,8 @@ review, analysis and news item seeded per space) in `roles_domain.rs`, its phase
 the router with an `fs` storage, a text attachment marked extracted with one figure per space) in
 `roles_attachments.rs`.
 
-Phase 3 tests are the binary `tests/domain/` (`Ctx`: a schema, the router and a `Fixture` space; requests as
-its editor): `topics.rs` (tree CRUD, cycles, depth, delete rules), `sources.rs` (relevance per exact
+Phase 3 tests are the binary `tests/domain/` (`Ctx`: the core `common::ctx::Ctx` — a schema, the router and a
+`Fixture` space; requests as its editor): `topics.rs` (tree CRUD, cycles, depth, delete rules), `sources.rs` (relevance per exact
 domain, the defaults without a record, list filter), `news.rs` (canonical dedup, ignore rule, triage, status changes, filters), `analyses.rs` (merge
 upsert, links, supersede / restore, filters), `merge.rs` (per kind: omitted kept, `null` cleared / reset,
 `[]` emptied, required on create; the triage with `status`; no version for an unchanged page / review),
@@ -71,7 +75,7 @@ on one row, topic deletes leave no link, concurrent moves / supersedes build no 
 page versions stay sequential, concurrent ingests store each entry once), `caps.rs` (the 1000 topics / 500 tags per
 space and 100 overview pages per topic: refused beyond, existing ones writable, parallel creates admit one, a new
 tag waits for the space row; the topic detail lists pages without bodies).
-Phase 4 tests are the binary `tests/ingest/` (`Ctx`: a schema, the router, a `Fixture` space, a `Fetcher`
+Phase 4 tests are the binary `tests/ingest/` (`Ctx`: the core `common::ctx::Ctx`, a `Fetcher`
 and `server::Server`, an in-process axum server on 127.0.0.1 serving RSS / Atom / RSS 1.0, ETag + 304, a
 redirect chain, a failing, a slow, an oversized and a gzip-bomb feed, articles, a PDF, a markdown answer,
 a heavy page, a feed with full content and an entry bomb — `pages.rs`): `feeds.rs` (upsert / validation / delete keeping
@@ -90,7 +94,7 @@ the 500 cap, the domain-wide refetch of the exact domain, space isolation), `med
 (the image proxy against `media_pages.rs`: registration, serving, the signature check; a feed with too many
 images refused and disabled, the size cap after the rewrite, raw HTML and nested images, a refused redirect,
 `no-store` failures), `media_store.rs` (phase 8, `images: store` with a per-test `fs` storage
-under Cargo's `target/tmp` — `common::Scratch`, `Ctx::app_stored`: queued at registration, stored by the
+under Cargo's `target/tmp` — `common::scratch::Scratch`, `Ctx::app_stored`: queued at registration, stored by the
 worker — one blob for three URLs of equal bytes —, svg / HTML / oversize recorded `failed`, served from the
 storage with `ETag` and `304` and no upstream request (the test server's image hit counter), a missing
 object served through the proxy and stored again, `store` without a storage = proxy, switching a source to
@@ -117,7 +121,7 @@ migration applied once), injects a failing last migration (`up_locked_with`: not
 forth (a `store` source becomes `proxy`, a `pdf` article source `null`) and checks that the sources migration keeps the phase 3 relevance rows. `src/layering/` (unit tests) checks
 the layering rule over the sources, that `ingest::convert` stays self-contained (`layering/converter.rs`) and
 that reads across spaces go through `sharing::scope` only (`layering/sharing.rs`).
-Phase 9 tests are the binary `tests/shares/` (`Ctx`: a schema, a space, an `fs` storage and the router
+Phase 9 tests are the binary `tests/shares/` (`Ctx`: the core `common::ctx::Ctx` — requests as its viewer —, an `fs` storage and the router
 with the stub renderer; `stub.rs`: an in-process server on 127.0.0.1 serving images and standing in for
 mdcast-server — `/v1/render` with the 409 blob negotiation, `/v1/blobs`, a failure switch): `api.rs`
 (snapshots: record links as text, media and figures frozen, external / unreadable images as alt text with

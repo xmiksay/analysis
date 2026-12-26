@@ -6,20 +6,14 @@ use analysis::migration::{
     self, DbErr, MigrationName, MigrationTrait, Migrator, MigratorTrait, SchemaManager, async_trait,
 };
 use common::TestDb;
-use sea_orm::{ConnectionTrait, Statement};
+use sea_orm::ConnectionTrait;
 
 #[tokio::test]
 async fn unaccent_is_available_in_public() {
     let db = TestDb::new().await;
     let row = db
-        .conn
-        .query_one(Statement::from_string(
-            db.conn.get_database_backend(),
-            "SELECT public.unaccent('Příliš žluťoučký kůň') AS t",
-        ))
-        .await
-        .expect("query")
-        .expect("one row");
+        .row("SELECT public.unaccent('Příliš žluťoučký kůň') AS t")
+        .await;
     let t: String = row.try_get("", "t").expect("text column");
     assert_eq!(t, "Prilis zlutoucky kun");
 }
@@ -106,14 +100,8 @@ async fn concurrent_runs_apply_each_migration_once() {
     a.expect("first run");
     b.expect("second run");
     let row = db
-        .conn
-        .query_one(Statement::from_string(
-            db.conn.get_database_backend(),
-            "SELECT count(*) AS n, count(DISTINCT version) AS d FROM seaql_migrations",
-        ))
-        .await
-        .expect("query")
-        .expect("row");
+        .row("SELECT count(*) AS n, count(DISTINCT version) AS d FROM seaql_migrations")
+        .await;
     let n: i64 = row.try_get("", "n").expect("count");
     let d: i64 = row.try_get("", "d").expect("distinct");
     let all = i64::try_from(Migrator::migrations().len()).expect("small");
@@ -156,17 +144,14 @@ async fn a_failed_run_leaves_no_trace() {
         .await
         .expect_err("the injected migration fails");
     assert!(format!("{err:#}").contains("injected failure"), "{err:#}");
-    let row = db
-        .conn
-        .query_one(Statement::from_string(
-            db.conn.get_database_backend(),
+    assert_eq!(
+        db.scalar::<i64>(
             "SELECT count(*) AS n FROM pg_class c JOIN pg_namespace s ON s.oid = c.relnamespace \
-             WHERE s.nspname = current_schema()",
-        ))
-        .await
-        .expect("query")
-        .expect("row");
-    assert_eq!(row.try_get::<i64>("", "n").expect("count"), 0);
+             WHERE s.nspname = current_schema()"
+        )
+        .await,
+        0
+    );
 
     migration::up_locked(db.connect_options())
         .await
@@ -210,15 +195,12 @@ async fn source_relevance_rows_become_sources() {
     Migrator::up(&db.conn, None).await.expect("up");
 
     let rows = db
-        .conn
-        .query_all(Statement::from_string(
-            db.conn.get_database_backend(),
+        .rows(
             "SELECT domain, relevance, fetch_articles, try_md_variant, cardinality(include) AS inc, \
                user_agent IS NULL AS no_ua, created_at = updated_at AS same \
              FROM sources ORDER BY domain",
-        ))
-        .await
-        .expect("sources");
+        )
+        .await;
     let got: Vec<(String, String, bool, bool, i32, bool, bool)> = rows
         .iter()
         .map(|r| {
@@ -248,28 +230,17 @@ async fn source_relevance_rows_become_sources() {
             ),
         ]
     );
-    let overrides = db
-        .conn
-        .query_one(Statement::from_string(
-            db.conn.get_database_backend(),
-            "SELECT to_regclass('topic_source_relevance') IS NULL AS gone",
-        ))
-        .await
-        .expect("query")
-        .expect("row");
-    assert!(overrides.try_get::<bool>("", "gone").expect("gone"));
+    assert!(
+        db.scalar::<bool>("SELECT to_regclass('topic_source_relevance') IS NULL AS gone")
+            .await
+    );
 
     db.roll_back_through("m20261221_000001_sources").await;
-    let back = db
-        .conn
-        .query_one(Statement::from_string(
-            db.conn.get_database_backend(),
-            "SELECT count(*) AS n FROM source_relevance",
-        ))
-        .await
-        .expect("query")
-        .expect("row");
-    assert_eq!(back.try_get::<i64>("", "n").expect("count"), 2);
+    assert_eq!(
+        db.scalar::<i64>("SELECT count(*) AS n FROM source_relevance")
+            .await,
+        2
+    );
 }
 
 /// `m20261225_000001_blobs` rolled back turns `store` sources into `proxy`
@@ -289,17 +260,8 @@ async fn store_sources_become_proxy_on_rollback() {
         .await
         .expect("a store source");
     db.roll_back_through("m20261225_000001_blobs").await;
-    let row = db
-        .conn
-        .query_one(Statement::from_string(
-            db.conn.get_database_backend(),
-            "SELECT images FROM sources",
-        ))
-        .await
-        .expect("query")
-        .expect("row");
     assert_eq!(
-        row.try_get::<String>("", "images").expect("images"),
+        db.scalar::<String>("SELECT images FROM sources").await,
         "proxy"
     );
     Migrator::up(&db.conn, None).await.expect("up again");
@@ -328,15 +290,11 @@ async fn pdf_articles_lose_their_source_on_rollback() {
         .expect("a PDF article");
     db.roll_back_through("m20261226_000001_attachments").await;
     let row = db
-        .conn
-        .query_one(Statement::from_string(
-            db.conn.get_database_backend(),
+        .row(
             "SELECT article_source, article_markdown, \
                (SELECT count(*) FROM links) AS links FROM news",
-        ))
-        .await
-        .expect("query")
-        .expect("row");
+        )
+        .await;
     let source: Option<String> = row.try_get("", "article_source").expect("source");
     assert_eq!(source, None);
     assert_eq!(
@@ -372,14 +330,8 @@ async fn shares_roll_back() {
         .expect("a share");
     db.roll_back_through("m20261227_000001_shares").await;
     let row = db
-        .conn
-        .query_one(Statement::from_string(
-            db.conn.get_database_backend(),
-            "SELECT to_regclass('shares') IS NULL AS gone, (SELECT count(*) FROM blobs) AS blobs",
-        ))
-        .await
-        .expect("query")
-        .expect("row");
+        .row("SELECT to_regclass('shares') IS NULL AS gone, (SELECT count(*) FROM blobs) AS blobs")
+        .await;
     assert!(row.try_get::<bool>("", "gone").expect("gone"));
     assert_eq!(row.try_get::<i64>("", "blobs").expect("blobs"), 1);
     Migrator::up(&db.conn, None).await.expect("up again");

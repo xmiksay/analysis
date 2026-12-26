@@ -34,8 +34,8 @@ async fn upsert_skill_creates_and_merges() {
         .ok("upsert_skill", json!({"slug": "triage", "name": "Triage"}))
         .await;
     assert_eq!(same["version_id"], merged["version_id"]);
-    assert_eq!(c.get("/api/skills/triage").await, same);
-    assert_eq!(c.get("/api/skills/triage/versions").await["total"], 2);
+    assert_eq!(c.json("/api/skills/triage").await, same);
+    assert_eq!(c.json("/api/skills/triage/versions").await["total"], 2);
 
     // Validation as REST; a viewer does not see the tool.
     let err = e

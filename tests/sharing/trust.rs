@@ -1,7 +1,7 @@
 //! Grants, follows, visibility: their lifecycle, the caps, the cascades.
 
 use axum::http::{Method, StatusCode};
-use sea_orm::{ConnectionTrait, Statement};
+use sea_orm::ConnectionTrait;
 use serde_json::json;
 
 use super::Ctx;
@@ -250,20 +250,6 @@ async fn trust_is_for_owners_in_person() {
     assert_eq!(token.status, StatusCode::OK);
 }
 
-/// Count the rows of `sql` (a `SELECT count(*)`).
-async fn count(c: &Ctx, sql: &str) -> i64 {
-    let row =
-        c.db.conn
-            .query_one(Statement::from_string(
-                c.db.conn.get_database_backend(),
-                sql,
-            ))
-            .await
-            .expect("count")
-            .expect("row");
-    row.try_get_by_index::<i64>(0).expect("count")
-}
-
 #[tokio::test]
 async fn grants_and_follows_are_capped_at_100() {
     let c = Ctx::new("tc").await;
@@ -325,7 +311,15 @@ async fn deleting_a_space_ends_its_grants_and_follows() {
         )
         .await;
     assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.text());
-    assert_eq!(count(&c, "SELECT count(*) FROM space_grants").await, 0);
-    assert_eq!(count(&c, "SELECT count(*) FROM space_follows").await, 0);
+    assert_eq!(
+        c.db.scalar::<i64>("SELECT count(*) FROM space_grants")
+            .await,
+        0
+    );
+    assert_eq!(
+        c.db.scalar::<i64>("SELECT count(*) FROM space_follows")
+            .await,
+        0
+    );
     assert_eq!(c.json(&c.r, "/api/sharing/follows").await["total"], 0);
 }

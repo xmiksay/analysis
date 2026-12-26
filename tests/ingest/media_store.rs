@@ -8,7 +8,6 @@ use analysis::media::store;
 use analysis::storage::{self, Storage};
 use axum::Router;
 use axum::http::{Method, StatusCode};
-use sea_orm::{ConnectionTrait, Statement};
 use serde_json::{Value, json};
 
 use crate::Ctx;
@@ -23,13 +22,8 @@ pub type Row = (String, Option<String>, Option<String>, Option<String>);
 /// Every media row, by URL.
 pub async fn rows(c: &Ctx) -> Vec<Row> {
     let rows =
-        c.db.conn
-            .query_all(Statement::from_string(
-                c.db.conn.get_database_backend(),
-                "SELECT url, store_status, store_error, blob_sha256 FROM media ORDER BY url",
-            ))
-            .await
-            .expect("media rows");
+        c.db.rows("SELECT url, store_status, store_error, blob_sha256 FROM media ORDER BY url")
+            .await;
     rows.iter()
         .map(|r| {
             let url: String = r.try_get("", "url").expect("url");
@@ -42,19 +36,6 @@ pub async fn rows(c: &Ctx) -> Vec<Row> {
             )
         })
         .collect()
-}
-
-pub async fn count(c: &Ctx, sql: &str) -> i64 {
-    let row =
-        c.db.conn
-            .query_one(Statement::from_string(
-                c.db.conn.get_database_backend(),
-                sql,
-            ))
-            .await
-            .expect("query")
-            .expect("one row");
-    row.try_get_by_index(0).expect("count")
 }
 
 /// The `/api/media/{key}` of the image `alt` in the news item's article.
@@ -141,7 +122,7 @@ async fn store_sources_serve_their_images_from_the_storage() {
             (Some("failed"), Some(why), None)
         );
     }
-    assert_eq!(count(&c, "SELECT count(*) FROM blobs").await, 1);
+    assert_eq!(c.db.scalar::<i64>("SELECT count(*) FROM blobs").await, 1);
     let key = storage::blob_key(c.f.space.id, &sha);
     assert_eq!(c.storage.get(&key).await.expect("object").as_ref(), PNG);
 
@@ -268,5 +249,5 @@ async fn switching_to_store_queues_registered_and_failed_images() {
     c.fetch_articles().await;
     assert_eq!(store_all(&c, &c.storage).await, 3);
     assert_eq!(failed(&rows(&c).await), 3);
-    assert_eq!(count(&c, "SELECT count(*) FROM blobs").await, 1);
+    assert_eq!(c.db.scalar::<i64>("SELECT count(*) FROM blobs").await, 1);
 }

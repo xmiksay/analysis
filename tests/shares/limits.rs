@@ -34,8 +34,10 @@ async fn an_expired_share_is_gone_for_members_too() {
     assert_eq!(list["total"], 0);
     assert_eq!(list["items"], json!([]));
     // Not revived: still expired, still 404 in public.
-    let live = c
-        .count("SELECT count(*) AS n FROM shares WHERE expires_at IS NULL OR expires_at > now()")
+    let live =
+        c.db.scalar::<i64>(
+            "SELECT count(*) AS n FROM shares WHERE expires_at IS NULL OR expires_at > now()",
+        )
         .await;
     assert_eq!(live, 0);
     assert_eq!(
@@ -74,7 +76,10 @@ async fn a_snapshot_over_2_mib_is_refused() {
         res.text()
     );
     assert_eq!(res.json()["fields"]["key"], "too_large");
-    assert_eq!(c.count("SELECT count(*) AS n FROM shares").await, 0);
+    assert_eq!(
+        c.db.scalar::<i64>("SELECT count(*) AS n FROM shares").await,
+        0
+    );
 }
 
 #[tokio::test]
@@ -99,7 +104,11 @@ async fn images_beyond_50_mib_are_left_out() {
     let md = created["share"]["markdown"].as_str().expect("md");
     assert_eq!(md.matches("](img/").count(), 10, "{md}");
     assert!(md.ends_with("b10"), "{md}");
-    assert_eq!(c.count("SELECT count(*) AS n FROM share_images").await, 10);
+    assert_eq!(
+        c.db.scalar::<i64>("SELECT count(*) AS n FROM share_images")
+            .await,
+        10
+    );
     const { assert!(stub::BIG * 10 <= analysis::shares::MAX_IMAGE_BYTES) };
 }
 
