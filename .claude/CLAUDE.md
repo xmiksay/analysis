@@ -62,7 +62,8 @@ Everything goes through `make` (`make help` lists targets). `CARGO_BUILD_JOBS=4`
   (connections, transactions, `DbErr`, the enum derives); no globs. Repos are plain data access over
   `&impl ConnectionTrait` (they work inside a transaction). A **service** holds the rules, validation, transactions and lock order, no HTTP types. **Routes** are axum only: extractors, wire DTOs, call the service. The **MCP** tools
   (`src/mcp/`, a route layer) call the REST handlers with extractors built from the tool arguments. The unit test `src/layering/` fails on
-  a violation. Migrations use the sea-orm-migration schema builder; raw SQL only for what it cannot express,
+  a violation. Repositories use the SeaORM query builders; raw SQL (`Statement`, `repo_util::Sql`) only for what
+  SeaORM cannot express (e.g. recursive CTEs, `FOR … SKIP LOCKED`, window functions), each with a one-line why. Migrations use the sea-orm-migration schema builder; raw SQL only for what it cannot express,
   each with a one-line why.
 - Migrations are append-only once released (a `v*` tag, or deployed anywhere). Before the first release a
   migration may be rewritten in place only if `pg_dump --schema-only` of a migrated database stays identical,
