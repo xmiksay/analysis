@@ -1,8 +1,10 @@
 //! Data access of the trust between spaces: grants, follows, the public
 //! spaces; [`content`]: what a publisher shares (its visible records, the
-//! texts an image or chart must come from, its news URLs, the sitemap).
+//! texts an image or chart must come from, its news URLs, the sitemap);
+//! [`news`]: the news it shares (phase 15).
 
 pub mod content;
+pub mod news;
 
 use chrono::{DateTime, Utc};
 use sea_orm::{ConnectionTrait, FromQueryResult};
@@ -37,13 +39,14 @@ pub struct PeerRow {
     pub description: String,
     pub visibility: Visibility,
     pub indexable: bool,
+    pub share_news: bool,
     /// When the grant / follow was made (the directory: the space's creation).
     pub created_at: DateTime<Utc>,
     /// A grant exists (follows: publisher → reader; grants: whether followed).
     pub flag: bool,
 }
 
-const PEER: &str = "s.id, s.slug, s.name, s.description, s.visibility, s.indexable";
+const PEER: &str = "s.id, s.slug, s.name, s.description, s.visibility, s.indexable, s.share_news";
 
 /// The publisher's grants: each reader, and whether it follows.
 pub async fn grants(db: &impl ConnectionTrait, publisher: Uuid) -> anyhow::Result<Vec<PeerRow>> {

@@ -21,6 +21,7 @@ pub struct Publisher {
     description: String,
     visibility: Visibility,
     indexable: bool,
+    share_news: bool,
 }
 
 impl Publisher {
@@ -48,6 +49,11 @@ impl Publisher {
     pub fn indexable(&self) -> bool {
         self.is_public() && self.indexable
     }
+
+    /// It shares its triaged news (read per request: off hides them at once).
+    pub fn shares_news(&self) -> bool {
+        self.share_news
+    }
 }
 
 impl From<PeerRow> for Publisher {
@@ -59,6 +65,7 @@ impl From<PeerRow> for Publisher {
             description: r.description,
             visibility: r.visibility,
             indexable: r.indexable,
+            share_news: r.share_news,
         }
     }
 }
@@ -122,5 +129,6 @@ pub async fn public(db: &impl ConnectionTrait, slug: &str) -> Result<Publisher, 
         description: s.description,
         visibility: s.visibility,
         indexable: s.indexable,
+        share_news: s.share_news,
     })
 }

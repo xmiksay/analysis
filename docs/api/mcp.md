@@ -50,8 +50,8 @@ the OpenAPI document; its output schema is the REST operation's `200` (`sync_ser
 | `list_topics` | viewer | | the topic tree, flat; `space`: a followed space's (`GET /api/shared/{space}/topics`) |
 | `get_topic` | viewer | `slug` | topic + overview page summaries + review + staleness + backlinks; `space`: a followed space's topic |
 | `get_overview_page` | viewer | `topic`, `slug` | current version + staleness + backlinks, linked news; `space`: a followed space's page |
-| `list_news` | viewer | | filters `status`, `topic`, `tag`, `feed`, `domain`, `since`, `until`, `q`, `sort` |
-| `get_news` | viewer | `id` | with article, topics, analyses, backlinks, linked news |
+| `list_news` | viewer | | filters `status`, `topic`, `tag`, `feed`, `domain`, `since`, `until`, `q`, `sort`; `space`: a followed space's shared news (phase 15: only while it shares them), then only `topic`, `q`, `since`, `until`, `limit`, `offset` — any other filter is refused (`validation`, `unknown`) |
+| `get_news` | viewer | `id` | with article, topics, analyses, backlinks, linked news; `space`: a followed space's shared item (metadata + original link, no article) |
 | `get_attachment` | viewer | `id` | an attachment's metadata, backlinks and a document's extracted markdown (`GET /api/attachments/{id}`; documents keep only markdown, #13) in windows: `offset` / `limit` in characters (`limit` default **40 000**, max 100 000; REST without `limit`: the whole text), with `markdown_total` and `next_offset` (`null` at the end); never the file — the only attachment tool |
 | `list_analyses` | viewer | | filters `topic`, `status`, `tag`, `relevance`, `impact`, `since`, `until`, `q`; `space`: a followed space's, then only `topic` (its slug), `q`, `limit`, `offset` — any other filter is refused (`validation`, `unknown`), never dropped |
 | `get_analysis` | viewer | `slug` | with topics, sources, news, supersede links, backlinks, linked news; `space`: a followed space's |
@@ -129,7 +129,7 @@ topic's numbers at a glance, `query_series` to cite a value with its dates), dra
 ### Followed spaces
 
 With `space` (phase 11, [`spaces.md`](spaces.md)) the five read tools above — and `list_digests` /
-`get_digest` (phase 14) — answer the reader routes
+`get_digest` (phase 14), `list_news` / `get_news` (phase 15, while the publisher shares its news) — answer the reader routes
 `/api/shared/{space}/…` — the publisher's shared records, their texts rewritten for the reader — and a
 space this one does not follow is `not_found`, like an unknown one. The output schema of these tools is
 `anyOf` the own and the shared answer. No tool manages trust (grants, follows, visibility), and no write

@@ -139,6 +139,8 @@ use utoipa::OpenApi;
         crate::sharing::routes::reader::analysis,
         crate::sharing::routes::reader::digests,
         crate::sharing::routes::reader::digest,
+        crate::sharing::routes::reader::news,
+        crate::sharing::routes::reader::news_item,
         crate::sharing::routes::reader::figure,
         crate::sharing::routes::reader::media,
     ),

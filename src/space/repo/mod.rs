@@ -101,6 +101,7 @@ pub async fn insert(db: &impl ConnectionTrait, new: NewSpace) -> Result<SpaceMod
         visibility: Set(Visibility::Private),
         indexable: Set(false),
         description: Set(String::new()),
+        share_news: Set(false),
     }
     .insert(db)
     .await
@@ -123,6 +124,7 @@ pub struct SpaceUpdate {
     pub visibility: Option<Visibility>,
     pub indexable: Option<bool>,
     pub description: Option<String>,
+    pub share_news: Option<bool>,
 }
 
 /// Updates the given columns of space `id`; returns the row as stored.
@@ -150,6 +152,7 @@ pub async fn update(
         visibility: set(u.visibility),
         indexable: set(u.indexable),
         description: set(u.description),
+        share_news: set(u.share_news),
         ..Default::default()
     }
     .update(db)

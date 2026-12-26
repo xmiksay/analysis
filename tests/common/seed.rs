@@ -46,6 +46,7 @@ pub async fn space_with(db: &DatabaseConnection, slug: &str, oidc: &OidcConfig) 
         visibility: Set(analysis::space::visibility::Visibility::Private),
         indexable: Set(false),
         description: Set(String::new()),
+        share_news: Set(false),
     }
     .insert(db)
     .await

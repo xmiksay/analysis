@@ -523,6 +523,7 @@ trusts each other should not pay the agent's work twice — a space can read ano
 | 12 | Series connectors | A: OHLCV points, connectors + per-space keys, the daily sync worker, gaps, `series_snapshot`; B: step / rebase / bar / candle charts + attribution; C: the UI; D: starter series + skills ([`plan/series-connectors.md`](plan/series-connectors.md)); done: v0.5.0 with 25 series on prod, v0.5.1 snapshot rounding + 1d rule |
 | 13 | Skill writes over MCP and versions | MCP `upsert_skill` (editor, the REST merge write; no MCP delete); skill versions as the overview pages' (a version per changed name / description / body with its author, list / detail, kept until the skill is deleted; existing skills seeded with one version by an unknown author); "restore this version" (editors, REST + UI, not MCP) for skills, overview pages and reviews through the normal write ([below](#skill-writes-over-mcp-and-versions-phase-13)) |
 | 14 | Run digests, feed, Kindle | A: the `digest` record per routine run (merge by `run`, links to pages / analyses / series, a frozen markets table), REST + MCP + UI; B: member feed tokens, the Atom feed, the widget JSON; C: the daily Kindle EPUB through mdcast; D: the routine writes digests; E: the SPA as an installable app (PWA) opening on a compact Today view ([`plan/digests.md`](plan/digests.md)) |
+| 15 | Shared news | the owner's switch `share_news` (default off): a followed space's triaged news as metadata + link, REST `/api/shared/{space}/news`, MCP `space` on `list_news` / `get_news`, the public `/p/{space}/news`, the UI ([below](#shared-news-phase-15)) |
 
 Later (not planned in detail): semantic search, OAuth for MCP, scheduled jobs / in-system agent, notifications.
 
@@ -568,6 +569,29 @@ pages / analyses / series, a frozen markets table), a public Atom feed and widge
 tokens, and a daily Kindle EPUB of the last 24 h with the linked texts as chapters (mdcast EPUB,
 [mdcast#124](https://github.com/xmiksay/mdcast/issues/124)); the SPA installable from the browser (PWA) on a
 compact Today view (the latest digest, the pinned series).
+
+### Shared news (phase 15)
+
+Decided 2026-12-26: a space may share its triaged news with the spaces that follow it, so a group does not
+triage the same feeds twice. An exception to "only results are shared" (phase 11), behind the owner's switch.
+
+- **Switch** (owner, people only like the rest of trust): `share_news` on the space, default `false`;
+  `PUT /api/sharing` `{share_news?}`, `SpaceInfo` / `GET /api/context` carry it. Read per request: turning it
+  off hides the news at once, nothing is copied.
+- **What**: only items in status `triaged` or `analyzed` (never `new` / `ignored`), as **metadata + link**:
+  title, original URL, domain, published / created time, the feed's summary (rewritten as a shared text),
+  status, the publisher's topics (slugs + titles) and the shared analyses that link the item. Never the
+  article, its attachment, the feed, the source settings or the tags.
+- **Reader** (viewer+, API tokens too): `GET /api/shared/{space}/news?topic=&q=&since=&until=&limit=&offset=`
+  (newest published first; `topic` incl. descendants) and `GET /api/shared/{space}/news/{id}`; a publisher
+  that does not share news answers `404` like an unknown item. MCP `list_news` / `get_news` take `space`
+  (with it only the filters above; the own filters are refused like `list_analyses`).
+- **Public web**: `/p/{space}/news`, the 50 latest items, each linking to its original, linked from the index
+  only while shared; not in the sitemap (the items are external URLs).
+- **Unchanged**: `/news/{id}` in a shared text still becomes the original URL; `/@{space}/news/…` stays a
+  malformed cross-space path; the merged search does not include shared news (later, if needed).
+- **UI**: the switch in the Sharing settings; the reader list `/@{space}/news` (topic filter, search, each
+  item opening its original), linked from the shared space's views.
 
 ### Later: site settings
 

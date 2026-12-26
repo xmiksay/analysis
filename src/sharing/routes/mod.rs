@@ -55,6 +55,8 @@ pub fn router() -> Router<AppState> {
         .route("/shared/{space}/analyses/{slug}", get(r::analysis))
         .route("/shared/{space}/digests", get(r::digests))
         .route("/shared/{space}/digests/{run}", get(r::digest))
+        .route("/shared/{space}/news", get(r::news))
+        .route("/shared/{space}/news/{id}", get(r::news_item))
         .route("/shared/{space}/figures/{id}/{sha256}", get(r::figure))
         .route("/shared/{space}/media/{key}", get(r::media))
         .route("/directory", get(directory))

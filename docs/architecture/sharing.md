@@ -17,12 +17,14 @@ rows of [`../architecture.md`](../architecture.md#frontend-frontend)).
 - `repo/` — `mod`: grants, follows (only valid ones read: a grant or a public publisher), the public
   spaces, both spaces rows locked in id order; `content`: what a publisher shares — its visible records,
   the shared texts containing every one of some needles (a path; every line of a chart block, read in a
-  fixed order), news URLs, the sitemap.
+  fixed order), news URLs, the sitemap; `news` (phase 15): the shared news items (`triaged` / `analyzed`,
+  only while the space's `share_news` is on; topics and the analyses not retracted as slug / title arrays).
 - `service`: the trust rules — visibility / indexing / description merge, grant / revoke, follow /
   unfollow, offers, directory, followers; the follow that a revoke or a turn to private ends is deleted in
   its transaction.
-- `scope`: `ReadScope` (the own space + the publishers of its valid follows), `Publisher` — built only
-  here, `src/layering/sharing.rs` checks it —, `public(slug)` for the web.
+- `scope`: `ReadScope` (the own space + the publishers of its valid follows), `Publisher` (with its
+  `share_news` switch, read per request) — built only here, `src/layering/sharing.rs` checks it —,
+  `public(slug)` for the web.
 - `rewrite` (pure): a text's link / image destinations kept, pointed elsewhere or made text, safe inside
   `<…>`; a `!` that would turn a rewritten link into an image is escaped.
 - `read/` — `mod`: the shared views of a `Publisher` for a reader (`Style::Reader`) or the web
@@ -34,13 +36,15 @@ rows of [`../architecture.md`](../architecture.md#frontend-frontend)).
   `/@{space}/…` links of any text resolved with a space's `ReadScope` (also the own views'
   `LinkInfo.cross_links`, the topic view's and the writes' `link_unknown`); `media`: a publisher's
   figures, article images and chart blocks only as a shared text shows them (a digest by its stored `refs`:
-  `references` extracts them at the write, `content::digest_shows` looks them up).
-- `views`: the shared DTOs; `SharedAnalysesQuery` refuses unknown fields.
+  `references` extracts them at the write, `content::digest_shows` looks them up); `news` (phase 15): the
+  shared news list and item (404 unless the publisher shares news; summaries rewritten with `shared_all`).
+- `views`: the shared DTOs; `SharedAnalysesQuery` and `SharedNewsQuery` refuse unknown fields.
 - `routes/` — `mod`: `/api/sharing…` (`UserOwner`, but `GET /api/sharing/follows` viewer + tokens),
   `GET /api/directory` on the base host; `reader`: `/api/shared/{space}/…`.
 - `public/` — `mod`: `/p/{space}/…`, base host only, blocks drawn on request, `Vary: Accept-Language`
   on the pages; `digests` (phase 14): `/p/{space}/digests`, `…/digests/{run}` (its links, the markets
-  table) and its blocks, the pages' HTML pure (`digests_tests.rs`); `html`: the pages, pure — the share page's renderer `shares::html::body_with`, its own
+  table) and its blocks, the pages' HTML pure (`digests_tests.rs`); `news` (phase 15): `/p/{space}/news`
+  (the 50 latest shared items linking to their originals; its HTML pure, unit-tested in the file); `html`: the pages, pure — the share page's renderer `shares::html::body_with`, its own
   CSS hash in a strict CSP, robots / canonical, the sitemap.
 
 A `/@{own slug}/…` link is stored as an own link (`links.to_space = ''`, `links::service::replace`), so
@@ -66,8 +70,14 @@ The binary `tests/sharing/` (`Ctx`: a schema, the router, a reader and a publish
   table), not followed → 404, the merged search, a digest's chart drawn with the publisher's series; the
   public digest pages, their blocks and the sitemap.
 
+- `news` (phase 15): the switch off → 404 everywhere (reader routes, public page, index link), on → only
+  triaged / analyzed items without article fields, the summary rewritten, only shared analyses, not
+  followed → 404, turning off hides at once, the filters (topic with descendants, text, dates, own
+  filters refused), only the owner in person sets `share_news`, not in the sitemap.
+
 Also `tests/mcp/shared.rs` (the read tools with `space` = the reader routes, not followed = `not_found`,
-own-space filters with `space` refused, `search` with `spaces`, no write takes a space),
+own-space filters with `space` refused — also `list_news` / `get_news` with `space` —, `search` with
+`spaces`, no write takes a space), `tests/migration_share_news.rs`,
 `tests/migration_sharing.rs` (the migration rolled back and forth, its checks), the role table rows
 `roles_sharing.rs` (helpers `tests/common/sharing.rs`). Unit tests: the rewrite (`sharing/rewrite.rs`),
 the public pages (`sharing/public/html_tests.rs`), cross-space link paths (`links/extract.rs`), and

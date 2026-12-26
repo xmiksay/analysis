@@ -1,17 +1,19 @@
 //! The shared views: what a followed space (`/api/shared/{space}/…`, MCP
 //! with `space`) and the public pages show of a publisher. Only results —
-//! topics, overview pages, analyses that are not retracted, digests —, never
-//! source material, reviews, tags, series (but a digest's frozen markets
-//! table) or backlinks; texts made readable outside the publisher
+//! topics, overview pages, analyses that are not retracted, digests —, and,
+//! behind the owner's switch, the triaged news as metadata + link; never
+//! articles, attachments, feeds, reviews, tags, series (but a digest's frozen
+//! markets table) or backlinks; texts made readable outside the publisher
 //! (`read::text`).
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
+use uuid::Uuid;
 
 use super::SpaceRef;
 use crate::domain::digests::{DigestAnalysis, DigestPage};
-use crate::domain::kinds::{AnalysisRelevance, AnalysisStatus, Confidence, Impact};
+use crate::domain::kinds::{AnalysisRelevance, AnalysisStatus, Confidence, Impact, NewsStatus};
 use crate::domain::links::CrossLink;
 use crate::domain::series::snapshot::SeriesSnapshot;
 
@@ -175,6 +177,63 @@ pub struct SharedAnalysesQuery {
     pub topic: Option<String>,
     /// Full-text query (web search syntax, diacritics-insensitive).
     pub q: Option<String>,
+    /// 1–200, default 50.
+    pub limit: Option<u64>,
+    pub offset: Option<u64>,
+}
+
+/// A topic or an analysis of the publisher that a shared news item links.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SharedNewsLink {
+    pub slug: String,
+    pub title: String,
+}
+
+/// A news item a publisher shares (phase 15): metadata and the original
+/// link, never the article, its attachment, the feed or the tags.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SharedNewsItem {
+    pub id: Uuid,
+    pub title: String,
+    /// The original article's URL.
+    pub url: String,
+    pub domain: String,
+    pub published_at: Option<DateTime<Utc>>,
+    pub created_at: DateTime<Utc>,
+    /// The feed's summary, its links made readable here.
+    pub summary: String,
+    /// `triaged` or `analyzed` (no other item is shared).
+    pub status: NewsStatus,
+    /// The publisher's topics it is linked to, by slug.
+    pub topics: Vec<SharedNewsLink>,
+    /// The shared analyses (not retracted) that link it, by slug.
+    pub analyses: Vec<SharedNewsLink>,
+    /// The summary's links to other spaces' records.
+    pub cross_links: Vec<CrossLink>,
+}
+
+/// A shared news item with its publisher.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SharedNewsDetail {
+    pub space: SpaceRef,
+    #[serde(flatten)]
+    pub item: SharedNewsItem,
+}
+
+/// Only these: the own space's filters (`status`, `tag`, `feed`, …) are
+/// rejected, like [`SharedAnalysesQuery`].
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub struct SharedNewsQuery {
+    /// Topic slug of the publisher: items linked to it or its descendants.
+    pub topic: Option<String>,
+    /// Full-text query (web search syntax, diacritics-insensitive).
+    pub q: Option<String>,
+    /// `published_at` (else `created_at`) ≥ since.
+    pub since: Option<DateTime<Utc>>,
+    /// `published_at` (else `created_at`) ≤ until.
+    pub until: Option<DateTime<Utc>>,
     /// 1–200, default 50.
     pub limit: Option<u64>,
     pub offset: Option<u64>,

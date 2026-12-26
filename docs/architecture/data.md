@@ -115,11 +115,13 @@ concurrent writers are ordered.
   `ignored` become `skipped` (lease cleared); the check `news_ignored_not_pending` (`status <>
   'ignored' OR article_status <> 'pending'`). `down()` drops the check, makes `skipped` articles `pending` and
   restores the old value list.
+- `m20270109_000001_share_news` (phase 15, [`../api/spaces.md`](../api/spaces.md#shared-news)):
+  `spaces.share_news` (`boolean not null default false`). `down()` drops the column.
 - `m20261218_000001_auth_spaces` (uuid keys, `timestamptz`):
 
 | Table | Holds |
 |---|---|
-| `spaces` | `slug` (unique, DB check of the label shape), `name`; `mcp_remove_tools`, `mcp_output_schemas` (phase 5: the MCP server's `remove_*` tools on; `tools/list` with output schemas); `visibility`, `indexable`, `description` (phase 11); OIDC `oidc_issuer`, `oidc_client_id`, `oidc_client_secret` (encrypted); `smtp_url` (encrypted) + `smtp_from` (both or neither); `access_mode` (`invite_only` / `open` / `idp`), `default_role` (viewer / editor), `allowed_email_domains` (`text[]`) |
+| `spaces` | `slug` (unique, DB check of the label shape), `name`; `mcp_remove_tools`, `mcp_output_schemas` (phase 5: the MCP server's `remove_*` tools on; `tools/list` with output schemas); `visibility`, `indexable`, `description` (phase 11); `share_news` (phase 15); OIDC `oidc_issuer`, `oidc_client_id`, `oidc_client_secret` (encrypted); `smtp_url` (encrypted) + `smtp_from` (both or neither); `access_mode` (`invite_only` / `open` / `idp`), `default_role` (viewer / editor), `allowed_email_domains` (`text[]`) |
 | `users` | per space: `(space_id, issuer, subject)` unique = the identity; e-mail, `email_verified`, name refreshed on each login; `last_login_at` (each successful login); `role` (`NULL` = logged in, no access) |
 | `sessions` | `user_id`, `token_digest` (SHA-256 of the cookie), `created_at` (the login: `idp` mode's 24 h limit), `last_seen_at`, `expires_at` |
 | `login_states` | pending OIDC logins: `state` (key), `space_id`, nonce, PKCE verifier, `return_to`, 10-minute expiry |

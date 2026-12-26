@@ -2,7 +2,8 @@
 //! JSON 404, never the SPA), server-rendered like the shares (`/s/`):
 //! `/p/{space}/` (topic tree, latest analyses), `/p/{space}/topics/{slug}`,
 //! `…/overview/{page}`, `/p/{space}/analyses/{slug}` (active and superseded;
-//! retracted: 404), `/p/{space}/digests…` ([`digests`]),
+//! retracted: 404), `/p/{space}/digests…` ([`digests`]), `/p/{space}/news`
+//! while the space shares its news ([`news`]),
 //! `/p/{space}/sitemap.xml` (indexable spaces only). Charts
 //! and diagrams are images drawn on request ([`blocks`]: `…/blocks/{n}`, a
 //! chart wide or `?layout=narrow`, through the renderer's cache), attachment figures and article images only those a
@@ -12,6 +13,7 @@
 mod blocks;
 pub(crate) mod digests;
 pub mod html;
+mod news;
 
 use axum::Router;
 use axum::extract::{Path, Request, State};
@@ -61,6 +63,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route("/{space}/digests", get(digests::list))
         .route("/{space}/digests/{run}", get(digests::digest))
         .route("/{space}/digests/{run}/blocks/{n}", get(digests::block))
+        .route("/{space}/news", get(news::list))
         .route("/{space}/figures/{id}/{sha256}", get(figure))
         .route("/{space}/media/{key}", get(image))
         .fallback(not_found);
@@ -193,7 +196,13 @@ async fn index(
         let latest = read::analyses(&state.db, &p, &Style::Web, &q).await?;
         let base = state.hosts.base_url();
         let s = site(&base, &p, lang);
-        let body = html::index(&s, p.description(), &topics.items, &latest.items);
+        let body = html::index(
+            &s,
+            p.description(),
+            &topics.items,
+            &latest.items,
+            p.shares_news(),
+        );
         Ok(html_response(body, p.indexable()))
     };
     or_gone(r.await, lang)

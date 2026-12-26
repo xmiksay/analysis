@@ -61,19 +61,25 @@ pub static TOOLS: &[ToolDef] = &[
         ),
         "get_shared_page",
     ),
-    tool(
-        "list_news",
-        Read,
-        "News items, newest first, filtered (limit 1–200, default 50).",
-        &[],
-        Some("list_news"),
+    with_space(
+        tool(
+            "list_news",
+            Read,
+            "News items, newest first, filtered (limit 1–200, default 50); `space`: a followed space's shared news, then only topic, q, since, until, limit, offset (others refused).",
+            &[],
+            Some("list_news"),
+        ),
+        "list_shared_news",
     ),
-    tool(
-        "get_news",
-        Read,
-        "A news item with its article, topics and analyses.",
-        &[NEWS_ID],
-        Some("get_news"),
+    with_space(
+        tool(
+            "get_news",
+            Read,
+            "A news item with its article, topics and analyses; `space`: a followed space's shared item (no article).",
+            &[NEWS_ID],
+            Some("get_news"),
+        ),
+        "get_shared_news",
     ),
     tool(
         "get_attachment",

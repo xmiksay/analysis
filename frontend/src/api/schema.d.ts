@@ -788,6 +788,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/shared/{space}/news": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_shared_news"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/shared/{space}/news/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_shared_news"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/shared/{space}/topics": {
         parameters: {
             query?: never;
@@ -2809,6 +2841,33 @@ export interface components {
             total: number;
         };
         /** @description One page of a list and the number of all matching items. */
+        Paged_SharedNewsItem: {
+            items: {
+                /** @description The shared analyses (not retracted) that link it, by slug. */
+                analyses: components["schemas"]["SharedNewsLink"][];
+                /** Format: date-time */
+                created_at: string;
+                /** @description The summary's links to other spaces' records. */
+                cross_links: components["schemas"]["CrossLink"][];
+                domain: string;
+                /** Format: uuid */
+                id: string;
+                /** Format: date-time */
+                published_at?: string | null;
+                /** @description `triaged` or `analyzed` (no other item is shared). */
+                status: components["schemas"]["NewsStatus"];
+                /** @description The feed's summary, its links made readable here. */
+                summary: string;
+                title: string;
+                /** @description The publisher's topics it is linked to, by slug. */
+                topics: components["schemas"]["SharedNewsLink"][];
+                /** @description The original article's URL. */
+                url: string;
+            }[];
+            /** Format: int64 */
+            total: number;
+        };
+        /** @description One page of a list and the number of all matching items. */
         Paged_SkillSummary: {
             items: {
                 description: string;
@@ -3746,6 +3805,41 @@ export interface components {
             title: string;
             url: string;
         };
+        /** @description A shared news item with its publisher. */
+        SharedNewsDetail: components["schemas"]["SharedNewsItem"] & {
+            space: components["schemas"]["SpaceRef"];
+        };
+        /**
+         * @description A news item a publisher shares (phase 15): metadata and the original
+         *     link, never the article, its attachment, the feed or the tags.
+         */
+        SharedNewsItem: {
+            /** @description The shared analyses (not retracted) that link it, by slug. */
+            analyses: components["schemas"]["SharedNewsLink"][];
+            /** Format: date-time */
+            created_at: string;
+            /** @description The summary's links to other spaces' records. */
+            cross_links: components["schemas"]["CrossLink"][];
+            domain: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            published_at?: string | null;
+            /** @description `triaged` or `analyzed` (no other item is shared). */
+            status: components["schemas"]["NewsStatus"];
+            /** @description The feed's summary, its links made readable here. */
+            summary: string;
+            title: string;
+            /** @description The publisher's topics it is linked to, by slug. */
+            topics: components["schemas"]["SharedNewsLink"][];
+            /** @description The original article's URL. */
+            url: string;
+        };
+        /** @description A topic or an analysis of the publisher that a shared news item links. */
+        SharedNewsLink: {
+            slug: string;
+            title: string;
+        };
         SharedPage: {
             body: string;
             cross_links: components["schemas"]["CrossLink"][];
@@ -3818,6 +3912,11 @@ export interface components {
             description?: string | null;
             /** @description The public pages may be indexed (`null`: `false`). */
             indexable?: boolean | null;
+            /**
+             * @description Followers (and the public pages) read the `triaged` / `analyzed` news
+             *     as metadata + link (`null`: `false`).
+             */
+            share_news?: boolean | null;
             visibility?: null | components["schemas"]["Visibility"];
         };
         /** @enum {string} */
@@ -3983,6 +4082,11 @@ export interface components {
              */
             mcp_remove_tools: boolean;
             name: string;
+            /**
+             * @description Followers (and the public pages) read its triaged news (phase 15; set
+             *     by owners).
+             */
+            share_news: boolean;
             slug: string;
             /** @description `private` or `public` (phase 11; set by owners). */
             visibility: components["schemas"]["Visibility"];
@@ -6820,6 +6924,90 @@ export interface operations {
             };
             /** @description `media_unavailable` */
             502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_shared_news: {
+        parameters: {
+            query?: {
+                /** @description Topic slug of the publisher: items linked to it or its descendants. */
+                topic?: string;
+                /** @description Full-text query (web search syntax, diacritics-insensitive). */
+                q?: string;
+                /** @description `published_at` (else `created_at`) ≥ since. */
+                since?: string;
+                /** @description `published_at` (else `created_at`) ≤ until. */
+                until?: string;
+                /** @description 1–200, default 50. */
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                space: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A followed space's `triaged` / `analyzed` news while it shares them: metadata and the original link, newest published first (viewer+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Paged_SharedNewsItem"];
+                };
+            };
+            /** @description Not a followed space, or it does not share news */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `validation` (`topic` = `unknown`, `limit`) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_shared_news: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                space: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A shared news item of a followed space (viewer+) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SharedNewsDetail"];
+                };
+            };
+            /** @description Not a followed space, it does not share news, or no such shared item */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

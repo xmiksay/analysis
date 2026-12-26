@@ -2,8 +2,9 @@
 //! people's only (API tokens 403); the followed spaces' list and the reader
 //! routes `/api/shared/{space}/…` are any member's, API tokens too. Every
 //! cell's space follows a public publisher `{slug}-p` (topic `t`, page `p`,
-//! analysis `a`) that it also granted read; `roles-reader` and
-//! `roles-public` are spaces every cell shares (a new grant, a new follow).
+//! analysis `a`, a shared triaged news item) that it also granted read;
+//! `roles-reader` and `roles-public` are spaces every cell shares (a new
+//! grant, a new follow).
 
 use axum::http::{Method, StatusCode};
 use sea_orm::DatabaseConnection;
@@ -16,6 +17,8 @@ use analysis::space::role::Role;
 
 pub struct Targets {
     pub publisher: String,
+    /// A triaged item the publisher shares.
+    pub news: String,
 }
 
 pub async fn targets(db: &DatabaseConnection, f: &Fixture) -> Targets {
@@ -24,9 +27,13 @@ pub async fn targets(db: &DatabaseConnection, f: &Fixture) -> Targets {
     sharing::set_public(db, p.id, false).await;
     sharing::follow(db, f.space.id, p.id).await;
     sharing::grant(db, f.space.id, p.id).await;
+    let news = sharing::shared_news(db, p.id, "N").await.to_string();
     sharing::shared_space(db, "roles-reader", false).await;
     sharing::shared_space(db, "roles-public", true).await;
-    Targets { publisher: slug }
+    Targets {
+        publisher: slug,
+        news,
+    }
 }
 
 pub fn routes() -> Vec<Route> {
@@ -52,7 +59,7 @@ pub fn routes() -> Vec<Route> {
     };
     vec![
         Route {
-            body: Some(json!({"description": "x"})),
+            body: Some(json!({"description": "x", "share_news": true})),
             ..owner(M::PUT, "/api/sharing", |_| "/api/sharing".into(), S::OK)
         },
         owner(
@@ -134,6 +141,21 @@ pub fn routes() -> Vec<Route> {
         reader(
             "/api/shared/{space}/analyses/{slug}",
             |t| format!("/api/shared/{}/analyses/a", t.sharing.publisher),
+            S::OK,
+        ),
+        reader(
+            "/api/shared/{space}/news",
+            |t| format!("/api/shared/{}/news", t.sharing.publisher),
+            S::OK,
+        ),
+        reader(
+            "/api/shared/{space}/news/{id}",
+            |t| {
+                format!(
+                    "/api/shared/{}/news/{}",
+                    t.sharing.publisher, t.sharing.news
+                )
+            },
             S::OK,
         ),
         // No shared text shows an image: an allowed caller gets 404 as well.

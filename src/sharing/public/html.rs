@@ -102,6 +102,8 @@ pub(crate) fn t(lang: Lang, key: &str) -> &'static str {
         "series_list" => "Series",
         "superseded" if cs => "Tuto analýzu nahradila novější:",
         "superseded" => "This analysis was superseded by:",
+        "news" if cs => "Zprávy",
+        "news" => "News",
         "none" if cs => "Zatím nic.",
         "none" => "Nothing yet.",
         "not_found" if cs => "Stránka nenalezena",
@@ -221,19 +223,26 @@ fn page_list(site: &Site, topic: &str, pages: &[SharedPageSummary]) -> String {
     out
 }
 
-/// `/p/{slug}/`: the description, a link to the digests, the topic tree and
-/// the latest analyses.
+/// `/p/{slug}/`: the description, a link to the digests (and to the news
+/// while `news`: the space shares them), the topic tree and the latest
+/// analyses.
 pub fn index(
     site: &Site,
     about: &str,
     topics: &[SharedTopic],
     latest: &[SharedAnalysisItem],
+    news: bool,
 ) -> String {
     let main = format!(
-        "<header><h1>{name}</h1>{about}<p>{digests}</p></header><h2>{th}</h2>{tree}\
+        "<header><h1>{name}</h1>{about}<p>{digests}{news}</p></header><h2>{th}</h2>{tree}\
          <h2>{ah}</h2>{list}",
         name = escape(site.name),
         digests = link(&site.path("/digests"), t(site.lang, "digests")),
+        news = if news {
+            format!(" · {}", link(&site.path("/news"), t(site.lang, "news")))
+        } else {
+            String::new()
+        },
         about = if about.is_empty() {
             String::new()
         } else {

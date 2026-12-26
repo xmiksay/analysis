@@ -5,9 +5,10 @@ shared spaces (phase 11). Module: `src/sharing/` ([`../architecture/sharing.md`]
 
 A space can read another space's **results** — its topics (the tree), the topics' overview pages, its
 analyses that are not retracted and its run digests (phase 14: [`digests.md`](digests.md#sharing)) — never its
-source material (news, articles, attachments, feeds, sources, triage), reviews, skills, series or tags as
-records (a digest's frozen markets table is part of the digest). Nothing is copied: a reader always sees the
-publisher's current version.
+source material (articles, attachments, feeds, sources, untriaged news), reviews, skills, series or tags as
+records (a digest's frozen markets table is part of the digest). One exception behind the owner's switch
+(phase 15, [shared news](#shared-news)): its **triaged news** as metadata + the original link. Nothing is
+copied: a reader always sees the publisher's current version.
 
 ## Trust
 
@@ -17,6 +18,8 @@ publisher's current version.
 - **Indexing** (owner): `indexable` (default `false`): a public space's pages are `noindex` until it is
   set; then `index`, canonical URLs and a sitemap. A private space is never indexable in effect.
 - **Description** (owner): one line (≤ 500 chars, line breaks become spaces) for the directories.
+- **Shared news** (owner): `share_news` (default `false`): followers (and, for a public space, the web)
+  read its `triaged` / `analyzed` news ([below](#shared-news)).
 - **Grant** (the publisher's decision): the publisher's owner grants read to another space by slug
   (`space_grants`, ≤ **100** per publisher). Revoking it ends the reader's follow in the same transaction
   (also of a public publisher: the reader may follow again).
@@ -33,7 +36,7 @@ publisher's current version.
 
 | Route (space host) | Minimum | Answer |
 |---|---|---|
-| `PUT /api/sharing` | owner, no token | `{visibility?, indexable?, description?}`, a merge ([`domain.md`](domain.md#merge-writes): `null` = `private` / `false` / empty) → `SpaceInfo` (`GET /api/context` carries the same fields); `422 description too_long` |
+| `PUT /api/sharing` | owner, no token | `{visibility?, indexable?, description?, share_news?}`, a merge ([`domain.md`](domain.md#merge-writes): `null` = `private` / `false` / empty / `false`) → `SpaceInfo` (`GET /api/context` carries the same fields); `422 description too_long` |
 | `GET /api/sharing/grants` | owner, no token | `{items: [GrantView], total}`, by reader slug; `GrantView` = `{reader, name, followed, created_at}`: `reader` the slug, `name` only once it follows (else `null`: a grant must not disclose a private space's name) |
 | `POST /api/sharing/grants` | owner, no token | `{reader}` (a space slug) → `201` the `GrantView`, `200` when it existed; `422 reader unknown` (no such space) / `self`; `422 too_many_grants` |
 | `DELETE /api/sharing/grants/{reader}` | owner, no token | `204`, the reader's follow ends too; no grant → `404` |
@@ -63,10 +66,12 @@ and every content write keeps its own `space_id`.
 | `GET /api/shared/{space}/topics` | `{space: {slug, name}, items: [{slug, parent, title, position}]}`: the whole tree, flat |
 | `GET /api/shared/{space}/topics/{slug}` | `{space, topic, description, children, pages: [{slug, title, summary, position, updated_at, cross_links}], cross_links, updated_at}` (no review, staleness, series or backlinks; each page summary rewritten with its own `cross_links`) |
 | `GET /api/shared/{space}/topics/{slug}/overview/{page}` | `{space, topic, topic_title, slug, title, position, summary, body, updated_at, cross_links}` |
-| `GET /api/shared/{space}/analyses?topic=&q=&limit=&offset=` | `Paged` of `{slug, title, summary, status, relevance, impact, confidence, keywords, topics, cross_links, updated_at}`: active and superseded, newest update first (`topic`: the publisher's slug incl. descendants, `422 topic unknown`); each summary rewritten with its own `cross_links`; any other parameter (the own list's `status`, `tag`, …) → `422 {field} unknown` |
+| `GET /api/shared/{space}/analyses?topic=&q=&limit=&offset=` | `Paged` of `{slug, title, summary, status, relevance, impact, confidence, keywords, topics, cross_links, updated_at}`: active and superseded, newest update first (`topic`: the publisher's slug incl. descendants, `422 topic unknown`); each summary rewritten with its own `cross_links`; any other parameter (the own list's `status`, `tag`, …) → `400 bad_request` (MCP: `422 {field} unknown`) |
 | `GET /api/shared/{space}/analyses/{slug}` | `{space, slug, title, summary, body, status, supersedes, superseded_by, relevance, impact, confidence, keywords, topics, sources: [{url, domain, title, published_at}], news: [{title, url}], cross_links, created_at, updated_at}`; retracted → `404`; supersede links name only shared analyses |
 | `GET /api/shared/{space}/digests?from=&to=&limit=` | phase 14: `Paged` of `{run, title, summary, cross_links, updated_at}`, newest run first, each summary rewritten |
 | `GET /api/shared/{space}/digests/{run}` | `{space, run, title, summary, body, pages, analyses, markets, cross_links, created_at, updated_at}`: the texts rewritten, `pages` only overview pages that exist, `analyses` only those not retracted, no series links, the frozen markets table as stored |
+| `GET /api/shared/{space}/news?topic=&q=&since=&until=&limit=&offset=` | phase 15, while the publisher shares its news (else `404` like an unknown space): `Paged` of `SharedNewsItem` = `{id, title, url, domain, published_at, created_at, summary, status, topics: [{slug, title}], analyses: [{slug, title}], cross_links}` — `triaged` / `analyzed` items only, newest published (else created) first; `topic` incl. descendants (`422 topic unknown`), `since` / `until` on `published_at` (else `created_at`); `url` the original, `summary` the feed's rewritten, `analyses` only those not retracted; any other parameter → `400 bad_request` (MCP: `422 {field} unknown`) |
+| `GET /api/shared/{space}/news/{id}` | `SharedNewsDetail` = `{space, …SharedNewsItem}`; an item `new` / `ignored`, unknown or not shared → `404` |
 | `GET /api/shared/{space}/figures/{id}/{sha256}` | a figure of the publisher's attachment, only while one of its shared texts shows it (`/api/attachments/{id}/figures/{sha256}` in a summary, body or topic description); else `404` |
 | `GET /api/shared/{space}/media/{key}` | the publisher's article image `key` on the same condition (its stored blob, else fetched through the image proxy's rules: `502 media_unavailable`) |
 | `POST /api/render?space={space}` | a chart block of the publisher's shared text drawn with **its** series ([`series.md`](series.md)); a chart that no shared text holds → an error box (the series stay unlisted); a mermaid block as without `space`. The shared texts holding every non-empty line of the block are read (20 at most, in a fixed order), then the block is matched exactly |
@@ -94,13 +99,30 @@ A rewritten destination is written in `<…>` with `<`, `>`, spaces and `\` perc
 URL cannot inject markdown; a `!` right before a rewritten link (the text of a link before it) is escaped,
 so a link never turns into an image.
 
-**In the UI** (phase 11 part B): the owner's Sharing tab of the settings manages all of the above; the
-reader views live at the SPA routes `/@{space}/`, `/@{space}/topics/{slug}`,
+**In the UI** (phase 11 part B): the owner's Sharing tab of the settings manages all of the above (phase 15:
+also the `share_news` switch, with a hint that only metadata + link of triaged news is shared, never the
+articles); the reader views live at the SPA routes `/@{space}/`, `/@{space}/topics/{slug}`,
 `/@{space}/topics/{slug}/overview/{page}`, `/@{space}/analyses`, `/@{space}/analyses/{slug}`,
 `/@{space}/digests` and `/@{space}/digests/{run}` (phase 14) (the analyses' and pages' are exactly the paths of
 the cross-space links below, so a link opens its reader view), framed as "{name} · shared"; a
-`404` there reads "not available: not followed or no longer shared". A `/@{own slug}/…` path is redirected
-to the own route. Followed spaces are listed in the sidebar. A grant lists the reader by its slug until it follows.
+`404` there reads "not available: not followed or no longer shared". Phase 15 adds `/@{space}/news` (topic
+filter, search, load more; each title opens its original in a new tab, its topics and analyses are reader
+links; a `404` reads "not available: not followed or news not shared"); the frame links it only while
+`GET …/news?limit=1` answers, as no endpoint carries the publisher's switch. A `/@{own slug}/…` path is
+redirected to the own route. Followed spaces are listed in the sidebar. A grant lists the reader by its slug
+until it follows.
+
+## Shared news
+
+Phase 15 ([`../plan.md`](../plan.md) → Shared news): a group of spaces does not triage the same feeds
+twice. While the owner's `share_news` is on, the reader routes above and the public `/p/{space}/news` show
+the publisher's items in status `triaged` or `analyzed` (never `new` / `ignored`) as metadata + link:
+title, original URL, domain, published / created time, the feed's summary (a shared text, rewritten as
+below), status, its topics (slugs + titles) and the shared analyses linking it. Never the article, its
+attachment, the feed, the source settings or the tags. The switch is read per request: turning it off
+hides the news at once (`404`), nothing is copied. Unchanged: `/news/{id}` in a shared text still becomes
+the original URL, `/@{space}/news/…` stays a malformed cross-space path, and the merged search does not
+include shared news.
 
 ## Cross-space links
 
@@ -136,10 +158,11 @@ anywhere; a path in it is the publisher's own, never one to follow.
 ## MCP
 
 The read tools `list_topics`, `get_topic`, `get_overview_page`, `list_analyses`, `get_analysis`,
-`list_digests` and `get_digest` take an optional `space` (a followed space's slug): the result is then the reader route's (above), errors alike
+`list_digests`, `get_digest`, `list_news` and `get_news` (phase 15: the shared news) take an optional `space` (a followed space's slug): the result is then the reader route's (above), errors alike
 (`not_found` for a space not followed). `list_analyses` with `space` takes only `topic` (the publisher's),
 `q`, `limit`, `offset`; the own list's filters (`status`, `tag`, `relevance`, …) are refused (`validation`,
-`{field}: unknown`). `search` takes `spaces` (default: the own space only, so the agent
+`{field}: unknown`); `list_news` with `space` likewise takes only `topic`, `q`, `since`, `until`, `limit`,
+`offset` (`status`, `tag`, `feed`, `domain`, `sort` refused). `search` takes `spaces` (default: the own space only, so the agent
 stays focused). `list_followed_spaces` lists the follows. No tool manages trust, and no write tool takes a
 space. [`mcp.md`](mcp.md).
 
@@ -159,6 +182,7 @@ English by `Accept-Language`; OG `title`, `description`, `site_name`.
 | `GET /p/{space}/analyses/{slug}` | an active analysis, or a superseded one with a banner naming its successors; `## Sources` with their external URLs; retracted → `404` |
 | `GET /p/{space}/digests` | phase 14: the 50 latest digests (run, title, summary); linked from the index |
 | `GET /p/{space}/digests/{run}` | a digest: its text (charts as `…/blocks/{n}`), its links to shared overview pages and analyses, the frozen markets table (series, last value, 1d / 1m / 1y) |
+| `GET /p/{space}/news` | phase 15, while the space shares its news (else `404`): the 50 latest shared items, each linking to its original (`rel="nofollow noopener noreferrer"`) with domain, date, topics and the summary as plain text; linked from the index only while shared; not in the sitemap (the items are external URLs) |
 | `GET /p/{space}/sitemap.xml` | indexable spaces only (else `404`): the index, every topic, overview page, shared analysis and digest with `lastmod` |
 | `GET /p/{space}/…/blocks/{n}?layout=` | block `n` (0-based, text order) of that page's text: a ```` ```chart ```` drawn with the space's series (`layout=narrow`: the phone drawing; the page holds a chart as both images and its CSS shows the narrow one below 640 px) or a ```` ```mermaid ```` diagram, sanitized SVG (an error box when it cannot be drawn), the sandbox CSP |
 | `GET /p/{space}/figures/{id}/{sha256}`, `/p/{space}/media/{key}` | as the reader's routes: only an image a shared text shows |

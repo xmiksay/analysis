@@ -5,9 +5,11 @@
 
 mod digests;
 pub mod media;
+mod news;
 pub mod text;
 
 pub use digests::{digest, digests};
+pub use news::{news, news_item};
 
 use std::collections::HashMap;
 

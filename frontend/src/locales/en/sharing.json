@@ -12,6 +12,8 @@
   "indexable": "Allow search engines to index the public pages",
   "indexableHint": "Adds canonical URLs and a sitemap. Off by default: public pages are marked noindex.",
   "indexableOnlyPublic": "Only takes effect while the space is public.",
+  "shareNews": "Share triaged news with followers",
+  "shareNewsHint": "Followers (and the public pages while public) see the triaged and analyzed news as metadata and a link to the original: title, source, date, summary, topics. Never the articles, attachments, feeds or tags.",
   "description": "Description",
   "descriptionHint": "One line shown in the public directory and to spaces that may follow this one ({n}/500).",
   "grants": "Read grants",

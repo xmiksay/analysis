@@ -138,7 +138,9 @@ export's `.svg` assets), `tests/mcp/series.rs` (the series tools equal REST, `de
 Unit tests: the period grammar, a write's points, `auto_bucket`, the series merge and query values, the chart block parser,
 ticks and labels, the chart snapshots, the sanitizer's XSS vectors (`render/sanitize/tests.rs`), fences, the cache, the mermaid pre-checks, child outcomes and negative cache.
 Phase 11 tests (`tests/sharing/`, `tests/mcp/shared.rs`, `tests/migration_sharing.rs`, `roles_sharing.rs`, unit
-tests): [`architecture/sharing.md`](sharing.md#tests).
+tests): [`architecture/sharing.md`](sharing.md#tests). Phase 15 (shared news): `tests/sharing/news.rs`,
+`tests/mcp/shared.rs` (`list_news` / `get_news` with `space`), `tests/migration_share_news.rs`, the role rows
+`roles_sharing.rs`, unit tests `sharing/public/news.rs`, `sharing/public/html_tests.rs` (the index's link).
 Phase 14 A tests: `tests/domain/digests.rs` (the merge upsert by run in any RFC 3339 form, validation, the
 list newest first with `from` / `to` / `limit`, delete, the markets table frozen at each write and kept
 otherwise, an older stored table passed through as written, the `refs` a digest keeps of its images and charts,

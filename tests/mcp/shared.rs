@@ -107,3 +107,57 @@ async fn read_tools_take_a_followed_space() {
         .await;
     assert_eq!(res.status, StatusCode::OK);
 }
+
+/// Phase 15: `list_news` / `get_news` with `space` read a followed space's
+/// shared news (the reader routes); the own filters are refused.
+#[tokio::test]
+async fn news_tools_take_a_followed_space() {
+    let c = Ctx::new("mcp-news").await;
+    let p = sharing::publisher(&c.db.conn, "mcp-npub", "Body", "Page").await;
+    sharing::grant(&c.db.conn, p.id, c.f.space.id).await;
+    sharing::follow(&c.db.conn, c.f.space.id, p.id).await;
+    let v = c.viewer();
+    let e = v.err("list_news", json!({"space": "mcp-npub"})).await;
+    assert_eq!(e["code"], "not_found", "not shared: {e}");
+
+    let id = sharing::shared_news(&c.db.conn, p.id, "Shared gadgets").await;
+    let list = v.ok("list_news", json!({"space": "mcp-npub"})).await;
+    assert_eq!(list, c.get("/api/shared/mcp-npub/news").await);
+    assert_eq!(list["total"], 1, "{list}");
+    assert!(list["items"][0].get("article_markdown").is_none(), "{list}");
+    let one = v
+        .ok(
+            "get_news",
+            json!({"space": "mcp-npub", "id": id.to_string()}),
+        )
+        .await;
+    assert_eq!(one, c.get(&format!("/api/shared/mcp-npub/news/{id}")).await);
+    assert_eq!(one["title"], "Shared gadgets");
+    let e = v
+        .err(
+            "get_news",
+            json!({"space": "mcp-nope", "id": id.to_string()}),
+        )
+        .await;
+    assert_eq!(e["code"], "not_found");
+    for (name, value) in [
+        ("status", "triaged"),
+        ("tag", "x"),
+        ("domain", "news.example"),
+    ] {
+        let e = v
+            .err("list_news", json!({"space": "mcp-npub", (name): value}))
+            .await;
+        assert_eq!(e["fields"][name], "unknown", "{name}: {e}");
+    }
+    let got = v
+        .ok(
+            "list_news",
+            json!({"space": "mcp-npub", "q": "gadgets", "limit": 5}),
+        )
+        .await;
+    assert_eq!(got["total"], 1, "{got}");
+    // Without `space`: the own space's news (none).
+    let own = v.ok("list_news", json!({})).await;
+    assert_eq!(own["total"], 0, "{own}");
+}

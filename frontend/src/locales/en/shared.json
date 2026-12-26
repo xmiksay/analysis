@@ -25,5 +25,8 @@
     "grant": "granted",
     "public": "public"
   },
-  "digests": "Digests"
+  "digests": "Digests",
+  "news": "News",
+  "newsAnalyses": "Analyses:",
+  "newsUnavailable": "News is not available: this space is not followed, or it does not share its news."
 }

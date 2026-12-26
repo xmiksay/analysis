@@ -10,7 +10,7 @@ import { useSharingStore } from "@/stores/sharing";
 const DESCRIPTION_MAX = 500;
 const VISIBILITIES: Visibility[] = ["private", "public"];
 
-/** Visibility, indexing and the directory description (`PUT /api/sharing`). */
+/** Visibility, indexing, sharing news and the directory description (`PUT /api/sharing`). */
 const { t } = useI18n();
 const context = useContextStore();
 const store = useSharingStore();
@@ -18,6 +18,7 @@ const { busy, message, run } = useAction();
 
 const visibility = ref<Visibility>(context.space?.visibility ?? "private");
 const indexable = ref(context.space?.indexable ?? false);
+const shareNews = ref(context.space?.share_news ?? false);
 const description = ref(context.space?.description ?? "");
 const done = ref(false);
 
@@ -25,7 +26,7 @@ const publicUrl = computed(() => `${baseOrigin(window.location)}/p/${context.spa
 
 async function submit() {
   done.value = await run(() =>
-    store.save({ visibility: visibility.value, indexable: indexable.value, description: description.value.trim() }),
+    store.save({ visibility: visibility.value, indexable: indexable.value, share_news: shareNews.value, description: description.value.trim() }),
   );
 }
 </script>
@@ -51,6 +52,14 @@ async function submit() {
         <span v-if="visibility === 'private'" class="block text-amber-700 dark:text-amber-300" data-test="indexable-private">
           {{ t("sharing.indexableOnlyPublic") }}
         </span>
+      </span>
+    </label>
+
+    <label class="flex gap-2 text-sm">
+      <input v-model="shareNews" type="checkbox" data-test="share-news" class="mt-1" />
+      <span>
+        <span class="font-semibold">{{ t("sharing.shareNews") }}</span>
+        <span class="block text-slate-500">{{ t("sharing.shareNewsHint") }}</span>
       </span>
     </label>
 
