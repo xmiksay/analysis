@@ -11,7 +11,9 @@
 //!    gone, so its objects go too). Other keys are left alone.
 //!
 //! Every step runs in small batches; a leased run renews its lease after
-//! each (a lost lease ends the run).
+//! each (a lost lease ends the run). A database error ends the run; an
+//! object the storage fails to delete is logged and counted
+//! ([`Collected::failed`]) and the run goes on with the next one.
 //!
 //! A writer ([`service::put`](super::service::put)) upserts and commits the
 //! row before it writes the object, and the object step takes each key it
@@ -61,6 +63,18 @@ pub struct Collected {
     pub kept: u64,
     /// Objects that are not blobs (left alone).
     pub other: u64,
+    /// Objects without a row the storage failed to delete (logged; the
+    /// next run tries again).
+    pub failed: u64,
+}
+
+/// What became of one object without a row.
+enum Swept {
+    Deleted,
+    /// A row turned up (the claim was not inserted).
+    Kept,
+    /// The storage failed to delete it.
+    Failed,
 }
 
 /// One pass over the rows and the objects (see the module docs) without
@@ -156,33 +170,44 @@ impl<'a> Run<'a> {
             .await
             .context("blob rows")?;
         for ((object, space, sha), key) in candidates.into_iter().zip(keys) {
-            if rows.contains(&key) {
-                self.done.kept += 1;
-            } else if self.dry || self.delete(&object, space, &sha).await? {
-                self.done.objects += 1;
+            let swept = if rows.contains(&key) {
+                Swept::Kept
+            } else if self.dry {
+                Swept::Deleted
             } else {
-                self.done.kept += 1;
+                self.delete(&object, space, &sha).await?
+            };
+            match swept {
+                Swept::Deleted => self.done.objects += 1,
+                Swept::Kept => self.done.kept += 1,
+                Swept::Failed => self.done.failed += 1,
             }
         }
         self.renew().await
     }
 
-    /// Deletes the object of a key without a row under the GC's claim;
-    /// `false` when a row turned up (kept).
-    async fn delete(&self, object: &Object, space: Uuid, sha: &str) -> Result<bool> {
+    /// Deletes the object of a key without a row under the GC's claim. A
+    /// storage error is logged and reported ([`Swept::Failed`]), a database
+    /// error returned.
+    async fn delete(&self, object: &Object, space: Uuid, sha: &str) -> Result<Swept> {
         let txn = self.db.begin().await.context("begin")?;
         if !repo::claim_orphan(&txn, space, sha)
             .await
             .context("claim a blob key")?
         {
             txn.rollback().await.context("rollback")?;
-            return Ok(false);
+            return Ok(Swept::Kept);
         }
         let deleted = self.storage.delete(&object.key).await;
         // The claim row never commits; a writer waiting on it goes on.
         txn.rollback().await.context("release the claim")?;
-        deleted.context("delete an object")?;
-        Ok(true)
+        Ok(match deleted {
+            Ok(()) => Swept::Deleted,
+            Err(e) => {
+                tracing::warn!(key = %object.key, error = %e, "blob gc: delete an object");
+                Swept::Failed
+            }
+        })
     }
 
     /// Renews the lease, if held; a lost one ends the run.
@@ -221,7 +246,8 @@ async fn leased(
 }
 
 /// `analysis gc`: a run now (`dry`: counts only, without the lease); fails
-/// while another run holds the lease.
+/// while another run holds the lease. Objects that failed to delete are in
+/// [`Collected::failed`], not an error (the run completed).
 pub async fn run_now(db: &DatabaseConnection, storage: &Storage, dry: bool) -> Result<Collected> {
     if dry {
         return collect(db, storage, true).await;
@@ -246,6 +272,7 @@ pub fn spawn(db: DatabaseConnection, storage: Storage) -> tokio::task::JoinHandl
                     young = c.young,
                     kept = c.kept,
                     other = c.other,
+                    failed = c.failed,
                     "blob gc done"
                 ),
                 Ok(None) => {}

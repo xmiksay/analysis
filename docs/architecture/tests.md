@@ -106,7 +106,8 @@ and the cap under concurrent uploads), `pdf_articles.rs` (the article fetcher's 
 at once, one attachment shared by two articles, a failed one failing its article with nothing created, the 50 MiB / 5
 MiB caps, without a storage, refetch, delete), `blob_gc.rs` (object ages through file modification times:
 unreferenced old rows and objects without a row deleted, referenced / young / foreign kept, a deleted
-space's objects, `--dry-run`, the `jobs` lease, a row held by a writer skipped), `article_links.rs` (a fetched article drops the links of the text it replaces). The role table has the feed,
+space's objects, `--dry-run`, the `jobs` lease, a row held by a writer skipped, an object the storage fails to delete — a read-only
+directory — counted and kept while the run deletes the others), `article_links.rs` (a fetched article drops the links of the text it replaces). The role table has the feed,
 refetch and sources routes. `tests/storage.rs` (no database) covers the `fs` backend: put / get / delete / list, modification times,
 keys that cannot escape. `tests/migration.rs` also runs two migrations concurrently on an empty schema (each
 migration applied once), injects a failing last migration (`up_locked_with`: nothing of the run is left, not even

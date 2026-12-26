@@ -206,7 +206,12 @@ go at the next run (no extra step at the delete). It runs once a day — every r
 `jobs` lease (1 h, renewed after every batch of 500 rows or objects; a lost lease ends the run) and
 `last_run_at` decide — and on `analysis gc` (`--dry-run`: counts only, no lease, the rows the run would
 delete counted as gone; a held lease is an error). It logs (prints) the rows and objects deleted, the
-objects kept (with a row), young (without a row, < 24 h) and other.
+objects kept (with a row), young (without a row, < 24 h), other and failed. An object the storage fails to
+delete (permissions, a transient S3 error) is logged as a warning with its key, counted as failed and kept;
+its claim is released as usual and the run goes on with the next object, so one undeletable object never
+blocks the rest. The run still completes (`last_run_at` set; the next daily run tries again), but
+`analysis gc` exits non-zero once it has finished. A database error (begin, lock, commit, the lease) ends
+the run.
 
 Concurrent uploads: the row step takes up to 500 garbage rows `FOR UPDATE SKIP LOCKED` (a row a writer
 holds is skipped), then deletes those still unreferenced in a second statement of the same transaction —
