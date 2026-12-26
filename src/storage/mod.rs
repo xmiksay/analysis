@@ -59,6 +59,12 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
         .collect()
 }
 
+/// A blob's name: 64 lowercase hex digits (checked before a path's
+/// `{sha256}` reaches the database).
+pub fn is_sha256(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 /// `{space_id}/blobs/{sha256}`.
 pub fn blob_key(space_id: Uuid, sha256: &str) -> String {
     format!("{space_id}/{BLOBS}/{sha256}")
@@ -69,8 +75,7 @@ pub fn blob_key(space_id: Uuid, sha256: &str) -> String {
 pub fn parse_blob_key(key: &str) -> Option<(Uuid, String)> {
     let mut parts = key.split('/');
     let (space, dir, sha) = (parts.next()?, parts.next()?, parts.next()?);
-    let is_sha = sha.len() == 64 && sha.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
-    if parts.next().is_some() || dir != BLOBS || !is_sha {
+    if parts.next().is_some() || dir != BLOBS || !is_sha256(sha) {
         return None;
     }
     let id = Uuid::parse_str(space).ok()?;
@@ -249,6 +254,19 @@ mod tests {
             String::new(),
         ] {
             assert_eq!(parse_blob_key(&key), None, "{key}");
+        }
+    }
+
+    #[test]
+    fn sha256_names_are_lowercase_hex() {
+        assert!(is_sha256(SHA));
+        for bad in [
+            &SHA[1..],
+            &SHA.to_uppercase(),
+            &format!("{}\0", &SHA[1..]),
+            "",
+        ] {
+            assert!(!is_sha256(bad), "{bad:?}");
         }
     }
 

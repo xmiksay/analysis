@@ -15,6 +15,7 @@ use uuid::Uuid;
 use crate::domain::links::rewrite::{self, Action, Walk, angle, walk};
 pub use crate::domain::links::rewrite::{escape, options};
 use crate::ingest::convert::defuse_html;
+use crate::storage::is_sha256;
 
 /// An image of a record text that can be frozen.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -56,10 +57,6 @@ pub fn record_image(src: &str) -> Option<ImageRef> {
         attachment,
         sha256: sha.to_string(),
     })
-}
-
-fn is_sha256(s: &str) -> bool {
-    s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// The share-local destination of a frozen image: `img/{sha256}.{ext}`.

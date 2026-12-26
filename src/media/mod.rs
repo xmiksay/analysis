@@ -45,6 +45,19 @@ const EXTENSIONS: [&str; 6] = ["png", "jpg", "jpeg", "gif", "webp", "avif"];
 /// which leave this room); a manual article is checked after it.
 pub const GROWTH_MAX: usize = MAX_IMAGES * growth_max(PATH.len() + 16 + ".jpeg".len());
 
+/// A key [`key`] makes (the `media.key` check): 16 lowercase hex digits and
+/// an optional image extension. Checked before a path's key reaches the
+/// database.
+pub fn is_key(key: &str) -> bool {
+    let (hex, ext) = match key.split_once('.') {
+        Some((hex, ext)) => (hex, Some(ext)),
+        None => (key, None),
+    };
+    hex.len() == 16
+        && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        && ext.is_none_or(|e| EXTENSIONS.contains(&e))
+}
+
 /// `If-None-Match` (its entity tags, unquoted) matches a stored blob of
 /// SHA-256 `sha` (its tag): `*` or the tag itself.
 pub fn etag_matches(if_none_match: &[&str], sha: &str) -> bool {
@@ -176,6 +189,26 @@ mod tests {
         assert_eq!(k("https://a.example/x.svg").len(), 16);
         assert_eq!(k("https://a.example/v1.2/img").len(), 16);
         assert!(k("https://a.example/x.webp").ends_with(".webp"));
+        for u in ["https://a.example/a.JPEG", "https://a.example/v1.2/img"] {
+            assert!(is_key(&k(u)), "{u}");
+        }
+    }
+
+    #[test]
+    fn only_key_shapes_are_keys() {
+        assert!(is_key("3fa9c0d1e2b4a5f6") && is_key("3fa9c0d1e2b4a5f6.avif"));
+        for bad in [
+            "",
+            "3fa9c0d1e2b4a5f",
+            "3fa9c0d1e2b4a5f6.svg",
+            "3fa9c0d1e2b4a5f6.",
+            "3fa9c0d1e2b4a5f6.png.png",
+            "3FA9C0D1E2B4A5F6",
+            "3fa9c0d1e2b4a5f\0",
+            "3fa9c0d1e2b4a5f6\0",
+        ] {
+            assert!(!is_key(bad), "{bad:?}");
+        }
     }
 
     #[test]

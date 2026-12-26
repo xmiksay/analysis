@@ -76,6 +76,9 @@ The binary `tests/sharing/` (`Ctx`: a schema, the router, a reader and a publish
   triaged / analyzed items without article fields, the summary rewritten, only shared analyses, not
   followed → 404, turning off hides at once, the filters (topic with descendants, text, dates, own
   filters refused), only the owner in person sets `share_news`, not in the sitemap.
+- `nul`: an impossible path value (a `%00`, a malformed space slug, share token, SHA-256 or media key) on
+  `/p/…`, `/s/…`, `/feeds/…` and the image routes behind a login is the uniform 404 before the database,
+  with no ERROR line.
 
 Also `tests/mcp/shared.rs` (the read tools with `space` = the reader routes, not followed = `not_found`,
 own-space filters with `space` refused — also `list_news` / `get_news` with `space` —, `search` with

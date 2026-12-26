@@ -132,7 +132,7 @@ With the flag, plain-http issuers are allowed on loopback only.
 | 400 | `bad_request` | body is not the expected JSON (a wrong type, a missing key); a query string value does not parse |
 | 401 | `unauthenticated` | no valid session / token where one is needed (with `WWW-Authenticate: Bearer`) |
 | 403 | `forbidden` | role too low, a role rule, or a failed CSRF check |
-| 404 | `not_found` | unknown host or route; also **a space the caller is not a member of** — identical to a space that does not exist |
+| 404 | `not_found` | unknown host or route; also **a space the caller is not a member of** — identical to a space that does not exist; a path value that cannot name a record (a slug, token, SHA-256 or media key of another shape, a NUL byte) is this 404 before any database query |
 | 408 | `request_timeout` | `POST /api/attachments`: the body did not arrive within 5 minutes of taking an upload slot, or paused for more than 30 s |
 | 409 | `last_owner` | the change would leave the space without an owner |
 | 409 | `managed_by_idp` | member / invitation change in a space whose roles come from the IdP (`idp` mode) |

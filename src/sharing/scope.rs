@@ -116,8 +116,11 @@ impl ReadScope {
     }
 }
 
-/// The public space `slug` (anyone may read it), else 404.
+/// The public space `slug` (anyone may read it), else 404 (also a slug no
+/// space can have, before the database).
 pub async fn public(db: &impl ConnectionTrait, slug: &str) -> Result<Publisher, AppError> {
+    space::slug::shape(slug, space::slug::MIN_LEN, space::slug::MAX_LEN)
+        .map_err(|_| AppError::NotFound)?;
     let s = space::service::by_slug(db, slug)
         .await?
         .filter(|s| s.visibility == Visibility::Public)

@@ -61,21 +61,27 @@ impl Failures {
 /// The share of `token` (malformed, unknown or expired: 404); the use is
 /// recorded.
 pub async fn open(db: &DatabaseConnection, token: &str) -> Result<ShareModel, AppError> {
-    let shaped = token.len() == 43
-        && token
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
-    if !shaped {
-        return Err(AppError::NotFound);
-    }
-    let s = repo::by_token(db, token).await?.ok_or(AppError::NotFound)?;
+    let s = peek(db, token).await?;
     repo::touch(db, s.id).await?;
     Ok(s)
 }
 
-/// The share without recording a use (its images).
+/// The share without recording a use (its images); malformed, unknown or
+/// expired: 404.
 pub async fn peek(db: &DatabaseConnection, token: &str) -> Result<ShareModel, AppError> {
+    if !shaped(token) {
+        return Err(AppError::NotFound);
+    }
     repo::by_token(db, token).await?.ok_or(AppError::NotFound)
+}
+
+/// The shape of a share token (43 chars of base64url), checked before the
+/// database.
+fn shaped(token: &str) -> bool {
+    token.len() == 43
+        && token
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 fn read_failed(e: storage::Error) -> AppError {
@@ -89,7 +95,7 @@ pub async fn image(
     s: &ShareModel,
     sha256: &str,
 ) -> Result<(Bytes, &'static str), AppError> {
-    if !repo::has_image(db, s.space_id, s.id, sha256).await? {
+    if !storage::is_sha256(sha256) || !repo::has_image(db, s.space_id, s.id, sha256).await? {
         return Err(AppError::NotFound);
     }
     let storage = storage.ok_or(AppError::NotFound)?;
@@ -262,5 +268,14 @@ mod tests {
         // Stale entries are forgotten on the next record.
         f.record(Uuid::new_v4(), at, now + FAILED_FOR);
         assert_eq!(f.0.lock().expect("lock").len(), 1);
+    }
+
+    #[test]
+    fn tokens_are_43_base64url_chars() {
+        let ok = "aZ09-_".repeat(7) + "x";
+        assert!(shaped(&ok));
+        for bad in [&ok[1..], &format!("{ok}x"), &format!("{}\0", &ok[1..]), ""] {
+            assert!(!shaped(bad), "{bad:?}");
+        }
     }
 }
