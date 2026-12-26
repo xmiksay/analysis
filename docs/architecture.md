@@ -107,6 +107,9 @@ any `sea_orm::` path (also in a multi-line `use` group) off its allowlist: `Conn
 `Iterable`, `FromQueryResult`; no glob imports. Only the one item after a `#[cfg(test)]` is skipped.
 Services never use entity APIs or query builders; row models (the `*Model` aliases re-exported by repos)
 are fine, and services return `AppError` / `anyhow`, never `DbErr`.
+Inside a repository the SeaORM query builders are the default; raw SQL (`Statement`, `repo_util::Sql`) is
+used only for what SeaORM cannot express (recursive CTEs, row-lock variants it lacks, window functions,
+set-based statements it cannot build), each with a one-line comment saying why.
 
 | Layer | Holds | Never |
 |---|---|---|
