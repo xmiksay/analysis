@@ -44,6 +44,7 @@ describe("router", () => {
     ["/digests/2026-12-24T12:00:00Z", "digest"],
     ["/@pub/digests", "shared-digests"],
     ["/@pub/digests/2026-12-24T12:00:00Z", "shared-digest"],
+    ["/@pub/news", "shared-news"],
   ])("opens the reading route %s to viewers", async (path, name) => {
     expect(await resolve(spaceCtx("viewer"), path)).toBe(name);
   });

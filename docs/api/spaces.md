@@ -99,13 +99,18 @@ A rewritten destination is written in `<…>` with `<`, `>`, spaces and `\` perc
 URL cannot inject markdown; a `!` right before a rewritten link (the text of a link before it) is escaped,
 so a link never turns into an image.
 
-**In the UI** (phase 11 part B): the owner's Sharing tab of the settings manages all of the above; the
-reader views live at the SPA routes `/@{space}/`, `/@{space}/topics/{slug}`,
+**In the UI** (phase 11 part B): the owner's Sharing tab of the settings manages all of the above (phase 15:
+also the `share_news` switch, with a hint that only metadata + link of triaged news is shared, never the
+articles); the reader views live at the SPA routes `/@{space}/`, `/@{space}/topics/{slug}`,
 `/@{space}/topics/{slug}/overview/{page}`, `/@{space}/analyses`, `/@{space}/analyses/{slug}`,
 `/@{space}/digests` and `/@{space}/digests/{run}` (phase 14) (the analyses' and pages' are exactly the paths of
 the cross-space links below, so a link opens its reader view), framed as "{name} · shared"; a
-`404` there reads "not available: not followed or no longer shared". A `/@{own slug}/…` path is redirected
-to the own route. Followed spaces are listed in the sidebar. A grant lists the reader by its slug until it follows.
+`404` there reads "not available: not followed or no longer shared". Phase 15 adds `/@{space}/news` (topic
+filter, search, load more; each title opens its original in a new tab, its topics and analyses are reader
+links; a `404` reads "not available: not followed or news not shared"); the frame links it only while
+`GET …/news?limit=1` answers, as no endpoint carries the publisher's switch. A `/@{own slug}/…` path is
+redirected to the own route. Followed spaces are listed in the sidebar. A grant lists the reader by its slug
+until it follows.
 
 ## Shared news
 

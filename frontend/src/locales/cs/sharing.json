@@ -12,6 +12,8 @@
   "indexable": "Povolit vyhledávačům indexovat veřejné stránky",
   "indexableHint": "Přidá kanonické URL a sitemap. Ve výchozím stavu vypnuto: veřejné stránky mají noindex.",
   "indexableOnlyPublic": "Platí jen, dokud je prostor veřejný.",
+  "shareNews": "Sdílet roztříděné zprávy se sledujícími",
+  "shareNewsHint": "Sledující (a veřejné stránky, dokud je prostor veřejný) uvidí roztříděné a analyzované zprávy jako metadata a odkaz na originál: titulek, zdroj, datum, shrnutí, témata. Nikdy články, přílohy, kanály ani štítky.",
   "description": "Popis",
   "descriptionHint": "Jeden řádek do veřejného adresáře a pro prostory, které mohou tento sledovat ({n}/500).",
   "grants": "Udělená čtení",

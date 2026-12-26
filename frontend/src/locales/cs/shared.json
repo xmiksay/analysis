@@ -25,5 +25,8 @@
     "grant": "udělené",
     "public": "veřejný"
   },
-  "digests": "Souhrny běhů"
+  "digests": "Souhrny běhů",
+  "news": "Zprávy",
+  "newsAnalyses": "Analýzy:",
+  "newsUnavailable": "Zprávy nejsou dostupné: prostor nesledujete, nebo své zprávy nesdílí."
 }

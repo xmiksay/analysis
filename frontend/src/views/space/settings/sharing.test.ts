@@ -87,9 +87,23 @@ describe("settings: sharing", () => {
     await wrapper.find("[data-test=visibility-form]").trigger("submit");
     await flushPromises();
     const put = fn.mock.calls.find(([url, init]) => url === "/api/sharing" && init?.method === "PUT");
-    expect(JSON.parse(String(put?.[1]?.body))).toEqual({ visibility: "public", indexable: true, description: "Our results" });
+    expect(JSON.parse(String(put?.[1]?.body))).toEqual({ visibility: "public", indexable: true, share_news: false, description: "Our results" });
     expect(useContextStore().space?.visibility).toBe("public");
     expect(wrapper.text()).toContain("Saved.");
+  });
+
+  it("switches sharing the triaged news, explaining what is shared", async () => {
+    const saved = { ...spaceCtx("owner").space!, share_news: true };
+    const { wrapper, fn } = await openSharing({ "PUT /api/sharing": { body: saved } });
+    const box = wrapper.find<HTMLInputElement>("[data-test=share-news]");
+    expect(box.element.checked).toBe(false);
+    expect(wrapper.find("[data-test=visibility-form]").text()).toContain("Never the articles");
+    await box.setValue(true);
+    await wrapper.find("[data-test=visibility-form]").trigger("submit");
+    await flushPromises();
+    const put = fn.mock.calls.find(([url, init]) => url === "/api/sharing" && init?.method === "PUT");
+    expect(JSON.parse(String(put?.[1]?.body))).toMatchObject({ share_news: true });
+    expect(useContextStore().space?.share_news).toBe(true);
   });
 
   it("grants read by slug and explains the refusals", async () => {

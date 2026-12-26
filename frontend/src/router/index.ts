@@ -130,6 +130,7 @@ const spaceRoutes: RouteRecordRaw[] = [
       },
       { path: "digests", name: "shared-digests", component: () => import("@/views/shared/SharedDigestsView.vue"), props: true },
       { path: "digests/:run", name: "shared-digest", component: () => import("@/views/shared/SharedDigestView.vue"), props: true },
+      { path: "news", name: "shared-news", component: () => import("@/views/shared/SharedNewsView.vue"), props: true },
     ],
   },
   // Open to non-members too: accepting is how they become one.
