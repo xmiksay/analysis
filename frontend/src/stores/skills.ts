@@ -1,6 +1,6 @@
 import { defineStore } from "pinia";
 import { ref } from "vue";
-import { get, send, sendStatus } from "@/api/client";
+import { get, send, upsert } from "@/api/client";
 import type { Skill, SkillInput, SkillSummary, SkillVersionView } from "@/api/types";
 import type { VersionSource } from "@/content/versions";
 import type { Patch } from "@/forms/patch";
@@ -26,9 +26,9 @@ export const useSkillsStore = defineStore("skills", () => {
 
   /** `created`: the upsert answered 201. */
   async function save(slug: string, body: Patch<SkillInput>): Promise<{ saved: Skill; created: boolean }> {
-    const { status, body: skill } = await sendStatus("put", "/api/skills/{slug}", { params: { slug }, body });
-    detail.value = skill;
-    return { saved: skill, created: status === 201 };
+    const r = await upsert("put", "/api/skills/{slug}", { params: { slug }, body });
+    detail.value = r.saved;
+    return r;
   }
 
   /** The skill's versions: listed, read, restored (the restore's answer becomes `detail`). */

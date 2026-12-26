@@ -175,6 +175,19 @@ export async function sendStatus<P extends keyof paths, M extends MethodsOf<P>>(
   return (await request(url, { method: method.toUpperCase(), body })) as Sent<JsonOk<Op<P, M>>>;
 }
 
+/** An upsert's answer: the record saved and whether it was created (`201`) or merged into (`200`). */
+export type Upserted<T> = { saved: T; created: boolean };
+
+/** `sendStatus` of an upsert, its status read as `created`. */
+export async function upsert<P extends keyof paths, M extends MethodsOf<P>>(
+  method: M,
+  path: P,
+  ...args: SendArgs<P, M>
+): Promise<Upserted<JsonOk<Op<P, M>>>> {
+  const { status, body } = await sendStatus(method, path, ...args);
+  return { saved: body, created: status === 201 };
+}
+
 /** `POST`/`PUT`/`DELETE` a documented path; `params` fill its `{placeholders}`, `body` is sent as JSON. */
 export async function send<P extends keyof paths, M extends MethodsOf<P>>(
   method: M,

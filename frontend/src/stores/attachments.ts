@@ -1,6 +1,6 @@
 import { defineStore } from "pinia";
 import { ref } from "vue";
-import { get, send, sendForm, sendStatus } from "@/api/client";
+import { get, send, sendForm, upsert } from "@/api/client";
 import type {
   AttachmentInput,
   AttachmentSaved,
@@ -70,8 +70,7 @@ export const useAttachmentsStore = defineStore("attachments", () => {
 
   /** The server downloads `url`; answers like an upload. */
   async function fromUrl(body: FromUrlInput): Promise<AttachmentResult> {
-    const { status, body: saved } = await sendStatus("post", "/api/attachments/from-url", { body });
-    return applyCreated({ saved, created: status === 201 });
+    return applyCreated(await upsert("post", "/api/attachments/from-url", { body }));
   }
 
   /** A merge of the metadata (`null` clears a field). */

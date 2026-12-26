@@ -1,6 +1,6 @@
 import { defineStore } from "pinia";
 import { ref } from "vue";
-import { get, send, sendStatus } from "@/api/client";
+import { get, send, upsert } from "@/api/client";
 import type { NewsInput, NewsQuery, NewsSaved, NewsSummary, NewsView, TriageInput } from "@/api/types";
 import { matchesFilter, topicScope } from "@/content/newsMatch";
 import type { Patch } from "@/forms/patch";
@@ -69,9 +69,9 @@ export const useNewsStore = defineStore("news", () => {
 
   /** The manual upsert by URL; `created`: the answer was 201 (200: the URL was already stored). */
   async function save(body: Patch<NewsInput> & { url: string }) {
-    const { status, body: saved } = await sendStatus("put", "/api/news", { body });
-    apply(withoutWarnings(saved));
-    return { saved, created: status === 201 };
+    const r = await upsert("put", "/api/news", { body });
+    apply(withoutWarnings(r.saved));
+    return r;
   }
 
   /** The article becomes `pending` again. */

@@ -1,6 +1,6 @@
 import { defineStore } from "pinia";
 import { computed, ref } from "vue";
-import { get, send, sendStatus } from "@/api/client";
+import { get, send, upsert } from "@/api/client";
 import type { FeedInput, FeedView, PollResult } from "@/api/types";
 import type { Patch } from "@/forms/patch";
 
@@ -23,9 +23,9 @@ export const useFeedsStore = defineStore("feeds", () => {
 
   /** The upsert by `url`; `created`: the answer was 201 (200: a feed of this URL existed). */
   async function save(body: Patch<FeedInput> & { url: string }): Promise<{ saved: FeedView; created: boolean }> {
-    const { status, body: saved } = await sendStatus("put", "/api/feeds", { body });
-    put(saved);
-    return { saved, created: status === 201 };
+    const r = await upsert("put", "/api/feeds", { body });
+    put(r.saved);
+    return r;
   }
 
   async function remove(id: string): Promise<void> {

@@ -1,6 +1,6 @@
 import { defineStore } from "pinia";
 import { ref } from "vue";
-import { get, send, sendStatus } from "@/api/client";
+import { get, send, sendStatus, upsert } from "@/api/client";
 import type { Point, PointInput, PointsDeleted, PointsWritten, Series, SeriesCreate, SeriesInput, SeriesQuery, SyncStarted } from "@/api/types";
 import { forgetCharts } from "@/markdown/blocks";
 import type { Patch } from "@/forms/patch";
@@ -51,11 +51,11 @@ export const useSeriesStore = defineStore("series", () => {
 
   /** `created`: the upsert answered 201. */
   async function save(slug: string, body: Patch<SeriesInput>): Promise<{ saved: Series; created: boolean }> {
-    const { status, body: saved } = await sendStatus("put", "/api/series/{slug}", { params: { slug }, body });
+    const r = await upsert("put", "/api/series/{slug}", { params: { slug }, body });
     forgetCharts();
-    if (detail.value?.slug === slug || status === 201) detail.value = saved;
-    list.items.value = list.items.value.map((s) => (s.slug === slug ? { ...s, ...saved } : s));
-    return { saved, created: status === 201 };
+    if (detail.value?.slug === slug || r.created) detail.value = r.saved;
+    list.items.value = list.items.value.map((s) => (s.slug === slug ? { ...s, ...r.saved } : s));
+    return r;
   }
 
   async function remove(slug: string): Promise<void> {
