@@ -45,6 +45,16 @@ pub struct Paged<T> {
     pub total: u64,
 }
 
+impl<T> Paged<T> {
+    /// A whole list as one page.
+    pub fn all(items: Vec<T>) -> Self {
+        Self {
+            total: items.len() as u64,
+            items,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -66,5 +76,11 @@ mod tests {
             20
         );
         assert!(Page::bounded(Some(51), None, 20, 50).is_err());
+    }
+
+    #[test]
+    fn a_whole_list_is_one_page() {
+        let p = Paged::all(vec!["a", "b"]);
+        assert_eq!((p.items, p.total), (vec!["a", "b"], 2));
     }
 }

@@ -12,7 +12,7 @@ use crate::domain::kinds::NewsStatus;
 use crate::domain::paging::Paged;
 use crate::domain::tags::Saved;
 use crate::error::{AppError, ErrorBody};
-use crate::extract::{self, Body, Params};
+use crate::extract::{self, Body, Params, upsert_status};
 use crate::space::scope::{Editor, Viewer};
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -43,11 +43,7 @@ pub async fn put(
     Body(body): Body<NewsInput>,
 ) -> Result<(StatusCode, Json<Saved<NewsView>>), AppError> {
     let (n, created, warnings) = service::upsert(&state.db, scope.space_id, body).await?;
-    let status = if created {
-        StatusCode::CREATED
-    } else {
-        StatusCode::OK
-    };
+    let status = upsert_status(created);
     let item = service::view(&state.db, n).await?;
     Ok((status, Json(Saved { item, warnings })))
 }

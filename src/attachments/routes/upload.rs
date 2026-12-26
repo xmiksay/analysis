@@ -14,12 +14,12 @@ use tokio::sync::OwnedSemaphorePermit;
 
 use super::super::service::{self, save};
 use super::super::{AttachmentView, FILE_MAX_BYTES, STORAGE_NOT_CONFIGURED, UploadForm, file};
-use super::created;
 use crate::app::AppState;
 use crate::domain::kinds::AttachmentSource;
 use crate::domain::tags::Saved;
 use crate::domain::validate;
 use crate::error::{AppError, ErrorBody};
+use crate::extract::upsert_status;
 use crate::ingest::Fetcher;
 use crate::ingest::fetch::{Conditional, FetchError, Fetched, Headers, Target};
 use crate::space::scope::Editor;
@@ -236,7 +236,7 @@ pub async fn upload(
     };
     let (a, yes, warnings) = save::save(target(&state, &storage, &scope), new).await?;
     let item = service::view(&state.db, a).await?;
-    Ok((created(yes), Json(Saved { item, warnings })))
+    Ok((upsert_status(yes), Json(Saved { item, warnings })))
 }
 
 #[cfg(test)]

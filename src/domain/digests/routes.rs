@@ -9,7 +9,7 @@ use crate::app::AppState;
 use crate::domain::paging::Paged;
 use crate::domain::tags::Saved;
 use crate::error::{AppError, ErrorBody};
-use crate::extract::{Body, Params};
+use crate::extract::{Body, Params, upsert_status};
 use crate::space::scope::{Editor, Viewer};
 
 #[utoipa::path(
@@ -38,11 +38,7 @@ pub async fn put(
 ) -> Result<(StatusCode, Json<Saved<DigestView>>), AppError> {
     let (d, created, warnings) =
         service::upsert(&state.db, &state.snapshots, scope.space_id, &run, body).await?;
-    let status = if created {
-        StatusCode::CREATED
-    } else {
-        StatusCode::OK
-    };
+    let status = upsert_status(created);
     let item = service::view(&state.db, d).await?;
     Ok((status, Json(Saved { item, warnings })))
 }

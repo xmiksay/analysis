@@ -14,7 +14,7 @@ use super::{
 use crate::app::AppState;
 use crate::domain::paging::Paged;
 use crate::error::{AppError, ErrorBody};
-use crate::extract::{Body, Params};
+use crate::extract::{Body, Params, upsert_status};
 use crate::space::scope::{Editor, Viewer};
 
 #[utoipa::path(
@@ -136,11 +136,7 @@ pub async fn put(
     let (s, created) = service::upsert(&state.db, scope.space_id, &slug, body).await?;
     // A chart shows the series' name and unit.
     state.series_changed(scope.space_id);
-    let status = if created {
-        StatusCode::CREATED
-    } else {
-        StatusCode::OK
-    };
+    let status = upsert_status(created);
     Ok((status, Json(s)))
 }
 

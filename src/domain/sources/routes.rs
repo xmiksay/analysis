@@ -11,7 +11,7 @@ use crate::app::AppState;
 use crate::domain::kinds::SourceRelevance;
 use crate::domain::paging::{Page, Paged};
 use crate::error::{AppError, ErrorBody};
-use crate::extract::{Body, Params};
+use crate::extract::{Body, Params, upsert_status};
 use crate::space::scope::{Editor, Viewer};
 
 #[derive(Debug, Deserialize, IntoParams)]
@@ -80,11 +80,7 @@ pub async fn put(
     Body(body): Body<SourceInput>,
 ) -> Result<(StatusCode, Json<SourceView>), AppError> {
     let (s, created) = service::put(&state.db, scope.space_id, &raw, body).await?;
-    let status = if created {
-        StatusCode::CREATED
-    } else {
-        StatusCode::OK
-    };
+    let status = upsert_status(created);
     Ok((status, Json(s.into())))
 }
 

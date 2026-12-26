@@ -18,17 +18,14 @@ use super::{
 use crate::app::AppState;
 use crate::domain::paging::Paged;
 use crate::error::{AppError, ErrorBody};
-use crate::extract::Body;
+use crate::extract::{Body, upsert_status};
 use crate::host::Site;
 use crate::space::SpaceInfo;
 use crate::space::scope::{UserOwner, Viewer};
 
 /// A whole list (≤ 100 rows: the caps) as `{items, total}`.
 fn all<T>(items: Vec<T>) -> Json<Paged<T>> {
-    Json(Paged {
-        total: items.len() as u64,
-        items,
-    })
+    Json(Paged::all(items))
 }
 
 pub fn router() -> Router<AppState> {
@@ -112,11 +109,7 @@ pub async fn create_grant(
 ) -> Result<(StatusCode, Json<GrantView>), AppError> {
     let (view, created) =
         service::grant(&state.db, scope.space_id, &body.reader, scope.user_id).await?;
-    let status = if created {
-        StatusCode::CREATED
-    } else {
-        StatusCode::OK
-    };
+    let status = upsert_status(created);
     Ok((status, Json(view)))
 }
 
@@ -212,11 +205,7 @@ pub async fn follow(
     let publisher = service::path_slug(&publisher)?;
     let (view, created) =
         service::follow(&state.db, scope.space_id, publisher, scope.user_id).await?;
-    let status = if created {
-        StatusCode::CREATED
-    } else {
-        StatusCode::OK
-    };
+    let status = upsert_status(created);
     Ok((status, Json(view)))
 }
 

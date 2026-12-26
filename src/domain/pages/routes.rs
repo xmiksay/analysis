@@ -13,7 +13,7 @@ use crate::app::AppState;
 use crate::domain::paging::{Page, Paged};
 use crate::domain::tags::Saved;
 use crate::error::{AppError, ErrorBody};
-use crate::extract::{self, Body, Params};
+use crate::extract::{self, Body, Params, upsert_status};
 use crate::space::scope::{Editor, Viewer};
 
 #[derive(Debug, Deserialize, IntoParams)]
@@ -32,11 +32,7 @@ async fn upsert(
     w: Write,
 ) -> Result<(StatusCode, Json<Saved<PageView>>), AppError> {
     let (item, created, warnings) = service::write(&state.db, scope, topic, target, w).await?;
-    let status = if created {
-        StatusCode::CREATED
-    } else {
-        StatusCode::OK
-    };
+    let status = upsert_status(created);
     Ok((status, Json(Saved { item, warnings })))
 }
 
