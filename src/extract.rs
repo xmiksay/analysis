@@ -1,9 +1,10 @@
-//! Request extractors whose rejections answer the JSON error format.
+//! Request extractors whose rejections answer the JSON error format, and the
+//! status of an upsert's answer.
 
 use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::{FromRequest, FromRequestParts, Request};
-use axum::http::Uri;
 use axum::http::request::Parts;
+use axum::http::{StatusCode, Uri};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use serde_path_to_error::Segment;
@@ -11,6 +12,15 @@ use uuid::Uuid;
 
 use crate::domain::validate;
 use crate::error::AppError;
+
+/// The status of an upsert's answer: `201` when it created the record, else `200`.
+pub fn upsert_status(created: bool) -> StatusCode {
+    if created {
+        StatusCode::CREATED
+    } else {
+        StatusCode::OK
+    }
+}
 
 /// `axum::Json`, but a bad body is `400 {"code":"bad_request"}` instead of plain
 /// text and a field the input does not have (`#[serde(deny_unknown_fields)]`)
@@ -148,6 +158,12 @@ pub fn email(value: &str) -> Result<String, AppError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_upsert_answers_201_only_when_it_created() {
+        assert_eq!(upsert_status(true), StatusCode::CREATED);
+        assert_eq!(upsert_status(false), StatusCode::OK);
+    }
 
     #[test]
     fn text_is_trimmed_and_bounded() {

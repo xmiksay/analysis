@@ -1,6 +1,6 @@
 import { defineStore } from "pinia";
 import { ref } from "vue";
-import { get, send, sendStatus } from "@/api/client";
+import { get, send, upsert } from "@/api/client";
 import type { AnalysesQuery, AnalysisInput, AnalysisView } from "@/api/types";
 import type { Patch } from "@/forms/patch";
 import { latestOnly, pagedList } from "./paged";
@@ -17,10 +17,10 @@ export const useAnalysesStore = defineStore("analyses", () => {
 
   /** `created`: the upsert answered 201. */
   async function save(slug: string, body: Patch<AnalysisInput>) {
-    const { status, body: saved } = await sendStatus("put", "/api/analyses/{slug}", { params: { slug }, body });
-    const { warnings: _, ...view } = saved;
+    const r = await upsert("put", "/api/analyses/{slug}", { params: { slug }, body });
+    const { warnings: _, ...view } = r.saved;
     detail.value = view;
-    return { saved, created: status === 201 };
+    return r;
   }
 
   async function remove(slug: string): Promise<void> {

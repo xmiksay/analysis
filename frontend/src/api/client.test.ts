@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError, dispositionName, download, get, send, sendForm, sendStatus } from "./client";
+import { ApiError, dispositionName, download, get, send, sendForm, sendStatus, upsert } from "./client";
 
 function mockFetch(impl: () => Promise<Response>) {
   const fn = vi.fn(impl);
@@ -111,6 +111,16 @@ describe("api client mutations", () => {
     });
     mockFetch(() => json(200, { slug: "x" }));
     expect((await sendStatus("put", "/api/tags/{slug}", { params: { slug: "x" }, body: {} })).status).toBe(200);
+  });
+
+  it("reads an upsert's 201 as created", async () => {
+    mockFetch(() => json(201, { slug: "x" }));
+    await expect(upsert("put", "/api/tags/{slug}", { params: { slug: "x" }, body: {} })).resolves.toEqual({
+      saved: { slug: "x" },
+      created: true,
+    });
+    mockFetch(() => json(200, { slug: "x" }));
+    expect((await upsert("put", "/api/tags/{slug}", { params: { slug: "x" }, body: {} })).created).toBe(false);
   });
 
   it("fills and encodes path placeholders", async () => {

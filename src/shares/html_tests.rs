@@ -1,4 +1,7 @@
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use chrono::TimeZone as _;
+use sha2::{Digest as _, Sha256};
 
 use super::*;
 
@@ -101,18 +104,6 @@ fn nothing_widens_the_page_on_a_phone() {
     ] {
         assert!(CSS.contains(rule), "{rule}");
     }
-}
-
-#[test]
-fn description_is_the_start_of_the_text() {
-    let long = "word ".repeat(100);
-    let d = description(&format!("# Head\n\n{long}"));
-    assert!(d.starts_with("Head word word"), "{d}");
-    assert!(
-        d.ends_with('…') && d.chars().count() <= DESCRIPTION_MAX + 1,
-        "{d}"
-    );
-    assert_eq!(description("*a*  \n`b`"), "a b");
 }
 
 #[test]

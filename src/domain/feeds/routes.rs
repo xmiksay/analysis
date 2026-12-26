@@ -8,7 +8,7 @@ use super::{FeedInput, FeedView, service};
 use crate::app::AppState;
 use crate::domain::paging::Paged;
 use crate::error::{AppError, ErrorBody};
-use crate::extract::{self, Body};
+use crate::extract::{self, Body, upsert_status};
 use crate::ingest::poll::{self, PollResult};
 use crate::space::scope::{Editor, Viewer};
 
@@ -27,10 +27,7 @@ pub async fn list(
         .into_iter()
         .map(Into::into)
         .collect();
-    Ok(Json(Paged {
-        total: items.len() as u64,
-        items,
-    }))
+    Ok(Json(Paged::all(items)))
 }
 
 #[utoipa::path(
@@ -59,11 +56,7 @@ pub async fn put(
         state.allow_private_endpoints,
     )
     .await?;
-    let status = if created {
-        StatusCode::CREATED
-    } else {
-        StatusCode::OK
-    };
+    let status = upsert_status(created);
     Ok((status, Json(f.into())))
 }
 

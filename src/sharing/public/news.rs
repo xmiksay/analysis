@@ -6,11 +6,11 @@ use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use axum::response::Response;
 
-use super::html::{Site, date, link, shell, t};
-use super::{html_response, lang, or_gone, site};
+use super::html::{Site, date, link, shell};
+use super::{html_response, or_gone, site};
 use crate::app::AppState;
 use crate::error::AppError;
-use crate::shares::html::{description, escape};
+use crate::public_html::{Label, Lang, description, escape};
 use crate::shares::snapshot::safe_url;
 use crate::sharing::read::{self, Style};
 use crate::sharing::scope;
@@ -35,9 +35,12 @@ fn original(item: &SharedNewsItem) -> String {
 /// `/p/{slug}/news`: the latest items — title (its original), domain, date,
 /// topics, summary.
 pub fn list_html(site: &Site, items: &[SharedNewsItem]) -> String {
-    let mut main = format!("<header><h1>{}</h1></header>", t(site.lang, "news"));
+    let mut main = format!("<header><h1>{}</h1></header>", site.label(Label::News));
     if items.is_empty() {
-        main.push_str(&format!("<p class=\"meta\">{}</p>", t(site.lang, "none")));
+        main.push_str(&format!(
+            "<p class=\"meta\">{}</p>",
+            site.label(Label::Nothing)
+        ));
     } else {
         main.push_str("<ul>");
         for n in items {
@@ -67,7 +70,7 @@ pub fn list_html(site: &Site, items: &[SharedNewsItem]) -> String {
         }
         main.push_str("</ul>");
     }
-    shell(site, "/news", t(site.lang, "news"), "", &main)
+    shell(site, "/news", site.label(Label::News), "", &main)
 }
 
 pub async fn list(
@@ -75,7 +78,7 @@ pub async fn list(
     Path(space): Path<String>,
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
-    let lang = lang(&headers);
+    let lang = Lang::from_headers(&headers);
     let r = async {
         let p = scope::public(&state.db, &space).await?;
         let q = SharedNewsQuery {
@@ -97,7 +100,6 @@ mod tests {
 
     use super::*;
     use crate::domain::kinds::NewsStatus;
-    use crate::shares::html::Lang;
     use crate::sharing::views::SharedNewsLink;
 
     fn site() -> Site<'static> {

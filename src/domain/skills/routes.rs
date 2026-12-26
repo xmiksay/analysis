@@ -11,7 +11,7 @@ use crate::app::AppState;
 use crate::domain::pages::routes::VersionsQuery;
 use crate::domain::paging::{Page, Paged};
 use crate::error::{AppError, ErrorBody};
-use crate::extract::{self, Body, Params};
+use crate::extract::{self, Body, Params, upsert_status};
 use crate::space::scope::{Editor, Viewer};
 
 #[utoipa::path(
@@ -62,11 +62,7 @@ pub async fn put(
     Body(body): Body<SkillInput>,
 ) -> Result<(StatusCode, Json<Skill>), AppError> {
     let (s, created) = service::upsert(&state.db, &scope, &slug, body).await?;
-    let status = if created {
-        StatusCode::CREATED
-    } else {
-        StatusCode::OK
-    };
+    let status = upsert_status(created);
     Ok((status, Json(s)))
 }
 

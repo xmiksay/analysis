@@ -5,7 +5,7 @@ use crate::domain::digests::{DigestAnalysis, DigestPage};
 use crate::domain::kinds::{AnalysisStatus, PageKind, SeriesPolarity};
 use crate::domain::series::Point;
 use crate::domain::series::snapshot::{ChangeUnit, SeriesSnapshot, SeriesSnapshotRow};
-use crate::shares::html::Lang;
+use crate::public_html::Lang;
 use crate::sharing::SpaceRef;
 
 fn site() -> Site<'static> {

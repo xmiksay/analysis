@@ -8,7 +8,7 @@ use super::{Tag, TagInput, service};
 use crate::app::AppState;
 use crate::domain::paging::Paged;
 use crate::error::{AppError, ErrorBody};
-use crate::extract::Body;
+use crate::extract::{Body, upsert_status};
 use crate::space::scope::{Editor, Viewer};
 
 #[utoipa::path(
@@ -22,10 +22,7 @@ pub async fn list(
     scope: Viewer,
 ) -> Result<Json<Paged<Tag>>, AppError> {
     let items = service::list(&state.db, scope.space_id).await?;
-    Ok(Json(Paged {
-        total: items.len() as u64,
-        items,
-    }))
+    Ok(Json(Paged::all(items)))
 }
 
 #[utoipa::path(
@@ -49,11 +46,7 @@ pub async fn put(
     Body(body): Body<TagInput>,
 ) -> Result<(StatusCode, Json<Tag>), AppError> {
     let (t, created) = service::upsert(&state.db, scope.space_id, &slug, body).await?;
-    let status = if created {
-        StatusCode::CREATED
-    } else {
-        StatusCode::OK
-    };
+    let status = upsert_status(created);
     Ok((status, Json(t.into())))
 }
 

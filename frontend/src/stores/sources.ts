@@ -1,6 +1,6 @@
 import { defineStore } from "pinia";
 import { ref } from "vue";
-import { get, send, sendStatus } from "@/api/client";
+import { get, send, upsert } from "@/api/client";
 import type { SourceInput, SourcesQuery, SourceView } from "@/api/types";
 import type { Patch } from "@/forms/patch";
 import { latestOnly, pagedList } from "./paged";
@@ -23,9 +23,9 @@ export const useSourcesStore = defineStore("sources", () => {
 
   /** A merge write (`null` resets a field to its default); `created`: the answer was 201. */
   async function save(domain: string, body: Patch<SourceInput>) {
-    const { status, body: saved } = await sendStatus("put", "/api/sources/{domain}", { params: { domain }, body });
-    apply(saved);
-    return { saved, created: status === 201 };
+    const r = await upsert("put", "/api/sources/{domain}", { params: { domain }, body });
+    apply(r.saved);
+    return r;
   }
 
   /** Deletes the record: the domain has the defaults again. */

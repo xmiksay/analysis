@@ -26,6 +26,7 @@ pub mod media;
 pub mod migration;
 pub mod openapi;
 pub mod patch;
+pub mod public_html;
 pub mod render;
 pub mod repo_util;
 pub mod sandbox;

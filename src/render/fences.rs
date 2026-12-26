@@ -5,9 +5,10 @@
 
 use std::ops::Range;
 
-use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag, TagEnd};
 
 use super::RenderKind;
+use crate::shares::snapshot::options;
 
 /// One block: its byte range in the text (the fences included), kind and body.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -17,11 +18,11 @@ pub struct Fence {
     pub body: String,
 }
 
-/// The blocks of `md`, in text order (`options`: the reader's).
-pub fn find(md: &str, options: Options) -> Vec<Fence> {
+/// The blocks of `md` (parsed as the reader does), in text order.
+pub fn find(md: &str) -> Vec<Fence> {
     let mut out = Vec::new();
     let mut open: Option<(Range<usize>, RenderKind, String)> = None;
-    for (event, range) in Parser::new_ext(md, options).into_offset_iter() {
+    for (event, range) in Parser::new_ext(md, options()).into_offset_iter() {
         match event {
             Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) => {
                 open = RenderKind::of_info(&info).map(|k| (range, k, String::new()));
@@ -70,14 +71,10 @@ pub fn replace(
 mod tests {
     use super::*;
 
-    fn opts() -> Options {
-        Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH
-    }
-
     #[test]
     fn finds_chart_and_mermaid_blocks_only() {
         let md = "Intro\n\n```chart\nseries: a\n```\n\n~~~mermaid\npie\n\"A\": 1\n~~~\n\n```rust\nfn x() {}\n```\n\n    ```chart\n    indented: code\n\n````md\n```chart\nseries: nested\n```\n````\n\n> ```chart\n> series: q\n> ```\n";
-        let f = find(md, opts());
+        let f = find(md);
         let kinds: Vec<(RenderKind, &str)> = f.iter().map(|x| (x.kind, x.body.as_str())).collect();
         assert_eq!(
             kinds,
@@ -99,7 +96,7 @@ mod tests {
     #[test]
     fn an_unclosed_block_runs_to_the_end() {
         let md = "```chart\nseries: a";
-        let f = find(md, opts());
+        let f = find(md);
         assert_eq!(f.len(), 1);
         assert_eq!(replace(md, &f, |_, _| "X".into()), "X");
     }

@@ -19,7 +19,7 @@ use crate::app::AppState;
 use crate::domain::paging::Paged;
 use crate::domain::tags::Saved;
 use crate::error::{AppError, ErrorBody};
-use crate::extract::{self, Body, Params};
+use crate::extract::{self, Body, Params, upsert_status};
 use crate::space::scope::{Editor, Viewer};
 
 /// The attachment routes (under `/api`, behind the auth layer); the upload
@@ -36,14 +36,6 @@ pub fn router() -> Router<AppState> {
         .route("/attachments/{id}", get(get_one).put(put).delete(delete))
         .route("/attachments/{id}/file", get(file::get_file))
         .route("/attachments/{id}/figures/{sha256}", get(file::get_figure))
-}
-
-fn created(yes: bool) -> StatusCode {
-    if yes {
-        StatusCode::CREATED
-    } else {
-        StatusCode::OK
-    }
 }
 
 #[utoipa::path(
@@ -175,5 +167,5 @@ pub async fn from_url(
     };
     let (a, yes, warnings) = save::save(upload::target(&state, &storage, &scope), new).await?;
     let item = service::view(&state.db, a).await?;
-    Ok((created(yes), Json(Saved { item, warnings })))
+    Ok((upsert_status(yes), Json(Saved { item, warnings })))
 }

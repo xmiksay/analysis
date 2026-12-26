@@ -9,7 +9,7 @@ use crate::app::AppState;
 use crate::domain::paging::Paged;
 use crate::domain::tags::Saved;
 use crate::error::{AppError, ErrorBody};
-use crate::extract::Body;
+use crate::extract::{Body, upsert_status};
 use crate::space::scope::{Editor, Viewer};
 
 #[utoipa::path(
@@ -23,10 +23,7 @@ pub async fn list(
     scope: Viewer,
 ) -> Result<Json<Paged<Topic>>, AppError> {
     let items = service::list(&state.db, scope.space_id).await?;
-    Ok(Json(Paged {
-        total: items.len() as u64,
-        items,
-    }))
+    Ok(Json(Paged::all(items)))
 }
 
 #[utoipa::path(
@@ -71,11 +68,7 @@ pub async fn put(
     // A series snapshot shows topic titles and filters by the tree.
     state.snapshots.forget_space(scope.space_id);
     let item = service::view(&state.db, &t).await?;
-    let status = if created {
-        StatusCode::CREATED
-    } else {
-        StatusCode::OK
-    };
+    let status = upsert_status(created);
     Ok((status, Json(Saved { item, warnings })))
 }
 

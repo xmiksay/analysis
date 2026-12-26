@@ -1,6 +1,6 @@
 import { defineStore } from "pinia";
 import { computed, ref } from "vue";
-import { get, send, sendStatus } from "@/api/client";
+import { get, send, upsert } from "@/api/client";
 import type { Tag, TagInput } from "@/api/types";
 import type { Patch } from "@/forms/patch";
 
@@ -26,10 +26,10 @@ export const useTagsStore = defineStore("tags", () => {
 
   /** `created`: the upsert answered 201. */
   async function save(slug: string, body: Patch<TagInput>): Promise<{ saved: Tag; created: boolean }> {
-    const { status, body: tag } = await sendStatus("put", "/api/tags/{slug}", { params: { slug }, body });
-    const rest = tags.value.filter((t) => t.slug !== tag.slug);
-    tags.value = [...rest, tag].sort((a, b) => a.slug.localeCompare(b.slug));
-    return { saved: tag, created: status === 201 };
+    const r = await upsert("put", "/api/tags/{slug}", { params: { slug }, body });
+    const rest = tags.value.filter((t) => t.slug !== r.saved.slug);
+    tags.value = [...rest, r.saved].sort((a, b) => a.slug.localeCompare(b.slug));
+    return r;
   }
 
   async function remove(slug: string): Promise<void> {
