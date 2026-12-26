@@ -522,7 +522,7 @@ trusts each other should not pay the agent's work twice — a space can read ano
 | 11 | Public and shared spaces | A: visibility, read grants (publisher) + follows (reader), `ReadScope` reads of topics / pages / analyses, `/@{space}/` reads + merged search + MCP `space`, cross-space links, public pages `/p/{space}/` + the landing directory + indexing; B: the UI (Public and shared spaces above) |
 | 12 | Series connectors | A: OHLCV points, connectors + per-space keys, the daily sync worker, gaps, `series_snapshot`; B: step / rebase / bar / candle charts + attribution; C: the UI; D: starter series + skills ([`plan/series-connectors.md`](plan/series-connectors.md)); done: v0.5.0 with 25 series on prod, v0.5.1 snapshot rounding + 1d rule |
 | 13 | Skill writes over MCP and versions | MCP `upsert_skill` (editor, the REST merge write; no MCP delete); skill versions as the overview pages' (a version per changed name / description / body with its author, list / detail, kept until the skill is deleted; existing skills seeded with one version by an unknown author); "restore this version" (editors, REST + UI, not MCP) for skills, overview pages and reviews through the normal write ([below](#skill-writes-over-mcp-and-versions-phase-13)) |
-| 14 | Run digests, feed, Kindle | A: the `digest` record per routine run (merge by `run`, links to pages / analyses / series, a frozen markets table), REST + MCP + UI; B: member feed tokens, the Atom feed, the widget JSON; C: the daily Kindle EPUB through mdcast; D: the routine writes digests; E: the SPA as an installable app (PWA) opening on a compact Today view ([`plan/digests.md`](plan/digests.md)) |
+| 14 | Run digests, feed, Kindle | A: the `digest` record per routine run (merge by `run`, links to pages / analyses / series, a frozen markets table), REST + MCP + UI; B: member feed tokens, the Atom feed, the widget JSON; C: the daily Kindle EPUB through mdcast (waits on mdcast#124; finishing it releases version **1.0.0**); D: the routine writes digests; E: the SPA as an installable app (PWA) opening on a compact Today view ([`plan/digests.md`](plan/digests.md)) |
 | 15 | Shared news | the owner's switch `share_news` (default off): a followed space's triaged news as metadata + link, REST `/api/shared/{space}/news`, MCP `space` on `list_news` / `get_news`, the public `/p/{space}/news`, the UI ([below](#shared-news-phase-15)) |
 
 Later (not planned in detail): semantic search, OAuth for MCP, scheduled jobs / in-system agent, notifications.
@@ -569,6 +569,8 @@ pages / analyses / series, a frozen markets table), a public Atom feed and widge
 tokens, and a daily Kindle EPUB of the last 24 h with the linked texts as chapters (mdcast EPUB,
 [mdcast#124](https://github.com/xmiksay/mdcast/issues/124)); the SPA installable from the browser (PWA) on a
 compact Today view (the latest digest, the pinned series).
+
+Part C, the Kindle edition, waits on mdcast#124; finishing it releases version **1.0.0**.
 
 ### Shared news (phase 15)
 
