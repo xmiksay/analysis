@@ -131,7 +131,7 @@ async fn the_md_variant_is_tried_first() {
 }
 
 #[tokio::test]
-async fn custom_headers_go_with_article_fetches_only() {
+async fn custom_headers_go_with_feed_and_article_fetches() {
     let c = Ctx::new("sites").await;
     let body = json!({"user_agent": "Reader/2.0", "accept_language": "cs, en;q=0.5"});
     settings(&c, "localhost", body).await;
@@ -145,17 +145,19 @@ async fn custom_headers_go_with_article_fetches_only() {
     let feed = res.json()["id"].as_str().expect("id").to_string();
     assert_eq!(c.poll(&feed).await["new"], 2);
     assert_eq!(c.fetch_articles().await, 2);
-    for (path, ua, lang) in c.srv.knobs.seen.all() {
-        if path == "/site/feed" {
-            assert_eq!((ua.as_deref(), lang), (Some(USER_AGENT), None));
-        } else {
-            assert_eq!(ua.as_deref(), Some("Reader/2.0"), "{path}");
-            assert_eq!(lang.as_deref(), Some("cs, en;q=0.5"), "{path}");
-        }
+    let seen = c.srv.knobs.seen.all();
+    assert!(seen.iter().any(|(p, _, _)| p == "/site/feed"), "{seen:?}");
+    for (path, ua, lang) in seen {
+        assert_eq!(ua.as_deref(), Some("Reader/2.0"), "{path}");
+        assert_eq!(lang.as_deref(), Some("cs, en;q=0.5"), "{path}");
     }
     // Without settings: the default User-Agent, no Accept-Language.
     let res = c.call(Method::DELETE, "/api/sources/localhost", None).await;
     assert_eq!(res.status, StatusCode::NO_CONTENT);
+    c.poll(&feed).await;
+    let last = c.srv.knobs.seen.all().pop().expect("a request");
+    assert_eq!(last.0, "/site/feed");
+    assert_eq!((last.1.as_deref(), last.2), (Some(USER_AGENT), None));
     queue(&c, &format!("{}/site/other.html", c.srv.local), "Other").await;
     c.fetch_articles().await;
     let last = c.srv.knobs.seen.all().pop().expect("a request");
