@@ -5,6 +5,7 @@
 use chrono::Utc;
 use sea_orm::{ConnectionTrait, DatabaseConnection};
 use serde::Serialize;
+use url::Url;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -13,7 +14,7 @@ use super::parse::{self, Parsed};
 use super::{FEED_LEASE, Slot, drain, off_runtime, repo};
 use crate::domain::feeds::repo::FeedModel;
 use crate::domain::sources::{self, Sites};
-use crate::domain::{feeds, news};
+use crate::domain::{feeds, news, urls};
 use crate::error::AppError;
 
 /// The error of a poll whose new items would register more than
@@ -35,7 +36,13 @@ pub struct PollResult {
     pub error: Option<String>,
 }
 
-/// Fetches and parses under the space's source records; `Ok(None)`: not
+/// The source domain of a feed URL (`None`: not a domain name).
+fn feed_domain(url: &str) -> Option<String> {
+    urls::normalize_domain(Url::parse(url).ok()?.host_str()?)
+}
+
+/// Fetches and parses under the space's source records (the feed URL's own
+/// record also gives the request headers); `Ok(None)`: not
 /// modified. `Err`: the stored error text.
 async fn fetch(
     fetcher: &Fetcher,
@@ -47,10 +54,13 @@ async fn fetch(
         etag: feed.etag.as_deref(),
         last_modified: feed.last_modified.as_deref(),
     };
-    let body = match fetcher
-        .get(&feed.url, Target::Feed, cond, Headers::default())
-        .await
-    {
+    // Some hosts (sec.gov) refuse a feed request without a declared User-Agent.
+    let rules = feed_domain(&feed.url).and_then(|d| sites.for_domain(&d).cloned());
+    let headers = rules.as_ref().map_or_else(Headers::default, |r| Headers {
+        user_agent: r.user_agent.as_deref(),
+        accept_language: r.accept_language.as_deref(),
+    });
+    let body = match fetcher.get(&feed.url, Target::Feed, cond, headers).await {
         Ok(Fetched::NotModified) => return Ok(None),
         Ok(Fetched::Body(b)) => b,
         Err(e) => return Err(e.to_string()),

@@ -64,12 +64,12 @@ pub struct SourceInput {
     #[serde(default)]
     #[schema(value_type = Option<bool>)]
     pub try_md_variant: Patch<bool>,
-    /// Replaces the default `User-Agent` of article fetches (printable ASCII,
-    /// ≤ 200; default none).
+    /// Replaces the default `User-Agent` of article fetches and of polls of a
+    /// feed on the domain (printable ASCII, ≤ 200; default none).
     #[serde(default)]
     #[schema(value_type = Option<String>)]
     pub user_agent: Patch<String>,
-    /// Sent as `Accept-Language` with article fetches (e.g. `cs, en;q=0.8`;
+    /// Sent as `Accept-Language` with article fetches and feed polls (e.g. `cs, en;q=0.8`;
     /// ≤ 100; default none).
     #[serde(default)]
     #[schema(value_type = Option<String>)]

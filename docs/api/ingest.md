@@ -34,8 +34,8 @@ error then: `URL not allowed` / `redirect refused …`).
 
 1. `GET url` with `If-None-Match` / `If-Modified-Since` from the last success; `304` → nothing new (a success).
 2. Limits: 20 s for the whole exchange, 5 MiB of body **after** decompression (gzip), at most 5 redirects —
-   each target re-checked by the egress rule —, `User-Agent: analysis-feed/<version>` (a source record never
-   changes a feed request), no proxy; parsing
+   each target re-checked by the egress rule —, `User-Agent: analysis-feed/<version>` (the source record of the feed URL's
+   domain may replace it and add `Accept-Language`, as for articles), no proxy; parsing
    and converting the entries at most 10 s (`processing timed out`). At most 2 feeds are fetched + parsed at
    once per process (the worker and poll-now share the slots); a timed-out parse still running keeps its slot
    until it ends (the poll is recorded failed at the timeout).
@@ -326,7 +326,8 @@ to the page itself, as without the setting.
 ### Headers and disabled fetching
 
 `user_agent` replaces the default `User-Agent`, `accept_language` adds `Accept-Language` — on article
-requests only (feed requests keep the default). No other headers, no cookies or authorization.
+requests of the domain and on polls of a feed whose URL is on it (some hosts, e.g. `sec.gov`, refuse a
+request without a declared User-Agent). No other headers, no cookies or authorization.
 
 `fetch_articles: false` (or relevance `ignore`): new feed items of the site get `article_status: none` instead of `pending` (the
 feed's own content is still taken per `articles`: `feed`, or `auto` from 1500 characters); an item still

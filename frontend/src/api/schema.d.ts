@@ -4010,7 +4010,7 @@ export interface components {
          */
         SourceInput: {
             /**
-             * @description Sent as `Accept-Language` with article fetches (e.g. `cs, en;q=0.8`;
+             * @description Sent as `Accept-Language` with article fetches and feed polls (e.g. `cs, en;q=0.8`;
              *     ≤ 100; default none).
              */
             accept_language?: string | null;
@@ -4032,8 +4032,8 @@ export interface components {
             /** @description Request the page's `.md` URL first (default `false`). */
             try_md_variant?: boolean | null;
             /**
-             * @description Replaces the default `User-Agent` of article fetches (printable ASCII,
-             *     ≤ 200; default none).
+             * @description Replaces the default `User-Agent` of article fetches and of polls of a
+             *     feed on the domain (printable ASCII, ≤ 200; default none).
              */
             user_agent?: string | null;
         };

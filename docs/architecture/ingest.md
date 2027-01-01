@@ -95,8 +95,8 @@ stack (workers and blocking threads) as a backstop for the parsers (feed XML, ma
 - **Egress** (`ingest::fetch::Fetcher`, one reqwest client in `AppState`, with its `Timeouts` and the feed
   slots): the URL and every redirect target (≤ 5) pass `egress::fetch_url_allowed` (http / https, ports 80 /
   443 / 8080 / 8443, no credentials, IP literals public), names resolve through `PublicResolver`; no proxy;
-  `User-Agent: analysis-feed/<version>` (an article fetch may replace it and add `Accept-Language` from the
-  site's settings; nothing else). Feeds: 20 s, 5 MiB; articles: 15 s, 5 MiB, HTML or markdown
+  `User-Agent: analysis-feed/<version>` (an article fetch or a feed poll may replace it and add
+  `Accept-Language` from the settings of its URL's domain; nothing else). Feeds: 20 s, 5 MiB; articles: 15 s, 5 MiB, HTML or markdown
   (`Accept: text/markdown, text/html;q=0.9, …`) — a body starting with `%PDF-` up to 50 MiB (an attachment);
   attachment downloads (`from-url`): 60 s, 50 MiB. The timeout covers the body; the cap counts decompressed
   bytes (gzip bombs stop at it). `ANALYSIS__ALLOW_PRIVATE_ENDPOINTS` lifts the address and port rule (tests,

@@ -34,7 +34,7 @@
   "selector": "Selektor {n}",
   "addSelector": "Přidat selektor",
   "userAgent": "User-Agent",
-  "userAgentHint": "Nahradí výchozí hodnotu u stahování článků; tisknutelné ASCII.",
+  "userAgentHint": "Nahradí výchozí hodnotu u stahování článků a feedů z této domény; tisknutelné ASCII.",
   "acceptLanguage": "Accept-Language",
   "acceptLanguageHint": "Například cs, en;q=0.8.",
   "refetch": "Stáhnout články znovu",

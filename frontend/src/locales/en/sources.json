@@ -34,7 +34,7 @@
   "selector": "Selector {n}",
   "addSelector": "Add selector",
   "userAgent": "User-Agent",
-  "userAgentHint": "Replaces the default of article requests; printable ASCII.",
+  "userAgentHint": "Replaces the default of article requests and of feeds on this domain; printable ASCII.",
   "acceptLanguage": "Accept-Language",
   "acceptLanguageHint": "For example cs, en;q=0.8.",
   "refetch": "Fetch articles again",
